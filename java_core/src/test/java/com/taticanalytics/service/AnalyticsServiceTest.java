@@ -11,6 +11,7 @@ import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.model.Ball;
 import com.taticanalytics.model.Referee;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.TrackedEntitySummary;
 
 // Java standard collections
 import java.util.ArrayList;
@@ -23,6 +24,73 @@ import java.util.Map;
 // "mock" objects in memory to simulate very specific scenarios (like a player moving, 
 // a frame gap, or a player not existing).
 public class AnalyticsServiceTest {
+
+    @Test
+    void shouldListEntitiesInIdOrderIncludingThoseObservedOnlyOnce() {
+        FrameData first = new FrameData(1, 0.0);
+        first.addEntity(new Referee(1000, 10, 10));
+        first.addEntity(new Player(7, 10, 10, 2));
+        first.addEntity(new Ball(0, 10, 10));
+
+        FrameData second = new FrameData(2, 0.1);
+        second.addEntity(new Player(7, 11, 10, 2));
+        second.addEntity(new Player(3, 11, 10, 1));
+        second.addEntity(new Ball(0, 11, 10));
+
+        assertEquals(List.of(
+                new TrackedEntitySummary(0, "ball", null, 2),
+                new TrackedEntitySummary(3, "player", 1, 1),
+                new TrackedEntitySummary(7, "player", 2, 2),
+                new TrackedEntitySummary(1000, "referee", null, 1)
+        ), new AnalyticsService().listEntities(List.of(first, second)));
+    }
+
+    @Test
+    void shouldCountRepeatedIdsOncePerTypePerFrameAndLeaveTiedTeamUndefined() {
+        FrameData first = new FrameData(1, 0.0);
+        first.addEntity(new Referee(1000, 10, 10));
+
+        FrameData third = new FrameData(3, 0.2);
+        third.addEntity(new Player(1000, 10, 10, 2));
+        third.addEntity(new Player(1000, 11, 10, 2));
+
+        FrameData fourth = new FrameData(4, 0.3);
+        fourth.addEntity(new Player(1000, 12, 10, 1));
+
+        assertEquals(List.of(
+                new TrackedEntitySummary(1000, "player", null, 2),
+                new TrackedEntitySummary(1000, "referee", null, 1)
+        ), new AnalyticsService().listEntities(List.of(first, new FrameData(2, 0.1), third, fourth)));
+    }
+
+    @Test
+    void shouldUseTheMostFrequentValidTeamRegardlessOfObservationOrder() {
+        AnalyticsService service = new AnalyticsService();
+        List<TrackedEntitySummary> expected = List.of(
+                new TrackedEntitySummary(7, "player", 2, 4),
+                new TrackedEntitySummary(8, "player", null, 4)
+        );
+
+        for (List<Integer> teamIds : List.of(List.of(1, 2, 2, 3), List.of(3, 2, 2, 1))) {
+            List<FrameData> frames = new ArrayList<>();
+            for (int index = 0; index < teamIds.size(); index++) {
+                FrameData frame = new FrameData(index + 1, index * 0.1);
+                frame.addEntity(new Player(7, 10, 10, teamIds.get(index)));
+                frame.addEntity(new Player(8, 12, 10, 3));
+                frames.add(frame);
+            }
+
+            assertEquals(expected, service.listEntities(frames));
+        }
+    }
+
+    @Test
+    void shouldReturnAnEmptyListForMatchesWithoutEntities() {
+        AnalyticsService service = new AnalyticsService();
+
+        assertEquals(List.of(), service.listEntities(List.of()));
+        assertEquals(List.of(), service.listEntities(List.of(new FrameData(1, 0.0))));
+    }
     
     @Test
     public void shouldCalculateCorrectDistanceForPlayer() {
