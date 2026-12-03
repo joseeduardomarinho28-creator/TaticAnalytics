@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -26,6 +27,9 @@ import java.util.Map;
 // `@Test` comes from JUnit (the same one used in `AnalyticsServiceTest`). The other imports come
 // from `spring-boot-starter-test`, which is already declared in the `pom.xml` with test scope.
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -211,27 +215,22 @@ public class AnalyticsControllerTest {
         verify(analyticsService, never()).calculatePossessionTimePerTeam(any(), anyDouble());
     }
 
-    // This is the other path: the client sends `?radius=3.5`, so the controller must forward that
-    // value to the two-argument method and must NOT use the default overload.
-    @Test
-    public void shouldUseCustomRadiusWhenRadiusIsProvidedForTeams() throws Exception {
+    // A supplied radius, including values near either bound, reaches the two-argument method.
+    @ParameterizedTest
+    @ValueSource(doubles = {0.001, 3.5, 49.999})
+    public void shouldUseCustomRadiusWhenRadiusIsProvidedForTeams(double radius) throws Exception {
 
-        // ARRANGE: Here we stub the TWO-argument method (frames + radius 3.5).
-        // With a bigger radius, team 10 would get more possession time (4.0s).
+        // ARRANGE: Stub the two-argument method for the requested radius.
         List<FrameData> frames = new ArrayList<>();
         when(frameParser.loadSampleData()).thenReturn(frames);
-        when(analyticsService.calculatePossessionTimePerTeam(frames, 3.5))
+        when(analyticsService.calculatePossessionTimePerTeam(frames, radius))
                 .thenReturn(Map.of(10, 4.0));
 
-        // ACT + ASSERT: The query string is written directly in the URL.
-        // Spring converts the text "3.5" into the `Double radius` parameter of the controller.
-        mockMvc.perform(get("/api/v1/analytics/possession/teams?radius=3.5"))
+        mockMvc.perform(get("/api/v1/analytics/possession/teams").queryParam("radius", Double.toString(radius)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$['10']").value(4.0));
 
-        // VERIFY: Mirror of the previous test. The two-argument method received exactly
-        // (frames, 3.5), and the one-argument overload was never called.
-        verify(analyticsService).calculatePossessionTimePerTeam(frames, 3.5);
+        verify(analyticsService).calculatePossessionTimePerTeam(frames, radius);
         verify(analyticsService, never()).calculatePossessionTimePerTeam(any());
     }
 
@@ -261,22 +260,20 @@ public class AnalyticsControllerTest {
         verify(analyticsService, never()).calculatePossessionTimePerPlayer(any(), anyDouble());
     }
 
-    @Test
-    public void shouldUseCustomRadiusWhenRadiusIsProvidedForPlayers() throws Exception {
+    @ParameterizedTest
+    @ValueSource(doubles = {0.001, 3.5, 49.999})
+    public void shouldUseCustomRadiusWhenRadiusIsProvidedForPlayers(double radius) throws Exception {
 
-        // ARRANGE: Stub the two-argument method with radius 3.5.
         List<FrameData> frames = new ArrayList<>();
         when(frameParser.loadSampleData()).thenReturn(frames);
-        when(analyticsService.calculatePossessionTimePerPlayer(frames, 3.5))
+        when(analyticsService.calculatePossessionTimePerPlayer(frames, radius))
                 .thenReturn(Map.of(1, 6.0));
 
-        // ACT + ASSERT
-        mockMvc.perform(get("/api/v1/analytics/possession/players?radius=3.5"))
+        mockMvc.perform(get("/api/v1/analytics/possession/players").queryParam("radius", Double.toString(radius)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$['1']").value(6.0));
 
-        // VERIFY: Custom radius forwarded, default overload never called.
-        verify(analyticsService).calculatePossessionTimePerPlayer(frames, 3.5);
+        verify(analyticsService).calculatePossessionTimePerPlayer(frames, radius);
         verify(analyticsService, never()).calculatePossessionTimePerPlayer(any());
     }
 
@@ -288,7 +285,7 @@ public class AnalyticsControllerTest {
     // `fieldWidth`, `fieldHeight`). The rule in the controller is:
     //   - NO parameter at all -> the simple overload `generatePlayerHeatmap(frames, id)`.
     //   - ANY parameter       -> the full method, filling the missing ones with `MatchConstants`.
-    // The three tests below cover: none, only one, and all of them.
+    // The tests below cover requests with none, some, or all of the parameters.
 
     // Path 1: no query parameters.
     @Test
@@ -352,27 +349,129 @@ public class AnalyticsControllerTest {
         verify(analyticsService, never()).generatePlayerHeatmap(any(), anyInt());
     }
 
+    @Test
+    void shouldFillMissingHeatmapParametersWithDefaultsWhenOnlyFieldWidthIsProvided() throws Exception {
+        List<FrameData> frames = List.of();
+        when(frameParser.loadSampleData()).thenReturn(frames);
+        HeatmapGrid heatmap = new HeatmapGrid(MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
+                100.0, MatchConstants.FIELD_WIDTH);
+        when(analyticsService.generatePlayerHeatmap(frames, 7, MatchConstants.DEFAULT_GRID_ROWS,
+                MatchConstants.DEFAULT_GRID_COLS, 100.0, MatchConstants.FIELD_WIDTH)).thenReturn(heatmap);
+
+        mockMvc.perform(get("/api/v1/analytics/player/7/heatmap").queryParam("fieldWidth", "100.0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows").value(MatchConstants.DEFAULT_GRID_ROWS))
+                .andExpect(jsonPath("$.cols").value(MatchConstants.DEFAULT_GRID_COLS));
+
+        verify(analyticsService).generatePlayerHeatmap(frames, 7, MatchConstants.DEFAULT_GRID_ROWS,
+                MatchConstants.DEFAULT_GRID_COLS, 100.0, MatchConstants.FIELD_WIDTH);
+        verify(analyticsService, never()).generatePlayerHeatmap(any(), anyInt());
+    }
+
     // Path 3: ALL four parameters. Nothing should fall back to the constants, every value comes
     // from the URL. This also proves that `fieldWidth` and `fieldHeight` are bound correctly.
-    @Test
-    public void shouldForwardAllHeatmapParametersWhenAllAreProvided() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"5, 8", "1, 100", "100, 1"})
+    public void shouldForwardAllHeatmapParametersWhenAllAreProvided(int rows, int cols) throws Exception {
 
         // ARRANGE
         List<FrameData> frames = new ArrayList<>();
         when(frameParser.loadSampleData()).thenReturn(frames);
-        when(analyticsService.generatePlayerHeatmap(frames, 7, 5, 8, 100.0, 60.0))
-                .thenReturn(new HeatmapGrid(5, 8, 100.0, 60.0));
+        when(analyticsService.generatePlayerHeatmap(frames, 7, rows, cols, 100.0, 60.0))
+                .thenReturn(new HeatmapGrid(rows, cols, 100.0, 60.0));
 
         // ACT + ASSERT
-        // SYNTAX: Several query parameters are joined with `&`.
-        mockMvc.perform(get("/api/v1/analytics/player/7/heatmap?rows=5&cols=8&fieldWidth=100.0&fieldHeight=60.0"))
+        mockMvc.perform(get("/api/v1/analytics/player/7/heatmap")
+                        .queryParam("rows", Integer.toString(rows))
+                        .queryParam("cols", Integer.toString(cols))
+                        .queryParam("fieldWidth", "100.0")
+                        .queryParam("fieldHeight", "60.0"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.rows").value(5))
-                .andExpect(jsonPath("$.cols").value(8))
-                .andExpect(jsonPath("$.grid", hasSize(5)));
+                .andExpect(jsonPath("$.rows").value(rows))
+                .andExpect(jsonPath("$.cols").value(cols))
+                .andExpect(jsonPath("$.grid", hasSize(rows)));
 
         // VERIFY: Every value from the URL reached the service.
-        verify(analyticsService).generatePlayerHeatmap(frames, 7, 5, 8, 100.0, 60.0);
+        verify(analyticsService).generatePlayerHeatmap(frames, 7, rows, cols, 100.0, 60.0);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"rows, 0", "rows, -1", "rows, 101", "cols, 0", "cols, -1", "cols, 101"})
+    void shouldRejectGridSizesOutsideInclusiveBounds(String parameter, String value) throws Exception {
+        mockMvc.perform(get("/api/v1/analytics/player/7/heatmap").queryParam(parameter, value))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message")
+                        .value("Parameter '" + parameter + "' must be an integer between 1 and 100 inclusive"));
+
+        verifyNoInteractions(frameParser, analyticsService);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "fieldWidth, 0", "fieldWidth, -1", "fieldWidth, NaN", "fieldWidth, Infinity", "fieldWidth, -Infinity",
+            "fieldHeight, 0", "fieldHeight, -1", "fieldHeight, NaN", "fieldHeight, Infinity", "fieldHeight, -Infinity"
+    })
+    void shouldRejectNonPositiveOrNonFiniteFieldDimensions(String parameter, String value) throws Exception {
+        mockMvc.perform(get("/api/v1/analytics/player/7/heatmap").queryParam(parameter, value))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message")
+                        .value("Parameter '" + parameter + "' must be a finite number greater than 0"));
+
+        verifyNoInteractions(frameParser, analyticsService);
+    }
+
+    @Test
+    void shouldRejectInvalidFieldHeightWhenRowsIsValid() throws Exception {
+        mockMvc.perform(get("/api/v1/analytics/player/7/heatmap")
+                        .queryParam("rows", "20")
+                        .queryParam("fieldHeight", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").value("Parameter 'fieldHeight' must be a finite number greater than 0"));
+
+        verifyNoInteractions(frameParser, analyticsService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1", "50", "51", "NaN", "Infinity", "-Infinity"})
+    void shouldRejectInvalidRadiusForPlayersAndTeams(String radius) throws Exception {
+        for (String endpoint : List.of("players", "teams")) {
+            mockMvc.perform(get("/api/v1/analytics/possession/{endpoint}", endpoint).queryParam("radius", radius))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.error").value("Bad Request"))
+                    .andExpect(jsonPath("$.message")
+                            .value("Parameter 'radius' must be a finite number strictly between 0 and 50 meters"));
+        }
+
+        verifyNoInteractions(frameParser, analyticsService);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/player/7/heatmap, rows, abc, Integer",
+            "/player/7/heatmap, rows, 2.5, Integer",
+            "/player/7/heatmap, cols, abc, Integer",
+            "/player/7/heatmap, cols, 2.5, Integer",
+            "/player/7/heatmap, fieldWidth, abc, Double",
+            "/player/7/heatmap, fieldHeight, abc, Double",
+            "/possession/players, radius, abc, Double",
+            "/possession/teams, radius, abc, Double"
+    })
+    void shouldKeepTypeMismatchResponseForUnconvertibleParameters(
+            String endpoint, String parameter, String value, String type) throws Exception {
+        mockMvc.perform(get("/api/v1/analytics" + endpoint).queryParam(parameter, value))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Invalid Parameter Type"))
+                .andExpect(jsonPath("$.message").value("Parameter '" + parameter + "' should be of type " + type));
+
+        verifyNoInteractions(frameParser, analyticsService);
     }
 
     // =====================================================================
