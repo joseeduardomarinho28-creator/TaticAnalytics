@@ -490,8 +490,9 @@ public class AnalyticsControllerTest {
     // LEARNING NOTE: The test output will show an ERROR log with a stack trace for this test.
     // That is expected: the handler logs unexpected errors with `logger.error` (TA-67), and this
     // test deliberately triggers one. It does not mean the test failed.
-    @Test
-    public void shouldReturnInternalServerErrorWhenSampleDataCannotBeLoaded() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/analytics/player/7/stats", "/api/v1/analytics/players"})
+    public void shouldReturnInternalServerErrorWhenSampleDataCannotBeLoaded(String path) throws Exception {
 
         // ARRANGE: Make the fake parser fail.
         // Mockito only accepts a checked exception here if the real method declares it
@@ -501,7 +502,7 @@ public class AnalyticsControllerTest {
         // ACT + ASSERT: `isInternalServerError()` checks that the HTTP status code is 500.
         // SECURITY NOTE: The message is the generic text from the handler. We also prove that the
         // real reason ("sample file not found") is NOT leaked to the client.
-        mockMvc.perform(get("/api/v1/analytics/player/7/stats"))
+        mockMvc.perform(get(path))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.status").value(500))
                 .andExpect(jsonPath("$.error").value("Internal Server Error"))
@@ -509,6 +510,6 @@ public class AnalyticsControllerTest {
                         .value("An internal error occurred while processing the analytics request."));
 
         // VERIFY: The parser failed before the service could be reached.
-        verify(analyticsService, never()).calculatePlayerStats(any(), anyInt());
+        verifyNoInteractions(analyticsService);
     }
 }
