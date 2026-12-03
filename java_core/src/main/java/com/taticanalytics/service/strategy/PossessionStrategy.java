@@ -3,12 +3,16 @@ package com.taticanalytics.service.strategy;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 import com.taticanalytics.model.Ball;
 import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.Player;
+import com.taticanalytics.service.event.PossessionChangeEvent;
+import com.taticanalytics.service.event.PossessionObserver;
 
 // PURPOSE (TA-77):
 // The ball possession algorithm, moved out of `AnalyticsService`. Before, there were TWO copies of it:
@@ -24,6 +28,11 @@ import com.taticanalytics.model.Player;
 // runs that method. So one algorithm serves both cases, and only the function changes.
 //
 // This is the Strategy idea again, in miniature: the part that varies (how to get the key) is passed in.
+//
+// DESIGN PATTERN (TA-78): Observer
+// This class is also the SUBJECT (the "observable") of the Observer pattern: anyone who implements
+// `PossessionObserver` can subscribe with `addObserver`, and is told every time the ball changes hands.
+// Events carry player IDs, regardless of how the strategy groups possession time.
 public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer, Double>> {
 
     // `final`: set once in the constructor and never changed afterwards.
@@ -47,6 +56,36 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
         return new PossessionStrategy(Player::getTeamId);
     }
 
+    // =====================================================================
+    // OBSERVER PATTERN (TA-78): the subscription list
+    // =====================================================================
+
+    // The list of subscribers. We store them as the INTERFACE type: this class never knows what the
+    // observers do, only that they can receive a `PossessionChangeEvent`.
+    //
+    // JAVA CONCEPT: `CopyOnWriteArrayList`
+    // It is a normal list, but safe when the list changes while it is being walked through. Example: an
+    // observer that unsubscribes itself inside `onPossessionChange` would make a plain `ArrayList` throw
+    // `ConcurrentModificationException`. Here it is allowed.
+    private final CopyOnWriteArrayList<PossessionObserver> observers = new CopyOnWriteArrayList<>();
+
+    // Subscribe: from now on, `observer` will be told about every change of possessor.
+    public void addObserver(PossessionObserver observer) {
+        observers.addIfAbsent(Objects.requireNonNull(observer));
+    }
+
+    // Unsubscribe: `observer` stops receiving events.
+    public void removeObserver(PossessionObserver observer) {
+        observers.remove(observer);
+    }
+
+    // Sends the SAME event to every subscriber. `private`: only this class decides WHEN to notify.
+    private void notifyObservers(PossessionChangeEvent event) {
+        for (PossessionObserver observer : observers) {
+            observer.onPossessionChange(event);
+        }
+    }
+
     @Override
     public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params) {
 
@@ -55,30 +94,32 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
 
         Map<Integer, Double> possessionMap = new HashMap<>();
 
-        Integer currentPossessorId = null;
+        Integer currentPossessionKey = null;
+        Integer previousPlayerId = null;
         double previousTimestamp = 0.0;
         int previousFrameId = -1;
             
         for (FrameData frame : frames) {
             Ball ball = findBall(frame);
 
+            Player newPossessor = null;
+
             if (ball != null) {
-                
+
                 // LOGIC CONCEPT: Avoiding "Future Bias"
                 // This is a subtle but critical piece of logic.
                 // We calculate `deltaTime` since the last frame. But who gets credit for that time?
-                // The player who had the ball in the PAST (`currentPossessorId`). 
+                // The player or team that had the ball in the PAST (`currentPossessionKey`).
                 // We MUST award the time BEFORE we update the state to the new possessor. 
                 // If we check who has the ball now, and award them the past 1 second of time, 
                 // we are predicting the future, which ruins the analytics.
                 if ((previousFrameId != -1) && (frame.getFrameId() - previousFrameId) == 1) {
                     double deltaTime = frame.getTimestamp() - previousTimestamp;
 
-                    if (currentPossessorId != null && deltaTime > 0.0) {
+                    if (currentPossessionKey != null && deltaTime > 0.0) {
                         // JAVA CONCEPT: Map.merge()
-                        // A clean way to say: "Add deltaTime to currentPossessorId. 
-                        // If currentPossessorId doesn't exist yet, start it at deltaTime."
-                        possessionMap.merge(currentPossessorId, deltaTime, Double::sum);
+                        // Start at deltaTime when the key has no accumulated time yet.
+                        possessionMap.merge(currentPossessionKey, deltaTime, Double::sum);
                     }
                 }
                 
@@ -87,16 +128,24 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
                 
                 // Check if the closest player is within the acceptable control radius
                 if (closestResult.player() != null && closestResult.distance() <= radiusMeters) {
-                    currentPossessorId = keyExtractor.apply(closestResult.player());
-                } else {
-                    // Ball is loose or contested
-                    currentPossessorId = null;
+                    newPossessor = closestResult.player();
                 }
-
-            } else {
-                // Ball is out of bounds or occluded
-                currentPossessorId = null;
             }
+
+            currentPossessionKey = newPossessor == null ? null : keyExtractor.apply(newPossessor);
+            Integer newPlayerId = newPossessor == null ? null : newPossessor.getId();
+
+            // A loose or missing ball has no possessor. Report entry to and exit from that state
+            // so the timeline captures when a player loses control and when play resumes with possession.
+            if (!Objects.equals(previousPlayerId, newPlayerId) && !observers.isEmpty()) {
+                notifyObservers(new PossessionChangeEvent(
+                        frame.getFrameId(),
+                        frame.getTimestamp(),
+                        previousPlayerId,
+                        newPlayerId,
+                        newPossessor == null ? null : newPossessor.getTeamId()));
+            }
+            previousPlayerId = newPlayerId;
 
             previousFrameId = frame.getFrameId();
             previousTimestamp = frame.getTimestamp();
