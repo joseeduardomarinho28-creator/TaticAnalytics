@@ -68,6 +68,7 @@ public class AnalyticsController {
             // a `Double` can safely be `null`. A primitive `double` cannot be null and would cause a crash.
             @RequestParam(name = "radius", required = false) Double radius) throws IOException {
 
+        validateRadius(radius);
         List<FrameData> frames = frameParser.loadSampleData(); // <-- Changed: calling the new parser
 
         // JAVA CONCEPT: Method Overloading execution
@@ -85,6 +86,7 @@ public class AnalyticsController {
     public Map<Integer, Double> getPossessionPerTeam(
             @RequestParam(name = "radius", required = false) Double radius) throws IOException {
 
+        validateRadius(radius);
         List<FrameData> frames = frameParser.loadSampleData(); // <-- Changed: calling the new parser
 
         if (radius != null) {
@@ -103,6 +105,10 @@ public class AnalyticsController {
             @RequestParam(name = "fieldWidth", required = false) Double fieldWidth,
             @RequestParam(name = "fieldHeight", required = false) Double fieldHeight) throws IOException {
 
+        validateGridSize("rows", rows);
+        validateGridSize("cols", cols);
+        validateFieldDimension("fieldWidth", fieldWidth);
+        validateFieldDimension("fieldHeight", fieldHeight);
         List<FrameData> frames = frameParser.loadSampleData(); // <-- Changed: calling the new parser
 
         // LOGIC: Graceful Fallbacks using Constants
@@ -122,5 +128,26 @@ public class AnalyticsController {
 
         // If the user provided absolutely no query parameters, use the simpler overloaded method.
         return analyticsService.generatePlayerHeatmap(frames, id);
+    }
+
+    private static void validateRadius(Double radius) {
+        if (radius != null && (!Double.isFinite(radius) || radius <= 0 || radius >= 50)) {
+            throw new IllegalArgumentException(
+                    "Parameter 'radius' must be a finite number strictly between 0 and 50 meters");
+        }
+    }
+
+    private static void validateGridSize(String parameter, Integer size) {
+        if (size != null && (size < 1 || size > 100)) {
+            throw new IllegalArgumentException(
+                    "Parameter '" + parameter + "' must be an integer between 1 and 100 inclusive");
+        }
+    }
+
+    private static void validateFieldDimension(String parameter, Double dimension) {
+        if (dimension != null && (!Double.isFinite(dimension) || dimension <= 0)) {
+            throw new IllegalArgumentException(
+                    "Parameter '" + parameter + "' must be a finite number greater than 0");
+        }
     }
 }
