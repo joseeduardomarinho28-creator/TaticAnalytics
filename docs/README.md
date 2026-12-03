@@ -56,9 +56,9 @@ Its internal design separates domain modeling, data loading, and analytical logi
 - Calculation of **ball possession per team**, crediting time to the previous possessor and clearing possession when the ball is missing or no player is within range.
 - Calculation of **ball possession per player**, using the same possession state machine.
 - **Spatial heatmap generation** per player (`HeatmapGrid`), with configurable grid resolution and field dimensions.
-- **Strategy pattern in the analytics (TA-77)**: each algorithm (distance/speed, possession, heatmap) lives in its own class behind the `MetricCalculationStrategy<T>` interface, and `AnalyticsService` only delegates to them. See [Design pattern: Strategy](#design-pattern-strategy-ta-77).
+- **Strategy pattern in the analytics (TA-77)**: each metric algorithm (distance/speed, possession, heatmap) lives in its own class behind the `MetricCalculationStrategy<T>` interface. `AnalyticsService` delegates metric calculations to these strategies. See [Design pattern: Strategy](#design-pattern-strategy-ta-77).
 - **Observer pattern for possession (TA-78).** Java callers can subscribe to changes of possessor. The console prints a timeline for the bundled match. See [Observer pattern](#observer-pattern-ta-78).
-- A **Spring Boot REST API** (`AnalyticsController`) exposing player stats, possession (per player/team), and heatmap endpoints.
+- A **Spring Boot REST API** (`AnalyticsController`) exposing tracked entities, player stats, possession (per player/team), and heatmaps.
 - **Global exception handling** (`GlobalExceptionHandler`) returning standardized JSON error responses instead of raw stack traces.
 - **CORS configuration** (`WebConfig`) allowing cross-origin requests to the API.
 - An **export service** (`ExportService`, a Spring `@Service`) that writes results to JSON and CSV files. The console app uses it to export player stats to CSV when given an output path. See [Running the Project](#running-the-project).
@@ -90,7 +90,7 @@ Its internal design separates domain modeling, data loading, and analytical logi
         Main (console output)        AnalyticsController (JSON over HTTP)
 ```
 
-- **`model`** — domain entities representing the state of the field at a given moment, plus output objects (`PlayerStats`, `HeatmapGrid`).
+- **`model`** — domain entities representing the state of the field at a given moment, plus output objects (`TrackedEntitySummary`, `PlayerStats`, `HeatmapGrid`).
 - **`service`** — `AnalyticsService`, the facade that exposes the analytics, and the console-oriented data loader.
 - **`service.strategy`** — the analytics algorithms themselves (kinematic calculations, possession state machine, heatmap generation), one class per algorithm behind a common interface (TA-77).
 - **`service.event`** — the possession event, observer contract, and timeline collector (TA-78).
@@ -219,9 +219,9 @@ classDiagram
 
 **Package:** `com.taticanalytics.service`
 
-**Responsibility:** packs analytics inputs into `MetricParams` and delegates to the configured strategies. Per-calculation state is local. The per-player possession strategy retains observer registrations until callers remove them.
+**Responsibility:** summarizes tracked entities and delegates metric calculations to the configured strategies using `MetricParams`. Per-calculation state is local. The per-player possession strategy retains observer registrations until callers remove them.
 
-**Main methods:** `calculatePlayerStats(...)`, `calculatePossessionTimePerTeam(...)`, `calculatePossessionTimePerPlayer(...)`, `generatePlayerHeatmap(...)`.
+**Main methods:** `listEntities(...)`, `calculatePlayerStats(...)`, `calculatePossessionTimePerTeam(...)`, `calculatePossessionTimePerPlayer(...)`, `generatePlayerHeatmap(...)`.
 
 **Relationships:** consumes `List<FrameData>` produced by either `TrackingDataLoader` or `JsonFrameParser`; delegates to `DistanceSpeedStrategy`, `PossessionStrategy` (twice: per player and per team) and `HeatmapStrategy`; consumed by `Main` and `AnalyticsController`. It has a no-arg constructor (default strategies) and a constructor that receives the strategies.
 
@@ -433,6 +433,7 @@ classDiagram
 
 | Method | Returns | Description |
 | --- | --- | --- |
+| `listEntities(List<FrameData> frames)` | `List<TrackedEntitySummary>` | Summarizes each tracked entity by ID and type across the provided frames. |
 | `calculatePlayerStats(List<FrameData> frames, int entityId)` | `PlayerStats` | Calculates total distance covered and maximum speed for the given entity across the provided frames. |
 | `calculatePossessionTimePerTeam(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `teamId`. |
 | `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `playerId`. |
@@ -486,10 +487,25 @@ Base path: `/api/v1/analytics`. All endpoints currently operate on the sample da
 
 | Method | Path | Query Params | Description |
 | --- | --- | --- | --- |
+| `GET` | `/players` | — | Lists the distinct players, referees, and ball observed in the match. |
 | `GET` | `/player/{id}/stats` | — | Returns `PlayerStats` (distance, max speed) for the given player `id`. |
 | `GET` | `/possession/players` | `radius` | Returns possession time per player (`Map<Integer, Double>`). |
 | `GET` | `/possession/teams` | `radius` | Returns possession time per team (`Map<Integer, Double>`). |
 | `GET` | `/player/{id}/heatmap` | `rows`, `cols`, `fieldWidth`, `fieldHeight` | Returns a `HeatmapGrid` for the given player `id`. |
+
+`GET /api/v1/analytics/players` returns `200 OK` with a JSON array sorted by ascending `id`, then alphabetically by `type`. Each `(id, type)` pair has one entry. The player selector filters the response to entries where `type == "player"`. JSON object properties can appear in any order.
+
+`frame_count` counts the frames in which the entity appears, once per frame. For a player, `team_id` is the valid team (`1` or `2`) observed most often across those appearances. A tie or no valid team observations yields `null`. The ball and referees also have `team_id` set to `null`. A match with no entities returns `200 OK` with `[]`.
+
+Example response for a match with three tracked entities.
+
+```json
+[
+  {"id": 0, "type": "ball", "team_id": null, "frame_count": 30},
+  {"id": 1, "type": "player", "team_id": 1, "frame_count": 30},
+  {"id": 1000, "type": "referee", "team_id": null, "frame_count": 30}
+]
+```
 
 **Player ids (TA-107).** The stats and heatmap endpoints match an id only to a `Player`. A request for an id with no matching player returns `200 OK` with zero-valued stats or a heatmap whose cells are all zero. The bundled sample has player ids `1` through `8`.
 
@@ -604,6 +620,7 @@ HeatmapGrid heatmap = analytics.generatePlayerHeatmap(frames, /* entityId */ 7);
 ### REST API (via HTTP)
 
 ```bash
+curl http://localhost:8080/api/v1/analytics/players
 curl http://localhost:8080/api/v1/analytics/player/7/stats
 curl "http://localhost:8080/api/v1/analytics/possession/players?radius=3.5"
 curl http://localhost:8080/api/v1/analytics/possession/teams
@@ -671,11 +688,12 @@ mvn test
 
 At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cases. The Python suite ran 51 tests against the same revision.
 
-- `AnalyticsServiceTest` — covers the ball-possession state machine (per team and per player), including protection against retroactive attribution, as well as the kinematic calculations (distance/speed). Since TA-77 these tests go through `AnalyticsService` and therefore also exercise the strategies, unchanged.
+- `AnalyticsServiceTest` — covers entity summaries (frame counts and team votes), the ball-possession state machine (per team and per player), and kinematic calculations (distance/speed).
 - `AnalyticsServicePossessionObserverTest` — covers event sequences, unsubscription, custom strategies, and player ids in events when time is grouped by team.
 - `PossessionTimelineObserverTest` — checks that a null event is rejected and the collected timeline still contains the preceding event.
 - `AnalyticsServiceHeatmapTest` — covers heatmap cell accumulation, frame-gap handling, non-existent players, and default-dimension fallbacks.
-- `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, and HTTP 500 if the sample cannot be loaded.
+- `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, and HTTP 500 on the stats and entity listing routes if the sample cannot be loaded.
+- `AnalyticsEntityListingTest` checks the JSON returned by the entity listing route for populated and empty matches.
 - `JsonFrameParserTest` — covers DTO-based JSON parsing into the domain model and, since TA-76, the same validation rules as `TrackingDataLoader`.
 - `ExportServiceTest` — covers `ExportService` being picked up by Spring as a bean and the CSV output (header, rows, decimal dot, header-only file for an empty list, creation of missing parent folders, heatmap grid), all written to a temporary folder (`@TempDir`).
 - `FrameDataTest` — covers the encapsulation of `FrameData`: the list returned by `getEntities()` cannot be changed from outside (`UnsupportedOperationException`) and `addEntity` still works.

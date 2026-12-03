@@ -1,12 +1,21 @@
 package com.taticanalytics.service;
 
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 // Domain model imports
+import com.taticanalytics.model.Ball;
+import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.HeatmapGrid;
+import com.taticanalytics.model.Player;
 import com.taticanalytics.model.PlayerStats;
+import com.taticanalytics.model.Referee;
+import com.taticanalytics.model.TrackedEntitySummary;
 import com.taticanalytics.service.event.PossessionObserver;
 import com.taticanalytics.service.strategy.DistanceSpeedStrategy;
 import com.taticanalytics.service.strategy.HeatmapStrategy;
@@ -79,6 +88,64 @@ public class AnalyticsService {
         this.playerPossessionStrategy = playerPossessionStrategy;
         this.teamPossessionStrategy = teamPossessionStrategy;
         this.heatmapStrategy = heatmapStrategy;
+    }
+
+    public List<TrackedEntitySummary> listEntities(List<FrameData> frames) {
+        Map<EntityKey, EntityAppearances> appearances = new HashMap<>();
+        for (FrameData frame : frames) {
+            Set<EntityKey> seenInFrame = new HashSet<>();
+            for (Entity entity : frame.getEntities()) {
+                String type;
+                if (entity instanceof Player) {
+                    type = "player";
+                } else if (entity instanceof Ball) {
+                    type = "ball";
+                } else if (entity instanceof Referee) {
+                    type = "referee";
+                } else {
+                    continue;
+                }
+
+                EntityKey key = new EntityKey(entity.getId(), type);
+                if (seenInFrame.add(key)) {
+                    appearances.computeIfAbsent(key, ignored -> new EntityAppearances()).count(entity);
+                }
+            }
+        }
+
+        return appearances.entrySet().stream()
+                .map(entry -> entry.getValue().toSummary(entry.getKey()))
+                .sorted(Comparator.comparingInt(TrackedEntitySummary::id)
+                        .thenComparing(TrackedEntitySummary::type))
+                .toList();
+    }
+
+    private record EntityKey(int id, String type) {}
+
+    private static class EntityAppearances {
+        private int frameCount;
+        private int teamOneVotes;
+        private int teamTwoVotes;
+
+        void count(Entity entity) {
+            frameCount++;
+            if (entity instanceof Player player) {
+                int teamId = player.getTeamId();
+                if (teamId == 1) {
+                    teamOneVotes++;
+                } else if (teamId == 2) {
+                    teamTwoVotes++;
+                }
+            }
+        }
+
+        TrackedEntitySummary toSummary(EntityKey key) {
+            Integer teamId = null;
+            if (teamOneVotes != teamTwoVotes) {
+                teamId = teamOneVotes > teamTwoVotes ? 1 : 2;
+            }
+            return new TrackedEntitySummary(key.id(), key.type(), teamId, frameCount);
+        }
     }
 
     // =====================================================================

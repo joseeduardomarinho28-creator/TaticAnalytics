@@ -4,6 +4,7 @@ package com.taticanalytics.controller;
 import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.model.HeatmapGrid;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.TrackedEntitySummary;
 
 // Services & Utilities
 import com.taticanalytics.service.AnalyticsService;
@@ -36,6 +37,11 @@ public class AnalyticsController {
     public AnalyticsController(AnalyticsService analyticsService, JsonFrameParser frameParser) {
         this.analyticsService = analyticsService;
         this.frameParser = frameParser; // <-- Changed: injecting the new dependency
+    }
+
+    @GetMapping("/players")
+    public List<TrackedEntitySummary> listPlayers() throws IOException {
+        return analyticsService.listEntities(frameParser.loadSampleData());
     }
 
     // SPRING ANNOTATION: `@GetMapping`
