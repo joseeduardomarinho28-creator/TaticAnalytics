@@ -1,5 +1,7 @@
 # TaticAnalytics — CV Pipeline
 
+[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract)
+
 Pipeline Python responsável por transformar vídeo de futebol em dados de
 tracking consumidos pelo núcleo Java. Atualmente, o projeto valida vídeos e
 seus metadados, oferece calibração do campo de pixels para metros, detecção
@@ -357,14 +359,17 @@ generates the frame ids and timestamps itself. Call `add_frame` even when there
 are no detections; pass `calibration_reliable=False` when that frame cannot be
 converted safely to metres.
 
+Save this two-frame example as `export_example.py` in `cv_pipeline/` and run
+`python export_example.py` from that directory.
+
 ```python
-from exporter import EntityObservation, TrackingJsonExporter
+from src.exporter import EntityObservation, TrackingJsonExporter
 
 exporter = TrackingJsonExporter(
-    video_name="trecho_mvp.mp4",
+    video_name="example.mp4",
     frame_rate=30,
     resolution=(1920, 1080),
-    expected_total_frames=900,
+    expected_total_frames=2,
 )
 
 exporter.add_frame(
@@ -378,6 +383,9 @@ exporter.add_frame([])
 summary = exporter.write("output/tracking.json")
 print(summary.format())
 ```
+
+The second frame has no detections. The validator accepts this file and warns
+that one of the two frames is empty.
 
 Input positions must already be calibrated in field metres. The exporter:
 
