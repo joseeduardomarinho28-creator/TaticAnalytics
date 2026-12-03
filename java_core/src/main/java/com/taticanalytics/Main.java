@@ -13,6 +13,8 @@ import com.taticanalytics.exception.TrackingDataLoadException;
 // Service imports
 import com.taticanalytics.service.TrackingDataLoader;
 import com.taticanalytics.service.AnalyticsService;
+import com.taticanalytics.service.event.PossessionChangeEvent;
+import com.taticanalytics.service.event.PossessionTimelineObserver;
 import com.taticanalytics.io.ExportService;
 
 // Java standard library: input/output errors
@@ -149,7 +151,19 @@ public class Main {
         // SYNTAX: `Map<Integer, Double>` 
         // A Map maps Keys to Values. Here, the Key is an `Integer` (Player ID), 
         // and the Value is a `Double` (Accumulated possession time in seconds).
-        Map<Integer, Double> possessionMap = analyticsService.calculatePossessionTimePerPlayer(frames);
+        //
+        // DESIGN PATTERN (TA-78): Observer, in action
+        // Before running the calculation we SUBSCRIBE a `PossessionTimelineObserver`. While the service goes
+        // through the frames, the possession strategy tells it every time the ball changes hands, and the
+        // observer stores each change. Afterwards we unsubscribe, because we no longer need the events.
+        PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+        Map<Integer, Double> possessionMap;
+        analyticsService.addPossessionObserver(timeline);
+        try {
+            possessionMap = analyticsService.calculatePossessionTimePerPlayer(frames);
+        } finally {
+            analyticsService.removePossessionObserver(timeline);
+        }
 
         System.out.println("Ball Possession Time per Player (Default Radius):");
         if (possessionMap.isEmpty()) {
@@ -162,6 +176,24 @@ public class Main {
             possessionMap.forEach((playerId, time) -> 
                 System.out.printf("  Player ID %d: %.2f seconds%n", playerId, time)
             );
+        }
+
+        // 4b. POSSESSION TIMELINE (the events collected by the observer above)
+        // `null` in an event means "nobody": a loose or missing ball (see the decision in `PossessionStrategy`).
+        System.out.println("--------------------------------------------------");
+        System.out.println("Possession Timeline (every change of possessor):");
+        List<PossessionChangeEvent> timelineEvents = timeline.getEvents();
+        if (timelineEvents.isEmpty()) {
+            System.out.println("No possession changes detected.");
+        } else {
+            for (PossessionChangeEvent event : timelineEvents) {
+                // Ternary operator again: choose the text depending on whether the id is `null`.
+                String before = event.previousPlayerId() == null ? "nobody" : "player " + event.previousPlayerId();
+                String after = event.newPlayerId() == null
+                        ? "nobody"
+                        : "player " + event.newPlayerId() + " (team " + event.teamId() + ")";
+                System.out.printf("  Frame %d (%.3f s): %s -> %s%n", event.frameId(), event.timestamp(), before, after);
+            }
         }
 
         // 5. TEAM POSSESSION TIME & PERCENTAGES

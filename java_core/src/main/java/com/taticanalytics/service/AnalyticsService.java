@@ -7,6 +7,7 @@ import java.util.Map;
 import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.HeatmapGrid;
 import com.taticanalytics.model.PlayerStats;
+import com.taticanalytics.service.event.PossessionObserver;
 import com.taticanalytics.service.strategy.DistanceSpeedStrategy;
 import com.taticanalytics.service.strategy.HeatmapStrategy;
 import com.taticanalytics.service.strategy.MetricCalculationStrategy;
@@ -32,6 +33,11 @@ import org.springframework.stereotype.Service;
 //                                  ▲            ▲            ▲
 //                  DistanceSpeedStrategy   PossessionStrategy   HeatmapStrategy
 //                    (PlayerStats)         (Map<Integer,Double>)   (HeatmapGrid)
+//
+// DESIGN PATTERN (TA-78): Observer
+// The possession strategy also announces every change of possessor. This class is the door for it: other
+// code subscribes with `addPossessionObserver` and is told when the ball changes hands, while the
+// calculation is running. See `PossessionObserver` and `PossessionChangeEvent` in the `event` package.
 //
 // SPRING BOOT CONCEPT: @Service annotation
 // By placing @Service here, we tell the Spring Framework:
@@ -98,6 +104,25 @@ public class AnalyticsService {
     // we call the main method using the default constant.
     public Map<Integer, Double> calculatePossessionTimePerPlayer(List<FrameData> frames) {
         return calculatePossessionTimePerPlayer(frames, MatchConstants.BALL_CONTROL_RADIUS);
+    }
+
+    /**
+     * Subscribes to player changes reported by the configured per-player strategy.
+     *
+     * @throws UnsupportedOperationException if a custom strategy does not support possession events
+     */
+    public void addPossessionObserver(PossessionObserver observer) {
+        if (playerPossessionStrategy instanceof PossessionStrategy strategy) {
+            strategy.addObserver(observer);
+        } else {
+            throw new UnsupportedOperationException("The configured player possession strategy does not support events");
+        }
+    }
+
+    public void removePossessionObserver(PossessionObserver observer) {
+        if (playerPossessionStrategy instanceof PossessionStrategy strategy) {
+            strategy.removeObserver(observer);
+        }
     }
 
     // Team possession uses the SAME algorithm as player possession (`PossessionStrategy`).
