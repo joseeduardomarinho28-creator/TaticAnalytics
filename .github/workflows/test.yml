@@ -1,9 +1,8 @@
-name: Java Core Tests
+name: Java Tests
 
-# GATILHO (explicado na conversa): roda somente em Pull Requests
-# direcionados à branch `main`. É esse "status check" (o nome do job,
-# abaixo) que a regra "Require status checks to pass" do Ruleset vai
-# passar a exigir como aprovado antes de liberar o merge.
+# Os dois checks rodam em pull requests para main, independentemente dos arquivos
+# alterados. Um filtro de caminhos pode deixar checks obrigatórios pendentes e
+# bloquear o merge quando o workflow não rodar.
 on:
   pull_request:
     branches:
@@ -33,4 +32,25 @@ jobs:
       # todo comando Maven precisa rodar com este working-directory.
       - name: Run tests
         working-directory: java_core
+        run: mvn -B test
+
+  test-frontend:
+    name: mvn test (frontend)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'maven'
+          cache-dependency-path: frontend/pom.xml
+
+      # Futuros testes de UI que precisem de um display podem usar Xvfb no CI.
+      - name: Run tests
+        working-directory: frontend
         run: mvn -B test
