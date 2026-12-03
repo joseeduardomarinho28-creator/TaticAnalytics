@@ -39,7 +39,7 @@
                 <artifactId>javafx-maven-plugin</artifactId>
                 <version>0.0.8</version>
                 <configuration>
-                    <mainClass>com.taticanalytics.frontend.TaticAnalyticsApplication</mainClass>
+                    <mainClass>com.taticanalytics.frontend.app.TaticAnalyticsApplication</mainClass>
                 </configuration>
             </plugin>
         </plugins>
