@@ -25,6 +25,7 @@ replay_pid*
 
 # Target paste
 java_core/target/
+frontend/target/
 
 # ==========================================
 # Python Specifics (for cv_pipeline module)
