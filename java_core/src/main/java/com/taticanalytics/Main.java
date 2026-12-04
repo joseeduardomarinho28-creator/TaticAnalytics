@@ -7,15 +7,12 @@ package com.taticanalytics;
 // 2. Java Standard Library (built-in data structures)
 // 3. Domain Models (the data objects representing our business entities)
 
-// Exception imports
-import com.taticanalytics.exception.TrackingDataLoadException;
-
-// Service imports
-import com.taticanalytics.service.TrackingDataLoader;
+// Service & I/O imports
+import com.taticanalytics.io.ExportService;
+import com.taticanalytics.io.JsonFrameParser;
 import com.taticanalytics.service.AnalyticsService;
 import com.taticanalytics.service.event.PossessionChangeEvent;
 import com.taticanalytics.service.event.PossessionTimelineObserver;
-import com.taticanalytics.io.ExportService;
 
 // Java standard library: input/output errors
 import java.io.IOException;
@@ -40,6 +37,10 @@ import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.model.Referee;
 import com.taticanalytics.model.Ball;
 
+// LIBRARY: SLF4J (Simple Logging Facade for Java)
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 // PURPOSE:
 // This is the standalone CLI (Command Line Interface) entry point for our console MVP.
 // While `Application.java` boots up the Spring Boot web server, `Main.java` is used 
@@ -47,6 +48,8 @@ import com.taticanalytics.model.Ball;
 // It acts as an "Orchestrator": it doesn't do the complex math itself; instead, it 
 // delegates tasks to the appropriate service classes.
 public class Main {
+
+    private static final Logger logger = LoggerFactory.getLogger(Main.class);
     
     // SYNTAX:
     // `public`: Anyone can call this method (the JVM needs to call it to start the program).
@@ -66,36 +69,34 @@ public class Main {
         // 5. (Optional) Export the stats of every player to a CSV file, if a path was given.
 
         // OOP CONCEPT: Object Creation and Delegation
-        // We use the `new` keyword to call the constructors of our service classes.
-        // This allocates memory for them and gives us a reference (`loader` and `analyticsService`)
+        // We use the `new` keyword to call the constructors of our I/O and service classes.
+        // This allocates memory for them and gives us references (`frameParser` and `analyticsService`)
         // to call their methods later.
-        TrackingDataLoader loader = new TrackingDataLoader();
+        JsonFrameParser frameParser = new JsonFrameParser();
         AnalyticsService analyticsService = new AnalyticsService();
 
         // 1. DATA INGESTION
-        // DATA FLOW: 
-        // JSON file -> TrackingDataLoader -> parses JSON -> returns a List of FrameData objects.
+        // DATA FLOW:
+        // JSON file -> JsonFrameParser -> parses and validates JSON -> returns a List of FrameData objects.
         //
-        // SYNTAX: `List<FrameData>` uses Generics (the `< >`). 
+        // SYNTAX: `List<FrameData>` uses Generics (the `< >`).
         // It guarantees that this list will ONLY ever contain `FrameData` objects,
         // providing type safety at compile time.
         //
-        // CLASSPATH CONCEPT (TA-70): `loadSampleData()` reads the bundled `tracking_sample.json` from the
-        // classpath instead of the relative path "src/main/resources/tracking_sample.json". The old path
-        // only worked when the program was started from the module root; the classpath works from the
-        // IDE, from `mvn` and from `java -jar` run in any directory.
+        // CLASSPATH CONCEPT (TA-70 / TA-80): `loadSampleData()` reads the bundled `tracking_sample.json`
+        // from the classpath through the same `JsonFrameParser` used by the REST API.
         //
-        // JAVA CONCEPT: Handling an unchecked exception where it can be handled
-        // `TrackingDataLoadException` is thrown when the file is missing or malformed.
-        // `Main` is the right place to catch it, because it is the one that talks to the user:
-        // instead of dumping a stack trace (the technical details already went to the log),
-        // we print a clear message to the error stream and stop with a non-zero exit code.
-        // By convention, exit code 0 means "success" and any other value means "something failed",
-        // which lets scripts that call this program detect the failure.
+        // JAVA CONCEPT: Handling a checked I/O exception where it can be handled
+        // `IOException` is thrown when the tracking resource is missing, unreadable, malformed,
+        // or violates required contract fields. `JsonFrameParser` does not log ERROR itself so the
+        // REST API does not duplicate logs in `GlobalExceptionHandler`; here, `Main` is the CLI
+        // entry point, so it logs the failure once, prints a concise message to `System.err`, and
+        // stops with exit code `1`.
         List<FrameData> frames;
         try {
-            frames = loader.loadSampleData();
-        } catch (TrackingDataLoadException e) {
+            frames = frameParser.loadSampleData();
+        } catch (IOException e) {
+            logger.error("Failed to load tracking data", e);
             System.err.println("Could not load the tracking data. " + e.getMessage());
             System.err.println("Check that the tracking resource exists and contains valid tracking JSON.");
             System.exit(1);

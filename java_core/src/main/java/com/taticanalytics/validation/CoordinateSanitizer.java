@@ -2,7 +2,7 @@ package com.taticanalytics.validation;
 
 import java.util.Optional;
 
-// LIBRARY: SLF4J (same logging API used by the loaders)
+// LIBRARY: SLF4J (same logging API used by the parser)
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,8 +19,8 @@ import com.taticanalytics.util.MatchConstants;
 // DESIGN NOTE: why this is NOT a Spring bean (`@Component`)
 // It holds state (the counters), and each tracking file needs its own fresh counters. A bean would be
 // a single shared instance, so the counts of one load would leak into the next and two loads running
-// at the same time would corrupt each other's numbers. Each loader creates a `new CoordinateSanitizer()`
-// per file instead. The stateless rule itself still lives in the static `CoordinateValidator`.
+// at the same time would corrupt each other's numbers. `JsonFrameParser` creates a `new CoordinateSanitizer()`
+// per parse instead. The stateless rule itself still lives in the static `CoordinateValidator`.
 public class CoordinateSanitizer {
 
     private static final Logger logger = LoggerFactory.getLogger(CoordinateSanitizer.class);
