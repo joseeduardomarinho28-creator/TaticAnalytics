@@ -296,6 +296,8 @@ class AnalyticsApiClientTest {
 
             assertEquals(TIMEOUT, error.getKind());
             assertInstanceOf(HttpTimeoutException.class, error.getCause());
+            assertEquals("O servidor demorou demais para responder. Tente novamente.",
+                    ApiErrorTranslator.userMessage(error));
             assertTrue(error.getStatusCode().isEmpty());
             assertEquals(baseUrl.resolve(API_PREFIX + "/players"), error.getRequestUri());
             // The window around the configured 1 s leaves 2 s of slack for a busy CI runner.

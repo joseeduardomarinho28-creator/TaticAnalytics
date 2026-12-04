@@ -108,6 +108,15 @@ public record AnalyticsApiConfig(
     private record ResolvedValue(String sourceDescription, String value) {
     }
 
+    static final class InvalidConfiguration extends IllegalArgumentException {
+        final String source;
+
+        private InvalidConfiguration(String source, String message, Throwable cause) {
+            super(message, cause);
+            this.source = source;
+        }
+    }
+
     private static ResolvedValue resolveValue(
             String propertyKey,
             String envKey,
@@ -132,13 +141,13 @@ public record AnalyticsApiConfig(
     private static URI parseBaseUrl(String rawValue, String sourceDescription) {
         String trimmed = trimToNull(rawValue);
         if (trimmed == null) {
-            throw new IllegalArgumentException(
-                    "A configuração " + sourceDescription + " não pode ser nula ou vazia.");
+            throw new InvalidConfiguration(sourceDescription,
+                    "A configuração " + sourceDescription + " não pode ser nula ou vazia.", null);
         }
         try {
             return normalizeBaseUrl(URI.create(trimmed));
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException(
+            throw new InvalidConfiguration(sourceDescription,
                     "URL base inválida em " + sourceDescription + ": " + trimmed + " (" + ex.getMessage() + ")",
                     ex);
         }
@@ -177,13 +186,13 @@ public record AnalyticsApiConfig(
         try {
             millis = Long.parseLong(rawValue.trim());
         } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException(
+            throw new InvalidConfiguration(sourceDescription,
                     "Valor inválido em " + sourceDescription + " (esperado inteiro positivo em ms): " + rawValue,
                     ex);
         }
         if (millis <= 0) {
-            throw new IllegalArgumentException(
-                    "O valor em " + sourceDescription + " deve ser maior que zero: " + millis);
+            throw new InvalidConfiguration(sourceDescription,
+                    "O valor em " + sourceDescription + " deve ser maior que zero: " + millis, null);
         }
         return Duration.ofMillis(millis);
     }

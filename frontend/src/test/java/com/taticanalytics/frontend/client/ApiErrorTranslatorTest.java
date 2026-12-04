@@ -1,6 +1,7 @@
 package com.taticanalytics.frontend.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,11 +10,14 @@ import java.io.IOException;
 import java.lang.System.Logger.Level;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.ResourceBundle;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.stream.Stream;
@@ -29,13 +33,18 @@ import com.sun.net.httpserver.HttpServer;
 
 class ApiErrorTranslatorTest {
     private static final URI URI_WITH_SECRETS = URI.create(
-            "http://admin:secret@localhost:8080/secret-path/players?token=secret#secret-fragment");
+            "http://admin:secret@localhost:8080/secret-path/api/v1/analytics/player/789012/stats"
+                    + "?token=secret#secret-fragment");
 
     @Test
-    void preservesUsefulBackendDetailAndFormatsItOnOneLine() {
-        ApiClientException error = httpError(400, "  Parâmetro\t'rows'\r\ninválido\u0007  ");
-        assertEquals("A solicitação é inválida (HTTP 400): Parâmetro 'rows' inválido",
-                ApiErrorTranslator.userMessage(error));
+    void preservesKnownBackendValidationInUiAndDiagnostic() {
+        String detail = "Parameter 'rows' must be an integer between 1 and 100 inclusive";
+        RecordingLogger logger = new RecordingLogger();
+
+        assertEquals("A solicitação é inválida (HTTP 400): " + detail,
+                ApiErrorTranslator.report(httpError(400, "  " + detail + "\r\n"), logger));
+        assertTrue(logger.onlyEntry().startsWith("WARNING API request failed: kind=HTTP_ERROR status=400"
+                + " origin=http://localhost:8080 endpoint=/api/v1/analytics/player/{id}/stats validation=" + detail));
     }
 
     @ParameterizedTest
@@ -53,6 +62,39 @@ class ApiErrorTranslatorTest {
     }
 
     @ParameterizedTest
+    @MethodSource("unsafeClientDetails")
+    void omitsTechnicalAndSensitiveClientErrorDetails(int status, String detail, String fallback) {
+        RecordingLogger logger = new RecordingLogger();
+
+        assertEquals(fallback, ApiErrorTranslator.report(httpError(status, detail), logger));
+        assertTrue(logger.onlyEntry().startsWith("WARNING API request failed: kind=HTTP_ERROR status=" + status));
+        assertFalse(logger.onlyEntry().contains("hunter2"));
+        assertFalse(logger.onlyEntry().contains("jdbc:"));
+        assertFalse(logger.onlyEntry().contains("com.x.Y"));
+        assertFalse(logger.onlyEntry().contains("abc123"));
+    }
+
+    private static Stream<Arguments> unsafeClientDetails() {
+        String badRequest = "A solicitação é inválida (HTTP 400). Revise os valores informados.";
+        return Stream.of(
+                Arguments.of(400, "java.lang.IllegalStateException: jdbc:postgresql://db/x?password=hunter2\n"
+                        + "\tat com.x.Y(Y.java:1)", badRequest),
+                Arguments.of(400, "Parameter 'id' should be of type int (password=hunter2)", badRequest),
+                Arguments.of(401, "Token abc123 expired", "Acesso não autorizado (HTTP 401)."),
+                Arguments.of(403, "User abc123 cannot access this resource", "Acesso não autorizado (HTTP 403)."));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {409, 422, 429})
+    void usesGenericMessageForOtherClientStatuses(int status) {
+        RecordingLogger logger = new RecordingLogger();
+
+        assertEquals("A solicitação não foi aceita (HTTP " + status + "). Revise os dados e tente novamente.",
+                ApiErrorTranslator.report(httpError(status, "secret debug detail"), logger));
+        assertTrue(logger.onlyEntry().startsWith("WARNING API request failed: kind=HTTP_ERROR status=" + status));
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {500, 503})
     void reportsServerErrorsWithoutShowingOrLoggingServerDetails(int status) {
         RecordingLogger logger = new RecordingLogger();
@@ -60,32 +102,61 @@ class ApiErrorTranslatorTest {
 
         assertEquals("O servidor de análises encontrou um erro (HTTP " + status
                 + "). Tente novamente em instantes.", message);
-        assertEquals(List.of("ERROR API request failed: kind=HTTP_ERROR status=" + status
-                + " origin=http://localhost:8080"), logger.entries);
+        assertTrue(logger.onlyEntry().startsWith("ERROR API request failed: kind=HTTP_ERROR status=" + status
+                + " origin=http://localhost:8080 endpoint=/api/v1/analytics/player/{id}/stats"));
     }
 
     @ParameterizedTest
     @MethodSource("otherFailures")
-    void translatesOtherFailuresWithoutExposingRawDetails(Throwable error, String message) {
+    void translatesAndLogsOtherFailuresWithoutExposingRawDetails(
+            Throwable error, String message, Level level, String context) {
+        RecordingLogger logger = new RecordingLogger();
         assertEquals(message, ApiErrorTranslator.userMessage(error));
+        assertEquals(message, ApiErrorTranslator.report(error, logger));
+        assertTrue(logger.onlyEntry().startsWith(level + " " + context));
     }
 
     private static Stream<Arguments> otherFailures() {
         return Stream.of(
                 Arguments.of(httpError(302, "secret"),
-                        "O servidor devolveu uma resposta inesperada (HTTP 302). Verifique o endereço configurado."),
+                        "O servidor devolveu uma resposta inesperada (HTTP 302). Verifique o endereço configurado.",
+                        Level.ERROR, "API request failed: kind=HTTP_ERROR"),
                 Arguments.of(new CompletionException(new ExecutionException(
                                 ApiClientException.timeout(URI_WITH_SECRETS, new HttpTimeoutException("secret")))),
-                        "O servidor demorou demais para responder. Tente novamente."),
+                        "O servidor demorou demais para responder. Tente novamente.",
+                        Level.WARNING, "API request failed: kind=TIMEOUT"),
+                Arguments.of(ApiClientException.connectionError(URI_WITH_SECRETS, new IOException("secret")),
+                        "Não foi possível conectar ao servidor de análises. "
+                                + "Verifique se o servidor está em execução e se o endereço configurado está correto.",
+                        Level.WARNING, "API request failed: kind=CONNECTION_ERROR"),
                 Arguments.of(ApiClientException.transportError(URI_WITH_SECRETS, new IOException("secret")),
-                        "A comunicação com o servidor falhou. Verifique a conexão e tente novamente."),
+                        "A comunicação com o servidor falhou. Verifique a conexão e tente novamente.",
+                        Level.WARNING, "API request failed: kind=TRANSPORT_ERROR"),
                 Arguments.of(ApiClientException.deserializationError(
                                 URI_WITH_SECRETS, "secret payload", "secret syntax error", new IOException("secret")),
-                        "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar."),
+                        "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.",
+                        Level.ERROR, "API request failed: kind=DESERIALIZATION_ERROR"),
                 Arguments.of(ApiClientException.interrupted(URI_WITH_SECRETS, new InterruptedException("secret")),
-                        "A operação foi interrompida. Tente novamente."),
-                Arguments.of(new IllegalStateException("secret"), "Ocorreu um erro inesperado. Tente novamente."),
-                Arguments.of(null, "Ocorreu um erro inesperado. Tente novamente."));
+                        "A operação foi interrompida. Tente novamente.", Level.INFO, "API request failed: kind=INTERRUPTED"),
+                Arguments.of(new CompletionException(new CancellationException("secret")),
+                        "A operação foi cancelada.", Level.INFO, "Operation cancelled"),
+                Arguments.of(new IllegalStateException("secret"), "Ocorreu um erro inesperado. Tente novamente.",
+                        Level.ERROR, "Unexpected failure"),
+                Arguments.of(null, "Ocorreu um erro inesperado. Tente novamente.", Level.ERROR, "Unexpected failure"));
+    }
+
+    @Test
+    void distinguishesConnectionTimeoutThroughAnIoCause() {
+        ApiClientException error = ApiClientException.timeout(URI_WITH_SECRETS,
+                new IOException("secret", new HttpConnectTimeoutException("secret address")));
+        RecordingLogger logger = new RecordingLogger();
+
+        assertEquals("O tempo limite para conectar ao servidor de análises foi excedido. "
+                        + "Verifique o endereço configurado e se o servidor está acessível.",
+                ApiErrorTranslator.report(new RuntimeException("secret wrapper", error), logger));
+        assertTrue(logger.onlyEntry().startsWith("WARNING API request failed: kind=TIMEOUT"
+                + " origin=http://localhost:8080 endpoint=/api/v1/analytics/player/{id}/stats phase=connect"));
+        assertTrue(logger.onlyEntry().contains("caused by java.net.http.HttpConnectTimeoutException"));
     }
 
     @Test
@@ -95,13 +166,41 @@ class ApiErrorTranslatorTest {
         RecordingLogger logger = new RecordingLogger();
 
         assertEquals(ApiErrorTranslator.userMessage(error), ApiErrorTranslator.report(error, logger));
-        assertEquals(List.of("ERROR API request failed: kind=DESERIALIZATION_ERROR"
-                + " origin=http://localhost:8080 cause=java.io.IOException"), logger.entries);
+        String diagnostic = logger.onlyEntry();
+        assertTrue(diagnostic.startsWith("ERROR API request failed: kind=DESERIALIZATION_ERROR"
+                + " origin=http://localhost:8080 endpoint=/api/v1/analytics/player/{id}/stats"));
+        assertTrue(diagnostic.contains("caused by java.io.IOException"));
+        assertTrue(diagnostic.contains("ApiErrorTranslatorTest.reportsOneSanitizedDiagnosticSeparatelyFromUiText:"));
+    }
+
+    @Test
+    void reportsTheConfigurationSourceWithoutItsValue() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> AnalyticsApiConfig.load(new Properties(),
+                        key -> key.equals(AnalyticsApiConfig.BASE_URL_PROPERTY)
+                                ? "https://localhost/?token=secret" : null,
+                        key -> null));
+        RecordingLogger logger = new RecordingLogger();
+
+        assertEquals("A configuração da API de análises é inválida. Revise o endereço e os tempos limite.",
+                ApiErrorTranslator.report(error, logger));
+        assertTrue(logger.onlyEntry().startsWith("ERROR Invalid API configuration: source=propriedade de sistema '"
+                + AnalyticsApiConfig.BASE_URL_PROPERTY + "'"));
+        assertTrue(logger.onlyEntry().contains("AnalyticsApiConfig.parseBaseUrl:"));
+    }
+
+    @Test
+    void reportsFramesForUnexpectedFailures() {
+        RecordingLogger logger = new RecordingLogger();
+        ApiErrorTranslator.report(new IllegalStateException("secret"), logger);
+
+        assertTrue(logger.onlyEntry().contains("type=java.lang.IllegalStateException"));
+        assertTrue(logger.onlyEntry().contains("ApiErrorTranslatorTest.reportsFramesForUnexpectedFailures:"));
     }
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {"Jogador não encontrado."})
+    @ValueSource(strings = {"secret backend detail"})
     void translatesActual404FromHttpStub(String detail) throws IOException {
         String path = "/api/v1/analytics/player/999/stats";
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -121,9 +220,12 @@ class ApiErrorTranslatorTest {
             ApiClientException error = assertThrows(ApiClientException.class, () -> client.getPlayerStats(999));
 
             assertEquals(404, error.getStatusCode().orElseThrow());
-            String suffix = detail == null || detail.isEmpty() ? "." : ": " + detail;
-            assertEquals("O recurso solicitado não foi encontrado (HTTP 404)" + suffix,
-                    ApiErrorTranslator.userMessage(error));
+            RecordingLogger logger = new RecordingLogger();
+            assertEquals("O recurso solicitado não foi encontrado (HTTP 404).",
+                    ApiErrorTranslator.report(error, logger));
+            assertTrue(logger.onlyEntry().startsWith("WARNING API request failed: kind=HTTP_ERROR status=404"
+                    + " origin=http://127.0.0.1:" + server.getAddress().getPort()
+                    + " endpoint=/api/v1/analytics/player/{id}/stats"));
         } finally {
             server.stop(0);
         }
@@ -154,6 +256,16 @@ class ApiErrorTranslatorTest {
 
     private static final class RecordingLogger implements System.Logger {
         private final List<String> entries = new ArrayList<>();
+
+        String onlyEntry() {
+            assertEquals(1, entries.size());
+            String entry = entries.get(0);
+            assertFalse(entry.contains("secret"));
+            assertFalse(entry.contains("admin"));
+            assertFalse(entry.contains("789012"));
+            assertFalse(entry.contains("?token="));
+            return entry;
+        }
 
         @Override
         public String getName() {
