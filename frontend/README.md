@@ -67,7 +67,9 @@ field.fieldTransform().ifPresent(transform -> {
 });
 ```
 
-O desenho não inclui meias-luas, arcos de canto, marca central nem gols. Linhas e marcas têm espessura mínima em pixels para continuarem visíveis em tamanhos pequenos.
+O desenho não inclui meias-luas, arcos de canto, marca central nem gols. Os traços usam as coordenadas nominais como eixo central (aproximação de apresentação em relação à medição pela borda externa da IFAB), e linhas e marcas mantêm espessura mínima em pixels para continuarem visíveis em tamanhos reduzidos.
+
+Para evitar marcações sobrepostas em tamanhos impraticáveis sem distorcer a geometria, `FieldCanvas` exige escala mínima de `0,75 px/m` (cerca de `103 × 75 px` sem insets, considerando a margem de `12 px` em cada lado; abaixo de `24 px` em qualquer eixo não há área útil interna). Abaixo desse limite, o componente pinta apenas o gramado e `fieldTransform()` devolve `Optional.empty()`. Para recortar futuras camadas de sobreposição ao campo, use `transform.fromTracking(FieldGeometry.BOUNDARY)`.
 
 ## Configuração do cliente HTTP
 
