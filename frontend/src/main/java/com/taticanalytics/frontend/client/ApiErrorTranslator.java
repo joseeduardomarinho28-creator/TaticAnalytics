@@ -2,10 +2,10 @@ package com.taticanalytics.frontend.client;
 
 import java.lang.System.Logger.Level;
 import java.net.URI;
-import java.util.Locale;
+import java.net.http.HttpConnectTimeoutException;
 import java.util.Set;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.CancellationException;
+import java.util.regex.Pattern;
 
 /**
  * Translates analytics API failures into messages for the Portuguese UI.
@@ -16,32 +16,42 @@ import java.util.concurrent.ExecutionException;
  */
 public final class ApiErrorTranslator {
     private static final System.Logger LOGGER = System.getLogger(ApiErrorTranslator.class.getName());
-    private static final int MAX_BACKEND_MESSAGE_LENGTH = 300;
-    private static final int MAX_ASYNC_WRAPPERS = 10;
+    private static final int MAX_CAUSES = 10;
+    private static final int MAX_FRAMES_PER_CAUSE = 8;
 
-    private static final Set<String> GENERIC_HTTP_REASONS = Set.of(
-            "no message available", "bad request", "unauthorized", "forbidden", "not found",
-            "method not allowed", "conflict", "unprocessable entity", "too many requests");
+    // IllegalArgumentException messages from the backend can contain arbitrary text.
+    // Only pass through the fixed validation messages for this API's parameters.
+    private static final Pattern VALIDATION_MESSAGE = Pattern.compile(
+            "Parameter (?:"
+                    + "'radius' must be a finite number strictly between 0 and 50 meters"
+                    + "|'(?:rows|cols)' must be an integer between 1 and 100 inclusive"
+                    + "|'(?:fieldWidth|fieldHeight)' must be a finite number greater than 0"
+                    + "|'id' should be of type int"
+                    + "|'(?:rows|cols)' should be of type Integer"
+                    + "|'(?:radius|fieldWidth|fieldHeight)' should be of type Double"
+                    + ")");
+    private static final Set<String> STATIC_ROUTES = Set.of("/players", "/possession/players", "/possession/teams");
+    private static final Pattern PLAYER_ROUTE = Pattern.compile("/player/[^/]+/(stats|heatmap)");
 
     private ApiErrorTranslator() {
     }
 
     /** Returns UI text without writing a log entry. */
     public static String userMessage(Throwable error) {
-        return formatUserMessage(unwrap(error));
+        return formatUserMessage(findRelevantFailure(error));
     }
 
     /**
      * Logs one technical summary and returns UI text. Call once where the application handles
-     * the failure. The log uses the error classification, HTTP status, server origin and cause
-     * type. Raw exception messages and response content are excluded.
+     * the failure. The log uses safe request or configuration context, exception types and
+     * selected stack frames. Raw exception messages and response bodies are excluded.
      */
     public static String report(Throwable error) {
         return report(error, LOGGER);
     }
 
     static String report(Throwable error, System.Logger logger) {
-        Throwable failure = unwrap(error);
+        Throwable failure = findRelevantFailure(error);
         Level level = Level.ERROR;
         if (failure instanceof ApiClientException apiError) {
             level = switch (apiError.getKind()) {
@@ -50,18 +60,32 @@ public final class ApiErrorTranslator {
                 case DESERIALIZATION_ERROR -> Level.ERROR;
                 case INTERRUPTED -> Level.INFO;
             };
+        } else if (failure instanceof CancellationException || failure instanceof InterruptedException) {
+            level = Level.INFO;
         }
-        logger.log(level, formatDiagnostic(failure));
+        logger.log(level, formatDiagnostic(failure, error));
         return formatUserMessage(failure);
     }
 
     private static String formatUserMessage(Throwable failure) {
+        if (failure instanceof CancellationException) {
+            return "A operação foi cancelada.";
+        }
+        if (failure instanceof InterruptedException) {
+            return "A operação foi interrompida. Tente novamente.";
+        }
+        if (failure instanceof AnalyticsApiConfig.InvalidConfiguration) {
+            return "A configuração da API de análises é inválida. Revise o endereço e os tempos limite.";
+        }
         if (!(failure instanceof ApiClientException error)) {
             return "Ocorreu um erro inesperado. Tente novamente.";
         }
         return switch (error.getKind()) {
             case HTTP_ERROR -> httpMessage(error);
-            case TIMEOUT -> "O servidor demorou demais para responder. Tente novamente.";
+            case TIMEOUT -> isConnectionTimeout(error)
+                    ? "O tempo limite para conectar ao servidor de análises foi excedido. "
+                            + "Verifique o endereço configurado e se o servidor está acessível."
+                    : "O servidor demorou demais para responder. Tente novamente.";
             case CONNECTION_ERROR -> "Não foi possível conectar ao servidor de análises. "
                     + "Verifique se o servidor está em execução e se o endereço configurado está correto.";
             case TRANSPORT_ERROR -> "A comunicação com o servidor falhou. "
@@ -91,49 +115,97 @@ public final class ApiErrorTranslator {
             case 401, 403, 404 -> ".";
             default -> ". Revise os dados e tente novamente.";
         };
-        return message + http + error.getApiError()
-                .map(ApiErrorTranslator::usefulDetail)
-                .map(detail -> ": " + detail)
-                .orElse(fallback);
+        String detail = validationDetail(error);
+        return message + http + (detail == null ? fallback : ": " + detail);
     }
 
-    private static String usefulDetail(ApiErrorResponse error) {
-        if (error.message() == null) {
+    private static String validationDetail(ApiClientException error) {
+        if (error.getStatusCode().orElse(-1) != 400) {
             return null;
         }
-        String detail = singleLine(error.message());
-        if (detail.isEmpty() || detail.length() > MAX_BACKEND_MESSAGE_LENGTH
-                || detail.startsWith("<")
-                || GENERIC_HTTP_REASONS.contains(detail.toLowerCase(Locale.ROOT))
-                || (error.error() != null && detail.equalsIgnoreCase(singleLine(error.error())))) {
-            return null;
+        return error.getApiError().map(ApiErrorResponse::message).map(String::strip)
+                .filter(detail -> VALIDATION_MESSAGE.matcher(detail).matches())
+                .orElse(null);
+    }
+
+    private static boolean isConnectionTimeout(ApiClientException error) {
+        Throwable cause = error.getCause();
+        for (int depth = 0; cause != null && depth < MAX_CAUSES; depth++, cause = cause.getCause()) {
+            if (cause instanceof HttpConnectTimeoutException) {
+                return true;
+            }
         }
-        return detail;
+        return false;
     }
 
-    private static String singleLine(String text) {
-        return text.replaceAll("[\\p{Z}\\p{Cc}\\p{Cf}]+", " ").strip();
-    }
-
-    private static Throwable unwrap(Throwable failure) {
-        for (int depth = 0; depth < MAX_ASYNC_WRAPPERS
-                && (failure instanceof CompletionException || failure instanceof ExecutionException); depth++) {
-            failure = failure.getCause();
+    private static Throwable findRelevantFailure(Throwable failure) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < MAX_CAUSES; depth++, cause = cause.getCause()) {
+            if (cause instanceof ApiClientException || cause instanceof CancellationException
+                    || cause instanceof InterruptedException || cause instanceof AnalyticsApiConfig.InvalidConfiguration) {
+                return cause;
+            }
         }
         return failure;
     }
 
-    private static String formatDiagnostic(Throwable failure) {
-        if (!(failure instanceof ApiClientException error)) {
-            return "Unexpected failure: type=" + (failure == null ? "unknown" : failure.getClass().getName());
+    private static String formatDiagnostic(Throwable failure, Throwable original) {
+        StringBuilder summary = new StringBuilder();
+        if (failure instanceof ApiClientException error) {
+            summary.append("API request failed: kind=").append(error.getKind());
+            error.getStatusCode().ifPresent(status -> summary.append(" status=").append(status));
+            summary.append(" origin=").append(serverOrigin(error.getRequestUri()));
+            summary.append(" endpoint=").append(endpointTemplate(error.getRequestUri()));
+            if (error.getKind() == ApiClientException.ErrorKind.TIMEOUT) {
+                summary.append(" phase=").append(isConnectionTimeout(error) ? "connect" : "response");
+            }
+            String detail = validationDetail(error);
+            if (detail != null) {
+                summary.append(" validation=").append(detail);
+            }
+        } else if (failure instanceof AnalyticsApiConfig.InvalidConfiguration configError) {
+            summary.append("Invalid API configuration: source=").append(configError.source);
+        } else if (failure instanceof CancellationException) {
+            summary.append("Operation cancelled");
+        } else if (failure instanceof InterruptedException) {
+            summary.append("Operation interrupted");
+        } else {
+            summary.append("Unexpected failure");
         }
-        StringBuilder summary = new StringBuilder("API request failed: kind=").append(error.getKind());
-        error.getStatusCode().ifPresent(status -> summary.append(" status=").append(status));
-        summary.append(" origin=").append(serverOrigin(error.getRequestUri()));
-        if (error.getCause() != null) {
-            summary.append(" cause=").append(error.getCause().getClass().getName());
+
+        if (original == null) {
+            summary.append(": type=unknown");
+        }
+        Throwable cause = original;
+        for (int depth = 0; cause != null && depth < MAX_CAUSES; depth++, cause = cause.getCause()) {
+            summary.append(depth == 0 ? "\n  type=" : "\n  caused by ").append(cause.getClass().getName());
+            StackTraceElement[] frames = cause.getStackTrace();
+            for (int i = 0; i < Math.min(frames.length, MAX_FRAMES_PER_CAUSE); i++) {
+                StackTraceElement frame = frames[i];
+                summary.append("\n    at ").append(frame.getClassName()).append('.').append(frame.getMethodName());
+                if (frame.getLineNumber() >= 0) {
+                    summary.append(':').append(frame.getLineNumber());
+                }
+            }
         }
         return summary.toString();
+    }
+
+    private static String endpointTemplate(URI uri) {
+        String path = uri == null ? null : uri.getRawPath();
+        String prefix = AnalyticsApiClient.API_PREFIX;
+        int start = path == null ? -1 : path.lastIndexOf(prefix + "/");
+        if (start >= 0) {
+            String route = path.substring(start + prefix.length());
+            if (STATIC_ROUTES.contains(route)) {
+                return prefix + route;
+            }
+            var matcher = PLAYER_ROUTE.matcher(route);
+            if (matcher.matches()) {
+                return prefix + "/player/{id}/" + matcher.group(1);
+            }
+        }
+        return "unknown";
     }
 
     private static String serverOrigin(URI uri) {
