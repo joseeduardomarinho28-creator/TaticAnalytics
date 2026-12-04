@@ -1,21 +1,39 @@
 package com.taticanalytics.io;
 
 // LIBRARY:
-// Jackson core tools for converting JSON strings into Java objects.
+// Jackson core tools for converting JSON into Java objects.
+import com.fasterxml.jackson.core.JsonLocation;
+import com.fasterxml.jackson.core.JsonParseException;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
+import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 
-import java.util.List;
-import java.util.ArrayList;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
+import java.net.JarURLConnection;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 // Domain model imports (The "Smart" objects with behavior)
-import com.taticanalytics.model.FrameData;
-import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.Ball;
+import com.taticanalytics.model.Entity;
+import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.model.Referee;
 import com.taticanalytics.validation.CoordinateSanitizer;
@@ -26,148 +44,421 @@ import com.taticanalytics.io.dto.EntityDTO;
 import com.taticanalytics.io.dto.FrameDataDTO;
 import com.taticanalytics.io.dto.TrackingFileDTO;
 
+// LIBRARY: SLF4J (Simple Logging Facade for Java)
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 // LIBRARY: Spring Framework
 // `@Component` tells Spring: "Please create and manage a single instance of this class (a Singleton).
 // Whenever another class needs a JsonFrameParser, inject this instance automatically."
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
-// LIBRARY: Spring Framework (TA-70)
-// `ClassPathResource` is Spring's way of pointing at a file that lives on the classpath
-// (for example inside `src/main/resources`, or inside the packaged .jar).
-import org.springframework.core.io.ClassPathResource;
-
-// PURPOSE:
-// This class acts as the bridge between the raw JSON file and the core Application Domain.
-// It performs two distinct steps:
-// 1. Deserialization: JSON String -> DTOs (using Jackson)
-// 2. Mapping: DTOs -> Domain Models (using custom Java logic)
+// PURPOSE (TA-80):
+// Single unified tracking JSON reader used by both the REST API (`AnalyticsController`) and the
+// standalone console entry point (`Main`), as well as Java callers reading from disk or raw strings.
+// It performs two distinct steps through one shared pipeline:
+// 1. Deserialization: JSON (String, Path, or classpath resource) -> DTOs (using Jackson)
+// 2. Validation & Mapping: DTOs -> Domain Models (enforcing v1 contract fields and TA-76 rules)
+//
+// LOGGING BOUNDARY:
+// This parser logs entity-level warnings (such as unknown entity types) and debug/summary lines,
+// but does NOT log ERROR on load failures. Callers at application boundaries (`Main`,
+// `GlobalExceptionHandler`) own failure logging so errors are never logged twice.
 @Component
 public class JsonFrameParser {
+
+    private static final Logger logger = LoggerFactory.getLogger(JsonFrameParser.class);
 
     // CLASSPATH CONCEPT (TA-70): the name of the bundled sample, RELATIVE TO `src/main/resources`.
     // Maven copies that folder to the root of the classpath, so there is no "src/main/resources/" prefix.
     private static final String SAMPLE_RESOURCE = "tracking_sample.json";
 
     // The Jackson engine that does the heavy lifting of reading JSON.
-
+    // ObjectMapper is thread-safe after configuration, so a single final instance is reused.
     private final ObjectMapper objectMapper;
 
     public JsonFrameParser() {
         this.objectMapper = new ObjectMapper();
+        // TA-50 / v1 contract: reject unexpected extra fields at root, frame, and entity levels.
+        // (`match_info` stays as optional JsonNode metadata on the root DTO.)
+        this.objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
     }
 
     // PURPOSE:
-    // Convenience method used by the controller layer. It reads the sample tracking
-    // file straight from the classpath and hands it off to `parseJsonString`, so
-    // callers don't need to deal with file paths themselves.
-    // TA-70: it used to read the relative path "src/main/resources/tracking_sample.json", which only
-    // worked when the process was started from the module root. Now it goes through the classpath,
-    // so it also works when the app is packaged as a .jar and run from any directory.
+    // Convenience method used by the console app and the controller layer. It reads the bundled
+    // `tracking_sample.json` from the classpath so callers don't need to manage file paths.
     public List<FrameData> loadSampleData() throws IOException {
         return loadFromClasspath(SAMPLE_RESOURCE);
     }
 
-    // PURPOSE (TA-70):
-    // Reads a resource that is bundled inside the application and parses it.
-    //
-    // SPRING CONCEPT: `ClassPathResource`
-    // This class is a Spring bean, so the idiomatic way to reach a bundled file is Spring's
-    // `ClassPathResource` (the plain-Java equivalent is `getClassLoader().getResourceAsStream(...)`,
-    // used by `TrackingDataLoader`, which also runs outside Spring).
-    //
-    // We check `exists()` first so that a wrong name fails with a message that says exactly what is
-    // missing. It is a `FileNotFoundException` (a subclass of `IOException`), so callers and the
-    // `GlobalExceptionHandler` keep dealing with the same exception type as before.
-    //
-    // LEARNING NOTE: reading with `readAllBytes()` + `StandardCharsets.UTF_8` is the stream version of
-    // `Files.readString(...)`, which also decoded the file as UTF-8. The try-with-resources block
-    // closes the stream automatically, even if reading fails.
+    // PURPOSE (TA-70 / TA-80):
+    // Reads a tracking JSON resource bundled on the classpath and parses it through the unified pipeline.
+    // Works both inside Spring Boot (exploded classpath or packaged JAR) and from plain Java (`Main`).
     public List<FrameData> loadFromClasspath(String resourceName) throws IOException {
-        ClassPathResource resource = new ClassPathResource(resourceName);
+        if (resourceName == null || resourceName.isBlank()) {
+            throw new IOException("Tracking resource name must not be null or blank");
+        }
 
+        ClassPathResource resource = new ClassPathResource(resourceName);
         if (!resource.exists()) {
             throw new FileNotFoundException("Tracking resource not found on the classpath: " + resourceName);
         }
+        if (isClasspathDirectory(resource, resourceName)) {
+            throw new IOException("Tracking resource on the classpath is a directory: " + resourceName);
+        }
 
-        try (InputStream inputStream = resource.getInputStream()) {
-            String jsonContent = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
-            return parseJsonString(jsonContent);
+        String sourcePrefix = "Failed to load tracking data from classpath resource '" + resourceName + "'";
+        try (InputStream inputStream = openClasspathStream(resource, resourceName)) {
+            return parseInputStream(inputStream, sourcePrefix, resourceName);
         }
     }
 
-    // FIX (TA-106): The tracking file's root is a JSON OBJECT — { "match_info": {...}, "frames": [...] } —
-    // per the v1 data contract (TA-50 / TA-61), not a bare array. We now deserialize into
-    // `TrackingFileDTO` (which mirrors that object shape) and pull `frames` out of it, instead of
-    // trying to read the whole content straight into a `List<FrameDataDTO>`. That old approach only
-    // worked for a root-level array, which the contract explicitly does NOT define — it's what made
-    // every real tracking file (including tracking_sample.json) blow up with a Jackson
-    // MismatchedInputException, turned into an HTTP 500 by GlobalExceptionHandler.
-    //
-    // NOTE: We intentionally do NOT also accept a root-level array as a fallback. The whole point of
-    // having a contract is that there is exactly one accepted shape (see TA-80 for unifying this
-    // with TrackingDataLoader later).
-    public List<FrameData> parseJsonString(String jsonContent) throws IOException {
-
-        TrackingFileDTO trackingFile = objectMapper.readValue(jsonContent, TrackingFileDTO.class);
-
-        List<FrameDataDTO> dtos = trackingFile.frames();
-
-        // Defensive check: fail loudly with a clear message instead of letting a
-        // NullPointerException surface later (e.g. inside convertToDomain's for-loop) as an opaque,
-        // hard-to-debug 500. A tracking file with no "frames" key (or "frames": null) has nothing to
-        // analyze, which is a data problem worth calling out explicitly.
-        if (dtos == null) {
-            throw new IOException(
-                "Tracking file is missing the required \"frames\" array. " +
-                "Expected root shape: { \"match_info\": {...}, \"frames\": [ ... ] }."
-            );
+    // PURPOSE (TA-80):
+    // Loads tracking data from an explicit file on disk (`Path`) through the unified pipeline.
+    // Preserves the source path in concise error messages without duplication and chains causes.
+    public List<FrameData> loadFromFile(Path filePath) throws IOException {
+        if (filePath == null || filePath.toString().isBlank()) {
+            throw new IOException("Tracking file path must not be null or blank");
+        }
+        if (Files.isDirectory(filePath)) {
+            throw new IOException("Tracking file path is a directory: " + filePath);
         }
 
-        // Once Jackson gives us the "dumb" DTOs, we immediately convert them into our "smart" Domain models.
-        return convertToDomain(dtos);
+        String sourcePrefix = "Failed to load tracking data from " + filePath;
+        try (InputStream inputStream = openFileStream(filePath)) {
+            return parseInputStream(inputStream, sourcePrefix, filePath.toString());
+        }
+    }
+
+    // PURPOSE (TA-106 / TA-80):
+    // Parses a raw JSON string matching the v1 tracking contract root object:
+    //   { "match_info": {...}, "frames": [ ... ] }
+    // A bare root-level array is intentionally rejected so there is one contract shape.
+    public List<FrameData> parseJsonString(String jsonContent) throws IOException {
+        if (jsonContent == null || jsonContent.isBlank()) {
+            throw new IOException("Tracking JSON content must not be null or blank");
+        }
+
+        TrackingFileDTO trackingFile;
+        try {
+            trackingFile = objectMapper.readValue(jsonContent, TrackingFileDTO.class);
+        } catch (JsonProcessingException e) {
+            throw new IOException("Invalid tracking JSON: " + formatJacksonError(e), e);
+        }
+        return convertToDomain(trackingFile);
+    }
+
+    private InputStream openFileStream(Path filePath) throws IOException {
+        try {
+            return Files.newInputStream(filePath);
+        } catch (NoSuchFileException e) {
+            FileNotFoundException fnfe = new FileNotFoundException("Tracking file not found: " + filePath);
+            fnfe.initCause(e);
+            throw fnfe;
+        } catch (AccessDeniedException e) {
+            throw new IOException("Access denied reading tracking file: " + filePath, e);
+        } catch (IOException e) {
+            throw new IOException(
+                "Failed to open tracking file " + filePath + formatIoReason(e, filePath.toString()),
+                e
+            );
+        }
+    }
+
+    private InputStream openClasspathStream(ClassPathResource resource, String resourceName) throws IOException {
+        try {
+            return resource.getInputStream();
+        } catch (FileNotFoundException e) {
+            FileNotFoundException fnfe = new FileNotFoundException(
+                "Tracking resource not found on the classpath: " + resourceName
+            );
+            fnfe.initCause(e);
+            throw fnfe;
+        } catch (IOException e) {
+            throw new IOException(
+                "Failed to open classpath resource '" + resourceName + "'" + formatIoReason(e, resourceName),
+                e
+            );
+        }
+    }
+
+    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken)
+            throws IOException {
+        TrackingFileDTO trackingFile;
+        try {
+            trackingFile = objectMapper.readValue(inputStream, TrackingFileDTO.class);
+        } catch (JsonProcessingException e) {
+            throw new IOException(sourcePrefix + ": " + formatJacksonError(e), e);
+        } catch (IOException e) {
+            throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
+        }
+
+        try {
+            return convertToDomain(trackingFile);
+        } catch (IOException e) {
+            throw new IOException(sourcePrefix + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static boolean isClasspathDirectory(ClassPathResource resource, String resourceName) throws IOException {
+        if (resourceName.endsWith("/")) {
+            return true;
+        }
+
+        URL url = resource.getURL();
+        String urlPath = url.getPath();
+        if (urlPath != null && (urlPath.endsWith("/") || urlPath.endsWith("!/"))) {
+            return true;
+        }
+
+        if ("file".equals(url.getProtocol())) {
+            return resource.getFile().isDirectory();
+        }
+
+        if ("jar".equals(url.getProtocol())) {
+            URLConnection connection = url.openConnection();
+            if (connection instanceof JarURLConnection jarConnection) {
+                jarConnection.setUseCaches(false);
+                String entryName = jarConnection.getEntryName();
+                if (entryName == null || entryName.isEmpty() || entryName.endsWith("/")) {
+                    return true;
+                }
+                JarFile jarFile = null;
+                try {
+                    jarFile = jarConnection.getJarFile();
+                    JarEntry entry = jarFile.getJarEntry(entryName);
+                    if (entry != null) {
+                        return entry.isDirectory();
+                    }
+                    return jarFile.getJarEntry(entryName + "/") != null;
+                } finally {
+                    if (jarFile != null && !jarConnection.getUseCaches()) {
+                        jarFile.close();
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static String formatJacksonError(JsonProcessingException e) {
+        JsonLocation effectiveLocation = e.getLocation();
+        if (effectiveLocation == null && e.getCause() instanceof JsonProcessingException causeJpe) {
+            effectiveLocation = causeJpe.getLocation();
+        }
+        String location = formatLocation(effectiveLocation);
+
+        if (e instanceof UnrecognizedPropertyException upe) {
+            String field = upe.getPropertyName();
+            String path = formatJsonPath(upe.getPath());
+            String parent = stripTrailingField(path, field);
+            if (!parent.isEmpty()) {
+                return "unexpected field \"" + field + "\" at " + parent + location;
+            }
+            return "unexpected field \"" + field + "\"" + location;
+        }
+
+        if (e instanceof InvalidFormatException ife) {
+            String path = formatJsonPath(ife.getPath());
+            String expected = friendlyTypeName(ife.getTargetType());
+            if (!path.isEmpty() && expected != null) {
+                return "invalid value for field \"" + path + "\": expected " + expected + location;
+            }
+            if (!path.isEmpty()) {
+                return "invalid value for field \"" + path + "\"" + location;
+            }
+            return "invalid JSON value" + location;
+        }
+
+        if (e instanceof JsonParseException || e.getCause() instanceof JsonParseException) {
+            return "malformed JSON syntax" + location;
+        }
+
+        if (e instanceof MismatchedInputException mie) {
+            if (isEmptyInputError(mie)) {
+                return "tracking JSON content is empty or blank";
+            }
+            if (isTruncatedInputError(mie)) {
+                return "malformed JSON syntax" + location;
+            }
+            String path = formatJsonPath(mie.getPath());
+            if (path.isEmpty()) {
+                return "expected root JSON object with \"frames\" array" + location;
+            }
+            String expected = friendlyTypeName(mie.getTargetType());
+            if (expected != null) {
+                return "invalid value for field \"" + path + "\": expected " + expected + location;
+            }
+            return "invalid JSON structure for field \"" + path + "\"" + location;
+        }
+
+        if (e instanceof JsonMappingException jme) {
+            String path = formatJsonPath(jme.getPath());
+            if (!path.isEmpty()) {
+                return "invalid tracking JSON at \"" + path + "\"" + location;
+            }
+        }
+
+        return "invalid tracking JSON" + location;
+    }
+
+    private static boolean isEmptyInputError(MismatchedInputException e) {
+        String originalMessage = e.getOriginalMessage();
+        return originalMessage != null && originalMessage.startsWith("No content to map");
+    }
+
+    private static boolean isTruncatedInputError(MismatchedInputException e) {
+        String originalMessage = e.getOriginalMessage();
+        return originalMessage != null && originalMessage.contains("Unexpected end-of-input");
+    }
+
+    private static String formatJsonPath(List<JsonMappingException.Reference> references) {
+        if (references == null || references.isEmpty()) {
+            return "";
+        }
+        StringBuilder path = new StringBuilder();
+        for (JsonMappingException.Reference ref : references) {
+            if (ref.getFieldName() != null) {
+                if (!path.isEmpty()) {
+                    path.append('.');
+                }
+                path.append(ref.getFieldName());
+            } else if (ref.getIndex() >= 0) {
+                path.append('[').append(ref.getIndex()).append(']');
+            }
+        }
+        return path.toString();
+    }
+
+    private static String stripTrailingField(String path, String field) {
+        if (path.isEmpty() || field == null || path.equals(field)) {
+            return "";
+        }
+        String suffix = "." + field;
+        if (path.endsWith(suffix)) {
+            return path.substring(0, path.length() - suffix.length());
+        }
+        return path;
+    }
+
+    private static String friendlyTypeName(Class<?> targetType) {
+        if (targetType == null) {
+            return null;
+        }
+        if (targetType == Integer.class || targetType == int.class
+                || targetType == Long.class || targetType == long.class) {
+            return "integer";
+        }
+        if (targetType == Double.class || targetType == double.class
+                || targetType == Float.class || targetType == float.class) {
+            return "number";
+        }
+        if (targetType == String.class) {
+            return "string";
+        }
+        if (targetType == Boolean.class || targetType == boolean.class) {
+            return "boolean";
+        }
+        if (Collection.class.isAssignableFrom(targetType) || targetType.isArray()) {
+            return "array";
+        }
+        if (targetType == TrackingFileDTO.class || targetType == FrameDataDTO.class || targetType == EntityDTO.class) {
+            return "object";
+        }
+        return null;
+    }
+
+    private static String formatLocation(JsonLocation location) {
+        if (location == null || location.getLineNr() < 1) {
+            return "";
+        }
+        if (location.getColumnNr() >= 1) {
+            return " (line " + location.getLineNr() + ", column " + location.getColumnNr() + ")";
+        }
+        return " (line " + location.getLineNr() + ")";
+    }
+
+    private static String formatIoReason(IOException e, String sourceToken) {
+        String detail = e.getMessage();
+        if (detail == null || detail.isBlank() || detail.equals(sourceToken)) {
+            return "";
+        }
+        int newline = detail.indexOf('\n');
+        if (newline >= 0) {
+            detail = detail.substring(0, newline).trim();
+        }
+        return detail.isEmpty() || detail.equals(sourceToken) ? "" : ": " + detail;
     }
 
     // OOP CONCEPT: Private Helper Method
-    // This method is hidden from the outside world. Other classes only care that they give this
-    // parser a String and get back a List of Domain models.
-    private List<FrameData> convertToDomain(List<FrameDataDTO> dtos) throws IOException {
+    // Every input path (String, Path, classpath) converges here so validation, logging, and
+    // domain mapping are guaranteed to behave identically across console and REST API.
+    private List<FrameData> convertToDomain(TrackingFileDTO trackingFile) throws IOException {
+        if (trackingFile == null || trackingFile.frames() == null) {
+            throw new IOException(
+                "Tracking file is missing the required \"frames\" array "
+                    + "(expected root object: { \"match_info\": {...}, \"frames\": [ ... ] })"
+            );
+        }
+
+        List<FrameDataDTO> dtos = trackingFile.frames();
         List<FrameData> frames = new ArrayList<>();
 
-        // TA-76: one sanitizer PER CALL. It applies the coordinate policy (keep, clamp or discard) to every
-        // entity and counts what it did. It is a local variable, and not a field, because this class is a
-        // Spring singleton and the counters must start from zero on every parse.
+        // TA-76: one sanitizer and one integrity checker PER CALL. Both hold per-load state
+        // (counters and ids seen in the current frame), so they must be local variables, not fields
+        // on this Spring singleton.
         CoordinateSanitizer sanitizer = new CoordinateSanitizer();
-
-        // TA-76: same idea for the structure of each frame (valid team_id, at most one ball, unique ids).
         FrameIntegrityChecker checker = new FrameIntegrityChecker();
 
-        // Loop through each frame DTO
+        int framePosition = 0;
         for (FrameDataDTO dto : dtos) {
+            framePosition++;
 
-            // SYNTAX: Record Accessors
-            // Notice it's `dto.frameId()` and `dto.timestamp()`, NOT `dto.getFrameId()`.
-            // This is because FrameDataDTO is a Java `record`.
-            FrameData frame = new FrameData(dto.frameId(), dto.timestamp());
+            if (dto == null) {
+                throw new IOException("Frame entry at position " + framePosition + " must not be null");
+            }
+            if (dto.frameId() == null) {
+                throw new IOException(
+                    "Frame entry at position " + framePosition + " is missing the required field \"frame_id\""
+                );
+            }
+            int frameId = dto.frameId();
+
+            if (dto.timestamp() == null) {
+                throw new IOException("Frame (frame_id=" + frameId + ") is missing the required field \"timestamp\"");
+            }
+            double timestamp = dto.timestamp();
+            if (!Double.isFinite(timestamp)) {
+                throw new IOException("Frame (frame_id=" + frameId + ") has a non-finite \"timestamp\"");
+            }
+
+            logger.debug("Processing Frame ID {} | Time: {}s", frameId, timestamp);
+
+            FrameData frame = new FrameData(frameId, timestamp);
 
             // TA-76: the "ids seen" and "ball seen" memory of the checker is per frame.
             checker.startFrame();
 
-            // Defensive programming: Make sure the entities list actually exists in the JSON
+            // Preserve tolerance for omitted/null `entities` as an empty frame, matching both legacy loaders.
             if (dto.entities() != null) {
-
-                // Position of the entity inside the frame (1, 2, 3...), only used to build a clear error message.
-                int entityNumber = 0;
-
-                // Loop through each entity DTO inside this frame
+                int entityPosition = 0;
                 for (EntityDTO entityDTO : dto.entities()) {
-                    entityNumber++;
+                    entityPosition++;
 
-                    // Call the factory method to figure out if it's a Player, Ball, or Referee
-                    Entity entity = mapEntity(entityDTO, sanitizer, dto.frameId(), entityNumber);
+                    if (entityDTO == null) {
+                        throw new IOException(
+                            "Entity at position " + entityPosition + " of frame (frame_id=" + frameId
+                                + ") must not be null"
+                        );
+                    }
 
-                    // Only add it if we successfully mapped it (unknown types and discarded positions give null)
-                    // AND the structure checks accept it (valid team_id, at most one ball, unique id).
-                    if (entity != null && checker.accept(dto.frameId(), entity)) {
+                    Entity entity = mapEntity(entityDTO, sanitizer, frameId, entityPosition);
+
+                    // Only add if mapped (unknown types and discarded positions give null)
+                    // AND frame integrity checks accept it (valid team_id, at most one ball, unique id).
+                    if (entity != null && checker.accept(frameId, entity)) {
                         frame.addEntity(entity);
                     }
                 }
@@ -182,33 +473,40 @@ public class JsonFrameParser {
     }
 
     // PURPOSE (TA-76):
-    // Fails with a clear message when a REQUIRED field is `null`, meaning it was missing from the JSON.
-    // It throws `IOException`, like the "missing frames" check in `parseJsonString`, so callers keep dealing
-    // with the same exception type.
-    private void requireField(Object value, String field, int frameId, int entityNumber) throws IOException {
+    // Fails with a clear message when a REQUIRED entity field is `null` (missing or explicitly null).
+    private void requireField(Object value, String field, int frameId, int entityPosition) throws IOException {
         if (value == null) {
-            throw new IOException("Entity " + entityNumber + " of frame " + frameId
-                + " is missing the required field \"" + field + "\"");
+            throw new IOException(
+                "Entity at position " + entityPosition + " of frame (frame_id=" + frameId
+                    + ") is missing the required field \"" + field + "\""
+            );
         }
     }
 
     // OOP CONCEPT: Simple Factory Pattern
-    // This method takes raw data and decides WHICH specific subclass (Player, Ball, Referee) to instantiate.
-    private Entity mapEntity(EntityDTO dto, CoordinateSanitizer sanitizer, int frameId, int entityNumber) throws IOException {
+    // Validates required entity fields, ignores unknown entity types with a WARN log,
+    // sanitizes coordinates (TA-76), and builds the corresponding domain subclass.
+    private Entity mapEntity(EntityDTO dto, CoordinateSanitizer sanitizer, int frameId, int entityPosition)
+            throws IOException {
 
-        // TA-76: REQUIRED fields. In `EntityDTO` these are wrapper types, so a field missing from the JSON
-        // arrives here as `null` (a primitive would have silently become 0). We reject the file with a clear
-        // message instead of guessing a value.
-        requireField(dto.type(), "type", frameId, entityNumber);
-        requireField(dto.id(), "id", frameId, entityNumber);
-        requireField(dto.x(), "x", frameId, entityNumber);
-        requireField(dto.y(), "y", frameId, entityNumber);
-        if ("player".equalsIgnoreCase(dto.type())) {
-            requireField(dto.teamId(), "team_id", frameId, entityNumber);
+        // TA-76: REQUIRED fields use wrapper types in EntityDTO so missing values arrive as null
+        // rather than silently becoming 0 / 0.0.
+        requireField(dto.type(), "type", frameId, entityPosition);
+        requireField(dto.id(), "id", frameId, entityPosition);
+        requireField(dto.x(), "x", frameId, entityPosition);
+        requireField(dto.y(), "y", frameId, entityPosition);
+
+        String normalizedType = dto.type().toLowerCase(Locale.ROOT);
+        if ("player".equals(normalizedType)) {
+            requireField(dto.teamId(), "team_id", frameId, entityPosition);
+        } else if (!"ball".equals(normalizedType) && !"referee".equals(normalizedType)) {
+            // TA-80: log WARN and ignore unknown entity types without polluting coordinate sanitizer counters.
+            logger.warn("Frame {}: ignoring unknown entity type '{}' (id={})", frameId, dto.type(), dto.id());
+            return null;
         }
 
-        // TA-76: validate the position first. An empty Optional means "too far outside the pitch":
-        // we return null, which `convertToDomain` already treats as "do not add this entity".
+        // TA-76: validate the position. An empty Optional means "too far outside the pitch" (or NaN):
+        // return null so `convertToDomain` skips only this entity and keeps the frame.
         Optional<CoordinateSanitizer.Position> position = sanitizer.sanitize(dto.id(), dto.x(), dto.y());
         if (position.isEmpty()) {
             return null;
@@ -216,28 +514,11 @@ public class JsonFrameParser {
         double x = position.get().x();
         double y = position.get().y();
 
-        // SYNTAX: Safe String Comparison
-        // `"player".equalsIgnoreCase(dto.type())` is safer than `dto.type().equalsIgnoreCase("player")`.
-        // If `dto.type()` is null, the first one just returns false. The second one throws a NullPointerException and crashes.
-        if ("player".equalsIgnoreCase(dto.type())) {
-
-            // SYNTAX: Ternary Operator (`condition ? if_true : if_false`)
-            // TA-76: `teamId` is an `Integer` (wrapper class), but for a player it was already checked as
-            // required above, so it is safe to unbox it into an `int` here. (Before, a missing team_id became -1.)
-            // Whether the value is a VALID team (1 or 2) is checked later, by the FrameIntegrityChecker.
-            int team = dto.teamId();
-
-            // Create and return the Domain Model
-            return new Player(dto.id(), x, y, team);
-
-        } else if ("ball".equalsIgnoreCase(dto.type())) {
-            return new Ball(dto.id(), x, y);
-
-        } else if ("referee".equalsIgnoreCase(dto.type())) {
-            return new Referee(dto.id(), x, y);
-        }
-
-        // If the JSON had an entity type like "coach", we return null because we don't care about it.
-        return null;
+        return switch (normalizedType) {
+            case "player" -> new Player(dto.id(), x, y, dto.teamId());
+            case "ball" -> new Ball(dto.id(), x, y);
+            case "referee" -> new Referee(dto.id(), x, y);
+            default -> null;
+        };
     }
 }

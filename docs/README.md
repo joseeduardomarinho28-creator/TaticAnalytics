@@ -43,14 +43,14 @@ The project has two entry points today:
 - A **standalone console application** (`Main`), the original MVP, used for quick verification and batch inspection of tracking data.
 - A **Spring Boot REST API** (`Application`), which exposes the same analytics engine (`AnalyticsService`) over HTTP endpoints.
 
-Its internal design separates domain modeling, data loading, and analytical logic. The Python CV tools can export compatible JSON from calibrated observations. The console and HTTP entry points use the bundled sample, and Java callers can load an external tracking file directly via `TrackingDataLoader`.
+Its internal design separates domain modeling, data loading, and analytical logic. The Python CV tools can export compatible JSON from calibrated observations. The console and HTTP entry points use the bundled sample, and Java callers can load an external tracking file directly via `JsonFrameParser.loadFromFile(Path)`.
 
 ---
 
 ## Features
 
-- Loading of tracking data into the domain model, via two parallel paths: `TrackingDataLoader` (tree-based JSON parsing, used by the console app) and `JsonFrameParser` (DTO-based parsing, used by the REST API).
-- **Validation of the tracking data on load (TA-76)**: coordinates slightly outside the pitch are clamped, entities far outside it (e.g. in pixel scale) are discarded, required fields are enforced, and the team/ball/id rules of each frame are checked. Both loaders share the same rules. See [Validation on load](#validation-on-load-ta-76).
+- **Unified tracking data loading (TA-80)**: `JsonFrameParser` (`com.taticanalytics.io`) is the single DTO-based JSON reader used by both the console app and the REST API, supporting raw JSON strings, disk files (`Path`), and classpath resources through one shared validation and mapping pipeline.
+- **Validation of the tracking data on load (TA-76)**: coordinates slightly outside the pitch are clamped, entities far outside it (e.g. in pixel scale) are discarded, required root/frame/entity fields are enforced without silent zero defaults, unexpected extra fields are rejected per the v1 contract, unknown entity types are logged as `WARN` and ignored, and the team/ball/id rules of each frame are checked. See [Validation on load](#validation-on-load-ta-76).
 - Calculation of **total distance covered** by a player.
 - Calculation of **maximum speed** reached by a player.
 - Calculation of **ball possession per team**, crediting time to the previous possessor and clearing possession when the ball is missing or no player is within range.
@@ -70,12 +70,10 @@ Its internal design separates domain modeling, data loading, and analytical logi
 ```text
                     Tracking JSON (tracking_sample.json)
                                  │
-                 ┌───────────────┴───────────────┐
-                 ▼                                ▼
-        TrackingDataLoader                 JsonFrameParser
-        (tree-based, console)          (DTO-based, REST API)
-                 │                                │
-                 └───────────────┬───────────────┘
+                                 ▼
+                         JsonFrameParser
+                  (DTO-based, console & REST API)
+                                 │
                                  ▼
                 Domain Model (FrameData, Entity, Player, Referee, Ball)
                                  │
@@ -91,10 +89,10 @@ Its internal design separates domain modeling, data loading, and analytical logi
 ```
 
 - **`model`** — domain entities representing the state of the field at a given moment, plus output objects (`TrackedEntitySummary`, `PlayerStats`, `HeatmapGrid`).
-- **`service`** — `AnalyticsService`, the facade that exposes the analytics, and the console-oriented data loader.
+- **`service`** — `AnalyticsService`, the facade that exposes the analytics.
 - **`service.strategy`** — the analytics algorithms themselves (kinematic calculations, possession state machine, heatmap generation), one class per algorithm behind a common interface (TA-77).
 - **`service.event`** — the possession event, observer contract, and timeline collector (TA-78).
-- **`io`** — the DTO-based JSON parser used by the REST API (`JsonFrameParser`, `io.dto.*`) and the export service (`ExportService`).
+- **`io`** — the unified DTO-based JSON parser used by both the console app and the REST API (`JsonFrameParser`, `io.dto.*`) and the export service (`ExportService`).
 - **`validation`** — shared coordinate sanitization and per-frame integrity checks.
 - **`controller`** — the REST API surface (`AnalyticsController`).
 - **`config`** — Spring web configuration (`WebConfig`, CORS).
@@ -102,7 +100,7 @@ Its internal design separates domain modeling, data loading, and analytical logi
 - **`util`** — shared constants (`MatchConstants`).
 - **root (`Main`, `Application`)** — the two entry points: console app and Spring Boot web app.
 
-`AnalyticsService` operates entirely on domain objects and has no dependency on how the tracking data was loaded — this is what allows two different loaders (`TrackingDataLoader` and `JsonFrameParser`) to coexist today.
+`AnalyticsService` operates entirely on domain objects and has no dependency on how the tracking data was loaded — `JsonFrameParser` handles ingestion for both `Main` and `AnalyticsController`.
 
 ### Design pattern: Strategy (TA-77)
 
@@ -146,10 +144,8 @@ José Eduardo owns the frontend and will reduce its scope if the deadline gets t
 
 ```mermaid
 flowchart TD
-    A[tracking_sample.json] --> B1[TrackingDataLoader]
-    A --> B2[JsonFrameParser]
-    B1 --> C["List&lt;FrameData&gt;"]
-    B2 --> C
+    A[tracking_sample.json] --> B[JsonFrameParser]
+    B --> C["List&lt;FrameData&gt;"]
     C --> D1[Main]
     C --> D2[AnalyticsController]
     D1 --> E[AnalyticsService]
@@ -161,7 +157,7 @@ flowchart TD
     E --> G4["Possession change events observed by Main"]
 ```
 
-Both entry points call their loader's `loadSampleData()` method to read the bundled tracking file. Each loader produces a list of `FrameData` objects populated with domain entities (`Player`, `Referee`, `Ball`). The caller passes the frames to `AnalyticsService` for kinematics, possession, and heatmaps. `Main` prints the results and possession timeline, and can export player stats as CSV. `AnalyticsController` serializes its results as JSON over HTTP.
+Both entry points call `JsonFrameParser.loadSampleData()` to read the bundled tracking file through the same parsing and validation pipeline. The parser produces a list of `FrameData` objects populated with domain entities (`Player`, `Referee`, `Ball`). The caller passes the frames to `AnalyticsService` for kinematics, possession, and heatmaps. `Main` prints the results and possession timeline, and can export player stats as CSV. `AnalyticsController` serializes its results as JSON over HTTP.
 
 ---
 
@@ -223,7 +219,7 @@ classDiagram
 
 **Main methods:** `listEntities(...)`, `calculatePlayerStats(...)`, `calculatePossessionTimePerTeam(...)`, `calculatePossessionTimePerPlayer(...)`, `generatePlayerHeatmap(...)`.
 
-**Relationships:** consumes `List<FrameData>` produced by either `TrackingDataLoader` or `JsonFrameParser`; delegates to `DistanceSpeedStrategy`, `PossessionStrategy` (twice: per player and per team) and `HeatmapStrategy`; consumed by `Main` and `AnalyticsController`. It has a no-arg constructor (default strategies) and a constructor that receives the strategies.
+**Relationships:** consumes `List<FrameData>` produced by `JsonFrameParser`; delegates to `DistanceSpeedStrategy`, `PossessionStrategy` (twice: per player and per team) and `HeatmapStrategy`; consumed by `Main` and `AnalyticsController`. It has a no-arg constructor (default strategies) and a constructor that receives the strategies.
 
 **Role in the architecture:** main candidate to become the public facade should the project evolve into a library.
 
@@ -251,31 +247,21 @@ classDiagram
 - `PossessionObserver` defines `onPossessionChange(PossessionChangeEvent event)`.
 - `PossessionTimelineObserver` collects events in arrival order and returns an immutable snapshot from `getEvents()`. `Main` creates one for its possession calculation.
 
-### `TrackingDataLoader`
-
-**Package:** `com.taticanalytics.service`
-
-**Responsibility:** reads tracking data by walking the raw JSON tree (`JsonNode`). The console app uses this loader. It logs I/O and JSON decoding failures and throws `TrackingDataLoadException`. Per-frame progress is logged at `DEBUG` level, and unknown entity types are logged as warnings. A missing required entity field (`type`, `id`, `x`, `y`, and `team_id` for players) triggers `TrackingDataLoadException` with the field and frame. See [Validation on load](#validation-on-load-ta-76).
-
-**Main methods:** `loadData(String filePath)`, `loadFromClasspath(String resourceName)`, `loadSampleData()`.
-
-**Relationships:** produces `List<FrameData>`; consumed by `Main`; throws `TrackingDataLoadException`.
-
 ### `JsonFrameParser`
 
 **Package:** `com.taticanalytics.io`
 
-**Responsibility:** a Spring `@Component` used by the REST API. It deserializes tracking files with Jackson and maps the DTOs into the domain model. It shares the coordinate and frame checks described in [Validation on load](#validation-on-load-ta-76). A missing required entity field triggers an `IOException` with the field and frame.
+**Responsibility:** unified Spring `@Component` (also instantiable directly in plain Java) used by both the console app (`Main`) and the REST API (`AnalyticsController`). It deserializes tracking JSON from raw strings, disk files (`Path`), or classpath resources with Jackson and maps the DTOs into the domain model through one pipeline. Per-frame progress is logged at `DEBUG` level, unknown entity types are logged at `WARN` level and ignored, unexpected extra fields are rejected per the v1 contract, and missing required root/frame/entity fields or I/O failures raise `IOException` (or `FileNotFoundException` for a missing classpath resource) with diagnostic context. See [Validation on load](#validation-on-load-ta-76).
 
-**Main methods:** `parseJsonString(String jsonContent)`, `loadFromClasspath(String resourceName)`, `loadSampleData()`.
+**Main methods:** `parseJsonString(String jsonContent)`, `loadFromFile(Path filePath)`, `loadFromClasspath(String resourceName)`, `loadSampleData()`.
 
-**Relationships:** produces `List<FrameData>`; consumed by `AnalyticsController`.
+**Relationships:** produces `List<FrameData>`; consumed by `Main` and `AnalyticsController`; uses `CoordinateSanitizer` and `FrameIntegrityChecker`.
 
 ### `TrackingFileDTO` / `FrameDataDTO` / `EntityDTO`
 
 **Package:** `com.taticanalytics.io.dto`
 
-**Responsibility:** Java records that mirror the root, frame, and entity objects before `JsonFrameParser` maps them into the domain model. Entity `id`, `teamId`, `x`, and `y` use wrapper types so the parser can detect missing values (TA-76). The root DTO retains `match_info` as optional metadata on the Java side.
+**Responsibility:** Java records that mirror the root, frame, and entity objects before `JsonFrameParser` maps them into the domain model. Frame `frameId` and `timestamp` (TA-80) and entity `id`, `teamId`, `x`, and `y` (TA-76) use wrapper types so missing or `null` values are detected instead of silently defaulting to zero. Unexpected extra properties fail deserialization per the v1 contract, while the root DTO retains `match_info` as optional metadata on the Java side.
 
 ### `CoordinateStatus` / `CoordinateValidator` (TA-76)
 
@@ -289,21 +275,21 @@ classDiagram
 
 **Package:** `com.taticanalytics.validation`
 
-**Responsibility:** applies the coordinate policy to every entity reading of ONE tracking file (keep, clamp, or discard) and counts what it did. At the end of the load it logs one summary line and, if more than `COORDINATE_ALERT_RATIO` (5%) of the readings needed correction, an extra alert. It holds counters, so it is NOT a Spring bean: each loader creates a new one per file.
+**Responsibility:** applies the coordinate policy to every entity reading of ONE tracking file (keep, clamp, or discard) and counts what it did. At the end of the load it logs one summary line and, if more than `COORDINATE_ALERT_RATIO` (5%) of the readings needed correction, an extra alert. It holds counters, so it is NOT a Spring bean: `JsonFrameParser` creates a new one per parse.
 
 **Main methods:** `sanitize(int entityId, double x, double y)` (returns an `Optional<Position>`, empty when the entity must be discarded), `logSummary()`, `getCorrectedRatio()`.
 
-**Relationships:** used by `TrackingDataLoader` and `JsonFrameParser`; uses `CoordinateValidator`.
+**Relationships:** used by `JsonFrameParser`; uses `CoordinateValidator`.
 
 ### `FrameIntegrityChecker` (TA-76)
 
 **Package:** `com.taticanalytics.validation`
 
-**Responsibility:** checks the structure of the entities of each frame: a player's `team_id` must be 1 or 2, there is at most one ball per frame, and ids are unique across players, ball and referees. An entity that breaks a rule is discarded with a `WARN` (the first one wins), and the frame is kept. Like the sanitizer, it holds state (the ids already seen in the current frame), so each loader creates a new one per file.
+**Responsibility:** checks the structure of the entities of each frame: a player's `team_id` must be 1 or 2, there is at most one ball per frame, and ids are unique across players, ball and referees. An entity that breaks a rule is discarded with a `WARN` (the first one wins), and the frame is kept. Like the sanitizer, it holds state (the ids already seen in the current frame), so `JsonFrameParser` creates a new one per parse.
 
 **Main methods:** `startFrame()` (must be called at the start of every frame), `accept(int frameId, Entity entity)`, `logSummary()`.
 
-**Relationships:** used by `TrackingDataLoader` and `JsonFrameParser`.
+**Relationships:** used by `JsonFrameParser`.
 
 ### `ExportService`
 
@@ -331,15 +317,7 @@ classDiagram
 
 **Package:** `com.taticanalytics.exception`
 
-**Responsibility:** maps parameter type mismatches and `IllegalArgumentException` to HTTP 400. For unexpected exceptions it logs the underlying exception server-side (TA-67) and returns a generic HTTP 500 JSON response.
-
-### `TrackingDataLoadException`
-
-**Package:** `com.taticanalytics.exception`
-
-**Responsibility:** unchecked exception (`extends RuntimeException`) raised by `TrackingDataLoader` for file or classpath I/O failures and missing required entity fields. Wrapped I/O failures include their source path or resource name and the original `IOException`. Missing field errors identify the entity and frame.
-
-**Relationships:** thrown by `TrackingDataLoader`; caught by `Main`, which prints a friendly message and exits with code `1`. It does not reach the REST API, since the API uses `JsonFrameParser`.
+**Responsibility:** maps parameter type mismatches and `IllegalArgumentException` to HTTP 400. For unexpected exceptions (including `IOException` from `JsonFrameParser`) it logs the underlying exception server-side (TA-67) and returns a generic HTTP 500 JSON response.
 
 ### `Entity` *(abstract)*
 
@@ -381,7 +359,7 @@ classDiagram
 
 **Encapsulation (TA-73):** `getEntities()` returns a read-only view of the internal list, so `add`, `remove` and `clear` on it throw `UnsupportedOperationException`. The only way to add an entity is `addEntity(Entity)`. The protection is shallow: the entities inside the list can still be changed through their own methods.
 
-**Relationships:** contains `Entity` objects; consumed by `AnalyticsService` and produced by `TrackingDataLoader` / `JsonFrameParser`.
+**Relationships:** contains `Entity` objects; consumed by `AnalyticsService` and produced by `JsonFrameParser`.
 
 ### `PlayerStats`
 
@@ -417,7 +395,7 @@ classDiagram
 
 **Package:** `com.taticanalytics` (root)
 
-**Responsibility:** loads tracking frames through `TrackingDataLoader` and prints frames, kinematic stats, possession totals and timeline, and a heatmap. An output path as the first argument enables CSV export for all players. If the tracking file cannot be loaded, `Main` reports the error to `System.err` and exits with code `1`.
+**Responsibility:** loads tracking frames through `JsonFrameParser` and prints frames, kinematic stats, possession totals and timeline, and a heatmap. An output path as the first argument enables CSV export for all players. If the tracking file cannot be loaded (`IOException`), `Main` reports the error to `System.err` and exits with code `1`.
 
 ### `Application`
 
@@ -463,20 +441,13 @@ Subscriptions belong to the strategy instance. For a timeline scoped to one calc
 | `getRows()` | `int` | Number of grid rows. |
 | `getCols()` | `int` | Number of grid columns. |
 
-### `TrackingDataLoader`
-
-| Method | Returns | Description |
-| --- | --- | --- |
-| `loadData(String filePath)` | `List<FrameData>` | Loads tracking data from the given file path into the domain model. Throws `TrackingDataLoadException` (unchecked) if the file is missing or malformed. |
-| `loadFromClasspath(String resourceName)` | `List<FrameData>` | Loads a tracking file bundled in the application (classpath resource, name relative to `src/main/resources`). Throws `TrackingDataLoadException` with a clear message if the resource does not exist. |
-| `loadSampleData()` | `List<FrameData>` | Convenience method that loads the bundled `tracking_sample.json` from the classpath. |
-
 ### `JsonFrameParser`
 
 | Method | Returns | Description |
 | --- | --- | --- |
-| `parseJsonString(String jsonContent)` | `List<FrameData>` | Deserializes a JSON string into DTOs, then maps it into the domain model. |
-| `loadFromClasspath(String resourceName)` | `List<FrameData>` | Reads a bundled classpath resource and parses it. Throws `FileNotFoundException` with a clear message if the resource does not exist. |
+| `parseJsonString(String jsonContent)` | `List<FrameData>` | Deserializes a JSON string into DTOs, validates contract/TA-76 rules, and maps it into the domain model. Throws `IOException` on malformed JSON, extra properties, or missing required fields. |
+| `loadFromFile(Path filePath)` | `List<FrameData>` | Loads and parses a tracking JSON file from disk. Logs the failure and throws `IOException` with the file path in the message and the underlying `IOException` as cause. |
+| `loadFromClasspath(String resourceName)` | `List<FrameData>` | Reads a bundled classpath resource (relative to `src/main/resources`) and parses it. Throws `FileNotFoundException` with the resource name if missing, or `IOException` with the resource name and cause if reading/parsing fails. |
 | `loadSampleData()` | `List<FrameData>` | Convenience method that loads and parses the bundled `tracking_sample.json` from the classpath. |
 
 ---
@@ -537,7 +508,7 @@ CORS allows all origins for `/api/**` during development. See [WebConfig](../jav
 
 ## Input Data
 
-Both Java entry points load the [bundled sample](../java_core/src/main/resources/tracking_sample.json) from the classpath (TA-70), using the resource name `tracking_sample.json`. The [copy at the repository root](../tracking_sample.json) is available for tools that read files directly. To load an external file in Java, use `TrackingDataLoader.loadData(String filePath)`.
+Both Java entry points load the [bundled sample](../java_core/src/main/resources/tracking_sample.json) from the classpath (TA-70), using the resource name `tracking_sample.json`. The [copy at the repository root](../tracking_sample.json) is available for tools that read files directly. To load an external file in Java, use `JsonFrameParser.loadFromFile(Path filePath)`.
 
 ### Tracking JSON v1 contract
 
@@ -558,7 +529,7 @@ From the repository root, validate the bundled sample with:
 python cv_pipeline/src/validate_output.py java_core/src/main/resources/tracking_sample.json
 ```
 
-Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [CV export instructions](../cv_pipeline/README.md#exportação-e-validação-do-json-ta-61-e-ta-62) for exporting prepared observations. The Java loaders apply the ingestion checks below.
+Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [CV export instructions](../cv_pipeline/README.md#exportação-e-validação-do-json-ta-61-e-ta-62) for exporting prepared observations. `JsonFrameParser` applies the ingestion checks below.
 
 ### Coordinate units (TA-43)
 
@@ -570,17 +541,35 @@ The sample was also regenerated with 30 frames and 8 players (4 per team, plus t
 
 ### Validation on load (TA-76)
 
-Both Java loaders (`TrackingDataLoader` and `JsonFrameParser`) use the same coordinate and frame integrity checks. The two JSON parsers have different handling for malformed structures and unknown types. See [Current Limitations](#current-limitations).
+`JsonFrameParser` (unified in TA-80 for both console and REST API) enforces the v1 contract shape and applies the coordinate and frame integrity checks below:
 
 | Situation | What happens |
 |---|---|
 | Position inside the pitch (`x` in [0, 105], `y` in [0, 68]) | Kept as it came. |
 | Each coordinate at most **2 m** outside its pitch limit (`COORDINATE_MARGIN`) | Treated as measurement noise and **clamped** to the pitch boundary. |
 | Parsed coordinate more than 2 m outside (for example `x: 960` in pixels), or a non-finite coordinate | The entity is **discarded** from that frame, with a `WARN`. The frame itself is kept. |
-| Missing required field: `type`, `id`, `x`, `y`, or `team_id` on a player | The **whole file is rejected** with a clear message (which field, which frame). The file's producer broke the contract and a value cannot be guessed. |
+| Missing required field (`frames`, `frame_id`, `timestamp`, entity `type`/`id`/`x`/`y`, or player `team_id`), null frame/entity entry, or non-finite `timestamp` | The **whole load is rejected** with an `IOException` and a concise message distinguishing 1-based entry position from `frame_id`, instead of silently defaulting to zero. |
+| Unexpected extra property at root, frame, or entity level | The **whole load is rejected** with an `IOException` across `parseJsonString`, `loadFromFile`, and `loadFromClasspath`, chaining Jackson's `UnrecognizedPropertyException` as its cause (`match_info` remains optional metadata). |
+| Unknown entity `type` (not `player`, `ball`, or `referee`) | Logged at `WARN` level and **ignored** without failing the file or polluting coordinate counters. |
 | Player whose `team_id` is not 1 or 2 | The entity is discarded, with a `WARN`. |
 | A second ball in the same frame | The extra ball is discarded, with a `WARN` (the first one wins). |
 | An `id` already used by another entity in the same frame | The later entity is discarded, with a `WARN` (the first one wins). |
+
+**Error contract across input paths:** `loadFromClasspath`, `loadFromFile`, and `parseJsonString` share the same validation and error-formatting rules:
+
+- **Missing file or classpath resource:** throws `FileNotFoundException` (a subclass of `IOException`), naming the missing path or resource once (chaining `NoSuchFileException` for missing disk files, and `null` cause when a classpath lookup finds nothing).
+- **Null, empty, or whitespace-only inputs (paths, resource names, or JSON content):** throws `IOException` with a clear message across all three entry points.
+- **Directories:** passing a directory path on disk or a classpath directory (including inside a packaged JAR when directory entries exist) throws `IOException` identifying it as a directory instead of failing as malformed JSON.
+- **Malformed JSON, invalid field types, or unexpected properties:** throws `IOException` with a concise, single-line message (without duplicating paths or leaking internal Java class names) and chains the underlying Jackson exception (`JsonParseException`, `InvalidFormatException`, `MismatchedInputException`, `UnrecognizedPropertyException`) as its cause.
+- **Logging boundary:** `JsonFrameParser` logs entity-level `WARN` messages and per-load summaries, but does not log `ERROR` on load failures. `GlobalExceptionHandler` logs once at `ERROR` and returns a generic HTTP 500; `Main` logs the failure and prints the concise error message to `stderr`.
+
+**Preserved legacy tolerances (versus `validate_output.py`):** While `cv_pipeline/src/validate_output.py` enforces the full producer contract, `JsonFrameParser` preserves these legacy tolerances so existing fixtures and valid payloads continue to load:
+
+- `match_info` is optional and is not schema-validated.
+- `frames: []` and omitted or `null` `entities` are accepted as an empty match or empty frame.
+- Entity `type` matching is case-insensitive (`PLAYER`, `Ball`, `Referee`).
+- A non-null `team_id` on a `ball` or `referee` is ignored rather than rejected.
+- Default Jackson numeric coercions (for example numeric strings, and string `"NaN"`/`"Infinity"` coordinates which `CoordinateSanitizer` discards per entity) remain enabled, and producer-side sequence/ID-range/22-player/40 km/h checks remain the responsibility of `validate_output.py`.
 
 At the end of each load, one line summarizes how many readings were checked, clamped and discarded. If more than **5%** of the readings needed correction (`COORDINATE_ALERT_RATIO`), an extra alert is logged: that rate is a sign of a systematic problem, such as a wrong camera calibration in the CV pipeline, and not of random noise. To avoid flooding the log, only the first 10 discards are logged one by one; the rest are only counted in the summary.
 
@@ -593,8 +582,8 @@ At the end of each load, one line summarizes how many readings were checked, cla
 ### Java (embedding the core directly)
 
 ```java
-TrackingDataLoader loader = new TrackingDataLoader();
-List<FrameData> frames = loader.loadSampleData();
+JsonFrameParser parser = new JsonFrameParser();
+List<FrameData> frames = parser.loadSampleData(); // or parser.loadFromFile(Path.of("tracking.json"))
 
 AnalyticsService analytics = new AnalyticsService();
 
@@ -694,11 +683,10 @@ At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cas
 - `AnalyticsServiceHeatmapTest` — covers heatmap cell accumulation, frame-gap handling, non-existent players, and default-dimension fallbacks.
 - `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, and HTTP 500 on the stats and entity listing routes if the sample cannot be loaded.
 - `AnalyticsEntityListingTest` checks the JSON returned by the entity listing route for populated and empty matches.
-- `JsonFrameParserTest` — covers DTO-based JSON parsing into the domain model and, since TA-76, the same validation rules as `TrackingDataLoader`.
+- `JsonFrameParserTest` — covers the unified DTO-based tracking reader across JSON strings, disk files (`Path` with `@TempDir`), and classpath resources (including packaged JARs): I/O and error-formatting paths (missing file/resource, null/empty/blank inputs, directories vs malformed JSON, concise messages with chained causes and no duplicate `ERROR` logs), v1 contract enforcement (root shape, extra fields across all three paths, required root/frame/entity fields with clear position vs `frame_id` labels, unknown entity type `WARN` without polluting sanitizer counters), preserved legacy tolerances, and TA-76 coordinate/frame integrity rules.
 - `ExportServiceTest` — covers `ExportService` being picked up by Spring as a bean and the CSV output (header, rows, decimal dot, header-only file for an empty list, creation of missing parent folders, heatmap grid), all written to a temporary folder (`@TempDir`).
 - `FrameDataTest` — covers the encapsulation of `FrameData`: the list returned by `getEntities()` cannot be changed from outside (`UnsupportedOperationException`) and `addEntity` still works.
 - `HeatmapGridTest` — covers the encapsulation of `HeatmapGrid`: changing the matrix returned by `getGrid()` does not change the heatmap (deep copy), and, since TA-76, a position on the far edge counts in the last cell while positions outside the pitch are ignored.
-- `TrackingDataLoaderTest` — covers the failure paths of `TrackingDataLoader.loadData` (non-existent file and malformed JSON, using `@TempDir`), asserting that `TrackingDataLoadException` is thrown with the file path in the message instead of an empty list being returned. Since TA-76 it also covers the validation on load: clamping, discarding (including pixel-scale coordinates), missing required fields, and the team/ball/id rules.
 - `CoordinateValidatorTest` — covers the boundaries of the three coordinate zones (corner of the pitch, exactly 2 m outside, just past 2 m, `NaN`) and `clamp` (TA-76).
 - `CoordinateSanitizerTest` — covers keep/clamp/discard, the counters and the share of corrected readings used by the 5% alert (TA-76).
 - `FrameIntegrityCheckerTest` — covers the `team_id`, single-ball and unique-id rules, and that the checker forgets its memory when a new frame starts (TA-76).
@@ -737,7 +725,7 @@ The pitch is divided into a `rows × cols` grid. For each pair of consecutive fr
 
 ### Entity matching (TA-107)
 
-`DistanceSpeedStrategy` and `HeatmapStrategy` find the requested player with `entity instanceof Player player && player.getId() == entityId`. Java loaders enforce id uniqueness across entity types within each frame. Type checking also protects metrics when a Java caller supplies frames directly or an id belongs to a different type in another frame.
+`DistanceSpeedStrategy` and `HeatmapStrategy` find the requested player with `entity instanceof Player player && player.getId() == entityId`. `JsonFrameParser` enforces id uniqueness across entity types within each frame. Type checking also protects metrics when a Java caller supplies frames directly or an id belongs to a different type in another frame.
 
 ### Frame continuity rule
 
@@ -749,7 +737,6 @@ All three algorithms require `frame.getFrameId() - previousFrameId == 1` before 
 
 - The REST endpoints load the bundled sample for every request. Real-match processing is [planned](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41).
 - The console app exports CSV and `ExportService` writes to disk. A download endpoint remains planned, following the [player-list endpoint](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34).
-- The two loaders share coordinate and frame checks, but map JSON to domain objects independently. The tree loader returns an empty list when the `frames` array is missing and logs unknown entity types. The DTO parser rejects a missing `frames` array and silently skips unknown entity types after validating their required fields and coordinates.
 - Frame gaps can reduce metric totals when observations are missing. [Validation against real CV output](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/42) is planned.
 - `WebConfig` currently allows all origins. [CORS scoping for a real client](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/43) is planned.
 
@@ -760,7 +747,7 @@ All three algorithms require `frame.getFrameId() - previousFrameId == 1` before 
 | Path | Contents |
 | --- | --- |
 | [`java_core/`](../java_core/) | Maven module with the Java analytics engine, console entry point (`Main`), and Spring Boot entry point (`Application`). |
-| [`java_core/src/main/java/com/taticanalytics/`](../java_core/src/main/java/com/taticanalytics/) | Domain models, loaders, strategies, validation, exports, and HTTP adapters. See the [Class Guide](#class-guide). |
+| [`java_core/src/main/java/com/taticanalytics/`](../java_core/src/main/java/com/taticanalytics/) | Domain models, tracking I/O (`JsonFrameParser` and `ExportService`), strategies, validation, and HTTP adapters. See the [Class Guide](#class-guide). |
 | [`java_core/src/test/java/com/taticanalytics/`](../java_core/src/test/java/com/taticanalytics/) | Java unit and web-layer tests. |
 | [`cv_pipeline/`](../cv_pipeline/) | Python tools for video inspection, calibration, detection, and tracking JSON export and validation. |
 | [`cv_pipeline/configs/`](../cv_pipeline/configs/) | Reproducible configuration for the TA-53 single-frame detection experiment. |
@@ -776,12 +763,12 @@ All three algorithms require `frame.getFrameId() - previousFrameId == 1` before 
 **Why this separation is viable:**
 
 - `AnalyticsService` depends only on domain objects (`FrameData`, `Entity`, `Player`, `Referee`, `Ball`) — it has no knowledge of how the data was loaded.
-- This decoupling already allows two different loaders (`TrackingDataLoader`, `JsonFrameParser`) to feed the same engine, and would, in theory, allow feeding `AnalyticsService` with data from other sources in the future (WebSocket, REST API, database, or directly from a computer-vision pipeline), without changing its internal logic.
+- This decoupling allows `JsonFrameParser` to feed both the console app and the REST API today, and would allow feeding `AnalyticsService` with data from other sources in the future (WebSocket, REST API, database, or directly from a computer-vision pipeline) without changing its internal logic.
 
 **Main candidates in an eventual split:**
 
 - **Library core (public):** `AnalyticsService` as the main facade; `model.*` as the exposed domain types.
-- **Internal components (non-public):** `Main`, `Application`, `TrackingDataLoader`, and `JsonFrameParser` would move to samples/adapter modules, not part of the public analytics API.
+- **Internal components (non-public):** `Main`, `Application`, and `JsonFrameParser` would move to samples/adapter modules, not part of the public analytics API.
 
 ---
 
@@ -791,7 +778,7 @@ Suggested path for anyone contributing to the project:
 
 1. **Start with the models** (`com.taticanalytics.model`) — understand the `Entity` inheritance, the composition of `FrameData`, and the `HeatmapGrid` structure.
 2. **Read `AnalyticsService` and the `service.strategy` package** — `AnalyticsService` is the facade and the strategies hold the business logic. Pay special attention to the possession state machine in `PossessionStrategy`, how it avoids retroactive attribution, and the frame-continuity rule shared by distance/possession/heatmap calculations.
-3. **Understand data loading** in `TrackingDataLoader` (console path) and `JsonFrameParser` (REST API path). See the [v1 contract](#tracking-json-v1-contract) and the [differences between loaders](#current-limitations).
+3. **Understand data loading** in `JsonFrameParser` (shared by both the console app and the REST API). See the [v1 contract](#tracking-json-v1-contract) and [Validation on load](#validation-on-load-ta-76).
 4. **Read `AnalyticsController`** to see how the same engine is exposed over HTTP, and `GlobalExceptionHandler` to see how errors are standardized.
 5. **Run `Main`** to see the console end-to-end flow, and `mvn spring-boot:run` to see the REST API end-to-end flow.
 6. **Read the test suites** (`AnalyticsServiceTest`, `AnalyticsServiceHeatmapTest`, `JsonFrameParserTest`) to understand the covered edge cases (occlusion, contested ball, retroactive bias, frame gaps, non-existent players/entities).
@@ -801,7 +788,7 @@ Suggested path for anyone contributing to the project:
 Update the affected documentation in the same pull request as the code that changes it.
 
 - Update this guide for Java entry points, packages, API parameters and responses, metric rules, or Maven commands. Use the controller, strategies, and tests to check the documented behavior.
-- Update the [CV pipeline guide](../cv_pipeline/README.md) for Python setup, commands, calibration, and model workflows. When tracking data changes, update the [v1 contract](#tracking-json-v1-contract) against the exporter, validator, Java loaders, and sample files.
+- Update the [CV pipeline guide](../cv_pipeline/README.md) for Python setup, commands, calibration, and model workflows. When tracking data changes, update the [v1 contract](#tracking-json-v1-contract) against the exporter, validator, Java parser, and sample files.
 - Update the root [README](../README.md) when the project overview, quick start, or roadmap changes. Keep detailed examples here or in the CV guide.
 - Run the affected examples from the stated directory, run the relevant tests, and check relative links and heading anchors. Record the verification in the pull request.
 
@@ -811,5 +798,5 @@ Update the affected documentation in the same pull request as the code that chan
 
 - **Merged.** The REST API validates [query parameters](#rest-api) for both possession endpoints and the heatmap endpoint. [TA-68 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/91)
 - **In progress.** Set up the [initial JavaFX desktop module (TA-88)](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48).
-- **Planned.** [Filter out-of-play and half-time intervals](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/44), [unify the Java loaders](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/40), [process real matches through the REST API](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41), and [package the core as a reusable Java library](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/46).
+- **Planned.** [Filter out-of-play and half-time intervals](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/44), [process real matches through the REST API](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41), and [package the core as a reusable Java library](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/46).
 - **Planned.** Add a REST CSV download after the [player-list endpoint](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34).

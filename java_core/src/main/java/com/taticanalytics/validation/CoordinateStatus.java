@@ -2,7 +2,7 @@ package com.taticanalytics.validation;
 
 // PURPOSE (TA-76):
 // The possible answers to the question "where is this (x, y) point in relation to the pitch?".
-// `CoordinateValidator.classify` returns one of these values, and the tracking loaders decide what
+// `CoordinateValidator.classify` returns one of these values, and `CoordinateSanitizer` decides what
 // to do with each one (keep it, clamp it, or discard the entity).
 //
 // JAVA CONCEPT: Enum

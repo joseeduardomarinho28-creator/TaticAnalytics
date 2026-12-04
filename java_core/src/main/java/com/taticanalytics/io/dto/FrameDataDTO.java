@@ -22,16 +22,19 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 // Just like `EntityDTO`, this is an immutable data carrier. Java automatically 
 // generates the constructor, getters (e.g., `frameId()`, `entities()`), and 
 // `toString()` methods behind the scenes.
+// TA-80: `frameId` and `timestamp` use wrapper types (`Integer` / `Double`), just like `EntityDTO`,
+// so a field missing or `null` in the JSON arrives as `null` instead of silently defaulting to 0 / 0.0.
+// `JsonFrameParser` rejects missing required frame fields explicitly.
 public record FrameDataDTO(
     
     // ANNOTATION: 
     // Maps the snake_case JSON key "frame_id" to the camelCase Java variable "frameId".
-    @JsonProperty("frame_id") int frameId, 
-    
+    @JsonProperty("frame_id") Integer frameId,
+
     // Maps the JSON key "timestamp". (Since the names match exactly, the 
     // @JsonProperty annotation is technically optional here, but keeping it 
     // is a good practice for consistency and clarity).
-    @JsonProperty("timestamp") double timestamp, 
+    @JsonProperty("timestamp") Double timestamp,
     
     // DATA FLOW / NESTING:
     // This is the most powerful part of Jackson. When it sees the "entities" JSON array,

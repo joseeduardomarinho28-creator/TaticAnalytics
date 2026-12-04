@@ -4,8 +4,8 @@ import com.taticanalytics.util.MatchConstants;
 
 // PURPOSE (TA-76):
 // Decides what to do with an (x, y) position read from the tracking data, based on where it falls
-// in relation to the pitch. The tracking loaders call this class for every entity, so the rule lives
-// in ONE place instead of being copied into each loader (a copy could easily drift out of sync).
+// in relation to the pitch. `JsonFrameParser` delegates to `CoordinateSanitizer` / this class for every entity,
+// keeping the coordinate classification rule in ONE place.
 //
 // DESIGN PATTERN: Utility class (same idea as `MatchConstants`)
 // - `final`: nobody can extend it.

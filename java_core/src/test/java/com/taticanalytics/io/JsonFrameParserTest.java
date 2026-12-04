@@ -1,46 +1,58 @@
 package com.taticanalytics.io;
 
-// SYNTAX:
-// `import static` means we are importing a specific static method from a class,
-// rather than the class itself. This allows us to write `assertEquals(...)`
-// instead of the longer `Assertions.assertEquals(...)`.
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// LIBRARY:
-// `org.junit.jupiter.api.Test` comes from JUnit 5, an external testing framework
-// (added via Maven dependencies). It is not part of the standard Java library.
-import org.junit.jupiter.api.Test;
-
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.util.List;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.core.JsonParseException;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
+import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
+import com.taticanalytics.model.Ball;
 import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.Player;
+import com.taticanalytics.model.Referee;
+import com.taticanalytics.validation.CoordinateSanitizer;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
-// PURPOSE:
-// This is a Unit Test class. Its sole responsibility is to verify that the
-// `JsonFrameParser` class works correctly under controlled conditions.
-// The "Test" suffix in the class name is a standard Maven/JUnit convention.
+// PURPOSE (TA-80):
+// Unified test suite for `JsonFrameParser` covering all three input paths (String, Path, classpath,
+// including packaged JARs), I/O and error-formatting contracts (TA-66), classpath loading (TA-70),
+// coordinate and frame validation (TA-76), contract root shape (TA-106), and v1 contract rules
+// (TA-50: extra fields, required fields without silent zero defaults, unknown entity type WARN,
+// no duplicate ERROR logging, and legacy formats tolerated on main).
 public class JsonFrameParserTest {
 
-    // ANNOTATION:
-    // `@Test` tells the JUnit framework: "Treat this method as an automated test."
-    // When you run `mvn test`, the test runner looks for all methods marked with this.
-    @Test
-    // TA-106: the tracking data contract's root is an OBJECT — { "match_info": {...},
-    // "frames": [...] } — not a bare array. This fixture used to be `[ {...} ]`, which is
-    // exactly the shape the contract does NOT define. That mismatch is why this test kept
-    // passing while the real API endpoints (and the real tracking_sample.json) failed with a
-    // 500. The fixture now matches the contract.
-    public void shouldParseJsonStringSuccessfully() throws Exception {
+    @TempDir
+    Path tempDir;
 
-        // SYNTAX: Text Blocks (""")
-        // Introduced in recent Java versions, this works exactly like Python's
-        // multiline strings. It allows you to write JSON directly in the code
-        // without needing to escape every quotation mark (e.g., "\"frame_id\"").
-        // This makes creating mock data for tests incredibly easy.
+    @Test
+    public void shouldParseJsonStringSuccessfully() throws Exception {
         String jsonContent = """
             {
               "match_info": {
@@ -61,51 +73,54 @@ public class JsonFrameParserTest {
             }
             """;
 
-            // EXECUTION FLOW:
-            // 1. We instantiate the object we want to test (the parser).
-            JsonFrameParser parser = new JsonFrameParser();
+        JsonFrameParser parser = new JsonFrameParser();
+        List<FrameData> frames = parser.parseJsonString(jsonContent);
 
-            // 2. We call the method we are testing, passing our mock JSON string.
-            // Data flows from `jsonContent` -> into `parseJsonString` -> comes out as a Java List.
-            List<FrameData> frames = parser.parseJsonString(jsonContent);
-
-            // OOP / TESTING CONCEPT: Assertions
-            // `assertEquals(expected, actual)` checks if the code did what it was supposed to do.
-            // If `frames.size()` is not 1, JUnit will halt the test and mark it as FAILED.
-            assertEquals(1, frames.size());
-
-            // SYNTAX: `frames.get(0)`
-            // In Python, you access list elements using brackets: `frames[0]`.
-            // In Java, because `List` is an interface and `frames` is an object,
-            // you must use the `.get(index)` method to retrieve an element.
-            FrameData firstFrame = frames.get(0);
-
-            // Here, we verify that the nested JSON array ("entities") was also parsed
-            // correctly and converted into 3 Java objects within the FrameData.
-            assertEquals(3, firstFrame.getEntities().size());
+        assertEquals(1, frames.size());
+        FrameData firstFrame = frames.get(0);
+        assertEquals(1, firstFrame.getFrameId());
+        assertEquals(0.04, firstFrame.getTimestamp(), 0.0001);
+        assertEquals(3, firstFrame.getEntities().size());
     }
 
-    // TA-106: a tracking file with no "frames" key (or "frames": null) used to be a ticking
-    // NullPointerException waiting to happen inside convertToDomain's for-loop. It should fail
-    // immediately and clearly instead.
     @Test
-    public void shouldThrowClearErrorWhenFramesIsMissing() {
-        String jsonContent = """
+    public void shouldThrowClearErrorWhenFramesIsMissingOrRootIsNull() {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        String missingFrames = """
             {
               "match_info": { "video_name": "test.mp4" }
             }
+            """;
+        IOException missingEx = assertThrows(IOException.class, () -> parser.parseJsonString(missingFrames));
+        assertTrue(missingEx.getMessage().toLowerCase().contains("frames"));
+        assertConciseMessage(missingEx.getMessage());
+
+        IOException nullRootEx = assertThrows(IOException.class, () -> parser.parseJsonString("null"));
+        assertTrue(nullRootEx.getMessage().toLowerCase().contains("frames"));
+        assertConciseMessage(nullRootEx.getMessage());
+    }
+
+    @Test
+    public void shouldRejectRootLevelBareArray() {
+        String jsonContent = """
+            [
+              {
+                "frame_id": 1,
+                "timestamp": 0.04,
+                "entities": []
+              }
+            ]
             """;
 
         JsonFrameParser parser = new JsonFrameParser();
 
         IOException ex = assertThrows(IOException.class, () -> parser.parseJsonString(jsonContent));
-        assertTrue(ex.getMessage().toLowerCase().contains("frames"));
+        assertInstanceOf(MismatchedInputException.class, ex.getCause());
+        assertTrue(ex.getMessage().contains("root JSON object"));
+        assertConciseMessage(ex.getMessage());
     }
 
-    // TA-106: this is the actual regression test for the bug. It reproduces what the API
-    // controller does — call loadSampleData(), which reads the real tracking_sample.json
-    // shipped with the project — and makes sure it no longer blows up with a
-    // MismatchedInputException.
     @Test
     public void shouldLoadRealSampleFileWithoutErrors() throws Exception {
         JsonFrameParser parser = new JsonFrameParser();
@@ -115,9 +130,22 @@ public class JsonFrameParserTest {
         assertTrue(frames.size() > 0, "Expected tracking_sample.json to contain at least one frame");
     }
 
-    // TA-70: a wrong resource name must fail with a CLEAR message that names the missing resource.
-    // It is a FileNotFoundException (a subclass of IOException), so the controller and the
-    // GlobalExceptionHandler keep handling the same exception type as before.
+    @Test
+    public void shouldProduceIdenticalFramesFromClasspathFileAndString() throws Exception {
+        Path samplePath = Path.of("src", "main", "resources", "tracking_sample.json");
+        String rawJson = Files.readString(samplePath, StandardCharsets.UTF_8);
+
+        JsonFrameParser parser = new JsonFrameParser();
+        List<FrameData> fromClasspath = parser.loadSampleData();
+        List<FrameData> fromLeadingSlashClasspath = parser.loadFromClasspath("/tracking_sample.json");
+        List<FrameData> fromFile = parser.loadFromFile(samplePath);
+        List<FrameData> fromString = parser.parseJsonString(rawJson);
+
+        assertSameFrames(fromClasspath, fromLeadingSlashClasspath);
+        assertSameFrames(fromClasspath, fromFile);
+        assertSameFrames(fromClasspath, fromString);
+    }
+
     @Test
     public void shouldThrowClearExceptionWhenClasspathResourceIsMissing() {
         JsonFrameParser parser = new JsonFrameParser();
@@ -128,16 +156,253 @@ public class JsonFrameParserTest {
         );
 
         assertTrue(ex.getMessage().contains("does_not_exist.json"));
+        assertEquals(1, countOccurrences(ex.getMessage(), "does_not_exist.json"));
+        assertNull(ex.getCause());
+        assertConciseMessage(ex.getMessage());
     }
 
-    // TA-76: same coordinate policy as in `TrackingDataLoader`, now through `JsonFrameParser`
-    // (both loaders share the rule, so they must behave the same way).
-    // - the referee is 2.01 m outside the pitch (just past the margin): DISCARDED;
-    // - the ball is exactly 2 m outside (x = 107.0): CLAMPED to the pitch edge (105.0).
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   ", "\t\n"})
+    public void shouldAlignNullEmptyAndBlankInputsAcrossAllThreePaths(String blankInput) {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException stringEx = assertThrows(IOException.class, () -> parser.parseJsonString(blankInput));
+        assertNull(stringEx.getCause());
+        assertTrue(stringEx.getMessage().contains("null or blank"));
+        assertConciseMessage(stringEx.getMessage());
+
+        IOException classpathEx = assertThrows(IOException.class, () -> parser.loadFromClasspath(blankInput));
+        assertNull(classpathEx.getCause());
+        assertTrue(classpathEx.getMessage().contains("null or blank"));
+        assertConciseMessage(classpathEx.getMessage());
+
+        if (blankInput == null || blankInput.isEmpty()) {
+            Path pathArg = blankInput == null ? null : Path.of(blankInput);
+            IOException fileEx = assertThrows(IOException.class, () -> parser.loadFromFile(pathArg));
+            assertNull(fileEx.getCause());
+            assertTrue(fileEx.getMessage().contains("null or blank"));
+            assertConciseMessage(fileEx.getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   \n\t  "})
+    public void shouldRejectEmptyOrBlankFileWithConciseError(String content) throws IOException {
+        Path emptyFile = tempDir.resolve("empty.json");
+        Files.writeString(emptyFile, content, StandardCharsets.UTF_8);
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException ex = assertThrows(IOException.class, () -> parser.loadFromFile(emptyFile));
+
+        assertEquals(1, countOccurrences(ex.getMessage(), emptyFile.toString()));
+        assertTrue(ex.getMessage().contains("empty or blank"));
+        assertInstanceOf(MismatchedInputException.class, ex.getCause());
+        assertConciseMessage(ex.getMessage());
+    }
+
+    @Test
+    public void shouldThrowFileNotFoundWithoutDuplicatingPathWhenFileDoesNotExist() {
+        JsonFrameParser parser = new JsonFrameParser();
+        Path missingPath = tempDir.resolve("does_not_exist.json");
+
+        FileNotFoundException exception = assertThrows(
+            FileNotFoundException.class,
+            () -> parser.loadFromFile(missingPath)
+        );
+
+        assertTrue(exception.getMessage().contains("not found"));
+        assertEquals(1, countOccurrences(exception.getMessage(), missingPath.toString()));
+        assertInstanceOf(NoSuchFileException.class, exception.getCause());
+        assertConciseMessage(exception.getMessage());
+    }
+
+    @Test
+    public void shouldDifferentiateDirectoryFromInvalidJsonOnDiskAndClasspath() {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException diskDirEx = assertThrows(IOException.class, () -> parser.loadFromFile(tempDir));
+        assertTrue(diskDirEx.getMessage().contains("directory"));
+        assertEquals(1, countOccurrences(diskDirEx.getMessage(), tempDir.toString()));
+        assertNull(diskDirEx.getCause());
+        assertConciseMessage(diskDirEx.getMessage());
+
+        for (String classpathDir : List.of("/", "com", "com/")) {
+            IOException cpDirEx = assertThrows(IOException.class, () -> parser.loadFromClasspath(classpathDir));
+            assertTrue(cpDirEx.getMessage().contains("directory"),
+                "Expected directory error for classpath resource '" + classpathDir + "', got: " + cpDirEx.getMessage());
+            assertNull(cpDirEx.getCause());
+            assertConciseMessage(cpDirEx.getMessage());
+        }
+    }
+
+    @Test
+    public void shouldDifferentiateDirectoryMissingEmptyAndInvalidJsonInsideJar() throws Exception {
+        Path jarPath = tempDir.resolve("tracking-test.jar");
+        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(jarPath))) {
+            jos.putNextEntry(new JarEntry("jar_tracking/"));
+            jos.closeEntry();
+
+            writeJarEntry(jos, "jar_tracking/valid.json", """
+                {
+                  "frames": [
+                    {
+                      "frame_id": 1,
+                      "timestamp": 0.04,
+                      "entities": [
+                        { "type": "ball", "id": 0, "x": 50.0, "y": 34.0 }
+                      ]
+                    }
+                  ]
+                }
+                """);
+            writeJarEntry(jos, "jar_tracking/empty.json", "   \n");
+            writeJarEntry(jos, "jar_tracking/broken.json", "{ \"frames\": [ ");
+            writeJarEntry(jos, "jar_tracking/extra.json", """
+                {
+                  "frames": [
+                    {
+                      "frame_id": 1,
+                      "timestamp": 0.04,
+                      "entities": [
+                        { "type": "ball", "id": 0, "x": 10.0, "y": 20.0, "confidence": 0.9 }
+                      ]
+                    }
+                  ]
+                }
+                """);
+        }
+
+        JsonFrameParser parser = new JsonFrameParser();
+        ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
+        try (URLClassLoader jarClassLoader = new URLClassLoader(new URL[] { jarPath.toUri().toURL() }, originalClassLoader)) {
+            Thread.currentThread().setContextClassLoader(jarClassLoader);
+
+            List<FrameData> validFrames = parser.loadFromClasspath("jar_tracking/valid.json");
+            assertEquals(1, validFrames.size());
+            assertEquals(1, validFrames.get(0).getEntities().size());
+
+            for (String jarDir : List.of("jar_tracking", "jar_tracking/")) {
+                IOException dirEx = assertThrows(IOException.class, () -> parser.loadFromClasspath(jarDir));
+                assertTrue(dirEx.getMessage().contains("directory"),
+                    "Expected JAR directory error for '" + jarDir + "', got: " + dirEx.getMessage());
+                assertNull(dirEx.getCause());
+                assertConciseMessage(dirEx.getMessage());
+            }
+
+            FileNotFoundException missingEx = assertThrows(
+                FileNotFoundException.class,
+                () -> parser.loadFromClasspath("jar_tracking/does_not_exist.json")
+            );
+            assertNull(missingEx.getCause());
+            assertTrue(missingEx.getMessage().contains("jar_tracking/does_not_exist.json"));
+
+            IOException emptyEx = assertThrows(
+                IOException.class,
+                () -> parser.loadFromClasspath("jar_tracking/empty.json")
+            );
+            assertTrue(emptyEx.getMessage().contains("empty or blank"));
+            assertInstanceOf(MismatchedInputException.class, emptyEx.getCause());
+            assertConciseMessage(emptyEx.getMessage());
+
+            IOException brokenEx = assertThrows(
+                IOException.class,
+                () -> parser.loadFromClasspath("jar_tracking/broken.json")
+            );
+            assertTrue(brokenEx.getMessage().contains("malformed JSON syntax"));
+            assertInstanceOf(JsonProcessingException.class, brokenEx.getCause());
+            assertConciseMessage(brokenEx.getMessage());
+
+            IOException extraEx = assertThrows(
+                IOException.class,
+                () -> parser.loadFromClasspath("jar_tracking/extra.json")
+            );
+            assertTrue(extraEx.getMessage().contains("\"confidence\""));
+            assertInstanceOf(UnrecognizedPropertyException.class, extraEx.getCause());
+            assertConciseMessage(extraEx.getMessage());
+        } finally {
+            Thread.currentThread().setContextClassLoader(originalClassLoader);
+        }
+    }
+
+    @Test
+    public void shouldThrowConciseErrorWithoutInternalNamesWhenJsonFileIsMalformed() throws IOException {
+        Path malformedFile = tempDir.resolve("malformed.json");
+        Files.writeString(malformedFile, """
+            {
+              "frames": [
+                { "frame_id": 1, "timestamp": 0.04, "entities": [
+            """);
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException exception = assertThrows(
+            IOException.class,
+            () -> parser.loadFromFile(malformedFile)
+        );
+
+        assertEquals(1, countOccurrences(exception.getMessage(), malformedFile.toString()));
+        assertTrue(exception.getMessage().contains("malformed JSON syntax"));
+        assertInstanceOf(JsonProcessingException.class, exception.getCause());
+        assertConciseMessage(exception.getMessage());
+
+        IOException badTokenEx = assertThrows(IOException.class, () -> parser.parseJsonString("{ invalid"));
+        assertTrue(badTokenEx.getMessage().contains("malformed JSON syntax"));
+        assertInstanceOf(JsonParseException.class, badTokenEx.getCause());
+        assertConciseMessage(badTokenEx.getMessage());
+    }
+
+    @Test
+    public void shouldThrowConciseErrorWithoutInternalNamesForInvalidFieldTypes() {
+        JsonFrameParser parser = new JsonFrameParser();
+        String invalidTypeJson = """
+            {
+              "frames": [
+                { "frame_id": "abc", "timestamp": 0.04, "entities": [] }
+              ]
+            }
+            """;
+
+        IOException ex = assertThrows(IOException.class, () -> parser.parseJsonString(invalidTypeJson));
+
+        assertInstanceOf(InvalidFormatException.class, ex.getCause());
+        assertTrue(ex.getMessage().contains("frames[0].frame_id"));
+        assertTrue(ex.getMessage().contains("expected integer"));
+        assertConciseMessage(ex.getMessage());
+    }
+
+    @Test
+    public void shouldNotLogErrorInParserLayerOnLoadFailures() throws IOException {
+        Logger parserLogger = (Logger) LoggerFactory.getLogger(JsonFrameParser.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        parserLogger.addAppender(appender);
+
+        try {
+            JsonFrameParser parser = new JsonFrameParser();
+            Path missingPath = tempDir.resolve("missing.json");
+            Path malformedFile = tempDir.resolve("broken.json");
+            Files.writeString(malformedFile, "{ invalid", StandardCharsets.UTF_8);
+
+            assertThrows(FileNotFoundException.class, () -> parser.loadFromClasspath("missing_resource.json"));
+            assertThrows(IOException.class, () -> parser.loadFromClasspath("/"));
+            assertThrows(IOException.class, () -> parser.loadFromClasspath(""));
+            assertThrows(FileNotFoundException.class, () -> parser.loadFromFile(missingPath));
+            assertThrows(IOException.class, () -> parser.loadFromFile(tempDir));
+            assertThrows(IOException.class, () -> parser.loadFromFile(malformedFile));
+            assertThrows(IOException.class, () -> parser.parseJsonString("{ \"extra\": 1, \"frames\": [] }"));
+
+            long errorLogs = appender.list.stream()
+                .filter(event -> event.getLevel() == Level.ERROR)
+                .count();
+            assertEquals(0, errorLogs, "JsonFrameParser must not emit ERROR logs; entry points own failure logging");
+        } finally {
+            parserLogger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
     @Test
     public void shouldClampNearbyPositionsAndDiscardFarAwayOnes() throws Exception {
-
-        // ARRANGE
         String jsonContent = """
             {
               "match_info": { "video_name": "test.mp4", "frame_rate": 30 },
@@ -152,10 +417,8 @@ public class JsonFrameParserTest {
             """;
         JsonFrameParser parser = new JsonFrameParser();
 
-        // ACT
         List<FrameData> frames = parser.parseJsonString(jsonContent);
 
-        // ASSERT: the referee is gone, the ball was clamped and the player is untouched.
         List<Entity> entities = frames.get(0).getEntities();
         assertEquals(2, entities.size());
         assertEquals(0, entities.get(0).getId());
@@ -164,11 +427,60 @@ public class JsonFrameParserTest {
         assertEquals(8, entities.get(1).getId());
     }
 
-    // TA-76: a REQUIRED field that is missing must be rejected with a clear message. Before, `x` was a
-    // primitive `double` in `EntityDTO`, so a missing "x" silently became 0.0 and the player appeared in the corner.
+    @Test
+    public void shouldClampNearbyPositionsAndDiscardFarAwayOnesWhenLoadingAFile() throws IOException {
+        Path file = tempDir.resolve("coordinates.json");
+        Files.writeString(file, """
+            {
+              "frames": [
+                { "frame_id": 1, "timestamp": 0.04, "entities": [
+                  { "type": "player", "id": 7, "x": 105.8, "y": -1.2, "team_id": 1 },
+                  { "type": "ball", "id": 0, "x": 340.0, "y": 30.0 },
+                  { "type": "player", "id": 8, "x": 50.0, "y": 30.0, "team_id": 2 }
+                ] }
+              ]
+            }
+            """);
+        JsonFrameParser parser = new JsonFrameParser();
+
+        List<FrameData> frames = parser.loadFromFile(file);
+
+        assertEquals(1, frames.size());
+        List<Entity> entities = frames.get(0).getEntities();
+        assertEquals(2, entities.size());
+        assertEquals(7, entities.get(0).getId());
+        assertEquals(105.0, entities.get(0).getX(), 0.0001);
+        assertEquals(0.0, entities.get(0).getY(), 0.0001);
+        assertEquals(8, entities.get(1).getId());
+        assertEquals(50.0, entities.get(1).getX(), 0.0001);
+    }
+
+    @Test
+    public void shouldDiscardEntitiesWithPixelScaleOrNonFiniteCoordinates() throws IOException {
+        Path file = tempDir.resolve("pixels_and_nonfinite.json");
+        Files.writeString(file, """
+            {
+              "frames": [
+                { "frame_id": 1, "timestamp": 0.04, "entities": [
+                  { "type": "player", "id": 7, "x": 960.0, "y": 540.0, "team_id": 1 },
+                  { "type": "player", "id": 8, "x": "NaN", "y": 30.0, "team_id": 1 },
+                  { "type": "ball", "id": 0, "x": 50.0, "y": "Infinity" },
+                  { "type": "player", "id": 9, "x": 50.0, "y": 34.0, "team_id": 2 }
+                ] }
+              ]
+            }
+            """);
+        JsonFrameParser parser = new JsonFrameParser();
+
+        List<FrameData> frames = parser.loadFromFile(file);
+
+        assertEquals(1, frames.size());
+        assertEquals(1, frames.get(0).getEntities().size());
+        assertEquals(9, frames.get(0).getEntities().get(0).getId());
+    }
+
     @Test
     public void shouldRejectAnEntityMissingARequiredField() {
-
         String jsonContent = """
             {
               "frames": [
@@ -180,16 +492,37 @@ public class JsonFrameParserTest {
             """;
         JsonFrameParser parser = new JsonFrameParser();
 
-        // `assertThrows` also returns the exception, so we can check the message.
         IOException exception = assertThrows(IOException.class, () -> parser.parseJsonString(jsonContent));
 
         assertTrue(exception.getMessage().contains("\"x\""));
-        assertTrue(exception.getMessage().contains("frame 3"));
+        assertTrue(exception.getMessage().contains("position 1"));
+        assertTrue(exception.getMessage().contains("frame_id=3"));
+    }
+
+    @Test
+    public void shouldRejectTheFileWhenAnEntityIsMissingARequiredField() throws IOException {
+        Path file = tempDir.resolve("missing_x.json");
+        Files.writeString(file, """
+            {
+              "frames": [
+                { "frame_id": 3, "timestamp": 0.12, "entities": [
+                  { "type": "player", "id": 7, "y": 30.0, "team_id": 1 }
+                ] }
+              ]
+            }
+            """);
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException exception = assertThrows(IOException.class, () -> parser.loadFromFile(file));
+
+        assertEquals(1, countOccurrences(exception.getMessage(), file.toString()));
+        assertTrue(exception.getMessage().contains("\"x\""));
+        assertTrue(exception.getMessage().contains("frame_id=3"));
+        assertInstanceOf(IOException.class, exception.getCause());
     }
 
     @Test
     public void shouldRejectAPlayerWithoutTeamId() {
-
         String jsonContent = """
             {
               "frames": [
@@ -204,15 +537,112 @@ public class JsonFrameParserTest {
         IOException exception = assertThrows(IOException.class, () -> parser.parseJsonString(jsonContent));
 
         assertTrue(exception.getMessage().contains("\"team_id\""));
+        assertTrue(exception.getMessage().contains("frame_id=1"));
     }
 
-    // TA-76: pixel-scale coordinate (the original problem of the sample file) and the structure rules, through
-    // the parser: it must behave like `TrackingDataLoader`.
-    // Frame 1: player 1 is valid; player 2 is at pixel (960, 540): discarded; player 3 has team_id 3: discarded;
-    // ball 0 is valid and ball 5 is a SECOND ball in the frame: discarded.
+    @Test
+    public void shouldRejectTheFileWhenAPlayerHasNoTeamId() throws IOException {
+        Path file = tempDir.resolve("missing_team.json");
+        Files.writeString(file, """
+            {
+              "frames": [
+                { "frame_id": 1, "timestamp": 0.04, "entities": [
+                  { "type": "player", "id": 7, "x": 10.0, "y": 30.0 }
+                ] }
+              ]
+            }
+            """);
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException exception = assertThrows(IOException.class, () -> parser.loadFromFile(file));
+
+        assertEquals(1, countOccurrences(exception.getMessage(), file.toString()));
+        assertTrue(exception.getMessage().contains("\"team_id\""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        """
+        { "frames": [ { "frame_id": 10, "timestamp": 0.04, "entities": [] }, { "timestamp": 0.08, "entities": [] } ] }
+        """,
+        """
+        { "frames": [ { "frame_id": 10, "timestamp": 0.04, "entities": [] }, { "frame_id": null, "timestamp": 0.08, "entities": [] } ] }
+        """
+    })
+    public void shouldRejectMissingOrNullFrameIdWithPositionLabel(String jsonContent) {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException exception = assertThrows(IOException.class, () -> parser.parseJsonString(jsonContent));
+
+        assertTrue(exception.getMessage().contains("position 2"));
+        assertTrue(exception.getMessage().contains("\"frame_id\""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        """
+        { "frames": [ { "frame_id": 42, "entities": [] } ] }
+        """,
+        """
+        { "frames": [ { "frame_id": 42, "timestamp": null, "entities": [] } ] }
+        """
+    })
+    public void shouldRejectMissingOrNullTimestampWithFrameIdLabel(String jsonContent) {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException exception = assertThrows(IOException.class, () -> parser.parseJsonString(jsonContent));
+
+        assertTrue(exception.getMessage().contains("frame_id=42"));
+        assertTrue(exception.getMessage().contains("\"timestamp\""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NaN", "Infinity", "-Infinity"})
+    public void shouldRejectNonFiniteTimestamp(String nonFiniteValue) {
+        JsonFrameParser parser = new JsonFrameParser();
+        String jsonContent = """
+            { "frames": [ { "frame_id": 7, "timestamp": "%s", "entities": [] } ] }
+            """.formatted(nonFiniteValue);
+
+        IOException exception = assertThrows(IOException.class, () -> parser.parseJsonString(jsonContent));
+
+        assertTrue(exception.getMessage().contains("frame_id=7"));
+        assertTrue(exception.getMessage().contains("non-finite"));
+        assertTrue(exception.getMessage().contains("\"timestamp\""));
+    }
+
+    @Test
+    public void shouldRejectMissingIdTypeOrYWithoutDefaultingToZero() {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        String missingId = """
+            { "frames": [ { "frame_id": 2, "timestamp": 0.08, "entities": [
+              { "type": "ball", "x": 10.0, "y": 20.0 }
+            ] } ] }
+            """;
+        IOException idEx = assertThrows(IOException.class, () -> parser.parseJsonString(missingId));
+        assertTrue(idEx.getMessage().contains("\"id\""));
+        assertTrue(idEx.getMessage().contains("frame_id=2"));
+
+        String missingType = """
+            { "frames": [ { "frame_id": 2, "timestamp": 0.08, "entities": [
+              { "id": 0, "x": 10.0, "y": 20.0 }
+            ] } ] }
+            """;
+        IOException typeEx = assertThrows(IOException.class, () -> parser.parseJsonString(missingType));
+        assertTrue(typeEx.getMessage().contains("\"type\""));
+
+        String missingY = """
+            { "frames": [ { "frame_id": 2, "timestamp": 0.08, "entities": [
+              { "type": "ball", "id": 0, "x": 10.0 }
+            ] } ] }
+            """;
+        IOException yEx = assertThrows(IOException.class, () -> parser.parseJsonString(missingY));
+        assertTrue(yEx.getMessage().contains("\"y\""));
+    }
+
     @Test
     public void shouldDiscardPixelCoordinatesInvalidTeamAndExtraBall() throws Exception {
-
         String jsonContent = """
             {
               "frames": [
@@ -234,5 +664,237 @@ public class JsonFrameParserTest {
         assertEquals(2, entities.size());
         assertEquals(1, entities.get(0).getId());
         assertEquals(0, entities.get(1).getId());
+    }
+
+    @Test
+    public void shouldDiscardInvalidTeamExtraBallAndDuplicateIdWhenLoadingAFile() throws IOException {
+        Path file = tempDir.resolve("structure.json");
+        Files.writeString(file, """
+            {
+              "frames": [
+                { "frame_id": 1, "timestamp": 0.04, "entities": [
+                  { "type": "player", "id": 1, "x": 10.0, "y": 10.0, "team_id": 1 },
+                  { "type": "player", "id": 2, "x": 20.0, "y": 20.0, "team_id": 3 },
+                  { "type": "ball", "id": 0, "x": 15.0, "y": 15.0 },
+                  { "type": "ball", "id": 5, "x": 60.0, "y": 30.0 },
+                  { "type": "referee", "id": 1, "x": 50.0, "y": 30.0 }
+                ] }
+              ]
+            }
+            """);
+        JsonFrameParser parser = new JsonFrameParser();
+
+        List<FrameData> frames = parser.loadFromFile(file);
+
+        List<Entity> entities = frames.get(0).getEntities();
+        assertEquals(2, entities.size());
+        assertEquals(1, entities.get(0).getId());
+        assertEquals(0, entities.get(1).getId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        """
+        { "extra_root": true, "frames": [] }
+        """,
+        """
+        { "frames": [ { "frame_id": 1, "timestamp": 0.04, "extra_frame": 1, "entities": [] } ] }
+        """,
+        """
+        { "frames": [ { "frame_id": 1, "timestamp": 0.04, "entities": [
+          { "type": "ball", "id": 0, "x": 10.0, "y": 20.0, "confidence": 0.9 }
+        ] } ] }
+        """
+    })
+    public void shouldRejectExtraFieldsConsistentlyAcrossStringAndFile(String jsonContent) throws IOException {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException stringEx = assertThrows(IOException.class, () -> parser.parseJsonString(jsonContent));
+        assertInstanceOf(UnrecognizedPropertyException.class, stringEx.getCause());
+        assertTrue(stringEx.getMessage().contains("unexpected field"));
+        assertConciseMessage(stringEx.getMessage());
+
+        Path file = tempDir.resolve("extra_field.json");
+        Files.writeString(file, jsonContent, StandardCharsets.UTF_8);
+        IOException fileEx = assertThrows(IOException.class, () -> parser.loadFromFile(file));
+        assertInstanceOf(UnrecognizedPropertyException.class, fileEx.getCause());
+        assertTrue(fileEx.getMessage().contains("unexpected field"));
+        assertEquals(1, countOccurrences(fileEx.getMessage(), file.toString()));
+        assertConciseMessage(fileEx.getMessage());
+    }
+
+    @Test
+    public void shouldLogWarnAndIgnoreUnknownEntityTypesWithoutPollutingSanitizerCounters() throws Exception {
+        Logger parserLogger = (Logger) LoggerFactory.getLogger(JsonFrameParser.class);
+        Logger sanitizerLogger = (Logger) LoggerFactory.getLogger(CoordinateSanitizer.class);
+        ListAppender<ILoggingEvent> parserAppender = new ListAppender<>();
+        ListAppender<ILoggingEvent> sanitizerAppender = new ListAppender<>();
+        parserAppender.start();
+        sanitizerAppender.start();
+        parserLogger.addAppender(parserAppender);
+        sanitizerLogger.addAppender(sanitizerAppender);
+
+        try {
+            String jsonContent = """
+                {
+                  "frames": [
+                    { "frame_id": 4, "timestamp": 0.16, "entities": [
+                      { "type": "player", "id": 1, "x": 20.0, "y": 30.0, "team_id": 1 },
+                      { "type": "coach", "id": 50, "x": 960.0, "y": 540.0 },
+                      { "type": "ball", "id": 0, "x": 21.0, "y": 30.0 }
+                    ] }
+                  ]
+                }
+                """;
+            JsonFrameParser parser = new JsonFrameParser();
+
+            List<FrameData> frames = parser.parseJsonString(jsonContent);
+
+            assertEquals(1, frames.size());
+            List<Entity> entities = frames.get(0).getEntities();
+            assertEquals(2, entities.size());
+            assertEquals(1, entities.get(0).getId());
+            assertEquals(0, entities.get(1).getId());
+
+            boolean warnLogged = parserAppender.list.stream().anyMatch(event ->
+                event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().contains("coach")
+                    && event.getFormattedMessage().contains("4")
+            );
+            assertTrue(warnLogged, "Expected a WARN log mentioning the unknown entity type 'coach' and frame 4");
+
+            boolean summaryClean = sanitizerAppender.list.stream().anyMatch(event ->
+                event.getLevel() == Level.INFO
+                    && event.getFormattedMessage().contains("2 entity readings checked, 0 clamped, 0 discarded")
+            );
+            assertTrue(summaryClean, "Unknown entity type should not increment CoordinateSanitizer counters");
+
+            boolean alertLogged = sanitizerAppender.list.stream().anyMatch(event ->
+                event.getLevel() == Level.WARN && event.getFormattedMessage().contains("ALERT")
+            );
+            assertFalse(alertLogged, "Unknown entity with out-of-range coordinates must not trigger calibration ALERT");
+        } finally {
+            parserLogger.detachAppender(parserAppender);
+            sanitizerLogger.detachAppender(sanitizerAppender);
+            parserAppender.stop();
+            sanitizerAppender.stop();
+        }
+    }
+
+    @Test
+    public void shouldAcceptToleratedDataShapesSupportedOnMain() throws Exception {
+        String jsonContent = """
+            {
+              "frames": [
+                {
+                  "frame_id": 1,
+                  "timestamp": 0.033,
+                  "entities": [
+                    { "type": "PLAYER", "id": 7, "x": 10.0, "y": 20.0, "team_id": 1 },
+                    { "type": "Ball", "id": 0, "x": 11.0, "y": 20.0, "team_id": 1 },
+                    { "type": "Referee", "id": 1000, "x": 50.0, "y": 34.0, "team_id": null }
+                  ]
+                },
+                {
+                  "frame_id": 2,
+                  "timestamp": 0.067,
+                  "entities": []
+                },
+                {
+                  "frame_id": 3,
+                  "timestamp": 0.100
+                }
+              ]
+            }
+            """;
+        JsonFrameParser parser = new JsonFrameParser();
+
+        List<FrameData> frames = parser.parseJsonString(jsonContent);
+
+        assertEquals(3, frames.size());
+        assertEquals(3, frames.get(0).getEntities().size());
+        assertInstanceOf(Player.class, frames.get(0).getEntities().get(0));
+        assertInstanceOf(Ball.class, frames.get(0).getEntities().get(1));
+        assertInstanceOf(Referee.class, frames.get(0).getEntities().get(2));
+        assertEquals(0, frames.get(1).getEntities().size());
+        assertEquals(0, frames.get(2).getEntities().size());
+    }
+
+    @Test
+    public void shouldAcceptEmptyFramesArray() throws Exception {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        List<FrameData> frames = parser.parseJsonString("{ \"frames\": [] }");
+
+        assertTrue(frames.isEmpty());
+    }
+
+    @Test
+    public void shouldRejectNullFrameOrNullEntityElementWithClearPositionAndFrameId() {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        IOException nullFrameEx = assertThrows(
+            IOException.class,
+            () -> parser.parseJsonString("{ \"frames\": [ null ] }")
+        );
+        assertTrue(nullFrameEx.getMessage().contains("position 1"));
+        assertFalse(nullFrameEx.getMessage().contains("frame_id="));
+
+        IOException nullEntityEx = assertThrows(
+            IOException.class,
+            () -> parser.parseJsonString("{ \"frames\": [ { \"frame_id\": 5, \"timestamp\": 0.2, \"entities\": [ null ] } ] }")
+        );
+        assertTrue(nullEntityEx.getMessage().contains("position 1"));
+        assertTrue(nullEntityEx.getMessage().contains("frame_id=5"));
+    }
+
+    private static void writeJarEntry(JarOutputStream jos, String name, String content) throws IOException {
+        jos.putNextEntry(new JarEntry(name));
+        jos.write(content.getBytes(StandardCharsets.UTF_8));
+        jos.closeEntry();
+    }
+
+    private static void assertConciseMessage(String message) {
+        assertFalse(message.contains("\n"), "Error message should be single-line: " + message);
+        assertFalse(message.contains("\r"), "Error message should be single-line: " + message);
+        assertFalse(message.contains("com.taticanalytics"),
+            "Error message must not expose internal package names: " + message);
+        assertFalse(message.contains("reference chain"),
+            "Error message must not dump Jackson reference chains: " + message);
+        assertFalse(message.contains("BufferedInputStream"),
+            "Error message must not expose stream implementation details: " + message);
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        int count = 0;
+        int index = 0;
+        while ((index = text.indexOf(needle, index)) >= 0) {
+            count++;
+            index += needle.length();
+        }
+        return count;
+    }
+
+    private static void assertSameFrames(List<FrameData> expected, List<FrameData> actual) {
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) {
+            FrameData expFrame = expected.get(i);
+            FrameData actFrame = actual.get(i);
+            assertEquals(expFrame.getFrameId(), actFrame.getFrameId());
+            assertEquals(expFrame.getTimestamp(), actFrame.getTimestamp(), 0.000001);
+            assertEquals(expFrame.getEntities().size(), actFrame.getEntities().size());
+
+            for (int j = 0; j < expFrame.getEntities().size(); j++) {
+                Entity expEntity = expFrame.getEntities().get(j);
+                Entity actEntity = actFrame.getEntities().get(j);
+                assertEquals(expEntity.getClass(), actEntity.getClass());
+                assertEquals(expEntity.getId(), actEntity.getId());
+                assertEquals(expEntity.getX(), actEntity.getX(), 0.000001);
+                assertEquals(expEntity.getY(), actEntity.getY(), 0.000001);
+                if (expEntity instanceof Player expPlayer && actEntity instanceof Player actPlayer) {
+                    assertEquals(expPlayer.getTeamId(), actPlayer.getTeamId());
+                }
+            }
+        }
     }
 }

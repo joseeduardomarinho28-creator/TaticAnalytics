@@ -3,7 +3,7 @@ package com.taticanalytics.validation;
 import java.util.HashSet;
 import java.util.Set;
 
-// LIBRARY: SLF4J (same logging API used by the loaders)
+// LIBRARY: SLF4J (same logging API used by the parser)
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,8 +25,8 @@ import com.taticanalytics.model.Player;
 // so a `team_id` of 0 or 3 would create a "phantom team" in the result.
 //
 // DESIGN NOTE: like `CoordinateSanitizer`, this class holds state (the ids already seen in the current frame
-// and the counters), so each loader creates a NEW one per file instead of sharing a Spring bean.
-// It works on the domain `Entity`, which both loaders build, so the rules live in ONE place.
+// and the counters), so `JsonFrameParser` creates a NEW one per parse instead of sharing a Spring bean.
+// It works on the domain `Entity` so the structure rules stay encapsulated in ONE place.
 public class FrameIntegrityChecker {
 
     private static final Logger logger = LoggerFactory.getLogger(FrameIntegrityChecker.class);

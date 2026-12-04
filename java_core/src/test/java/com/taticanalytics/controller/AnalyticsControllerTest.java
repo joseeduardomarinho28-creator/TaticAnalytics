@@ -5,6 +5,7 @@ package com.taticanalytics.controller;
 // of a class, so we can call it directly: `when(...)` instead of `Mockito.when(...)`.
 // Python analogy: it works like `from module import function`.
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -36,12 +37,19 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 // Classes from our own project that this test uses.
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.taticanalytics.exception.GlobalExceptionHandler;
 import com.taticanalytics.io.JsonFrameParser;
 import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.HeatmapGrid;
 import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.service.AnalyticsService;
 import com.taticanalytics.util.MatchConstants;
+import org.slf4j.LoggerFactory;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 // PURPOSE:
 // This class tests the WEB LAYER of the application: the `AnalyticsController` (routes, URL
@@ -511,5 +519,87 @@ public class AnalyticsControllerTest {
 
         // VERIFY: The parser failed before the service could be reached.
         verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    public void shouldLogErrorOnlyOnceAndReturnGeneric500WhenRealParserFails() throws Exception {
+        JsonFrameParser failingRealParser = new JsonFrameParser() {
+            @Override
+            public List<FrameData> loadSampleData() throws IOException {
+                return loadFromClasspath("missing_in_api.json");
+            }
+        };
+        MockMvc realMvc = MockMvcBuilders
+                .standaloneSetup(new AnalyticsController(new AnalyticsService(), failingRealParser))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        Logger parserLogger = (Logger) LoggerFactory.getLogger(JsonFrameParser.class);
+        Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> parserAppender = new ListAppender<>();
+        ListAppender<ILoggingEvent> handlerAppender = new ListAppender<>();
+        parserAppender.start();
+        handlerAppender.start();
+        parserLogger.addAppender(parserAppender);
+        handlerLogger.addAppender(handlerAppender);
+
+        try {
+            realMvc.perform(get("/api/v1/analytics/player/1/stats"))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.status").value(500))
+                    .andExpect(jsonPath("$.error").value("Internal Server Error"))
+                    .andExpect(jsonPath("$.message")
+                            .value("An internal error occurred while processing the analytics request."));
+
+            long parserErrors = parserAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.ERROR)
+                    .count();
+            long handlerErrors = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.ERROR)
+                    .count();
+
+            assertEquals(0, parserErrors, "JsonFrameParser must not duplicate ERROR logs");
+            assertEquals(1, handlerErrors, "GlobalExceptionHandler must log the failure once at ERROR level");
+        } finally {
+            parserLogger.detachAppender(parserAppender);
+            handlerLogger.detachAppender(handlerAppender);
+            parserAppender.stop();
+            handlerAppender.stop();
+        }
+    }
+
+    @Test
+    public void shouldMatchCliAnalyticsResultsWhenUsingRealParserAndService() throws Exception {
+        JsonFrameParser realParser = new JsonFrameParser();
+        AnalyticsService realService = new AnalyticsService();
+        List<FrameData> cliFrames = realParser.loadSampleData();
+        PlayerStats expectedStats = realService.calculatePlayerStats(cliFrames, 1);
+        Map<Integer, Double> expectedPlayerPossession = realService.calculatePossessionTimePerPlayer(cliFrames);
+        Map<Integer, Double> expectedTeamPossession = realService.calculatePossessionTimePerTeam(cliFrames);
+        int expectedEntityCount = realService.listEntities(cliFrames).size();
+
+        MockMvc realMvc = MockMvcBuilders
+                .standaloneSetup(new AnalyticsController(realService, realParser))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        realMvc.perform(get("/api/v1/analytics/player/1/stats"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalDistance").value(expectedStats.getTotalDistance()))
+                .andExpect(jsonPath("$.maxSpeed").value(expectedStats.getMaxSpeed()));
+
+        realMvc.perform(get("/api/v1/analytics/possession/players"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['1']").value(expectedPlayerPossession.get(1)))
+                .andExpect(jsonPath("$['5']").value(expectedPlayerPossession.get(5)));
+
+        realMvc.perform(get("/api/v1/analytics/possession/teams"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['1']").value(expectedTeamPossession.get(1)))
+                .andExpect(jsonPath("$['2']").value(expectedTeamPossession.get(2)));
+
+        realMvc.perform(get("/api/v1/analytics/players"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(expectedEntityCount)));
     }
 }
