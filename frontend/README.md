@@ -33,11 +33,43 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | `controller` | Tratamento dos eventos e atualização dos controles da tela. O `HomeController` recebe o `Label` injetado pelo FXML e responde ao botão. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
 | `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
-| `component` | Controles JavaFX reutilizáveis pelas telas. |
+| `component` | Controles JavaFX reutilizáveis pelas telas: o campo (`FieldCanvas`), suas medidas (`FieldGeometry`) e a conversão de metros para pixels (`FieldTransform`). |
 
-O pacote `component` será adicionado quando houver controles reutilizáveis. Os arquivos das telas ficam em `src/main/resources/fxml/` e a configuração padrão do cliente HTTP fica em `src/main/resources/application.properties`, ambos carregados do classpath.
+Os arquivos das telas ficam em `src/main/resources/fxml/` e a configuração padrão do cliente HTTP fica em `src/main/resources/application.properties`, ambos carregados do classpath.
 
 Passe o caminho a partir da raiz do classpath, como `sceneManager.show("/fxml/home.fxml")`. A barra inicial é opcional. `sceneManager.show("fxml/home.fxml")` encontra o mesmo arquivo.
+
+## Componente do campo
+
+`FieldCanvas` desenha um campo de 105 × 68 m com contorno, linha do meio, círculo central, grandes e pequenas áreas e marcas de pênalti, nas medidas da [Law 1 da IFAB](https://www.theifab.com/laws/latest/the-field-of-play/). Ele usa a mesma escala nos dois eixos, fica centralizado e é redesenhado quando o tamanho muda. Ainda não está ligado a nenhuma tela.
+
+```java
+FieldCanvas field = new FieldCanvas();
+VBox.setVgrow(field, Priority.ALWAYS);
+root.getChildren().add(field);
+```
+
+Para sobrepor dados, obtenha a conversão atual com `field.fieldTransform()` (vazia enquanto não houver espaço) e recalcule-a quando o componente mudar de tamanho. As coordenadas devolvidas são locais ao `FieldCanvas`.
+
+| Entrada | Origem e sentido do y | Método |
+| --- | --- | --- |
+| Tracking (contrato TA-50) | Canto superior esquerdo, y para baixo | `fromTracking(x, y)` |
+| Célula de heatmap | Linha 0 no topo, coluna 0 à esquerda | `heatmapCell(rows, cols, row, col)` |
+| Cartesiana (TA-97) | Canto inferior esquerdo, y para cima | `fromCartesian(x, yUp)` |
+
+Dados de tracking e heatmap não devem ser invertidos antes da conversão nem passar por `fromCartesian`: o resultado ficaria espelhado na vertical.
+
+```java
+field.fieldTransform().ifPresent(transform -> {
+    Point2D player = transform.fromTracking(10.0, 5.0);                 // perto do topo
+    Rectangle2D cell = transform.heatmapCell(10, 15, 0, 0);             // canto superior esquerdo
+    Point2D cartesian = transform.fromCartesian(10.0, 5.0);             // perto da base
+});
+```
+
+O desenho não inclui meias-luas, arcos de canto, marca central nem gols. Os traços usam as coordenadas nominais como eixo central (aproximação de apresentação em relação à medição pela borda externa da IFAB), e linhas e marcas mantêm espessura mínima em pixels para continuarem visíveis em tamanhos reduzidos.
+
+Para evitar marcações sobrepostas em tamanhos impraticáveis sem distorcer a geometria, `FieldCanvas` exige escala mínima de `0,75 px/m` (cerca de `103 × 75 px` sem insets, considerando a margem de `12 px` em cada lado; abaixo de `24 px` em qualquer eixo não há área útil interna). Abaixo desse limite, o componente pinta apenas o gramado e `fieldTransform()` devolve `Optional.empty()`. Para recortar futuras camadas de sobreposição ao campo, use `transform.fromTracking(FieldGeometry.BOUNDARY)`.
 
 ## Configuração do cliente HTTP
 
