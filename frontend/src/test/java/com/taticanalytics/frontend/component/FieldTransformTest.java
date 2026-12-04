@@ -1,19 +1,17 @@
 package com.taticanalytics.frontend.component;
 
+import org.junit.jupiter.api.Test;
+
 import com.taticanalytics.frontend.model.HeatmapGrid;
 
 import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 
-/**
- * Surefire POJO test (public {@code test*} methods), as this module does not yet declare a testing
- * library. When adopting JUnit 5, annotate the methods with {@code @Test}; without the annotation
- * they will no longer be executed.
- */
 public class FieldTransformTest {
     private static final double MARGIN = 10;
     private static final double EPSILON = 1e-9;
 
+    @Test
     public void testScaleIsUniformAndFieldIsCenteredAtDifferentSizes() {
         // width-limited, height-limited, exact aspect ratio, and very small
         double[][] sizes = {{800, 600}, {1600, 500}, {1070, 700}, {300, 900}, {21, 21}};
@@ -34,6 +32,7 @@ public class FieldTransformTest {
         }
     }
 
+    @Test
     public void testExactAspectRatioMapsAsymmetricPoint() {
         FieldTransform transform = FieldTransform.fit(1070, 700, MARGIN).orElseThrow();
 
@@ -41,6 +40,7 @@ public class FieldTransformTest {
         assertPoint(transform.fromCartesian(10, 5), 110, 640);
     }
 
+    @Test
     public void testCartesianInvertsYExactlyOnce() {
         FieldTransform transform = FieldTransform.fit(900, 400, MARGIN).orElseThrow();
         Point2D tracking = transform.fromTracking(17, 9);
@@ -51,6 +51,7 @@ public class FieldTransformTest {
         assertTrue(transform.fromCartesian(17, 9).getY() > transform.fromCartesian(17, 34).getY());
     }
 
+    @Test
     public void testHeatmapRowZeroStaysAtTheTop() {
         HeatmapGrid heatmap = new HeatmapGrid(2, 3, new double[][] {{7, 0, 0}, {0, 0, 0}});
         FieldTransform transform = FieldTransform.fit(1070, 700, MARGIN).orElseThrow();
@@ -60,6 +61,7 @@ public class FieldTransformTest {
         assertRectangle(transform.heatmapCell(heatmap.getRows(), heatmap.getCols(), 1, 2), 710, 350, 350, 340);
     }
 
+    @Test
     public void testMarkingsMatchOfficialMeasurements() {
         assertRectangle(FieldGeometry.LEFT_PENALTY_AREA, 0, 13.84, 16.5, 40.32);
         assertRectangle(FieldGeometry.RIGHT_PENALTY_AREA, 88.5, 13.84, 16.5, 40.32);
@@ -69,6 +71,7 @@ public class FieldTransformTest {
         assertClose(FieldGeometry.PENALTY_MARK_DISTANCE, 11);
     }
 
+    @Test
     public void testNoRoomForTheFieldReturnsEmpty() {
         assertTrue(FieldTransform.fit(0, 0, 0).isEmpty());
         assertTrue(FieldTransform.fit(20, 600, MARGIN).isEmpty());
@@ -76,6 +79,7 @@ public class FieldTransformTest {
         assertTrue(FieldTransform.fit(20.001, 600, MARGIN).isPresent());
     }
 
+    @Test
     public void testInvalidArgumentsAreRejected() {
         for (double invalid : new double[] {-1, Double.NaN, Double.POSITIVE_INFINITY}) {
             assertRejected(() -> FieldTransform.fit(invalid, 600, MARGIN));
