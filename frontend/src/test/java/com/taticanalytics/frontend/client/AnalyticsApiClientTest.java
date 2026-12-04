@@ -1,7 +1,9 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.CONNECTION_ERROR;
 import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.DESERIALIZATION_ERROR;
 import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.HTTP_ERROR;
+import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.INTERRUPTED;
 import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.TIMEOUT;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13,8 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -24,14 +28,22 @@ import java.util.Map;
 import java.util.OptionalInt;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import com.taticanalytics.frontend.model.HeatmapGrid;
@@ -44,25 +56,59 @@ class AnalyticsApiClientTest {
     private static final String HEATMAP_JSON = """
             {"rows":2,"cols":3,"grid":[[0,0.5,1],[0.25,0,0.75]]}
             """;
+    private static final long WAIT_SECONDS = 5;
+
+    private static ExecutorService httpClientExecutor;
+    private static HttpClient sharedHttpClient;
 
     private final ConcurrentLinkedQueue<ReceivedRequest> requests = new ConcurrentLinkedQueue<>();
+    private ExecutorService serverExecutor;
     private HttpServer server;
     private URI baseUrl;
     private AnalyticsApiClient client;
 
+    @BeforeAll
+    static void createSharedHttpClient() {
+        httpClientExecutor = Executors.newCachedThreadPool(daemonThreads("test-http-client"));
+        sharedHttpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .executor(httpClientExecutor)
+                .build();
+    }
+
+    @AfterAll
+    static void shutDownSharedHttpClient() throws InterruptedException {
+        shutDown(httpClientExecutor);
+    }
+
     @BeforeEach
     void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        serverExecutor = Executors.newCachedThreadPool(daemonThreads("test-http-server"));
+        server.setExecutor(serverExecutor);
         server.start();
         baseUrl = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
-        client = new AnalyticsApiClient(new AnalyticsApiConfig(baseUrl, Duration.ofSeconds(3), Duration.ofSeconds(3)));
+        client = clientWithTimeouts(Duration.ofSeconds(5), Duration.ofSeconds(5));
     }
 
     @AfterEach
-    void stopServer() {
+    void stopServer() throws InterruptedException {
         if (server != null) {
             server.stop(0);
         }
+        if (serverExecutor != null) {
+            shutDown(serverExecutor);
+        }
+    }
+
+    @Test
+    void worksWithTheDefaultHttpClient() {
+        respondWithJson(200, "[]");
+        AnalyticsApiClient defaultClient = new AnalyticsApiClient(
+                new AnalyticsApiConfig(baseUrl, Duration.ofSeconds(5), Duration.ofSeconds(5)));
+
+        assertEquals(List.of(), defaultClient.listEntities());
+        assertRequest("/players");
     }
 
     @Test
@@ -165,6 +211,10 @@ class AnalyticsApiClientTest {
         client.getPlayerHeatmap(7, null, 3, null, 68.25);
 
         assertRequest("/player/7/heatmap", "cols=3", "fieldHeight=68.25");
+
+        client.getPlayerHeatmap(7, 2, null, 105.5, null);
+
+        assertRequest("/player/7/heatmap", "rows=2", "fieldWidth=105.5");
     }
 
     @Test
@@ -205,36 +255,123 @@ class AnalyticsApiClientTest {
         assertRequest("/players");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{}"})
+    void leavesApiErrorEmptyWhenErrorBodyHasNoDetails(String body) {
+        respondWithJson(500, body);
+
+        ApiClientException error = assertThrows(ApiClientException.class, client::listEntities);
+
+        assertEquals(HTTP_ERROR, error.getKind());
+        assertEquals(OptionalInt.of(500), error.getStatusCode());
+        assertTrue(error.getApiError().isEmpty());
+        assertEquals(body, error.getResponseBody().orElseThrow());
+        assertRequest("/players");
+    }
+
     @Test
-    void reportsRequestTimeoutWhileServerWithholdsResponseHeaders() {
-        CountDownLatch requestFinished = new CountDownLatch(1);
+    @Timeout(8)
+    void appliesRequestTimeoutWhileServerWithholdsResponseHeaders() throws InterruptedException {
+        CountDownLatch requestReceived = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
         serve(exchange -> {
-            try {
-                // Keep the connection open without sending headers until the client returns.
-                requestFinished.await();
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
+            if (exchange.getRequestURI().getPath().endsWith("/players")) {
+                requestReceived.countDown();
+                // No headers are sent until the client has given up.
+                awaitRelease(releaseResponse);
+            } else {
+                send(exchange, 200, "application/json", HEATMAP_JSON);
             }
         });
-        AnalyticsApiClient shortTimeoutClient = new AnalyticsApiClient(
-                new AnalyticsApiConfig(baseUrl, Duration.ofSeconds(3), Duration.ofMillis(750)));
+        // Warm up the shared HttpClient so its startup cost stays outside the measured window.
+        client.getPlayerHeatmap(7);
+        assertRequest("/player/7/heatmap");
+        // The connect timeout is deliberately far from the request timeout, so swapping them is detected.
+        AnalyticsApiClient shortTimeoutClient = clientWithTimeouts(Duration.ofSeconds(20), Duration.ofSeconds(1));
 
         try {
+            long startedAt = System.nanoTime();
             ApiClientException error = assertThrows(ApiClientException.class, shortTimeoutClient::listEntities);
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - startedAt);
 
             assertEquals(TIMEOUT, error.getKind());
             assertInstanceOf(HttpTimeoutException.class, error.getCause());
             assertTrue(error.getStatusCode().isEmpty());
             assertEquals(baseUrl.resolve(API_PREFIX + "/players"), error.getRequestUri());
+            // The window around the configured 1 s leaves 2 s of slack for a busy CI runner.
+            assertTrue(elapsed.compareTo(Duration.ofMillis(900)) >= 0
+                            && elapsed.compareTo(Duration.ofSeconds(3)) < 0,
+                    () -> "Expected the 1 s request timeout, but the call took " + elapsed.toMillis() + " ms");
+            assertTrue(requestReceived.await(WAIT_SECONDS, TimeUnit.SECONDS), "The request never arrived");
             assertRequest("/players");
         } finally {
-            requestFinished.countDown();
+            releaseResponse.countDown();
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    void reportsConnectionErrorWhenNothingListensOnThePort() {
+        server.stop(0);
+        // Generous limits keep a slow connection refusal from being reported as a timeout.
+        AnalyticsApiClient patientClient = clientWithTimeouts(Duration.ofSeconds(10), Duration.ofSeconds(10));
+
+        ApiClientException error = assertThrows(ApiClientException.class, patientClient::listEntities);
+
+        assertEquals(CONNECTION_ERROR, error.getKind());
+        assertInstanceOf(ConnectException.class, error.getCause());
+        assertTrue(error.getStatusCode().isEmpty());
+        assertEquals(baseUrl.resolve(API_PREFIX + "/players"), error.getRequestUri());
+    }
+
+    @Test
+    void reportsInterruptionAndRestoresTheThreadInterruptFlag() throws Exception {
+        CountDownLatch requestReceived = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        serve(exchange -> {
+            requestReceived.countDown();
+            awaitRelease(releaseResponse);
+        });
+        AnalyticsApiClient patientClient = clientWithTimeouts(Duration.ofSeconds(20), Duration.ofSeconds(20));
+        FutureTask<InterruptedCall> call = new FutureTask<>(() -> {
+            ApiClientException error = assertThrows(ApiClientException.class, patientClient::listEntities);
+            return new InterruptedCall(error, Thread.currentThread().isInterrupted());
+        });
+        Thread caller = daemonThreads("test-interrupted-caller").newThread(call);
+
+        try {
+            caller.start();
+            assertTrue(requestReceived.await(WAIT_SECONDS, TimeUnit.SECONDS), "The request never arrived");
+            caller.interrupt();
+            InterruptedCall result = call.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+            assertEquals(INTERRUPTED, result.error().getKind());
+            assertInstanceOf(InterruptedException.class, result.error().getCause());
+            assertTrue(result.interruptFlag(), "The interrupt flag was not restored");
+            assertRequest("/players");
+        } finally {
+            releaseResponse.countDown();
+            caller.interrupt();
+            caller.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
         }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"null", "[null]"})
-    void rejectsNullEntityListOrElement(String body) {
+    @ValueSource(strings = {"", "   ", "[", "null", "[null]"})
+    void rejectsBlankMalformedOrNullEntityList(String body) {
+        respondWithJson(200, body);
+
+        assertInvalidResponse(body, client::listEntities);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[{\"id\":7.5,\"type\":\"player\",\"team_id\":1,\"frame_count\":240}]",
+            "[{\"id\":7,\"type\":123,\"team_id\":1,\"frame_count\":240}]",
+            "[{\"id\":7,\"type\":1.5,\"team_id\":1,\"frame_count\":240}]",
+            "[{\"id\":7,\"type\":true,\"team_id\":1,\"frame_count\":240}]"
+    })
+    void rejectsEntityFieldsWithCoercedJsonTypes(String body) {
         respondWithJson(200, body);
 
         assertInvalidResponse(body, client::listEntities);
@@ -263,9 +400,10 @@ class AnalyticsApiClientTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "{\"rows\":1,\"cols\":2,\"grid\":[[1]]}",
-            "{\"rows\":1,\"cols\":2,\"grid\":[[1,null]]}"
+            "{\"rows\":1,\"cols\":2,\"grid\":[[1,null]]}",
+            "{\"rows\":1.5,\"cols\":1,\"grid\":[[1]]}"
     })
-    void rejectsHeatmapWithWrongDimensionsOrNullCells(String body) {
+    void rejectsInvalidHeatmapDimensionsOrCells(String body) {
         respondWithJson(200, body);
 
         assertInvalidResponse(body, () -> client.getPlayerHeatmap(7));
@@ -276,12 +414,43 @@ class AnalyticsApiClientTest {
     }
 
     private void respond(int status, String contentType, String body) {
+        serve(exchange -> send(exchange, status, contentType, body));
+    }
+
+    private static void send(HttpExchange exchange, int status, String contentType, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        serve(exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", contentType);
-            exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        // HttpServer treats a length of 0 as chunked; -1 declares that there is no body.
+        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        if (bytes.length > 0) {
             exchange.getResponseBody().write(bytes);
-        });
+        }
+    }
+
+    private AnalyticsApiClient clientWithTimeouts(Duration connectTimeout, Duration requestTimeout) {
+        return new AnalyticsApiClient(
+                new AnalyticsApiConfig(baseUrl, connectTimeout, requestTimeout), sharedHttpClient);
+    }
+
+    private static void awaitRelease(CountDownLatch release) {
+        try {
+            release.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static ThreadFactory daemonThreads(String name) {
+        return task -> {
+            Thread thread = new Thread(task, name);
+            thread.setDaemon(true);
+            return thread;
+        };
+    }
+
+    private static void shutDown(ExecutorService executor) throws InterruptedException {
+        executor.shutdownNow();
+        assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS), "Test executor did not terminate");
     }
 
     private void serve(HttpHandler handler) {
@@ -308,6 +477,7 @@ class AnalyticsApiClientTest {
             assertEquals(Arrays.stream(queryParameters).sorted().toList(),
                     Arrays.stream(query.split("&", -1)).sorted().toList());
         }
+        assertTrue(requests.isEmpty(), () -> "Unexpected extra HTTP requests: " + requests);
     }
 
     private static void assertInvalidResponse(String body, Runnable request) {
@@ -317,5 +487,8 @@ class AnalyticsApiClientTest {
     }
 
     private record ReceivedRequest(String method, URI uri, String accept) {
+    }
+
+    private record InterruptedCall(ApiClientException error, boolean interruptFlag) {
     }
 }
