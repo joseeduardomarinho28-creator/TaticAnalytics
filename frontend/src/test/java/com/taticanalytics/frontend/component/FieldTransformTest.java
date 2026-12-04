@@ -6,16 +6,16 @@ import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 
 /**
- * Teste POJO do Surefire (métodos públicos {@code test*}), pois o módulo ainda não declara uma
- * biblioteca de testes. Ao adotar JUnit 5, anote os métodos com {@code @Test}; sem a anotação eles
- * deixam de ser executados.
+ * Surefire POJO test (public {@code test*} methods), as this module does not yet declare a testing
+ * library. When adopting JUnit 5, annotate the methods with {@code @Test}; without the annotation
+ * they will no longer be executed.
  */
 public class FieldTransformTest {
     private static final double MARGIN = 10;
     private static final double EPSILON = 1e-9;
 
     public void testScaleIsUniformAndFieldIsCenteredAtDifferentSizes() {
-        // limitado pela largura, limitado pela altura, proporção exata e muito pequeno
+        // width-limited, height-limited, exact aspect ratio, and very small
         double[][] sizes = {{800, 600}, {1600, 500}, {1070, 700}, {300, 900}, {21, 21}};
         for (double[] size : sizes) {
             FieldTransform transform = FieldTransform.fit(size[0], size[1], MARGIN).orElseThrow();
@@ -28,7 +28,7 @@ public class FieldTransformTest {
             assertClose(topLeft.getX(), size[0] - bottomRight.getX());
             assertClose(topLeft.getY(), size[1] - bottomRight.getY());
             assertTrue(topLeft.getX() >= MARGIN - EPSILON && topLeft.getY() >= MARGIN - EPSILON);
-            // pelo menos um dos eixos ocupa toda a área disponível
+            // at least one axis fills the entire available area
             assertTrue(Math.abs(topLeft.getX() - MARGIN) < EPSILON
                     || Math.abs(topLeft.getY() - MARGIN) < EPSILON);
         }

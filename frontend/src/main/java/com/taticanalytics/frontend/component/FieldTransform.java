@@ -6,28 +6,30 @@ import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 
 /**
- * Conversão de metros para pixels com a mesma escala nos dois eixos e o campo centralizado.
+ * Converts metres to pixels with uniform scale on both axes and the pitch centered in the viewport.
  *
- * <p>Há duas convenções de entrada, com nomes distintos para que uma não seja usada no lugar da
- * outra:
+ * <p>Two input conventions are exposed under distinct method names so one is not mistakenly used in
+ * place of the other:
  * <ul>
- * <li>{@link #fromTracking}: contrato de tracking (TA-50) e heatmap. Origem no canto superior
- * esquerdo, y para baixo. É o mesmo sentido do eixo do Canvas, então não há inversão.</li>
- * <li>{@link #fromCartesian}: origem no canto inferior esquerdo, y para cima (TA-97). Inverte o y uma
- * única vez. Não use para dados de tracking ou heatmap, pois o resultado ficaria espelhado.</li>
+ * <li>{@link #fromTracking}: tracking contract (TA-50) and heatmap. Origin at the top-left corner,
+ * y pointing downward. This matches the Canvas axis direction, so no inversion is applied.</li>
+ * <li>{@link #fromCartesian}: origin at the bottom-left corner, y pointing upward (TA-97). Inverts
+ * y exactly once. Do not use for tracking or heatmap data, as the output would be vertically
+ * mirrored.</li>
  * </ul>
  *
- * @param scale   pixels por metro
- * @param offsetX pixel da linha de fundo esquerda (x = 0 m)
- * @param offsetY pixel da linha lateral superior (y = 0 m no tracking)
+ * @param scale   pixels per metre
+ * @param offsetX pixel x-coordinate of the left goal line (x = 0 m)
+ * @param offsetY pixel y-coordinate of the top touchline (y = 0 m in tracking coordinates)
  */
 public record FieldTransform(double scale, double offsetX, double offsetY) {
 
     /**
-     * Ajusta o campo à maior escala que cabe na área disponível, descontada a margem em cada lado.
+     * Fits the pitch to the largest uniform scale that fits inside the available area after
+     * subtracting the margin on each side.
      *
-     * @return vazio quando a margem não deixa área para desenhar
-     * @throws IllegalArgumentException se algum valor for negativo ou não finito
+     * @return empty when the margin leaves no drawable area
+     * @throws IllegalArgumentException if any argument is negative or non-finite
      */
     public static Optional<FieldTransform> fit(double width, double height, double margin) {
         requireSize("width", width);
@@ -46,17 +48,17 @@ public record FieldTransform(double scale, double offsetX, double offsetY) {
                 (height - FieldGeometry.WIDTH * scale) / 2));
     }
 
-    /** Converte uma posição em metros no contrato de tracking (y para baixo). */
+    /** Converts a position in metres from the tracking contract (y downward). */
     public Point2D fromTracking(double x, double y) {
         return new Point2D(offsetX + x * scale, offsetY + y * scale);
     }
 
-    /** Converte uma posição em metros em coordenadas cartesianas (y para cima). */
+    /** Converts a position in metres from Cartesian coordinates (y upward). */
     public Point2D fromCartesian(double x, double yUp) {
         return fromTracking(x, FieldGeometry.WIDTH - yUp);
     }
 
-    /** Converte um retângulo em metros no contrato de tracking, como os de {@link FieldGeometry}. */
+    /** Converts a rectangle in metres from the tracking contract, such as those in {@link FieldGeometry}. */
     public Rectangle2D fromTracking(Rectangle2D metres) {
         Point2D topLeft = fromTracking(metres.getMinX(), metres.getMinY());
         return new Rectangle2D(
@@ -64,10 +66,10 @@ public record FieldTransform(double scale, double offsetX, double offsetY) {
     }
 
     /**
-     * Área em pixels da célula {@code grid[row][col]} de um heatmap que cobre o campo inteiro. A linha
-     * 0 fica no topo e a coluna 0 à esquerda; a matriz não deve ser invertida antes.
+     * Pixel bounds of cell {@code grid[row][col]} in a heatmap covering the entire pitch. Row 0 is
+     * at the top and column 0 is on the left; the matrix must not be flipped beforehand.
      *
-     * @throws IllegalArgumentException se a grade for vazia ou a célula estiver fora dela
+     * @throws IllegalArgumentException if the grid is empty or the cell is out of bounds
      */
     public Rectangle2D heatmapCell(int rows, int cols, int row, int col) {
         if (rows <= 0 || cols <= 0 || row < 0 || row >= rows || col < 0 || col >= cols) {

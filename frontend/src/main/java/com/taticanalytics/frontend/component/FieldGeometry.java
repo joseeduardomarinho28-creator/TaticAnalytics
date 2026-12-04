@@ -3,23 +3,23 @@ package com.taticanalytics.frontend.component;
 import javafx.geometry.Rectangle2D;
 
 /**
- * Medidas do campo em metros, no sistema de coordenadas do contrato de tracking (TA-50): origem no
- * canto superior esquerdo, x para a direita e y para baixo.
+ * Pitch dimensions in metres, using the tracking contract coordinate system (TA-50): origin at the
+ * top-left corner, x increasing to the right, and y increasing downward.
  *
- * <p>Referência: <a href="https://www.theifab.com/laws/latest/the-field-of-play/">IFAB, Law 1</a>.
- * O comprimento e a largura de 105 × 68 m seguem o contrato do projeto e ficam dentro dos limites da
- * IFAB para partidas internacionais.
+ * <p>Reference: <a href="https://www.theifab.com/laws/latest/the-field-of-play/">IFAB, Law 1</a>.
+ * The 105 × 68 m length and width follow the project contract and fall within IFAB limits for
+ * international matches.
  */
 public final class FieldGeometry {
     public static final double LENGTH = 105.0;
     public static final double WIDTH = 68.0;
     public static final double CENTER_CIRCLE_RADIUS = 9.15;
-    /** Distância entre as faces internas das traves. */
+    /** Distance between the inside edges of the goalposts. */
     public static final double GOAL_WIDTH = 7.32;
-    /** A pequena área avança 5,5 m e se estende 5,5 m além de cada trave. */
+    /** The goal area extends 5.5 m into the pitch and 5.5 m beyond each goalpost. */
     public static final double GOAL_AREA_DEPTH = 5.5;
     public static final double GOAL_AREA_WIDTH = GOAL_WIDTH + 2 * GOAL_AREA_DEPTH;
-    /** A grande área avança 16,5 m e se estende 16,5 m além de cada trave. */
+    /** The penalty area extends 16.5 m into the pitch and 16.5 m beyond each goalpost. */
     public static final double PENALTY_AREA_DEPTH = 16.5;
     public static final double PENALTY_AREA_WIDTH = GOAL_WIDTH + 2 * PENALTY_AREA_DEPTH;
     public static final double PENALTY_MARK_DISTANCE = 11.0;

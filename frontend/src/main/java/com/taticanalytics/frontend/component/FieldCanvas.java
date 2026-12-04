@@ -12,16 +12,16 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.StrokeLineCap;
 
 /**
- * Campo de futebol desenhado em um {@link Canvas} que acompanha o tamanho do componente.
+ * Football pitch drawn on a {@link Canvas} that resizes with the component.
  *
- * <p>É um {@link Region} porque o {@code Canvas} não é redimensionado pelos layouts. O desenho é
- * refeito quando o tamanho muda. Para sobrepor dados, use {@link #fieldTransform()}, que devolve a
- * mesma conversão usada nas linhas.
+ * <p>Extends {@link Region} because {@code Canvas} is not resized automatically by layout panes.
+ * The pitch is redrawn whenever the size changes. To overlay data, use {@link #fieldTransform()},
+ * which returns the exact same transform used to draw the markings.
  *
- * <p>Em dimensões impraticáveis (escala abaixo de {@code 0,75 px/m}, cerca de {@code 103 × 75 px}
- * sem insets considerando a margem de {@code 12 px} em cada lado), o componente pinta apenas o
- * gramado e {@link #fieldTransform()} devolve vazio, evitando sobrepor linhas e marcas sem
- * distorcer a geometria.
+ * <p>At impractical dimensions (scale below {@code 0.75 px/m}, roughly {@code 103 × 75 px} without
+ * insets given the {@code 12 px} margin on each side), the component paints only the grass and
+ * {@link #fieldTransform()} returns empty, avoiding overlapping markings without distorting pitch
+ * geometry.
  */
 public class FieldCanvas extends Region {
     private static final double MARGIN = 12;
@@ -41,10 +41,10 @@ public class FieldCanvas extends Region {
     }
 
     /**
-     * Conversão de metros para coordenadas locais deste componente, calculada para o tamanho atual.
+     * Transform from metres to local coordinates of this component, computed for the current size.
      *
-     * @return vazio enquanto não houver espaço legível para desenhar o campo (escala inferior a
-     *         {@code 0,75 px/m}, cerca de {@code 103 × 75 px} sem insets)
+     * @return empty when there is not enough legible space to draw the pitch (scale below
+     *         {@code 0.75 px/m}, roughly {@code 103 × 75 px} without insets)
      */
     public Optional<FieldTransform> fieldTransform() {
         Insets insets = getInsets();
@@ -65,7 +65,7 @@ public class FieldCanvas extends Region {
         draw();
     }
 
-    // O mínimo zero permite encolher: sem isso, o tamanho atual do Canvas travaria o layout.
+    // Zero minimum allows shrinking; otherwise the current Canvas size would lock the layout.
     @Override
     protected double computeMinWidth(double height) {
         return 0;
@@ -131,8 +131,8 @@ public class FieldCanvas extends Region {
     }
 
     /**
-     * Traça grande ou pequena área com três segmentos abertos na linha de fundo, evitando repintar
-     * o contorno externo onde o antialiasing somaria espessura e brilho.
+     * Draws a penalty or goal area as three segments open along the goal line, avoiding overdrawing
+     * the outer boundary where anti-aliasing would compound stroke thickness and brightness.
      */
     private static void strokeOpenArea(
             GraphicsContext graphics, FieldTransform transform, Rectangle2D metres, boolean openOnLeft) {
