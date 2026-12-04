@@ -1,22 +1,28 @@
 package com.taticanalytics.frontend.controller;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
-import com.sun.net.httpserver.HttpServer;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.app.TaticAnalyticsApplication;
+import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 
 import javafx.application.Platform;
 import javafx.scene.control.Button;
@@ -27,15 +33,17 @@ import org.junit.jupiter.api.Test;
 
 /** Opt-in smoke test that opens a JavaFX window. */
 class HomeQueryIT {
-    private static final String BASE_URL = "taticanalytics.api.base-url";
-    private static final String REQUEST_TIMEOUT = "taticanalytics.api.request-timeout-ms";
+    private static final String HOME = "/fxml/home.fxml";
+    private static final String BASE_URL = AnalyticsApiConfig.BASE_URL_PROPERTY;
+    private static final String REQUEST_TIMEOUT = AnalyticsApiConfig.REQUEST_TIMEOUT_PROPERTY;
+    private static final int SOCKET_WAIT_MS = 5000;
     private static final String IDLE = "Aguardando a consulta.";
     private static final String LOADING = "Consultando a API…";
     private static final String FAILURE = "Não foi possível consultar a API.";
     private static final String SUCCESS = "Entidades encontradas: 1";
 
     @Test
-    void homeStaysResponsiveAndDiscardsAQueryWhenHidden() throws Exception {
+    void homeStaysResponsiveAndCancelsPendingQueriesWhenClosedOrReplaced() throws Exception {
         String previousBaseUrl = System.getProperty(BASE_URL);
         String previousTimeout = System.getProperty(REQUEST_TIMEOUT);
         TaticAnalyticsApplication app = new TaticAnalyticsApplication();
@@ -48,24 +56,36 @@ class HomeQueryIT {
         Stage stage = onFx(Stage::new);
 
         try {
-            System.setProperty(REQUEST_TIMEOUT, "15000");
+            // A request timeout must outlast the server's wait for client cancellation.
+            System.setProperty(REQUEST_TIMEOUT, "30000");
+            System.setProperty(BASE_URL, "invalid-api-url-with-private-value");
+            onFx(() -> {
+                app.start(stage);
+                return null;
+            });
+            verifyFailedQuery(stage);
+
             try (Socket socket = new Socket()) {
                 socket.bind(new InetSocketAddress("127.0.0.1", 0));
                 usePort(socket.getLocalPort());
-                onFx(() -> {
-                    app.start(stage);
-                    return null;
-                });
-                CountDownLatch failure = observeStatus(stage, FAILURE);
-                onFx(() -> {
-                    queryButton(stage).fire();
-                    return null;
-                });
-                assertTrue(failure.await(5, TimeUnit.SECONDS), "Offline query should show a friendly error");
-                assertFalse(onFx(() -> queryButton(stage).isDisabled()));
+                showHome(stage);
+                verifyFailedQuery(stage);
             }
 
-            verifyDelayedQueries(stage);
+            verifyDelayedSuccess(stage);
+            assertAll("Leaving Home with a pending request",
+                    () -> verifyCancellation(stage, "closing the stage", () -> {
+                        stage.close();
+                        assertFalse(stage.isShowing());
+                        return null;
+                    }),
+                    () -> verifyCancellation(stage, "replacing the Home root", () -> {
+                        var oldRoot = stage.getScene().getRoot();
+                        new SceneManager(stage).show(HOME);
+                        assertNotSame(oldRoot, stage.getScene().getRoot());
+                        assertTrue(stage.isShowing());
+                        return null;
+                    }));
         } finally {
             try {
                 onFx(() -> {
@@ -81,87 +101,96 @@ class HomeQueryIT {
         }
     }
 
-    private static void verifyDelayedQueries(Stage stage) throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        CountDownLatch firstReceived = new CountDownLatch(1);
-        CountDownLatch releaseFirst = new CountDownLatch(1);
-        CountDownLatch secondReceived = new CountDownLatch(1);
-        CountDownLatch releaseSecond = new CountDownLatch(1);
-        CountDownLatch secondFinished = new CountDownLatch(1);
-        AtomicInteger requests = new AtomicInteger();
-        server.createContext("/api/v1/analytics/players", exchange -> {
-            int request = requests.incrementAndGet();
-            try (exchange) {
-                CountDownLatch received = request == 1 ? firstReceived : secondReceived;
-                CountDownLatch release = request == 1 ? releaseFirst : releaseSecond;
-                received.countDown();
-                if (release.await(10, TimeUnit.SECONDS)) {
-                    byte[] body = """
-                            [{"id":1,"type":"player","team_id":1,"frame_count":1}]
-                            """.getBytes(StandardCharsets.UTF_8);
-                    exchange.sendResponseHeaders(200, body.length);
-                    exchange.getResponseBody().write(body);
-                }
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-            } catch (IOException error) {
-                if (request == 1) {
-                    throw error;
-                }
-            } finally {
-                if (request == 2) {
-                    secondFinished.countDown();
-                }
-            }
-        });
-        server.start();
+    private static void verifyFailedQuery(Stage stage) throws Exception {
+        CountDownLatch failure = observeStatus(stage, FAILURE);
+        fireQuery(stage);
+        assertTrue(failure.await(5, TimeUnit.SECONDS), "Failed query should show a friendly error");
+        assertFalse(onFx(() -> queryButton(stage).isDisabled()));
+    }
 
-        try {
-            usePort(server.getAddress().getPort());
-            onFx(() -> {
-                new SceneManager(stage).show("/fxml/home.fxml");
-                return null;
-            });
+    private static void verifyDelayedSuccess(Stage stage) throws Exception {
+        try (ServerSocket server = new ServerSocket()) {
+            showHomeWithServer(stage, server);
             CountDownLatch success = observeStatus(stage, SUCCESS);
-            onFx(() -> {
-                queryButton(stage).fire();
-                return null;
-            });
-            assertTrue(firstReceived.await(5, TimeUnit.SECONDS));
-            onFx(() -> {
-                assertEquals(LOADING, queryStatus(stage).getText());
-                assertTrue(queryButton(stage).isDisabled());
-                queryButton(stage).fire();
-                VBox root = (VBox) stage.getScene().getRoot();
-                ((Button) root.getChildren().get(1)).fire();
-                assertEquals("Botão acionado pelo controller.", ((Label) root.lookup("#statusLabel")).getText());
-                return null;
-            });
-            releaseFirst.countDown();
-            assertTrue(success.await(5, TimeUnit.SECONDS));
-            onFx(() -> {
-                assertFalse(queryButton(stage).isDisabled());
-                queryButton(stage).fire();
-                return null;
-            });
-            assertTrue(secondReceived.await(5, TimeUnit.SECONDS));
-            onFx(() -> {
-                stage.hide();
-                return null;
-            });
-            releaseSecond.countDown();
-            assertTrue(secondFinished.await(5, TimeUnit.SECONDS));
-            onFx(() -> {
-                assertEquals(IDLE, queryStatus(stage).getText());
-                assertFalse(queryButton(stage).isDisabled());
-                return null;
-            });
-            assertEquals(2, requests.get());
-        } finally {
-            releaseFirst.countDown();
-            releaseSecond.countDown();
-            server.stop(0);
+            fireQuery(stage);
+            try (Socket connection = server.accept()) {
+                readRequest(connection);
+                onFx(() -> {
+                    assertEquals(LOADING, queryStatus(stage).getText());
+                    assertTrue(queryButton(stage).isDisabled());
+                    queryButton(stage).fire();
+                    VBox root = (VBox) stage.getScene().getRoot();
+                    ((Button) root.getChildren().get(1)).fire();
+                    assertEquals("Botão acionado pelo controller.", ((Label) root.lookup("#statusLabel")).getText());
+                    return null;
+                });
+                byte[] body = """
+                        [{"id":1,"type":"player","team_id":1,"frame_count":1}]
+                        """.getBytes(StandardCharsets.UTF_8);
+                String headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                        + body.length + "\r\nConnection: close\r\n\r\n";
+                connection.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+                connection.getOutputStream().write(body);
+                assertTrue(success.await(5, TimeUnit.SECONDS));
+                assertFalse(onFx(() -> queryButton(stage).isDisabled()));
+            }
         }
+    }
+
+    private static void verifyCancellation(Stage stage, String action, Callable<Void> leaveHome) throws Exception {
+        try (ServerSocket server = new ServerSocket()) {
+            showHomeWithServer(stage, server);
+            Label oldStatus = onFx(() -> queryStatus(stage));
+            Button oldButton = onFx(() -> queryButton(stage));
+            fireQuery(stage);
+            try (Socket connection = server.accept()) {
+                BufferedReader request = readRequest(connection);
+                onFx(leaveHome);
+
+                // The server keeps the socket open and sends nothing. Only the client can end this request.
+                int nextByte = assertDoesNotThrow(() -> request.read(), "Client should disconnect after " + action);
+                assertEquals(-1, nextByte, "Client should close the pending connection after " + action);
+                onFx(() -> {
+                    assertEquals(IDLE, oldStatus.getText());
+                    assertFalse(oldButton.isDisabled());
+                    return null;
+                });
+            }
+        }
+    }
+
+    private static void showHomeWithServer(Stage stage, ServerSocket server) throws Exception {
+        server.bind(new InetSocketAddress("127.0.0.1", 0));
+        server.setSoTimeout(SOCKET_WAIT_MS);
+        usePort(server.getLocalPort());
+        showHome(stage);
+    }
+
+    private static BufferedReader readRequest(Socket connection) throws IOException {
+        connection.setSoTimeout(SOCKET_WAIT_MS);
+        BufferedReader request = new BufferedReader(
+                new InputStreamReader(connection.getInputStream(), StandardCharsets.US_ASCII));
+        assertEquals("GET /api/v1/analytics/players HTTP/1.1", request.readLine());
+        String header;
+        do {
+            header = request.readLine();
+            assertNotNull(header, "Client should send complete HTTP request headers");
+        } while (!header.isEmpty());
+        return request;
+    }
+
+    private static void showHome(Stage stage) throws Exception {
+        onFx(() -> {
+            new SceneManager(stage).show(HOME);
+            return null;
+        });
+    }
+
+    private static void fireQuery(Stage stage) throws Exception {
+        onFx(() -> {
+            queryButton(stage).fire();
+            return null;
+        });
     }
 
     private static CountDownLatch observeStatus(Stage stage, String expected) throws Exception {

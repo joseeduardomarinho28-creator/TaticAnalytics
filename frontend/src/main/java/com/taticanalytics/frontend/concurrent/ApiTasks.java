@@ -26,7 +26,10 @@ public final class ApiTasks {
 
     /**
      * Submits a call from the JavaFX Application Thread. Success and failure callbacks
-     * run on that thread. The returned task can be cancelled when its screen is hidden.
+     * run on that thread. Use the returned task to request cancellation when its screen
+     * is hidden. If the task has already completed, {@code cancel()}
+     * can return {@code false} while a callback is still queued. Callers must guard
+     * callbacks against results from a screen or request that is no longer current.
      */
     public static <T> Task<T> submit(Callable<T> call, Consumer<? super T> onSuccess,
             Consumer<? super Throwable> onFailure) {
