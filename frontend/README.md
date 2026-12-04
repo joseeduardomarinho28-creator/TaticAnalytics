@@ -31,13 +31,71 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | --- | --- |
 | `app` | Entrada JavaFX e troca da raiz FXML da `Scene` pelo `SceneManager`. |
 | `controller` | Tratamento dos eventos e atualização dos controles da tela. O `HomeController` recebe o `Label` injetado pelo FXML e responde ao botão. |
-| `client` | Comunicação HTTP com a API REST, prevista na TA-90. |
-| `model` | Tipos que representam os dados usados pelo frontend. |
+| `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
+| `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
 | `component` | Controles JavaFX reutilizáveis pelas telas. |
 
-Os pacotes `client`, `model` e `component` serão adicionados quando houver classes para essas responsabilidades. Os arquivos das telas ficam em `src/main/resources/fxml/` e são carregados do classpath.
+O pacote `component` será adicionado quando houver controles reutilizáveis. Os arquivos das telas ficam em `src/main/resources/fxml/` e a configuração padrão do cliente HTTP fica em `src/main/resources/application.properties`, ambos carregados do classpath.
 
 Passe o caminho a partir da raiz do classpath, como `sceneManager.show("/fxml/home.fxml")`. A barra inicial é opcional. `sceneManager.show("fxml/home.fxml")` encontra o mesmo arquivo.
+
+## Configuração do cliente HTTP
+
+O cliente `AnalyticsApiClient` reutiliza uma única instância de `java.net.http.HttpClient`, aplica timeouts explícitos de conexão e requisição e consome os cinco endpoints REST em `/api/v1/analytics`:
+
+- `GET /api/v1/analytics/players` (`listEntities()`)
+- `GET /api/v1/analytics/player/{id}/stats` (`getPlayerStats(int)`)
+- `GET /api/v1/analytics/possession/players` (`getPossessionPerPlayer()` / `getPossessionPerPlayer(Double)`)
+- `GET /api/v1/analytics/possession/teams` (`getPossessionPerTeam()` / `getPossessionPerTeam(Double)`)
+- `GET /api/v1/analytics/player/{id}/heatmap` (`getPlayerHeatmap(int)` / `getPlayerHeatmap(int, Integer, Integer, Double, Double)`)
+
+Parâmetros de query opcionais (`radius`, `rows`, `cols`, `fieldWidth` e `fieldHeight`) só são enviados quando informados (não nulos). As chamadas são síncronas e lançam `ApiClientException` com classificação de erro (`HTTP_ERROR`, `TIMEOUT`, `CONNECTION_ERROR`, `TRANSPORT_ERROR`, `DESERIALIZATION_ERROR` ou `INTERRUPTED`), status HTTP e corpo de erro estruturado (`ApiErrorResponse`) quando disponível.
+
+Os valores padrão ficam em `frontend/src/main/resources/application.properties`:
+
+| Propriedade (`application.properties` / `-D`) | Variável de ambiente | Padrão | Descrição |
+| --- | --- | --- | --- |
+| `taticanalytics.api.base-url` | `TATICANALYTICS_API_BASE_URL` | `http://localhost:8080` | URL base do servidor da API (sem `/api/v1/analytics`; barras finais são normalizadas). |
+| `taticanalytics.api.connect-timeout-ms` | `TATICANALYTICS_API_CONNECT_TIMEOUT_MS` | `5000` | Timeout de conexão HTTP em milissegundos (inteiro positivo). |
+| `taticanalytics.api.request-timeout-ms` | `TATICANALYTICS_API_REQUEST_TIMEOUT_MS` | `10000` | Timeout por requisição HTTP em milissegundos (inteiro positivo). |
+
+### Precedência de override
+
+`AnalyticsApiConfig.load()` resolve cada configuração nesta ordem (da maior para a menor prioridade):
+
+1. Propriedade de sistema da JVM (`-Dtaticanalytics.api.base-url=...`).
+2. Variável de ambiente (`TATICANALYTICS_API_BASE_URL=...`).
+3. Arquivo `src/main/resources/application.properties` no classpath.
+4. Valores padrão embutidos em `AnalyticsApiConfig`.
+
+Valores em branco na propriedade de sistema ou na variável de ambiente são ignorados e caem para o nível seguinte. Valores não vazios inválidos (esquema fora de `http`/`https`, URL malformada, porta explícita fora da faixa `1..65535` ou timeout menor ou igual a zero) falham imediatamente com `IllegalArgumentException`, indicando na mensagem a origem (`propriedade de sistema`, `variável de ambiente` ou `application.properties`). Quando a porta não é informada na URL, a porta padrão do esquema (`80` para `http`, `443` para `https`) é preservada.
+
+Ao executar a aplicação com `mvn javafx:run`, use **variáveis de ambiente** para sobrescrever a configuração: o `javafx-maven-plugin` (`0.0.8`) inicia a aplicação JavaFX em uma JVM filha que herda o ambiente, mas **não encaminha** flags `-Dtaticanalytics.api.*` passadas ao processo do Maven (`mvn javafx:run -Dtaticanalytics.api.base-url=...` é ignorado pela JVM da aplicação).
+
+Comandos reproduzíveis a partir da raiz do repositório para sobrescrever via variável de ambiente no `mvn javafx:run`:
+
+```powershell
+# PowerShell (execute a partir da raiz do repositório)
+Push-Location frontend
+$env:TATICANALYTICS_API_BASE_URL = "http://localhost:8081"
+$env:TATICANALYTICS_API_CONNECT_TIMEOUT_MS = "3000"
+$env:TATICANALYTICS_API_REQUEST_TIMEOUT_MS = "8000"
+mvn clean javafx:run
+Pop-Location
+# Opcional: remova o override da sessão atual ao terminar
+Remove-Item Env:TATICANALYTICS_API_BASE_URL, Env:TATICANALYTICS_API_CONNECT_TIMEOUT_MS, Env:TATICANALYTICS_API_REQUEST_TIMEOUT_MS
+```
+
+```sh
+# Bash / zsh (execute a partir da raiz do repositório)
+(cd frontend && \
+  TATICANALYTICS_API_BASE_URL=http://localhost:8081 \
+  TATICANALYTICS_API_CONNECT_TIMEOUT_MS=3000 \
+  TATICANALYTICS_API_REQUEST_TIMEOUT_MS=8000 \
+  mvn clean javafx:run)
+```
+
+As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081`) têm precedência sobre variáveis de ambiente quando passadas diretamente à JVM da aplicação (por exemplo, em execuções `java` diretas ou testes), e também é possível construir `AnalyticsApiConfig.of("http://localhost:8081")` programaticamente.
 
 ## Abrir o FXML no Scene Builder
 
