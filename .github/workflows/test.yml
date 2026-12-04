@@ -1,8 +1,8 @@
 name: Java Tests
 
-# Os dois checks rodam em pull requests para main, independentemente dos arquivos
-# alterados. Um filtro de caminhos pode deixar checks obrigatórios pendentes e
-# bloquear o merge quando o workflow não rodar.
+# Both checks run on pull requests targeting main, regardless of which files
+# changed. If a path filter skips the workflow, required checks can stay pending
+# and block the merge.
 on:
   pull_request:
     branches:
@@ -14,12 +14,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # Baixa o código do PR para a máquina virtual do GitHub Actions.
+      # Checks out the pull request code on the GitHub Actions runner.
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Instala o JDK 17 (distribuição Temurin) e ativa cache automático
-      # das dependências Maven (~/.m2), acelerando execuções futuras.
+      # Installs Temurin JDK 17 and automatically caches Maven dependencies
+      # (~/.m2) to speed up future runs.
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -28,8 +28,8 @@ jobs:
           cache: 'maven'
           cache-dependency-path: java_core/pom.xml
 
-      # O pom.xml vive em java_core/, não na raiz do monorepo — por isso
-      # todo comando Maven precisa rodar com este working-directory.
+      # The pom.xml is in java_core/, so Maven commands for this job must run
+      # from that directory.
       - name: Run tests
         working-directory: java_core
         run: mvn -B test
@@ -50,7 +50,7 @@ jobs:
           cache: 'maven'
           cache-dependency-path: frontend/pom.xml
 
-      # Futuros testes de UI que precisem de um display podem usar Xvfb no CI.
+      # Future UI tests that need a display can use Xvfb in CI.
       - name: Run tests
         working-directory: frontend
         run: mvn -B test
