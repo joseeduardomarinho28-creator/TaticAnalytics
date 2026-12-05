@@ -1,0 +1,35 @@
+.data-state-panel {
+    -fx-padding: 12;
+    -fx-border-color: transparent;
+    -fx-border-width: 2;
+    -fx-border-radius: 4;
+}
+
+.data-state:focused > .data-state-panel {
+    -fx-border-color: -fx-focus-color;
+}
+
+.data-state-indicator {
+    -fx-max-width: 40;
+    -fx-max-height: 40;
+}
+
+/* A round badge: "i" for empty data and "!" for failures. */
+.data-state-icon {
+    -fx-min-width: 32;
+    -fx-min-height: 32;
+    -fx-alignment: center;
+    -fx-background-color: #4a5560;
+    -fx-background-radius: 16;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+    -fx-font-size: 18;
+}
+
+.data-state-panel:error .data-state-icon {
+    -fx-background-color: #b00020;
+}
+
+.data-state-panel:error .data-state-message {
+    -fx-text-fill: #b00020;
+}
