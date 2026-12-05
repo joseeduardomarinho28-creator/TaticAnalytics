@@ -37,6 +37,8 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 
@@ -60,7 +62,7 @@ class HomeQueryIT {
     private static final String STATS_INSUFFICIENT =
             "Dados insuficientes. O jogador apareceu em menos de dois quadros.";
     private static final String STATS_ZERO =
-            "A API retornou zero para as duas métricas e não informa se houve quadros consecutivos.";
+            "A API retornou zero para as duas métricas. Não há evidência de trecho consecutivo para distinguir ausência de movimento de lacunas entre quadros.";
     private static final String NON_PLAYERS = """
             [
               {"id":0,"type":"ball","team_id":null,"frame_count":1},
@@ -258,10 +260,24 @@ class HomeQueryIT {
         }
         awaitStatus(stage, "#statsStatus", "");
         assertStats(stage, "1,2 km", "21,8 km/h", "");
+        onFx(() -> {
+            @SuppressWarnings("unchecked")
+            var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
+            assertEquals("Jogador 3 (Time 0)", selector.getConverter().toString(3));
+            assertEquals("Jogador 7 (Time 1)", selector.getConverter().toString(7));
+            assertEquals("Jogador 21 (Time não informado)", selector.getConverter().toString(21));
+            Label analysisStatus = label(stage, "#statusLabel");
+            assertFalse(analysisStatus.isVisible());
+            assertFalse(analysisStatus.isManaged());
+            return null;
+        });
+        assertNotTruncatedAtSize(stage, 360, 600, "#distanceValue", "#speedValue");
+        assertNotTruncatedAtSize(stage, 300, 600, "#distanceValue", "#speedValue");
 
         var analysis = onFx(() -> stage.getScene().getRoot());
         selectAnalysisPlayer(stage, 3);
         assertStats(stage, "—", "—", STATS_INSUFFICIENT);
+        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
 
         selectAnalysisPlayer(stage, 21);
         try (Socket request = acceptRequest(server, "/player/21/stats")) {
@@ -269,6 +285,7 @@ class HomeQueryIT {
         }
         awaitStatus(stage, "#statsStatus", SERVER_FAILURE);
         assertStats(stage, "—", "—", SERVER_FAILURE);
+        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
         onFx(() -> {
             assertSame(analysis, stage.getScene().getRoot());
             Button retry = button(stage, "#statsRetry");
@@ -283,6 +300,8 @@ class HomeQueryIT {
         }
         awaitStatus(stage, "#statsStatus", STATS_ZERO);
         assertStats(stage, "0,0 m", "0,0 km/h", STATS_ZERO);
+        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
+        assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsStatus");
 
         selectAnalysisPlayer(stage, 7);
         try (Socket outdated = server.accept()) {
@@ -298,6 +317,85 @@ class HomeQueryIT {
         }
         awaitStatus(stage, "#statsStatus", "");
         assertStats(stage, "1000,0 m", "0,0 km/h", "");
+        assertNotTruncatedAtSize(stage, 300, 600, "#distanceValue", "#speedValue");
+    }
+
+    private static void assertNotTruncatedAtSize(Stage stage, double width, double height, String... labelIds)
+            throws Exception {
+        double[] previous = onFx(() -> new double[] {
+                stage.getWidth(),
+                stage.getHeight(),
+                stage.getScene().getWidth(),
+                stage.getScene().getHeight()
+        });
+        double chromeWidth = previous[0] - previous[2];
+        double chromeHeight = previous[1] - previous[3];
+        try {
+            resizeScene(stage, width, height, chromeWidth, chromeHeight);
+            onFx(() -> {
+                Parent root = stage.getScene().getRoot();
+                root.applyCss();
+                root.layout();
+                if (root instanceof ScrollPane scrollPane && scrollPane.getContent() instanceof Parent content) {
+                    content.applyCss();
+                    content.layout();
+                    root.layout();
+                }
+                assertEquals(width, stage.getScene().getWidth(), 2.0, "Scene should resize to target width");
+                assertEquals(height, stage.getScene().getHeight(), 2.0, "Scene should resize to target height");
+                for (String id : labelIds) {
+                    Label target = label(stage, id);
+                    Text rendered = (Text) target.lookup(".text");
+                    assertNotNull(rendered, "Expected rendered text node for " + id);
+                    assertEquals(target.getText(), rendered.getText(),
+                            "Label " + id + " should not be truncated at " + width + "x" + height);
+                    assertTrue(target.getHeight() >= target.prefHeight(target.getWidth()) - 1.0,
+                            "Label " + id + " should preserve full wrapped height at " + width + "x" + height);
+                    assertTrue(target.localToScene(target.getBoundsInLocal()).getMaxX() <= width + 1.0,
+                            "Label " + id + " should fit inside narrow viewport at " + width + "x" + height);
+                }
+                if (height <= 382 && root instanceof ScrollPane scrollPane && scrollPane.getContent() != null) {
+                    assertTrue(scrollPane.getContent().getBoundsInLocal().getHeight()
+                                    > scrollPane.getViewportBounds().getHeight(),
+                            "Short viewport should preserve full content height and enable scrolling");
+                    scrollPane.setVvalue(1.0);
+                    root.layout();
+                    Button back = button(stage, "#backButton");
+                    assertTrue(back.getHeight() >= back.prefHeight(-1) - 1.0,
+                            "Back button should preserve full height at " + width + "x" + height);
+                    scrollPane.setVvalue(0.0);
+                }
+                return null;
+            });
+        } finally {
+            resizeScene(stage, previous[2], previous[3], chromeWidth, chromeHeight);
+        }
+    }
+
+    private static void resizeScene(Stage stage, double width, double height, double chromeWidth, double chromeHeight)
+            throws Exception {
+        CountDownLatch resized = onFx(() -> {
+            var scene = stage.getScene();
+            CountDownLatch latch = new CountDownLatch(1);
+            Runnable check = () -> {
+                if (Math.abs(scene.getWidth() - width) <= 2.0 && Math.abs(scene.getHeight() - height) <= 2.0) {
+                    latch.countDown();
+                }
+            };
+            scene.widthProperty().addListener((obs, oldVal, newVal) -> check.run());
+            scene.heightProperty().addListener((obs, oldVal, newVal) -> check.run());
+            stage.setWidth(width + chromeWidth);
+            stage.setHeight(height + chromeHeight);
+            check.run();
+            return latch;
+        });
+        assertTrue(resized.await(WAIT_MS, TimeUnit.MILLISECONDS),
+                () -> "Timed out waiting for scene resize to " + width + "x" + height);
+        onFx(() -> {
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            return null;
+        });
     }
 
     @SuppressWarnings("unchecked")

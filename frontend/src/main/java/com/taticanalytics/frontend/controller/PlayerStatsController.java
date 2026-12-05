@@ -100,7 +100,7 @@ public class PlayerStatsController {
                 : String.format(PT_BR, "%.1f m", meters));
         speedValue.setText(String.format(PT_BR, "%.1f km/h", speedKmh));
         statsStatus.setText(meters == 0 && speedKmh == 0
-                ? "A API retornou zero para as duas métricas e não informa se houve quadros consecutivos."
+                ? "A API retornou zero para as duas métricas. Não há evidência de trecho consecutivo para distinguir ausência de movimento de lacunas entre quadros."
                 : "");
     }
 

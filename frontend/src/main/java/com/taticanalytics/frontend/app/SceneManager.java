@@ -95,5 +95,6 @@ public class SceneManager {
         if (!stage.isShowing()) {
             stage.show();
         }
+        root.applyCss();
     }
 }

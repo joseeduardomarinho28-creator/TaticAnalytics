@@ -119,7 +119,7 @@ public class HomeController {
         }
     }
 
-    private static String formatPlayer(TrackedEntitySummary player) {
+    static String formatPlayer(TrackedEntitySummary player) {
         if (player == null) {
             return "";
         }
