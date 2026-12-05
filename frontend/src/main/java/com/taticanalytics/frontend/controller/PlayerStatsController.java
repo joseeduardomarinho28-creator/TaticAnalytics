@@ -4,7 +4,7 @@ import java.util.Locale;
 import java.util.function.Supplier;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
 
@@ -12,21 +12,26 @@ import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.scene.Scene;
-import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.stage.Window;
 
 public class PlayerStatsController {
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
+    private static final String LOADING_MESSAGE = "Carregando estatísticas…";
+    private static final String INSUFFICIENT_MESSAGE =
+            "Dados insuficientes. O jogador apareceu em menos de dois quadros.";
+    private static final String AMBIGUOUS_ZERO_MESSAGE =
+            "A API retornou zero para as duas métricas. Não há evidência de trecho consecutivo para distinguir ausência de movimento de lacunas entre quadros.";
+
+    @FXML
+    private DataStateView statsState;
 
     @FXML
     private Label distanceValue;
     @FXML
     private Label speedValue;
     @FXML
-    private Label statsStatus;
-    @FXML
-    private Button statsRetry;
+    private Label statsNote;
 
     private ObservableValue<Boolean> showing;
     private Supplier<AnalyticsApiClient> apiClient;
@@ -37,10 +42,9 @@ public class PlayerStatsController {
 
     @FXML
     private void initialize() {
-        statsStatus.visibleProperty().bind(statsStatus.textProperty().isNotEmpty());
-        statsStatus.managedProperty().bind(statsStatus.visibleProperty());
-        statsRetry.managedProperty().bind(statsRetry.visibleProperty());
-        showing = statsStatus.sceneProperty()
+        statsNote.managedProperty().bind(statsNote.textProperty().isNotEmpty());
+        statsState.setOnRetry(this::loadStats);
+        showing = statsState.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
                 .orElse(false);
@@ -64,7 +68,6 @@ public class PlayerStatsController {
         loadStats();
     }
 
-    @FXML
     private void loadStats() {
         if (!showing.getValue() || playerId == null || pendingQuery != null) {
             return;
@@ -72,13 +75,13 @@ public class PlayerStatsController {
 
         distanceValue.setText("—");
         speedValue.setText("—");
-        statsRetry.setVisible(false);
+        statsNote.setText("");
         if (frameCount != null && frameCount < 2) {
-            statsStatus.setText("Dados insuficientes. O jogador apareceu em menos de dois quadros.");
+            statsState.showEmpty(INSUFFICIENT_MESSAGE);
             return;
         }
 
-        statsStatus.setText("Carregando estatísticas…");
+        statsState.showLoading(LOADING_MESSAGE, true);
         int requestedId = playerId;
         long version = ++queryVersion;
         pendingQuery = ApiTasks.submit(
@@ -99,16 +102,14 @@ public class PlayerStatsController {
                 ? String.format(PT_BR, "%.1f km", meters / 1000)
                 : String.format(PT_BR, "%.1f m", meters));
         speedValue.setText(String.format(PT_BR, "%.1f km/h", speedKmh));
-        statsStatus.setText(meters == 0 && speedKmh == 0
-                ? "A API retornou zero para as duas métricas. Não há evidência de trecho consecutivo para distinguir ausência de movimento de lacunas entre quadros."
-                : "");
+        statsNote.setText(meters == 0 && speedKmh == 0 ? AMBIGUOUS_ZERO_MESSAGE : "");
+        statsState.showContent();
     }
 
     private void showFailure(long version, Throwable error) {
         if (version == queryVersion) {
             pendingQuery = null;
-            statsStatus.setText(ApiErrorTranslator.report(error));
-            statsRetry.setVisible(true);
+            statsState.showFailure(error);
         }
     }
 
@@ -118,7 +119,6 @@ public class PlayerStatsController {
             queryVersion++;
             Task<PlayerStats> query = pendingQuery;
             pendingQuery = null;
-            statsStatus.setText("");
             query.cancel();
         }
     }

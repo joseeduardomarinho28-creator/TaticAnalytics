@@ -26,6 +26,7 @@ import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.app.TaticAnalyticsApplication;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.application.Platform;
@@ -58,6 +59,8 @@ class HomeQueryIT {
             "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
     private static final String RESPONSE_TIMEOUT =
             "O servidor demorou demais para responder. Tente novamente.";
+    private static final String STATS_MESSAGE = "#statsState .data-state-message";
+    private static final String STATS_RETRY = "#statsState .data-state-retry";
     private static final String STATS_LOADING = "Carregando estatísticas…";
     private static final String STATS_INSUFFICIENT =
             "Dados insuficientes. O jogador apareceu em menos de dois quadros.";
@@ -258,7 +261,7 @@ class HomeQueryIT {
                     {"totalDistance":1234.5,"maxSpeed":5,"maxSpeedKmh":21.8}
                     """);
         }
-        awaitStatus(stage, "#statsStatus", "");
+        awaitStats(stage, "");
         assertStats(stage, "1,2 km", "21,8 km/h", "");
         onFx(() -> {
             @SuppressWarnings("unchecked")
@@ -277,18 +280,19 @@ class HomeQueryIT {
         var analysis = onFx(() -> stage.getScene().getRoot());
         selectAnalysisPlayer(stage, 3);
         assertStats(stage, "—", "—", STATS_INSUFFICIENT);
-        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
+        // The empty state replaces the cards, so the page only needs to scroll below 320 px.
+        assertNotTruncatedAtSize(stage, 800, 280, STATS_MESSAGE);
 
         selectAnalysisPlayer(stage, 21);
         try (Socket request = acceptRequest(server, "/player/21/stats")) {
             writeJsonResponse(request, "503 Service Unavailable", "{}");
         }
-        awaitStatus(stage, "#statsStatus", SERVER_FAILURE);
+        awaitStats(stage, SERVER_FAILURE);
         assertStats(stage, "—", "—", SERVER_FAILURE);
-        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
+        assertNotTruncatedAtSize(stage, 800, 320, STATS_MESSAGE);
         onFx(() -> {
             assertSame(analysis, stage.getScene().getRoot());
-            Button retry = button(stage, "#statsRetry");
+            Button retry = button(stage, STATS_RETRY);
             assertTrue(retry.isVisible());
             retry.fire();
             return null;
@@ -298,10 +302,10 @@ class HomeQueryIT {
                     {"totalDistance":0,"maxSpeed":0,"maxSpeedKmh":0}
                     """);
         }
-        awaitStatus(stage, "#statsStatus", STATS_ZERO);
+        awaitStats(stage, STATS_ZERO);
         assertStats(stage, "0,0 m", "0,0 km/h", STATS_ZERO);
-        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
-        assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsStatus");
+        assertNotTruncatedAtSize(stage, 800, 320, "#statsNote");
+        assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsNote");
 
         selectAnalysisPlayer(stage, 7);
         try (Socket outdated = server.accept()) {
@@ -315,7 +319,7 @@ class HomeQueryIT {
                         """);
             }
         }
-        awaitStatus(stage, "#statsStatus", "");
+        awaitStats(stage, "");
         assertStats(stage, "1000,0 m", "0,0 km/h", "");
         assertNotTruncatedAtSize(stage, 300, 600, "#distanceValue", "#speedValue");
     }
@@ -412,9 +416,35 @@ class HomeQueryIT {
         onFx(() -> {
             assertEquals(distance, label(stage, "#distanceValue").getText());
             assertEquals(speed, label(stage, "#speedValue").getText());
-            assertEquals(status, label(stage, "#statsStatus").getText());
+            assertEquals(status, statsText(stage));
             return null;
         });
+    }
+
+    private static DataStateView statsView(Stage stage) {
+        return (DataStateView) stage.getScene().lookup("#statsState");
+    }
+
+    private static String statsText(Stage stage) {
+        return label(stage, statsView(stage).getState() == DataStateView.State.CONTENT ? "#statsNote" : STATS_MESSAGE)
+                .getText();
+    }
+
+    private static void awaitStats(Stage stage, String expected) throws Exception {
+        CountDownLatch matched = onFx(() -> {
+            CountDownLatch changed = new CountDownLatch(1);
+            if (expected.equals(statsText(stage))) {
+                changed.countDown();
+            }
+            statsView(stage).stateProperty().addListener((observable, oldState, newState) -> {
+                if (expected.equals(statsText(stage))) {
+                    changed.countDown();
+                }
+            });
+            return changed;
+        });
+        assertTrue(matched.await(WAIT_MS, TimeUnit.MILLISECONDS),
+                () -> "Expected the statistics panel to display: " + expected);
     }
 
     private static void verifyPromptPreservedOnReshow(Stage stage, ServerSocket server) throws Exception {
