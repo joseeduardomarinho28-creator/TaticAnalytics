@@ -66,3 +66,62 @@ Clientes HTTP — especialmente clientes Java 17 — devem:
 
 1. **Validar o tamanho do arquivo antes do envio**, rejeitando localmente arquivos acima do limite configurado (20 MiB por padrão) com mensagem clara ao usuário.
 2. **Tratar `IOException` durante o upload** considerando que um encerramento antecipado da conexão pode representar rejeição por tamanho no servidor, evitando depender exclusivamente de receber o status `413` ou usar `expectContinue(true)` como contorno.
+
+## Núcleo como biblioteca (TA-86)
+
+`mvn package` gera, além da API, um JAR só com o núcleo de análise.
+
+| Artefato em `target/` | Conteúdo |
+| --- | --- |
+| `java_core-1.0-SNAPSHOT.jar` | API executável do Spring Boot (`java -jar`), o artefato principal, como antes. |
+| `java_core-1.0-SNAPSHOT-core.jar` | `model.*`, `AnalyticsService`, `service.event.*`, `service.strategy.*` e `util.MatchConstants`. |
+
+Ficam fora do JAR do núcleo `Application`, `Main`, o controller, a configuração web, o tratamento de exceções, `MatchStore`, a leitura e exportação de arquivos (`io.*`), `validation.*` e `util.LogSanitizer`. Quem consome a biblioteca monta a própria lista de `FrameData`; as validações que o parser aplica na leitura não são executadas.
+
+### Decisão
+
+Fazer o corte com uma execução extra do `maven-jar-plugin`, no mesmo módulo. O ganho prático hoje é pequeno, porque o frontend consome a API por HTTP. O ganho é acadêmico: o artefato demonstra que o motor de análise roda sem a API, e o exemplo no CI acusa quando um caminho exercitado do núcleo passa a depender de uma classe de fora. O custo é um bloco no `pom.xml`, um arquivo de exemplo, um passo no CI e um JAR de cerca de 28 KB no `mvn package`. O `mvn test` não muda.
+
+A separação em módulos Maven foi descartada por enquanto, pois exigiria um POM pai e mudanças nos caminhos e no CI. Consequências de manter um módulo:
+
+- O compilador não impõe a fronteira. Uma nova dependência do núcleo fora da lista de `includes` do `pom.xml` precisa ser adicionada ali.
+- Os dois JARs compartilham o mesmo POM, então as coordenadas Maven do núcleo trazem as dependências da API, a menos que o consumidor as exclua.
+
+Revisar a decisão quando houver um segundo consumidor real da biblioteca.
+
+### Gerar e testar
+
+Na pasta `java_core`:
+
+```powershell
+mvn clean package
+java -cp target/java_core-1.0-SNAPSHOT-core.jar examples/core-consumer/CoreConsumer.java
+```
+
+O [exemplo consumidor](examples/core-consumer/CoreConsumer.java) chama o `AnalyticsService` com uma lista de `FrameData` montada em código e termina com `Core JAR consumer: OK`. Ele roda só com o JAR do núcleo no classpath. O `javac` pode avisar `unknown enum constant Include.ALWAYS`, porque `TrackedEntitySummary` tem anotações do Jackson; adicione `jackson-annotations` ao classpath para remover o aviso. Para serializar esse record com os nomes `team_id` e `frame_count`, use `jackson-databind`. A anotação `@Service` só tem efeito em um consumidor com Spring, que precisa registrar o `AnalyticsService` no próprio contexto.
+
+### Consumir pelo Maven
+
+Instale os artefatos no repositório local com `mvn install` e declare o classificador `core` no projeto consumidor. A exclusão evita trazer o `spring-boot-starter-web` e o restante das dependências da API.
+
+```xml
+<dependency>
+  <groupId>com.taticanalytics</groupId>
+  <artifactId>java_core</artifactId>
+  <version>1.0-SNAPSHOT</version>
+  <classifier>core</classifier>
+  <exclusions>
+    <exclusion>
+      <groupId>*</groupId>
+      <artifactId>*</artifactId>
+    </exclusion>
+  </exclusions>
+</dependency>
+<dependency>
+  <groupId>com.fasterxml.jackson.core</groupId>
+  <artifactId>jackson-annotations</artifactId>
+  <version>2.15.4</version>
+</dependency>
+```
+
+Os artefatos não são publicados em um repositório remoto.
