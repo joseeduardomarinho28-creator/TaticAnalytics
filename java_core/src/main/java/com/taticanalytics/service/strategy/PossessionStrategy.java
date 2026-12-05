@@ -84,7 +84,20 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
         return calculate(frames, params, null);
     }
 
-    /** Also reports this calculation's events to the supplied observer, when present. */
+    /**
+     * Calculates possession and also reports this calculation's changes to {@code observer}.
+     *
+     * <p>The observer is not registered and is not kept after the call. Subscribers added with
+     * {@link #addObserver} still receive the same events, before {@code observer}. If {@code observer} is
+     * also one of those subscribers (the same instance), it receives each event once. Delivery is
+     * synchronous: an exception from any receiver aborts the calculation, and receivers that come later
+     * miss that event.
+     *
+     * <p>{@link #calculate(List, MetricParams)} delegates here with a {@code null} observer. A subclass that
+     * overrides only that two-argument method is not reached by a direct call to this one.
+     *
+     * @param observer receiver for this calculation, or {@code null} for none
+     */
     public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params, PossessionObserver observer) {
 
         // The old methods received the radius as a parameter. Now it arrives packed in `params`.
@@ -142,10 +155,14 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
                         previousPlayerId,
                         newPlayerId,
                         newPossessor == null ? null : newPossessor.getTeamId());
+                // The loop walks a snapshot of the subscriptions, so we note whether THIS delivery
+                // already reached the local observer, even if it unsubscribes while being called.
+                boolean reachedLocalObserver = false;
                 for (PossessionObserver subscriber : observers) {
+                    reachedLocalObserver |= subscriber == observer;
                     subscriber.onPossessionChange(event);
                 }
-                if (observer != null) {
+                if (observer != null && !reachedLocalObserver) {
                     observer.onPossessionChange(event);
                 }
             }
