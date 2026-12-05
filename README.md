@@ -12,6 +12,7 @@ TaticAnalytics turns football tracking data into player distance and top speed, 
   - [Prerequisites](#prerequisites)
   - [Installation](#installation)
 - [Usage](#usage)
+- [Design Patterns](#design-patterns)
 - [Dados de entrada](#dados-de-entrada)
   - [Contrato JSON de tracking v1](#contrato-json-de-tracking-v1)
 - [Roadmap](#roadmap)
@@ -60,6 +61,18 @@ curl http://localhost:8080/api/v1/analytics/player/7/stats
 ```
 
 On Windows PowerShell, use `curl.exe`. See [Running the Project](docs/README.md#running-the-project) for console and CSV usage and the [REST API reference](docs/README.md#rest-api) for possession, heatmaps, and query parameters.
+
+## Design Patterns
+
+The Java core applies seven patterns. The [Design Patterns guide](docs/README.md#design-patterns) holds the full notes, trade-offs, and canonical Mermaid diagrams for Strategy and Observer.
+
+- **[Strategy](docs/README.md#design-pattern-strategy-ta-77)** — `MetricCalculationStrategy<T>`, `MetricParams`, `DistanceSpeedStrategy`, `PossessionStrategy`, and `HeatmapStrategy` (`com.taticanalytics.service.strategy`), delegated by `AnalyticsService` (`com.taticanalytics.service`): isolates each metric algorithm behind one contract and avoids duplicating possession logic between player and team views.
+- **[Observer](docs/README.md#observer-pattern-ta-78)** — `PossessionObserver`, `PossessionTimelineObserver`, and `PossessionChangeEvent` (`com.taticanalytics.service.event`) with `PossessionStrategy` (`com.taticanalytics.service.strategy`), exposed for per-player possession through `AnalyticsService`: builds a possession timeline during the same calculation pass without changing the `Map<Integer, Double>` return contract or rescanning frames.
+- **[Data Transfer Object (DTO)](docs/README.md#data-transfer-object-dto)** — `TrackingFileDTO`, `FrameDataDTO`, and `EntityDTO` (`com.taticanalytics.io.dto`), mapped by `JsonFrameParser` (`com.taticanalytics.io`): isolates Jackson deserialization and nullable wrapper fields from the domain model so missing JSON values are detected instead of silently defaulting to zero.
+- **[Informal factory](docs/README.md#entity-selection-informal-factory)** — `JsonFrameParser.mapEntity` (`com.taticanalytics.io`): centralizes required-field checks, coordinate sanitization, and `type`-based instantiation of `Player`, `Ball`, or `Referee` in one `switch` before frame integrity checks, avoiding a factory hierarchy for three subtypes.
+- **[Immutable objects](docs/README.md#immutable-objects)** — `PossessionChangeEvent` (`com.taticanalytics.service.event`), `MetricParams` (`com.taticanalytics.service.strategy`), `PlayerStats`, and `TrackedEntitySummary` (`com.taticanalytics.model`): prevents observers, callers, or serialization code from mutating published events, calculation inputs, or computed results after construction.
+- **[Dependency injection](docs/README.md#dependency-injection)** — `AnalyticsController` (`com.taticanalytics.controller`) receiving `AnalyticsService` and `MatchStore` (`com.taticanalytics.service`), and `MatchStore` receiving `JsonFrameParser` (`com.taticanalytics.io`): declares Spring collaborators explicitly via `final` constructor parameters, simplifying unit tests and `@MockBean` substitution.
+- **[Centralized error handling](docs/README.md#centralized-error-handling)** — `GlobalExceptionHandler` (`com.taticanalytics.exception`): maps API exceptions to consistent JSON error payloads and server-side logging rules in one `@ControllerAdvice` instead of repeating `try`/`catch` blocks across endpoints.
 
 ## Dados de entrada
 
