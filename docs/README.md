@@ -112,13 +112,13 @@ The patterns applied inside these packages, with their classes and trade-offs, a
 
 ### Frontend architecture decision (TA-87)
 
-The confirmed frontend decision (Linear TA-87) uses JavaFX 21 for the desktop client. FXML defines the layouts, Scene Builder supports visual editing, and the client will call the TaticAnalytics REST API over HTTP. [GitHub issue #47](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/47)
+The confirmed frontend decision (Linear TA-87) uses JavaFX 21 for the desktop client. FXML defines the layouts, Scene Builder supports visual editing, and the client calls the TaticAnalytics REST API over HTTP. [GitHub issue #47](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/47)
 
 - JavaFX 21 supports JDK 17, which matches the Java core and its CI build. [JavaFX 21 release notes](https://gluonhq.com/products/javafx/openjfx-21-release-notes/)
 - FXML keeps layout separate from controller logic. Scene Builder lets the team edit those layouts visually.
 - HTTP keeps the desktop client independent of the Java core's classes. The client needs a running API and depends on its endpoints, response formats, and error handling. Another client can use the same API.
 
-José Eduardo owns the frontend and will reduce its scope if the deadline gets tight. The standalone Maven module and initial window are in development under [TA-88](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48).
+José Eduardo owns the frontend and will reduce its scope if the deadline gets tight. The client is a standalone Maven module in [`frontend/`](../frontend/), started under [TA-88](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48). Its [README](../frontend/README.md) explains how to run and package it.
 
 ---
 
@@ -189,7 +189,7 @@ The four strategy fields are one `DistanceSpeedStrategy`, two `PossessionStrateg
 
 ### Observer pattern (TA-78)
 
-`PossessionStrategy` publishes an immutable `PossessionChangeEvent` synchronously to its subscribers when the selected player id changes. It emits the first acquisition and changes to or from a loose or missing ball, as well as changes between players on the same team. The event has `frameId`, `timestamp` in seconds, `previousPlayerId`, `newPlayerId`, and `teamId` for the new possessor. A null player id means nobody held possession. `teamId` is null when `newPlayerId` is null.
+`PossessionStrategy` publishes an immutable `PossessionChangeEvent` synchronously to its subscribers, and to an observer passed to the call, when the selected player id changes. It emits the first acquisition and changes to or from a loose or missing ball, as well as changes between players on the same team. The event has `frameId`, `timestamp` in seconds, `previousPlayerId`, `newPlayerId`, and `teamId` for the new possessor. A null player id means nobody held possession. `teamId` is null when `newPlayerId` is null.
 
 Events describe the change observed between processed frames, even after a frame gap or when a non-positive elapsed time credits no possession. Frame continuity (`frameId - previousFrameId == 1`) and positive elapsed time (`deltaTime > 0`) still restrict the accumulated possession totals ([continuity rule](#frame-continuity-rule)). `AnalyticsService` offers observation of the per-player strategy only, in two ways (TA-83): an observer passed to one call, which is not registered, and a subscription that covers every per-player calculation on the same strategy instance until it is removed. `Main` passes a new `PossessionTimelineObserver` to its call to print the timeline; see the [limits of observation](#observing-possession-ta-83). The per-team strategy (`PossessionStrategy.perTeam()`) is not observable through the facade, though callers holding it directly can use `addObserver` and receive events carrying player IDs while seconds are grouped by `teamId`. The HTTP endpoints return aggregate metrics. [TA-78 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/90)
 
@@ -201,10 +201,8 @@ sequenceDiagram
     participant T as PossessionTimelineObserver
 
     M->>T: new
-    M->>S: addPossessionObserver(timeline)
-    S->>P: addObserver(timeline)
-    M->>S: calculatePossessionTimePerPlayer(frames)
-    S->>P: calculate(frames, params)
+    M->>S: calculatePossessionTimePerPlayer(frames, radius, timeline)
+    S->>P: calculate(frames, params, timeline)
     loop each frame
         opt possessor id differs from previous processed frame
             P->>T: onPossessionChange(event)
@@ -212,8 +210,6 @@ sequenceDiagram
     end
     P-->>S: seconds per player id
     S-->>M: seconds per player id
-    M->>S: removePossessionObserver(timeline) in finally
-    S->>P: removeObserver(timeline)
     M->>T: getEvents()
     T-->>M: copy of the event list
 ```
@@ -223,8 +219,8 @@ sequenceDiagram
 **Trade-offs:**
 
 - Delivery runs on the calculating thread. A slow observer slows the calculation, and an exception from an observer aborts it.
-- Registrations stay on the `PossessionStrategy` instance. In the Spring application `AnalyticsService` is a shared singleton bean holding shared strategy instances, so an observer registered on it would receive events from every per-player calculation on that instance, including concurrent ones; injecting a shared `PossessionStrategy` into separate `AnalyticsService` instances has the same effect. `CopyOnWriteArrayList` protects the registration list against concurrent modification, while `PossessionTimelineObserver` stores events in a plain `ArrayList` that keeps appending across calculations and is not thread-safe. To avoid mixing calculations, use a dedicated strategy instance (e.g., a fresh `new AnalyticsService()` or a dedicated `PossessionStrategy`) and a dedicated `PossessionTimelineObserver` collector per calculation, and unsubscribe in a `finally` block whenever the strategy instance may be reused, as `Main` does.
-- Subscription is not part of `MetricCalculationStrategy`. `AnalyticsService` checks `instanceof PossessionStrategy`, so a substitute per-player strategy of another class cannot publish through the service.
+- Subscriptions stay on the `PossessionStrategy` instance. In the Spring application `AnalyticsService` is a shared singleton bean, so a subscriber added to it receives events from every per-player calculation on its strategy, including concurrent ones, and the events do not say which calculation produced them. The same happens when separate `AnalyticsService` instances share one `PossessionStrategy`. `CopyOnWriteArrayList` protects the subscription list, and the methods of `PossessionTimelineObserver` are synchronized, but a timeline that is subscribed or reused keeps appending and mixes calculations. For a timeline of one calculation, pass a new collector to that call, as `Main` does ([Observing possession](#observing-possession-ta-83)).
+- Observation is not part of `MetricCalculationStrategy`. `addPossessionObserver` requires an `instanceof PossessionStrategy`, and the overload that takes an observer requires that exact class, so a substitute per-player strategy of another class cannot publish through the service.
 
 ### Data Transfer Object (DTO)
 
@@ -251,7 +247,7 @@ sequenceDiagram
 
 **Why not JavaBeans with setters?** These objects represent finished facts or inputs, and nothing needs to change them after construction. **Trade-off:** a different value requires a new object.
 
-Immutability is not general in the model. `Entity` has `setX` and `setY`, `Player` has `setTeamId`, and `HeatmapGrid.addTime` accumulates values. `FrameData.getEntities()` returns a read-only view and `HeatmapGrid.getGrid()` returns a copy ([Class Guide](#framedata)). `MatchStore` applies `List.copyOf` to the frame list, which fixes the list and leaves its objects mutable. Records are shallow too: `FrameDataDTO` and `TrackingFileDTO` hold a list or a `JsonNode`.
+Immutability is not general in the model. `Entity` has `setX` and `setY`, `Player` has `setTeamId`, and `HeatmapGrid.addTime` accumulates values. The entity setters and `FrameData.addEntity` work while a frame is being built and throw `UnsupportedOperationException` after `FrameData.freeze()` ([limits](#framedata)). `MatchStore` applies `List.copyOf` to the frame list and freezes every frame before publishing it, so the sample and the uploads it returns are read-only. Frames taken directly from `JsonFrameParser`, as in `Main`, stay editable. `FrameData.getEntities()` returns a read-only view and `HeatmapGrid.getGrid()` returns a copy. Records are shallow: `FrameDataDTO` and `TrackingFileDTO` hold a list or a `JsonNode`.
 
 ### Dependency injection
 
@@ -296,30 +292,30 @@ flowchart TD
 classDiagram
     class Entity {
         <<abstract>>
-        +int id
-        +double x
-        +double y
+        -int id
+        -double x
+        -double y
     }
     class Player {
-        +int teamId
+        -int teamId
     }
     class Referee
     class Ball
     class FrameData {
-        +int frameId
-        +double timestamp
-        +List~Entity~ entities
+        -int frameId
+        -double timestamp
+        -List~Entity~ entities
     }
     class PlayerStats {
-        +double totalDistance
-        +double maxSpeed
+        -double totalDistance
+        -double maxSpeed
     }
     class HeatmapGrid {
-        +int rows
-        +int cols
-        +double fieldWidth
-        +double fieldHeight
-        +double[][] grid
+        -int rows
+        -int cols
+        -double fieldWidth
+        -double fieldHeight
+        -double[][] grid
     }
 
     Entity <|-- Player
@@ -932,7 +928,7 @@ All three algorithms require `frame.getFrameId() - previousFrameId == 1` before 
 ## Current Limitations
 
 - Uploaded matches are kept in a bounded in-memory cache (4 matches per instance) without persistence across restarts or authentication; keep the API bound to loopback (`127.0.0.1`) for local use.
-- The console app exports CSV and `ExportService` writes to disk. A download endpoint remains planned, following the [player-list endpoint](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34).
+- The console app exports CSV and `ExportService` writes to disk. A REST download endpoint remains planned.
 - Frame gaps can reduce metric totals when observations are missing. [Validation against real CV output](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/42) is planned.
 - `WebConfig` restricts browser CORS on `/api/v1/analytics/**` to explicit origins configured in `taticanalytics.cors.allowed-origins` (TA-83), but the API still has no authentication; any reachable non-browser client or page on an allowed origin can upload matches.
 
@@ -945,6 +941,7 @@ All three algorithms require `frame.getFrameId() - previousFrameId == 1` before 
 | [`java_core/`](../java_core/) | Maven module with the Java analytics engine, console entry point (`Main`), and Spring Boot entry point (`Application`). |
 | [`java_core/src/main/java/com/taticanalytics/`](../java_core/src/main/java/com/taticanalytics/) | Domain models, tracking I/O (`JsonFrameParser` and `ExportService`), strategies, validation, and HTTP adapters. See the [Class Guide](#class-guide). |
 | [`java_core/src/test/java/com/taticanalytics/`](../java_core/src/test/java/com/taticanalytics/) | Java unit and web-layer tests. |
+| [`frontend/`](../frontend/) | JavaFX desktop client of the REST API, with its own Maven build and [README](../frontend/README.md). |
 | [`cv_pipeline/`](../cv_pipeline/) | Python tools for video inspection, calibration, detection, and tracking JSON export and validation. |
 | [`cv_pipeline/configs/`](../cv_pipeline/configs/) | Reproducible configuration for the TA-53 single-frame detection experiment. |
 | [`cv_pipeline/tests/`](../cv_pipeline/tests/) | Python tests, including synthetic video and contract fixtures. |
@@ -994,6 +991,6 @@ Update the affected documentation in the same pull request as the code that chan
 
 - **Merged.** The REST API validates [query parameters](#rest-api) for both possession endpoints and the heatmap endpoint. [TA-68 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/91)
 - **Implemented (TA-81).** The REST API accepts uploaded tracking JSON files via `POST /api/v1/analytics/matches` and serves analytics for an uploaded match via `matchId`, while keeping the bundled sample as the default. [Issue #41](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41)
-- **In progress.** Set up the [initial JavaFX desktop module (TA-88)](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48).
+- **Implemented (TA-88).** The [JavaFX desktop module](../frontend/README.md) calls the REST API. [Issue #48](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48)
 - **Planned.** [Filter out-of-play and half-time intervals](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/44) and [package the core as a reusable Java library](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/46).
-- **Planned.** Add a REST CSV download after the [player-list endpoint](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34).
+- **Planned.** Add a REST CSV download.
