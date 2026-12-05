@@ -60,7 +60,7 @@ Its internal design separates domain modeling, data loading, and analytical logi
 - **Observer pattern for possession (TA-78).** Java callers can subscribe to changes of possessor. The console prints a timeline for the bundled match. See [Observer pattern](#observer-pattern-ta-78).
 - A **Spring Boot REST API** (`AnalyticsController` + `MatchStore`) exposing tracked entities, player stats, possession (per player/team), heatmaps, and multipart match uploads (`POST /api/v1/analytics/matches`) with optional `matchId` selection and bounded in-memory retention (TA-81).
 - **Global exception handling** (`GlobalExceptionHandler`) returning standardized JSON error responses (`400`, `404`, `413`, `415`, `500`) instead of raw stack traces while logging sanitized diagnostics server-side.
-- **CORS configuration** (`WebConfig`) allowing cross-origin requests to the API.
+- **CORS configuration (TA-83)** (`WebConfig`) restricting cross-origin browser requests on `/api/v1/analytics/**` to an explicit, configurable list of origins (`taticanalytics.cors.allowed-origins`) with `GET` and `POST` only.
 - An **export service** (`ExportService`, a Spring `@Service`) that writes results to JSON and CSV files. The console app uses it to export player stats to CSV when given an output path. See [Running the Project](#running-the-project).
 
 ---
@@ -319,7 +319,7 @@ classDiagram
 
 **Package:** `com.taticanalytics.config`
 
-**Responsibility:** configures CORS for the `/api/**` routes, currently allowing all origins.
+**Responsibility:** registers a `CorsFilter` scoped to `/api/v1/analytics/*` (`/api/v1/analytics/**`) using explicit HTTP(S) origins from `taticanalytics.cors.allowed-origins` (defaulting to `http://localhost:3000` and `http://127.0.0.1:3000`). Normalizes explicit default ports (`:80` for `http`, `:443` for `https`), rejects wildcards, paths, or malformed entries at startup, and permits only `GET` and `POST` with `Accept` and `Content-Type` headers without credentials. Running before `DispatcherServlet` preserves CORS headers on `413`/`415` responses for allowed origins and rejects blocked origins with `403` before multipart parsing.
 
 ### `GlobalExceptionHandler`
 
@@ -524,7 +524,7 @@ For `400` upload rejections, the API preserves the friendly client message while
 
 **Oversized uploads (`413`) and HTTP/1.1 clients (Java 17).** The server enforces multipart size limits and keeps Tomcat's bounded swallow limit (`max-swallow-size`) rather than draining unbounded request bodies. When an upload exceeds the limit by more than the swallow buffer over HTTP/1.1, Tomcat may close the TCP connection right after writing the `413` response. In loopback verification, `curl.exe` and Python `http.client` reliably receive `413`, whereas JDK 17's `java.net.http.HttpClient` can raise an `IOException` before reading the `413` status (both with and without `expectContinue(true)`). Clients should validate the file size locally before uploading (20 MiB default) and treat an `IOException` during upload as a potential early close after server-side size rejection instead of relying solely on HTTP `413`.
 
-**Local loopback vs. exposing the API.** CORS currently allows all origins (`*`) for `/api/**` (scoping is tracked under [TA-83 / issue #43](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/43)), and `POST /api/v1/analytics/matches` has no authentication yet. Running with `--server.address=127.0.0.1` restricts access to local loopback, whereas omitting `--server.address` binds to all network interfaces (`0.0.0.0`), allowing any reachable client or browser origin to upload four files and evict cached matches. Keep the server bound to `127.0.0.1` for local development and do not expose it directly on external networks without authentication, restricted CORS, and a reverse proxy. See [WebConfig](../java_core/src/main/java/com/taticanalytics/config/WebConfig.java) for the configured methods and headers.
+**Local loopback vs. exposing the API (TA-83).** `WebConfig` restricts browser CORS on `/api/v1/analytics/**` to the explicit origins in `taticanalytics.cors.allowed-origins` (default: `http://localhost:3000,http://127.0.0.1:3000`), allowing `GET` and `POST`, headers `Accept` and `Content-Type`, and no credentials. Explicit default ports (`:80` for `http`, `:443` for `https`) are normalized to match browser `Origin` headers, and setting an empty value disables cross-origin browser access. Unlisted origins, disallowed methods, or disallowed preflight headers receive HTTP `403 Forbidden` without `Access-Control-Allow-Origin` (rejected before multipart parsing), while allowed origins preserve CORS headers on `413`/`415` upload errors (subject to Tomcat's early connection close under `max-swallow-size` above). Native HTTP clients (JavaFX, `curl`) and same-origin requests do not require CORS. However, `POST /api/v1/analytics/matches` still has no authentication: omitting `--server.address=127.0.0.1` binds to all network interfaces (`0.0.0.0`), allowing any reachable non-browser client—or a page served from an allowed origin—to upload four files and evict cached matches. Keep the server bound to `127.0.0.1` for local development and do not expose it directly on external networks without authentication and a reverse proxy. See [`java_core/README.md`](../java_core/README.md#uso-local-e-política-cors) and [WebConfig](../java_core/src/main/java/com/taticanalytics/config/WebConfig.java).
 
 ---
 
@@ -701,7 +701,7 @@ Distance is in meters and max speed in m/s. If the file cannot be written, `Main
 mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081"
 ```
 
-This starts the embedded Tomcat server bound to loopback (`127.0.0.1:18081`) and exposes the endpoints documented in [REST API](#rest-api). Running `mvn spring-boot:run` without `--server.address` binds to all interfaces on port `8080`; avoid exposing the API beyond loopback until authentication and CORS scoping (TA-83) are in place.
+This starts the embedded Tomcat server bound to loopback (`127.0.0.1:18081`) and exposes the endpoints documented in [REST API](#rest-api). Override `taticanalytics.cors.allowed-origins` with `--taticanalytics.cors.allowed-origins=...` when serving a browser client from another origin (or pass an empty value to disable cross-origin browser requests). Running `mvn spring-boot:run` without `--server.address` binds to all interfaces on port `8080`; because authentication is not implemented yet, avoid exposing the API beyond loopback.
 
 ---
 
@@ -722,6 +722,7 @@ At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cas
 - `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, sanitized `WARN` diagnostics for invalid uploaded JSON, and HTTP 500 on sample load or internal upload I/O failures.
 - `AnalyticsEntityListingTest` checks the JSON returned by the entity listing route for populated and empty matches.
 - `MatchUploadIntegrationTest` starts the embedded server on an ephemeral loopback port (`@SpringBootTest`) and covers multipart uploads, `matchId` selection across all five routes while preserving the bundled sample, `400`/`404`/`413`/`415` error handling (including invalid UTF-8 and both multipart limits), FIFO eviction of the 4-match cache, and concurrent uploads.
+- `WebConfigTest` covers the TA-83 CORS policy on `/api/v1/analytics/**`: default and overridden `taticanalytics.cors.allowed-origins`, empty-value disabling, default-port (`:80`/`:443`) normalization, startup validation rejecting wildcards/paths/malformed values, `GET`/`POST` preflight and actual requests, `403` rejections for unlisted origins/methods/headers, native and same-origin bypass, and CORS header preservation on `415` responses (with `413` covered in `MatchUploadIntegrationTest`).
 - `JsonFrameParserTest` — covers the unified DTO-based tracking reader across JSON strings, disk files (`Path` with `@TempDir`), classpath resources (including packaged JARs), and upload streams (`parseUpload`): I/O vs invalid-data exception separation (`InvalidTrackingDataException` vs `IOException`), error-formatting paths (missing file/resource, null/empty/blank inputs, directories vs malformed JSON, concise messages with chained causes and no duplicate `ERROR` logs), v1 contract enforcement, sanitized and per-parse capped unknown-type `WARN` logs, preserved legacy tolerances, and TA-76 coordinate/frame integrity rules.
 - `LogSanitizerTest` — covers control-character escaping and length truncation for untrusted log inputs.
 - `ExportServiceTest` — covers `ExportService` being picked up by Spring as a bean and the CSV output (header, rows, decimal dot, header-only file for an empty list, creation of missing parent folders, heatmap grid), all written to a temporary folder (`@TempDir`).
@@ -778,7 +779,7 @@ All three algorithms require `frame.getFrameId() - previousFrameId == 1` before 
 - Uploaded matches are kept in a bounded in-memory cache (4 matches per instance) without persistence across restarts or authentication; keep the API bound to loopback (`127.0.0.1`) for local use.
 - The console app exports CSV and `ExportService` writes to disk. A download endpoint remains planned, following the [player-list endpoint](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34).
 - Frame gaps can reduce metric totals when observations are missing. [Validation against real CV output](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/42) is planned.
-- `WebConfig` currently allows all origins. [CORS scoping for a real client](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/43) is planned.
+- `WebConfig` restricts browser CORS on `/api/v1/analytics/**` to explicit origins configured in `taticanalytics.cors.allowed-origins` (TA-83), but the API still has no authentication; any reachable non-browser client or page on an allowed origin can upload matches.
 
 ---
 
