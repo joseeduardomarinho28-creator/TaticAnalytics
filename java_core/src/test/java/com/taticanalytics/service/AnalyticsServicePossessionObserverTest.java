@@ -3,6 +3,7 @@ package com.taticanalytics.service;
 // LIBRARY: JUnit 5
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // Domain model and event imports
@@ -11,6 +12,7 @@ import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.service.event.PossessionChangeEvent;
 import com.taticanalytics.service.event.PossessionObserver;
+import com.taticanalytics.service.event.PossessionTimelineObserver;
 import com.taticanalytics.service.strategy.DistanceSpeedStrategy;
 import com.taticanalytics.service.strategy.HeatmapStrategy;
 import com.taticanalytics.service.strategy.MetricCalculationStrategy;
@@ -137,5 +139,71 @@ public class AnalyticsServicePossessionObserverTest {
                 new DistanceSpeedStrategy(), customStrategy, PossessionStrategy.perTeam(), new HeatmapStrategy());
 
         assertEquals(expected, service.calculatePossessionTimePerPlayer(List.of()));
+        List<PossessionChangeEvent> received = new ArrayList<>();
+        assertThrows(UnsupportedOperationException.class,
+                () -> service.calculatePossessionTimePerPlayer(List.of(), 2.0, received::add));
+        assertTrue(received.isEmpty());
+    }
+
+    @Test
+    public void shouldNotSkipASubclassOverrideWhenAnObserverIsPassed() {
+        Map<Integer, Double> expected = Map.of(999, 42.0);
+        PossessionStrategy subclass = new PossessionStrategy(Player::getId) {
+            @Override
+            public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params) {
+                return expected;
+            }
+        };
+        AnalyticsService service = new AnalyticsService(
+                new DistanceSpeedStrategy(), subclass, PossessionStrategy.perTeam(), new HeatmapStrategy());
+        List<FrameData> frames = List.of(frame(1, new Ball(0, 0.0, 0.0)));
+        List<PossessionChangeEvent> received = new ArrayList<>();
+
+        assertEquals(expected, service.calculatePossessionTimePerPlayer(frames));
+        assertThrows(UnsupportedOperationException.class,
+                () -> service.calculatePossessionTimePerPlayer(frames, 2.0, received::add));
+        assertTrue(received.isEmpty());
+    }
+
+    @Test
+    public void shouldDeliverOnceWhenTheLocalObserverIsAlsoSubscribed() {
+        List<FrameData> frames = List.of(
+                frame(1, new Ball(0, 0.0, 0.0)),
+                frame(2, new Ball(0, 29.5, 30.0)));
+        AnalyticsService service = new AnalyticsService();
+        PossessionTimelineObserver subscribed = new PossessionTimelineObserver();
+        PossessionTimelineObserver other = new PossessionTimelineObserver();
+        service.addPossessionObserver(subscribed);
+        service.addPossessionObserver(other);
+
+        service.calculatePossessionTimePerPlayer(frames, 2.0, subscribed);
+
+        assertEquals(2, subscribed.getEvents().size());
+        assertEquals(subscribed.getEvents(), other.getEvents());
+        // The subscription is still there for calculations without a local observer.
+        service.calculatePossessionTimePerPlayer(frames);
+        assertEquals(4, subscribed.getEvents().size());
+    }
+
+    @Test
+    public void shouldDeliverOnceWhenTheObserverUnsubscribesDuringTheDelivery() {
+        List<FrameData> frames = List.of(
+                frame(1, new Ball(0, 0.0, 0.0)),
+                frame(2, new Ball(0, 29.5, 30.0)));
+        AnalyticsService service = new AnalyticsService();
+        List<Integer> deliveredFrames = new ArrayList<>();
+        PossessionObserver leaving = new PossessionObserver() {
+            @Override
+            public void onPossessionChange(PossessionChangeEvent event) {
+                deliveredFrames.add(event.frameId());
+                service.removePossessionObserver(this);
+            }
+        };
+        service.addPossessionObserver(leaving);
+
+        service.calculatePossessionTimePerPlayer(frames, 2.0, leaving);
+
+        // Once per event: the first through the subscription, the second as the local observer.
+        assertEquals(List.of(1, 2), deliveredFrames);
     }
 }
