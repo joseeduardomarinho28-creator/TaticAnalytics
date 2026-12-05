@@ -113,6 +113,10 @@ public class PlayerStatsController {
         }
     }
 
+    Task<PlayerStats> pendingQuery() {
+        return pendingQuery;
+    }
+
     private void cancelQuery() {
         if (pendingQuery != null) {
             // Completion may already be queued on the JavaFX Application Thread.
