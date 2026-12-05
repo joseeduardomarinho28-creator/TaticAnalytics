@@ -18,19 +18,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.app.TaticAnalyticsApplication;
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.application.Platform;
+import javafx.concurrent.Task;
+import javafx.concurrent.Worker;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
-import javafx.scene.control.Labeled;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 
@@ -39,6 +44,7 @@ class HomeQueryIT {
     private static final String BASE_URL = AnalyticsApiConfig.BASE_URL_PROPERTY;
     private static final String REQUEST_TIMEOUT = AnalyticsApiConfig.REQUEST_TIMEOUT_PROPERTY;
     private static final int WAIT_MS = 5000;
+    private static final String PROMPT = "Selecione um jogador";
     private static final String LOADING = "Carregando jogadores…";
     private static final String EMPTY = "Nenhum jogador encontrado nesta partida.";
     private static final String INVALID_CONFIG =
@@ -47,6 +53,8 @@ class HomeQueryIT {
             + "Verifique se o servidor está em execução e se o endereço configurado está correto.";
     private static final String SERVER_FAILURE =
             "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
+    private static final String RESPONSE_TIMEOUT =
+            "O servidor demorou demais para responder. Tente novamente.";
     private static final String NON_PLAYERS = """
             [
               {"id":0,"type":"ball","team_id":null,"frame_count":1},
@@ -86,8 +94,11 @@ class HomeQueryIT {
                 usePort(server.getLocalPort());
                 verifyRetryAndEmptyResults(stage, scenes, server);
                 verifyPlayerNavigation(stage, scenes, server);
+                verifyPromptPreservedOnReshow(stage, server);
                 verifyCancellationOnClose(stage, server);
                 verifyCancellationOnReplacement(stage, scenes, server);
+                verifyQueuedCallbacksDiscarded(stage, scenes, server);
+                verifyResponseTimeout(stage, server);
             }
         } finally {
             try {
@@ -174,12 +185,15 @@ class HomeQueryIT {
             writeJsonResponse(connection, "200 OK", MIXED_ENTITIES);
         }
         awaitStatus(stage, "");
+        AnalyticsApiClient sharedClient = scenes.apiClient();
         onFx(() -> {
             var scene = stage.getScene();
             var home = scene.getRoot();
+            home.applyCss();
             ComboBox<TrackedEntitySummary> selector = playerSelector(stage);
             assertFalse(selector.isDisabled());
             assertNull(selector.getValue());
+            assertEquals(PROMPT, buttonCellText(selector));
             assertTrue(button(stage, "#analyzeButton").isDisabled());
             assertEquals(List.of(3, 7, 21), selector.getItems().stream().map(TrackedEntitySummary::id).toList());
             assertEquals("Jogador 7 (Time 1)", selector.getConverter().toString(selector.getItems().get(1)));
@@ -188,7 +202,7 @@ class HomeQueryIT {
 
             selector.getSelectionModel().select(1);
             home.applyCss();
-            assertEquals("Jogador 7 (Time 1)", ((Labeled) selector.lookup(".list-cell")).getText());
+            assertEquals("Jogador 7 (Time 1)", buttonCellText(selector));
             assertFalse(button(stage, "#analyzeButton").isDisabled());
             button(stage, "#analyzeButton").fire();
             assertSame(scene, stage.getScene());
@@ -205,9 +219,51 @@ class HomeQueryIT {
             writeJsonResponse(connection, "200 OK", MIXED_ENTITIES);
         }
         awaitStatus(stage, "");
+        assertSame(sharedClient, scenes.apiClient(),
+                "Navigating back to Home should reuse the SceneManager API client");
         onFx(() -> {
-            assertNull(playerSelector(stage).getValue());
+            var root = stage.getScene().getRoot();
+            root.applyCss();
+            ComboBox<TrackedEntitySummary> selector = playerSelector(stage);
+            assertNull(selector.getValue());
+            assertEquals(PROMPT, buttonCellText(selector));
             assertTrue(button(stage, "#analyzeButton").isDisabled());
+            return null;
+        });
+    }
+
+    private static void verifyPromptPreservedOnReshow(Stage stage, ServerSocket server) throws Exception {
+        onFx(() -> {
+            var root = stage.getScene().getRoot();
+            ComboBox<TrackedEntitySummary> selector = playerSelector(stage);
+            selector.getSelectionModel().select(1);
+            root.applyCss();
+            assertEquals("Jogador 7 (Time 1)", buttonCellText(selector));
+            assertFalse(button(stage, "#analyzeButton").isDisabled());
+            stage.hide();
+            stage.show();
+            return null;
+        });
+        try (Socket connection = acceptRequest(server)) {
+            verifyLoading(stage);
+            onFx(() -> {
+                stage.getScene().getRoot().applyCss();
+                assertEquals(PROMPT, buttonCellText(playerSelector(stage)));
+                return null;
+            });
+            writeJsonResponse(connection, "200 OK", MIXED_ENTITIES);
+        }
+        awaitStatus(stage, "");
+        onFx(() -> {
+            var root = stage.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            ComboBox<TrackedEntitySummary> selector = playerSelector(stage);
+            assertNull(selector.getValue());
+            assertTrue(button(stage, "#analyzeButton").isDisabled());
+            assertTrue(selector.getChildrenUnmodifiable().contains(selector.getButtonCell()),
+                    "ComboBox should display its custom buttonCell");
+            assertEquals(PROMPT, buttonCellText(selector));
             return null;
         });
     }
@@ -260,6 +316,136 @@ class HomeQueryIT {
                 assertEquals(3, playerSelector(stage).getItems().size());
                 return null;
             });
+        }
+    }
+
+    private static void verifyQueuedCallbacksDiscarded(Stage stage, SceneManager scenes, ServerSocket server)
+            throws Exception {
+        String errorBody = """
+                {"message":"private backend detail"}
+                """;
+        verifyQueuedCallbackDiscarded(stage, scenes, server, "200 OK", MIXED_ENTITIES, true);
+        verifyQueuedCallbackDiscarded(stage, scenes, server, "503 Service Unavailable", errorBody, true);
+        verifyQueuedCallbackDiscarded(stage, scenes, server, "200 OK", MIXED_ENTITIES, false);
+        verifyQueuedCallbackDiscarded(stage, scenes, server, "503 Service Unavailable", errorBody, false);
+    }
+
+    private static void verifyQueuedCallbackDiscarded(
+            Stage stage,
+            SceneManager scenes,
+            ServerSocket server,
+            String status,
+            String body,
+            boolean replaceRoot) throws Exception {
+        record LoadedHome(
+                ComboBox<TrackedEntitySummary> selector,
+                Label statusLabel,
+                Button retryButton,
+                Task<List<TrackedEntitySummary>> query) {
+        }
+
+        LoadedHome loaded = onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(HomeController.class.getResource("/fxml/home.fxml"));
+            Parent root = loader.load();
+            HomeController controller = loader.getController();
+            controller.setSceneManager(scenes);
+            stage.getScene().setRoot(root);
+            if (!stage.isShowing()) {
+                stage.show();
+            }
+            Task<List<TrackedEntitySummary>> query = controller.pendingQuery();
+            assertNotNull(query, "Showing Home should start a background query");
+            return new LoadedHome(
+                    playerSelector(stage),
+                    label(stage, "#statusLabel"),
+                    button(stage, "#retryButton"),
+                    query);
+        });
+
+        CountDownLatch fxBlocked = new CountDownLatch(1);
+        CountDownLatch taskCompleted = new CountDownLatch(1);
+        FutureTask<Void> cancelWhileQueued = new FutureTask<>(() -> {
+            fxBlocked.countDown();
+            assertTrue(taskCompleted.await(WAIT_MS, TimeUnit.MILLISECONDS),
+                    "Timed out waiting for background task to enqueue its FX callback");
+            if (replaceRoot) {
+                scenes.showHome();
+            } else {
+                stage.close();
+            }
+            return null;
+        });
+
+        try (Socket connection = acceptRequest(server)) {
+            Platform.runLater(cancelWhileQueued);
+            assertTrue(fxBlocked.await(WAIT_MS, TimeUnit.MILLISECONDS),
+                    "Timed out waiting to pause the FX thread");
+            writeJsonResponse(connection, status, body);
+        } catch (Exception | AssertionError error) {
+            taskCompleted.countDown();
+            throw error;
+        }
+
+        try {
+            try {
+                loaded.query().get(WAIT_MS, TimeUnit.MILLISECONDS);
+                assertTrue(status.startsWith("200"), "Expected non-200 response to fail the task");
+            } catch (ExecutionException expected) {
+                assertFalse(status.startsWith("200"),
+                        "Expected 200 response to succeed: " + expected.getCause());
+            }
+        } finally {
+            taskCompleted.countDown();
+        }
+
+        cancelWhileQueued.get(WAIT_MS, TimeUnit.MILLISECONDS);
+
+        if (replaceRoot) {
+            try (Socket replacement = acceptRequest(server)) {
+                writeJsonResponse(replacement, "200 OK", MIXED_ENTITIES);
+            }
+            awaitStatus(stage, "");
+        }
+
+        Worker.State expectedState = status.startsWith("200") ? Worker.State.SUCCEEDED : Worker.State.FAILED;
+        onFx(() -> {
+            assertEquals(expectedState, loaded.query().getState(),
+                    "The already-queued completion callback should have run on the FX thread");
+            assertTrue(loaded.selector().getItems().isEmpty(),
+                    "Stale callback should not populate the cancelled Home selector");
+            assertEquals("", loaded.statusLabel().getText(),
+                    "Stale callback should not update the cancelled Home status");
+            assertFalse(loaded.retryButton().isVisible(),
+                    "Stale callback should not show retry on the cancelled Home");
+            return null;
+        });
+    }
+
+    private static void verifyResponseTimeout(Stage stage, ServerSocket server) throws Exception {
+        System.setProperty(REQUEST_TIMEOUT, "800");
+        try {
+            SceneManager timeoutScenes = new SceneManager(stage);
+            showHome(timeoutScenes);
+            try (Socket stalled = acceptRequest(server)) {
+                awaitStatus(stage, RESPONSE_TIMEOUT);
+            }
+            onFx(() -> {
+                verifyUnavailable(stage);
+                assertTrue(button(stage, "#retryButton").isVisible());
+                button(stage, "#retryButton").fire();
+                return null;
+            });
+            try (Socket retry = acceptRequest(server)) {
+                writeJsonResponse(retry, "200 OK", MIXED_ENTITIES);
+            }
+            awaitStatus(stage, "");
+            onFx(() -> {
+                assertEquals(3, playerSelector(stage).getItems().size());
+                assertFalse(button(stage, "#retryButton").isVisible());
+                return null;
+            });
+        } finally {
+            System.setProperty(REQUEST_TIMEOUT, "30000");
         }
     }
 
@@ -347,6 +533,11 @@ class HomeQueryIT {
     @SuppressWarnings("unchecked")
     private static ComboBox<TrackedEntitySummary> playerSelector(Stage stage) {
         return (ComboBox<TrackedEntitySummary>) stage.getScene().lookup("#playerSelector");
+    }
+
+    private static String buttonCellText(ComboBox<TrackedEntitySummary> selector) {
+        assertNotNull(selector.getButtonCell(), "ComboBox should use a custom buttonCell");
+        return selector.getButtonCell().getText();
     }
 
     private static Label label(Stage stage, String id) {

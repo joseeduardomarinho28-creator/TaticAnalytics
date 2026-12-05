@@ -17,6 +17,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 
@@ -43,16 +44,20 @@ public class HomeController {
         playerSelector.setConverter(new StringConverter<>() {
             @Override
             public String toString(TrackedEntitySummary player) {
-                if (player == null) {
-                    return "";
-                }
-                String team = player.teamId() == null ? "Time não informado" : "Time " + player.teamId();
-                return "Jogador " + player.id() + " (" + team + ")";
+                return formatPlayer(player);
             }
 
             @Override
             public TrackedEntitySummary fromString(String text) {
                 throw new UnsupportedOperationException("The player selector is not editable.");
+            }
+        });
+        // Keep the prompt visible when the same Home clears a previous selection on re-show.
+        playerSelector.setButtonCell(new ListCell<>() {
+            @Override
+            protected void updateItem(TrackedEntitySummary player, boolean empty) {
+                super.updateItem(player, empty);
+                setText(empty || player == null ? playerSelector.getPromptText() : formatPlayer(player));
             }
         });
         playerSelector.disableProperty().bind(Bindings.isEmpty(playerSelector.getItems()));
@@ -76,12 +81,17 @@ public class HomeController {
         this.sceneManager = sceneManager;
     }
 
+    Task<List<TrackedEntitySummary>> pendingQuery() {
+        return pendingQuery;
+    }
+
     @FXML
     private void loadPlayers() {
         if (!showing.getValue() || pendingQuery != null) {
             return;
         }
 
+        playerSelector.getSelectionModel().clearSelection();
         playerSelector.setValue(null);
         playerSelector.getItems().clear();
         retryButton.setVisible(false);
@@ -96,11 +106,25 @@ public class HomeController {
                 error -> showQueryFailure(version, error));
     }
 
-    private synchronized AnalyticsApiClient apiClient() {
-        if (apiClient == null) {
-            apiClient = new AnalyticsApiClient();
+    private AnalyticsApiClient apiClient() {
+        SceneManager manager = sceneManager;
+        if (manager != null) {
+            return manager.apiClient();
         }
-        return apiClient;
+        synchronized (this) {
+            if (apiClient == null) {
+                apiClient = new AnalyticsApiClient();
+            }
+            return apiClient;
+        }
+    }
+
+    private static String formatPlayer(TrackedEntitySummary player) {
+        if (player == null) {
+            return "";
+        }
+        String team = player.teamId() == null ? "Time não informado" : "Time " + player.teamId();
+        return "Jogador " + player.id() + " (" + team + ")";
     }
 
     private void showPlayers(long version, List<TrackedEntitySummary> players) {

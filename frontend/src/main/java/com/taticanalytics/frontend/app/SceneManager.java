@@ -4,6 +4,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.URL;
 
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.PlayerAnalysisController;
 
@@ -14,12 +15,28 @@ import javafx.stage.Stage;
 
 public class SceneManager {
     private final Stage stage;
+    private final Object apiClientLock = new Object();
+    private volatile AnalyticsApiClient apiClient;
 
     public SceneManager(Stage stage) {
         if (stage == null) {
             throw new IllegalArgumentException("O Stage não pode ser nulo.");
         }
         this.stage = stage;
+    }
+
+    public AnalyticsApiClient apiClient() {
+        AnalyticsApiClient client = apiClient;
+        if (client == null) {
+            synchronized (apiClientLock) {
+                client = apiClient;
+                if (client == null) {
+                    client = new AnalyticsApiClient();
+                    apiClient = client;
+                }
+            }
+        }
+        return client;
     }
 
     public void show(String fxmlPath) throws IOException {
