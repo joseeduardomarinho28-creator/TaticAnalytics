@@ -9,9 +9,19 @@ mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --se
 
 Para executar apenas a integração HTTP, use `mvn "-Dtest=MatchUploadIntegrationTest" test`. O teste sobe o servidor em uma porta livre de loopback e cobre as consultas, os limites de multipart e os uploads concorrentes. Encerre a API iniciada manualmente com Ctrl+C.
 
-### Uso local em loopback vs. exposição da API
+### Uso local e política CORS
 
-O comando acima fixa `--server.address=127.0.0.1` para restringir a API ao loopback local. Sem esse argumento, o Spring Boot escuta em todas as interfaces de rede (`0.0.0.0`). Atualmente, `POST /api/v1/analytics/matches` não possui autenticação e o CORS em `WebConfig` ainda permite todas as origens (`*`, escopo reservado à TA-83): qualquer origem capaz de alcançar o servidor pode enviar quatro arquivos e expulsar as partidas mantidas em memória. Por isso, mantenha o bind em `127.0.0.1` no uso local e não exponha a API diretamente em redes compartilhadas ou públicas sem autenticação, proxy reverso e restrição de CORS.
+Para desenvolvimento e apresentações locais, execute a API em loopback com `--server.address=127.0.0.1`, como no comando acima. Sem esse argumento, o Spring Boot escuta em todas as interfaces de rede. O JavaFX usa o cliente HTTP nativo e funciona sem configuração de CORS.
+
+Em um navegador, a política CORS controla o acesso de páginas de outra origem às rotas em `/api/v1/analytics/`. Por padrão, aceita `http://localhost:3000` e `http://127.0.0.1:3000` para ferramentas web de desenvolvimento, com `GET` para consultas e `POST` para upload multipart. O Spring responde ao preflight `OPTIONS` para esses métodos e aceita os cabeçalhos `Accept` e `Content-Type`, sem habilitar credenciais CORS.
+
+Para usar outra origem no navegador, sobrescreva `taticanalytics.cors.allowed-origins` com uma lista separada por vírgulas. Use o esquema, o host e a porta da página, sem caminho, barra final ou curingas. Um valor vazio desabilita permissões CORS para outras origens. A lista substitui os padrões e pode ser ajustada sem recompilar.
+
+```powershell
+mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081 --taticanalytics.cors.allowed-origins=http://localhost:5173,http://127.0.0.1:5173"
+```
+
+CORS atua sobre requisições com origem de navegador. O bind restringe quais interfaces recebem conexões, enquanto autenticação e autorização controlam quem pode usar a API. O endpoint de upload continua acessível sem autenticação a clientes HTTP que alcançam o backend, inclusive JavaFX e `curl`. Mantenha a API em loopback para uso local.
 
 ## Enviar e selecionar uma partida
 
