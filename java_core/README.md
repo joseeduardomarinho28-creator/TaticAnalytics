@@ -44,6 +44,8 @@ curl.exe "$api/player/81/heatmap?matchId=$matchId&rows=1&cols=1"
 
 O limite padrão é de 20 MiB por arquivo e 21 MiB por requisição multipart. As propriedades `spring.servlet.multipart.max-file-size` e `spring.servlet.multipart.max-request-size` permitem ajustar esses limites. A API mantém as quatro partidas enviadas mais recentemente por instância, além da amostra. Ao atingir a capacidade, o próximo upload válido remove a partida registrada há mais tempo. Um upload rejeitado preserva as partidas já registradas. Os IDs de uploads duram até a remoção da partida ou a reinicialização da instância.
 
+**Decisão atual.** Manter o limite de quatro partidas enviadas por instância para limitar a quantidade de dados de tracking em memória. Revisar essa capacidade quando houver medições do consumo de memória com partidas reais ou necessidade de manter mais partidas disponíveis. Se os IDs precisarem sobreviver a reinícios, avaliar a persistência na mesma revisão.
+
 ### Limites de upload e clientes HTTP/1.1 (Java 17)
 
 O servidor mantém os limites de multipart e o descarte limitado padrão do Tomcat (`max-swallow-size`) para não drenar corpos ilimitados após rejeitar um upload grande. Por isso, ao rejeitar um arquivo muito acima do limite em HTTP/1.1, o servidor pode encerrar a conexão logo após enviar `413 Payload Too Large`. Em testes locais em loopback, `curl.exe` e `http.client` (Python) leem `413` de forma consistente, mas o `java.net.http.HttpClient` do JDK 17 pode receber `IOException` (com ou sem `expectContinue(true)`) antes de ler o status `413`.
