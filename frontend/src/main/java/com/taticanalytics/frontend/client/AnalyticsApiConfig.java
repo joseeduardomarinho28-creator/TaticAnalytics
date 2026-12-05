@@ -12,26 +12,35 @@ import java.util.function.Function;
 public record AnalyticsApiConfig(
         URI baseUrl,
         Duration connectTimeout,
-        Duration requestTimeout) {
+        Duration requestTimeout,
+        Duration uploadTimeout) {
 
     public static final String DEFAULT_PROPERTIES_RESOURCE = "/application.properties";
 
     public static final String BASE_URL_PROPERTY = "taticanalytics.api.base-url";
     public static final String CONNECT_TIMEOUT_PROPERTY = "taticanalytics.api.connect-timeout-ms";
     public static final String REQUEST_TIMEOUT_PROPERTY = "taticanalytics.api.request-timeout-ms";
+    public static final String UPLOAD_TIMEOUT_PROPERTY = "taticanalytics.api.upload-timeout-ms";
 
     public static final String BASE_URL_ENV = "TATICANALYTICS_API_BASE_URL";
     public static final String CONNECT_TIMEOUT_ENV = "TATICANALYTICS_API_CONNECT_TIMEOUT_MS";
     public static final String REQUEST_TIMEOUT_ENV = "TATICANALYTICS_API_REQUEST_TIMEOUT_MS";
+    public static final String UPLOAD_TIMEOUT_ENV = "TATICANALYTICS_API_UPLOAD_TIMEOUT_MS";
 
     public static final URI DEFAULT_BASE_URL = URI.create("http://localhost:8080");
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
     public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(10);
+    public static final Duration DEFAULT_UPLOAD_TIMEOUT = Duration.ofSeconds(60);
 
     public AnalyticsApiConfig {
         baseUrl = normalizeBaseUrl(baseUrl);
         validatePositiveDuration("connectTimeout", connectTimeout);
         validatePositiveDuration("requestTimeout", requestTimeout);
+        validatePositiveDuration("uploadTimeout", uploadTimeout);
+    }
+
+    public AnalyticsApiConfig(URI baseUrl, Duration connectTimeout, Duration requestTimeout) {
+        this(baseUrl, connectTimeout, requestTimeout, DEFAULT_UPLOAD_TIMEOUT);
     }
 
     public static AnalyticsApiConfig load() {
@@ -77,18 +86,41 @@ public record AnalyticsApiConfig(
                 ? parseTimeoutMillis(rawRequestTimeout.value(), rawRequestTimeout.sourceDescription())
                 : DEFAULT_REQUEST_TIMEOUT;
 
-        return new AnalyticsApiConfig(resolvedBaseUrl, resolvedConnectTimeout, resolvedRequestTimeout);
+        ResolvedValue rawUploadTimeout = resolveValue(
+                UPLOAD_TIMEOUT_PROPERTY,
+                UPLOAD_TIMEOUT_ENV,
+                safeProperties,
+                safeSystemLookup,
+                safeEnvLookup);
+        Duration resolvedUploadTimeout = rawUploadTimeout != null
+                ? parseTimeoutMillis(rawUploadTimeout.value(), rawUploadTimeout.sourceDescription())
+                : DEFAULT_UPLOAD_TIMEOUT;
+
+        return new AnalyticsApiConfig(
+                resolvedBaseUrl,
+                resolvedConnectTimeout,
+                resolvedRequestTimeout,
+                resolvedUploadTimeout);
     }
 
     public static AnalyticsApiConfig of(String baseUrl) {
         return new AnalyticsApiConfig(
                 parseBaseUrl(baseUrl, "'" + BASE_URL_PROPERTY + "'"),
                 DEFAULT_CONNECT_TIMEOUT,
-                DEFAULT_REQUEST_TIMEOUT);
+                DEFAULT_REQUEST_TIMEOUT,
+                DEFAULT_UPLOAD_TIMEOUT);
     }
 
     public static AnalyticsApiConfig of(URI baseUrl) {
-        return new AnalyticsApiConfig(baseUrl, DEFAULT_CONNECT_TIMEOUT, DEFAULT_REQUEST_TIMEOUT);
+        return new AnalyticsApiConfig(
+                baseUrl,
+                DEFAULT_CONNECT_TIMEOUT,
+                DEFAULT_REQUEST_TIMEOUT,
+                DEFAULT_UPLOAD_TIMEOUT);
+    }
+
+    public AnalyticsApiConfig withUploadTimeout(Duration uploadTimeout) {
+        return new AnalyticsApiConfig(baseUrl, connectTimeout, requestTimeout, uploadTimeout);
     }
 
     private static Properties loadClasspathProperties(String resourcePath) {

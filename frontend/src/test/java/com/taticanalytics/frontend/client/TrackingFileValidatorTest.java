@@ -1,0 +1,152 @@
+package com.taticanalytics.frontend.client;
+
+import static com.taticanalytics.frontend.client.UploadValidationException.Kind.FILE_CHANGED;
+import static com.taticanalytics.frontend.client.UploadValidationException.Kind.FILE_TOO_LARGE;
+import static com.taticanalytics.frontend.client.UploadValidationException.Kind.INVALID_FILE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
+import java.util.Arrays;
+
+import com.taticanalytics.frontend.client.TrackingFileValidator.ValidatedFile;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+@Timeout(15)
+class TrackingFileValidatorTest {
+    @TempDir
+    Path directory;
+
+    @Test
+    void acceptsValidTrackingEnvelopeWithCaseInsensitiveExtension() throws Exception {
+        Path file = write("partida 01.JSON", "{\"match_info\":{\"video_name\":\"partida ç\"},\"frames\":[]}");
+
+        ValidatedFile validated = TrackingFileValidator.validate(file);
+
+        assertEquals(file, validated.path());
+        assertEquals(Files.size(file), validated.size());
+        TrackingFileValidator.verifyUnchanged(validated);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "[]", "null", "{\"nested\":{\"frames\":[]}}", "{\"frames\":{}}",
+            "{\"frames\":[}", "{\"frames\":[]} {}", "{\"frames\":[\"\\q\"]}"})
+    void rejectsInvalidJsonLocally(String json) throws IOException {
+        Path file = write("tracking.json", json);
+
+        var error = assertThrows(UploadValidationException.class, () -> TrackingFileValidator.validate(file));
+
+        assertEquals(INVALID_FILE, error.getKind());
+    }
+
+    @Test
+    void rejectsInvalidExtensionAndUnreadablePathsLocally() throws IOException {
+        assertInvalid(null);
+        assertInvalid(write("tracking.txt", "{\"frames\":[]}"));
+        assertInvalid(directory.resolve("missing.json"));
+        assertInvalid(Files.createDirectory(directory.resolve("folder.json")));
+    }
+
+    @Test
+    void rejectsOneByteOverDefaultLimitBeforeParsing() throws IOException {
+        Path file = write("too-large.json", "");
+        try (var oversized = new RandomAccessFile(file.toFile(), "rw")) {
+            oversized.setLength(TrackingFileValidator.MAX_FILE_BYTES + 1);
+        }
+
+        var error = assertThrows(UploadValidationException.class, () -> TrackingFileValidator.validate(file));
+
+        assertEquals(FILE_TOO_LARGE, error.getKind());
+    }
+
+    @Test
+    void acceptsFileExactlyAtDefaultLimit() throws Exception {
+        Path file = write("exact.json", "{\"frames\":[]}");
+        padToDefaultLimit(file);
+
+        ValidatedFile validated = TrackingFileValidator.validate(file);
+
+        assertEquals(TrackingFileValidator.MAX_FILE_BYTES, validated.size());
+    }
+
+    @Test
+    void throwsInterruptedExceptionWhenAlreadyInterrupted() throws IOException {
+        Path file = write("tracking.json", "{\"frames\":[]}");
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(InterruptedException.class, () -> TrackingFileValidator.validate(file));
+            assertFalse(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void detectsSizeChangeMtimeChangeAndDeletionBeforeSending() throws Exception {
+        Path file = write("tracking.json", "{\"frames\":[]}   ");
+        ValidatedFile validated = TrackingFileValidator.validate(file);
+
+        Files.setLastModifiedTime(file, FileTime.from(validated.lastModifiedTime().toInstant().plusSeconds(5)));
+        var mtimeError = assertThrows(UploadValidationException.class,
+                () -> TrackingFileValidator.verifyUnchanged(validated));
+        assertEquals(FILE_CHANGED, mtimeError.getKind());
+
+        Files.writeString(file, "{\"frames\":[]}     ");
+        var sizeError = assertThrows(UploadValidationException.class,
+                () -> TrackingFileValidator.verifyUnchanged(validated));
+        assertEquals(FILE_CHANGED, sizeError.getKind());
+
+        Files.delete(file);
+        var deletedError = assertThrows(UploadValidationException.class,
+                () -> TrackingFileValidator.verifyUnchanged(validated));
+        assertEquals(FILE_CHANGED, deletedError.getKind());
+        assertInstanceOf(NoSuchFileException.class, deletedError.getCause());
+        assertTrue(deletedError.getMessage().contains("alterado"));
+    }
+
+    @Test
+    void preservesInvalidJsonCause() throws IOException {
+        Path file = write("malformed.json", "{\"frames\":[}");
+
+        var error = assertThrows(UploadValidationException.class, () -> TrackingFileValidator.validate(file));
+
+        assertEquals(INVALID_FILE, error.getKind());
+        assertInstanceOf(IOException.class, error.getCause());
+    }
+
+    static void padToDefaultLimit(Path file) throws IOException {
+        long remaining = TrackingFileValidator.MAX_FILE_BYTES - Files.size(file);
+        byte[] spaces = new byte[8192];
+        Arrays.fill(spaces, (byte) ' ');
+        try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.APPEND)) {
+            while (remaining > 0) {
+                int count = (int) Math.min(remaining, spaces.length);
+                out.write(spaces, 0, count);
+                remaining -= count;
+            }
+        }
+    }
+
+    private void assertInvalid(Path file) {
+        var error = assertThrows(UploadValidationException.class, () -> TrackingFileValidator.validate(file));
+        assertEquals(INVALID_FILE, error.getKind());
+    }
+
+    private Path write(String filename, String content) throws IOException {
+        return Files.writeString(directory.resolve(filename), content);
+    }
+}
