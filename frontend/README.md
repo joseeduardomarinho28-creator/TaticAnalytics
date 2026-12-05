@@ -131,6 +131,14 @@ Remove-Item Env:TATICANALYTICS_API_BASE_URL, Env:TATICANALYTICS_API_CONNECT_TIME
 
 As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081`) têm precedência sobre variáveis de ambiente quando passadas diretamente à JVM da aplicação (por exemplo, em execuções `java` diretas ou testes), e também é possível construir `AnalyticsApiConfig.of("http://localhost:8081")` programaticamente.
 
+### Upload de partida
+
+`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 20 MiB em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
+
+Não há retry automático. Timeout, cancelamento ou falha sem resposta **não garantem que o servidor deixou de registrar a partida**: ele pode já tê-la registrado ou ainda registrá-la. Repetir o envio pode criar uma duplicata e remover uma partida mais antiga do armazenamento do Core.
+
+Arquivos inválidos, acima do limite ou alterados antes da validação lançam `UploadValidationException`. As falhas de E/S durante o envio lançam `ApiClientException`; um `TRANSPORT_ERROR` sem status não indica, nem descarta, excesso de tamanho no servidor.
+
 ### Mensagens de erro e validação com o backend
 
 Use `ApiErrorTranslator.report(erro)` uma vez no ponto em que a falha é tratada. O método devolve a mensagem para a interface e registra no console o status, a origem, a rota sem valores de parâmetros e os primeiros frames das exceções, quando disponíveis. `userMessage(erro)` devolve o mesmo texto sem registrar outra ocorrência. O tradutor preserva o detalhe das validações conhecidas do backend para HTTP 400 e usa mensagens padrão para os demais detalhes recebidos.
