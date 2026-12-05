@@ -30,7 +30,7 @@ import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 public class AnalyticsApiClient {
-    private static final String API_PREFIX = "/api/v1/analytics";
+    static final String API_PREFIX = "/api/v1/analytics";
 
     private final AnalyticsApiConfig config;
     private final HttpClient httpClient;

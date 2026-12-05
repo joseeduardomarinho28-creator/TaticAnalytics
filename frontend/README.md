@@ -132,6 +132,24 @@ Remove-Item Env:TATICANALYTICS_API_BASE_URL, Env:TATICANALYTICS_API_CONNECT_TIME
 
 As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081`) têm precedência sobre variáveis de ambiente quando passadas diretamente à JVM da aplicação (por exemplo, em execuções `java` diretas ou testes), e também é possível construir `AnalyticsApiConfig.of("http://localhost:8081")` programaticamente.
 
+### Mensagens de erro e validação com o backend
+
+Use `ApiErrorTranslator.report(erro)` uma vez no ponto em que a falha é tratada. O método devolve a mensagem para a interface e registra no console o status, a origem, a rota sem valores de parâmetros e os primeiros frames das exceções, quando disponíveis. `userMessage(erro)` devolve o mesmo texto sem registrar outra ocorrência. O tradutor preserva o detalhe das validações conhecidas do backend para HTTP 400 e usa mensagens padrão para os demais detalhes recebidos.
+
+Execute `mvn -f frontend/pom.xml clean test` na raiz do repositório com o JDK 17 para rodar os testes que usam stubs. Para incluir a validação opt-in contra o Java core, inicie uma instância local em outro terminal, também a partir da raiz.
+
+```sh
+mvn -f java_core/pom.xml spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18091"
+```
+
+Depois que o Java core iniciar, rode a suíte do frontend.
+
+```sh
+mvn -f frontend/pom.xml clean test "-Dta91.backend-url=http://127.0.0.1:18091"
+```
+
+A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não numérico, além de HTTP 200 com estatísticas zeradas para um ID inexistente na amostra. O caso HTTP 404 é exercitado por um stub local. Encerre a instância do Java core com Ctrl+C após os testes.
+
 ## Abrir o FXML no Scene Builder
 
 1. Use o [Scene Builder 21.0.0 da Gluon](https://github.com/gluonhq/scenebuilder/releases/tag/21.0.0), a versão testada com o FXML do frontend.
@@ -152,7 +170,7 @@ mvn -f frontend/pom.xml clean test
 mvn -f frontend/pom.xml "-Dtest=HomeQueryIT" test
 ```
 
-O teste de janela usa portas de loopback escolhidas pelo sistema. Verifica a mensagem de falha e a reativação do botão com uma URL inválida e com uma porta reservada sem servidor HTTP. Enquanto a resposta de sucesso está pendente, a Home mostra `Consultando a API…`, aceita **Testar ação** e desabilita o botão da consulta. Após enviar a resposta, o teste verifica `Entidades encontradas: 1`. Nos cenários de fechamento da janela e troca de tela via `SceneManager`, o servidor confirma que o cliente encerrou a conexão enquanto ainda aguardava a resposta. O teste também verifica que a Home anterior voltou ao estado inicial.
+O teste de janela usa portas de loopback escolhidas pelo sistema. Verifica as mensagens traduzidas e a reativação do botão com uma URL inválida, uma porta reservada sem servidor HTTP e uma resposta HTTP 503. Também confere a quebra de linha da mensagem de conexão. Enquanto a resposta de sucesso está pendente, a Home mostra `Consultando a API…`, aceita **Testar ação** e desabilita o botão da consulta. Após enviar a resposta, o teste verifica `Entidades encontradas: 1`. Nos cenários de fechamento da janela e troca de tela via `SceneManager`, o servidor confirma que o cliente encerrou a conexão enquanto ainda aguardava a resposta. O teste também verifica que a Home anterior voltou ao estado inicial.
 
 ## Gerar o JAR
 

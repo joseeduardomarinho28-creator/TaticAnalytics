@@ -9,6 +9,7 @@
       fx:controller="com.taticanalytics.frontend.controller.HomeController">
     <Label fx:id="statusLabel" text="Aguardando o clique."/>
     <Button text="Testar ação" onAction="#handleTestAction"/>
-    <Label fx:id="queryStatusLabel" text="Aguardando a consulta."/>
+    <Label fx:id="queryStatusLabel" text="Aguardando a consulta."
+           maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
     <Button fx:id="queryButton" text="Consultar entidades" onAction="#handleQuery"/>
 </VBox>
