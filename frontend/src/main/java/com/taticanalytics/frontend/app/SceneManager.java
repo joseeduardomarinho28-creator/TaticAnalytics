@@ -3,10 +3,12 @@ package com.taticanalytics.frontend.app;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.URL;
+import java.util.List;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.PlayerAnalysisController;
+import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -40,7 +42,7 @@ public class SceneManager {
     }
 
     public void show(String fxmlPath) throws IOException {
-        show(fxmlPath, null);
+        show(fxmlPath, null, List.of());
     }
 
     public void showHome() throws IOException {
@@ -48,10 +50,14 @@ public class SceneManager {
     }
 
     public void showPlayerAnalysis(int playerId) throws IOException {
-        show("/fxml/player-analysis.fxml", playerId);
+        showPlayerAnalysis(playerId, List.of());
     }
 
-    private void show(String fxmlPath, Integer playerId) throws IOException {
+    public void showPlayerAnalysis(int playerId, List<TrackedEntitySummary> players) throws IOException {
+        show("/fxml/player-analysis.fxml", playerId, players);
+    }
+
+    private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players) throws IOException {
         if (fxmlPath == null || fxmlPath.isBlank()) {
             throw new IllegalArgumentException("O caminho do FXML não pode ser nulo ou vazio.");
         }
@@ -76,7 +82,7 @@ public class SceneManager {
             if (playerId == null) {
                 throw new IllegalArgumentException("Informe o ID do jogador para abrir a análise.");
             }
-            analysis.configure(this, playerId);
+            analysis.configure(this, playerId, players);
         }
 
         Scene scene = stage.getScene();
@@ -89,5 +95,6 @@ public class SceneManager {
         if (!stage.isShowing()) {
             stage.show();
         }
+        root.applyCss();
     }
 }
