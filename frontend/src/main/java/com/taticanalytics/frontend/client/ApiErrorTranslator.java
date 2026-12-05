@@ -138,6 +138,8 @@ public final class ApiErrorTranslator {
         int status = error.getStatusCode().orElseThrow();
         String http = " (HTTP " + status + ")";
         return switch (status) {
+            // An intermediary may answer 408 without knowing whether the Core processed the upload.
+            case 408 -> "O servidor encerrou o envio por tempo limite" + http + "." + UNCONFIRMED_UPLOAD;
             case 400 -> "O servidor recusou o arquivo" + http
                     + ". Confira se o JSON segue o contrato de rastreamento v1.";
             case 413 -> "O arquivo é grande demais para o servidor" + http + ". Selecione um arquivo menor.";
