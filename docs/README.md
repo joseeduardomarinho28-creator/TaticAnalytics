@@ -191,7 +191,7 @@ The four strategy fields are one `DistanceSpeedStrategy`, two `PossessionStrateg
 
 `PossessionStrategy` publishes an immutable `PossessionChangeEvent` synchronously to its subscribers when the selected player id changes. It emits the first acquisition and changes to or from a loose or missing ball, as well as changes between players on the same team. The event has `frameId`, `timestamp` in seconds, `previousPlayerId`, `newPlayerId`, and `teamId` for the new possessor. A null player id means nobody held possession. `teamId` is null when `newPlayerId` is null.
 
-Events describe the change observed at a frame, including after a frame gap. The [continuity rule](#frame-continuity-rule) still governs accumulated time. `AnalyticsService` exposes subscription for the per-player calculation, and `Main` registers a `PossessionTimelineObserver` during that calculation to print the timeline. The HTTP endpoints return aggregate metrics. [TA-78 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/90)
+Events describe the change observed between processed frames, even after a frame gap or when a non-positive elapsed time credits no possession. Frame continuity (`frameId - previousFrameId == 1`) and positive elapsed time (`deltaTime > 0`) still restrict the accumulated possession totals ([continuity rule](#frame-continuity-rule)). `AnalyticsService` exposes observer subscription only for the per-player strategy (`addPossessionObserver` / `removePossessionObserver`), and `Main` registers a `PossessionTimelineObserver` during `calculatePossessionTimePerPlayer` to print the timeline. The per-team strategy (`PossessionStrategy.perTeam()`) is not exposed through the facade, though callers holding it directly can still subscribe via `addObserver` and receive `PossessionChangeEvent` instances carrying player IDs (`previousPlayerId`, `newPlayerId`, and `teamId`) even while seconds are grouped by `teamId`. The HTTP endpoints return aggregate metrics. [TA-78 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/90)
 
 ```mermaid
 sequenceDiagram
@@ -206,7 +206,7 @@ sequenceDiagram
     M->>S: calculatePossessionTimePerPlayer(frames)
     S->>P: calculate(frames, params)
     loop each frame
-        opt possessor id differs from the previous frame
+        opt possessor id differs from previous processed frame
             P->>T: onPossessionChange(event)
         end
     end
@@ -223,20 +223,20 @@ sequenceDiagram
 **Trade-offs:**
 
 - Delivery runs on the calculating thread. A slow observer slows the calculation, and an exception from an observer aborts it.
-- Registrations stay on the strategy instance. In the Spring application `AnalyticsService` is a shared bean, so an observer registered on it would receive events from every per-player calculation on that instance, including concurrent ones. `CopyOnWriteArrayList` protects the registration list, while `PossessionTimelineObserver` keeps its events in a plain `ArrayList` that accumulates across calculations. Use one service and one timeline per calculation, as `Main` does.
+- Registrations stay on the `PossessionStrategy` instance. In the Spring application `AnalyticsService` is a shared singleton bean holding shared strategy instances, so an observer registered on it would receive events from every per-player calculation on that instance, including concurrent ones; injecting a shared `PossessionStrategy` into separate `AnalyticsService` instances has the same effect. `CopyOnWriteArrayList` protects the registration list against concurrent modification, while `PossessionTimelineObserver` stores events in a plain `ArrayList` that keeps appending across calculations and is not thread-safe. To avoid mixing calculations, use a dedicated strategy instance (e.g., a fresh `new AnalyticsService()` or a dedicated `PossessionStrategy`) and a dedicated `PossessionTimelineObserver` collector per calculation, and unsubscribe in a `finally` block whenever the strategy instance may be reused, as `Main` does.
 - Subscription is not part of `MetricCalculationStrategy`. `AnalyticsService` checks `instanceof PossessionStrategy`, so a substitute per-player strategy of another class cannot publish through the service.
 
 ### Data Transfer Object (DTO)
 
 **Where:** the records `TrackingFileDTO`, `FrameDataDTO`, and `EntityDTO` in `com.taticanalytics.io.dto`, consumed by `JsonFrameParser` (`com.taticanalytics.io`).
 
-**Problem:** the file uses names such as `frame_id` and `team_id`, may omit values, and must be checked before it reaches the calculations. Jackson fills the DTOs, and `JsonFrameParser` validates them and then builds `FrameData` and `Entity` objects. Wrapper types such as `Integer` and `Double` keep a missing value visible as `null`.
+**Problem:** the file uses names such as `frame_id` and `team_id`, may omit values, and must be checked before it reaches the calculations. Jackson fills the DTOs before any domain object exists. `JsonFrameParser` then checks required fields, entity type, and coordinates before instantiating `FrameData` and `Entity`, and runs `FrameIntegrityChecker` on each instantiated `Entity` (valid `team_id`, single ball, unique `id`) before adding it to `FrameData`. Wrapper types such as `Integer` and `Double` keep a missing value visible as `null`.
 
 **Why not deserialize straight into the domain classes?** The model would carry Jackson input rules, and a missing primitive could silently become zero. **Trade-off:** fields are declared twice and mapped by hand, so a contract change touches the DTOs, the parser, and possibly the model. The DTOs cover input only. The REST API serializes `PlayerStats`, `HeatmapGrid`, and `TrackedEntitySummary` as they are.
 
 ### Entity selection (informal factory)
 
-**Where:** the private method `mapEntity` of `JsonFrameParser` (`com.taticanalytics.io`). After checking required fields and sanitizing the position, a `switch` on the lowercased `type` creates a `Player`, `Ball`, or `Referee`. An unknown type or a discarded position yields `null`, and the parser skips that entity. This is a simple factory method, not the Gang of Four Factory Method or Abstract Factory.
+**Where:** the private method `mapEntity` of `JsonFrameParser` (`com.taticanalytics.io`). After checking required fields, rejecting unknown types, and sanitizing the position, a `switch` on the lowercased `type` instantiates a `Player`, `Ball`, or `Referee` before frame integrity is checked. An unknown type or a discarded position yields `null`, and the parser skips that entity; for a non-null `Entity`, `convertToDomain` then calls `FrameIntegrityChecker.accept(frameId, entity)` and discards the already-instantiated entity if it breaks a frame integrity rule (`team_id`, single ball, or unique `id`) instead of adding it to `FrameData`. This is a simple factory method, not the Gang of Four Factory Method or Abstract Factory.
 
 **Why not Jackson polymorphic deserialization (`@JsonTypeInfo`) or a factory hierarchy?** The explicit `switch` keeps validation order, per-entity discards, and unknown-type warnings visible in one method, and three subtypes do not justify more classes. **Trade-off:** a new entity type requires editing the type check and the `switch` in the parser, plus the code that distinguishes subtypes, such as `AnalyticsService.listEntities`.
 
@@ -553,14 +553,14 @@ classDiagram
 | `calculatePossessionTimePerTeam(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `teamId`. |
 | `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `playerId`. |
 | `generatePlayerHeatmap(List<FrameData> frames, int entityId, int rows, int cols, double fieldWidth, double fieldHeight)` | `HeatmapGrid` | Generates a spatial time-on-cell heatmap for the given entity, with custom grid resolution and field dimensions. |
-| `addPossessionObserver(PossessionObserver observer)` | `void` | Subscribes to changes during per-player possession calculations. Throws `UnsupportedOperationException` if the configured per-player strategy does not support events. |
-| `removePossessionObserver(PossessionObserver observer)` | `void` | Removes the subscription. |
+| `addPossessionObserver(PossessionObserver observer)` | `void` | Subscribes to changes during per-player possession calculations only (the facade does not expose observers for `calculatePossessionTimePerTeam`, though `PossessionStrategy.perTeam()` accepts direct `addObserver` subscriptions and emits player IDs). Throws `UnsupportedOperationException` if the configured per-player strategy does not support events. |
+| `removePossessionObserver(PossessionObserver observer)` | `void` | Removes the subscription from the per-player possession strategy. |
 
 Overloaded variants of `calculatePossessionTimePerTeam`, `calculatePossessionTimePerPlayer`, and `generatePlayerHeatmap` exist that fall back to `MatchConstants` defaults.
 
 `new AnalyticsService()` uses the default strategies. A second constructor, `AnalyticsService(distanceSpeedStrategy, playerPossessionStrategy, teamPossessionStrategy, heatmapStrategy)`, accepts other implementations of `MetricCalculationStrategy` (TA-77).
 
-Subscriptions belong to the strategy instance. For a timeline scoped to one calculation, use a dedicated `AnalyticsService` and remove the observer in a `finally` block, as the console app does.
+Subscriptions belong to the `PossessionStrategy` instance and `PossessionTimelineObserver` appends events to a plain `ArrayList` across calls. To keep timelines from mixing across calculations, use a dedicated strategy instance (for example via a fresh `new AnalyticsService()` or a direct `PossessionStrategy`) together with a dedicated `PossessionTimelineObserver` collector per calculation, and remove the observer in a `finally` block if the strategy may be reused, as the console app does.
 
 ### `PlayerStats`
 
@@ -898,7 +898,7 @@ The pitch is divided into a `rows × cols` grid. For each pair of consecutive fr
 
 ### Frame continuity rule
 
-All three algorithms require `frame.getFrameId() - previousFrameId == 1` before accumulating a value across an interval. Distance and heatmaps also require the target player in both frames. Speed, possession, and heatmaps require a positive elapsed time. The [v1 contract](#tracking-json-v1-contract) keeps a frame entry even when it has no usable observations.
+All three algorithms require `frame.getFrameId() - previousFrameId == 1` before accumulating a value across an interval. Distance and heatmaps also require the target player in both frames. Speed, possession, and heatmaps require a positive elapsed time. In `PossessionStrategy`, frame continuity and positive elapsed time restrict only the accumulated possession totals; `PossessionChangeEvent` notifications can still fire after a frame gap (or non-positive elapsed time) whenever the observed possessor ID changes. The [v1 contract](#tracking-json-v1-contract) keeps a frame entry even when it has no usable observations.
 
 ---
 

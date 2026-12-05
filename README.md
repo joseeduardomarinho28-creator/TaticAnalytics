@@ -64,15 +64,15 @@ On Windows PowerShell, use `curl.exe`. See [Running the Project](docs/README.md#
 
 ## Design Patterns
 
-The Java core applies these patterns. Each link leads to the classes and packages, the problem solved, and the trade-offs, with Mermaid diagrams for Strategy and Observer.
+The Java core applies seven patterns. The [Design Patterns guide](docs/README.md#design-patterns) holds the full notes, trade-offs, and canonical Mermaid diagrams for Strategy and Observer.
 
-- [Strategy](docs/README.md#design-pattern-strategy-ta-77): one class per metric algorithm behind `MetricCalculationStrategy<T>`.
-- [Observer](docs/README.md#observer-pattern-ta-78): possession changes build a timeline during the calculation.
-- [Data Transfer Object](docs/README.md#data-transfer-object-dto): records receive the tracking JSON before validation.
-- [Informal factory](docs/README.md#entity-selection-informal-factory): the entity `type` selects the domain subclass.
-- [Immutable objects](docs/README.md#immutable-objects): events, calculation inputs, and player stats are not reassigned.
-- [Dependency injection](docs/README.md#dependency-injection): Spring passes collaborators through constructors.
-- [Centralized error handling](docs/README.md#centralized-error-handling): `GlobalExceptionHandler` builds the API error responses.
+- **[Strategy](docs/README.md#design-pattern-strategy-ta-77)** — `MetricCalculationStrategy<T>`, `MetricParams`, `DistanceSpeedStrategy`, `PossessionStrategy`, and `HeatmapStrategy` (`com.taticanalytics.service.strategy`), delegated by `AnalyticsService` (`com.taticanalytics.service`): isolates each metric algorithm behind one contract and avoids duplicating possession logic between player and team views.
+- **[Observer](docs/README.md#observer-pattern-ta-78)** — `PossessionObserver`, `PossessionTimelineObserver`, and `PossessionChangeEvent` (`com.taticanalytics.service.event`) with `PossessionStrategy` (`com.taticanalytics.service.strategy`), exposed for per-player possession through `AnalyticsService`: builds a possession timeline during the same calculation pass without changing the `Map<Integer, Double>` return contract or rescanning frames.
+- **[Data Transfer Object (DTO)](docs/README.md#data-transfer-object-dto)** — `TrackingFileDTO`, `FrameDataDTO`, and `EntityDTO` (`com.taticanalytics.io.dto`), mapped by `JsonFrameParser` (`com.taticanalytics.io`): isolates Jackson deserialization and nullable wrapper fields from the domain model so missing JSON values are detected instead of silently defaulting to zero.
+- **[Informal factory](docs/README.md#entity-selection-informal-factory)** — `JsonFrameParser.mapEntity` (`com.taticanalytics.io`): centralizes required-field checks, coordinate sanitization, and `type`-based instantiation of `Player`, `Ball`, or `Referee` in one `switch` before frame integrity checks, avoiding a factory hierarchy for three subtypes.
+- **[Immutable objects](docs/README.md#immutable-objects)** — `PossessionChangeEvent` (`com.taticanalytics.service.event`), `MetricParams` (`com.taticanalytics.service.strategy`), `PlayerStats`, and `TrackedEntitySummary` (`com.taticanalytics.model`): prevents observers, callers, or serialization code from mutating published events, calculation inputs, or computed results after construction.
+- **[Dependency injection](docs/README.md#dependency-injection)** — `AnalyticsController` (`com.taticanalytics.controller`) receiving `AnalyticsService` and `MatchStore` (`com.taticanalytics.service`), and `MatchStore` receiving `JsonFrameParser` (`com.taticanalytics.io`): declares Spring collaborators explicitly via `final` constructor parameters, simplifying unit tests and `@MockBean` substitution.
+- **[Centralized error handling](docs/README.md#centralized-error-handling)** — `GlobalExceptionHandler` (`com.taticanalytics.exception`): maps API exceptions to consistent JSON error payloads and server-side logging rules in one `@ControllerAdvice` instead of repeating `try`/`catch` blocks across endpoints.
 
 ## Dados de entrada
 
