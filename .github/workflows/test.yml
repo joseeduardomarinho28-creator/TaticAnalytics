@@ -34,6 +34,15 @@ jobs:
         working-directory: java_core
         run: mvn -B test
 
+      # TA-86: the core library JAR must work on its own, and the main JAR must
+      # keep the API as its entry point.
+      - name: Check the core library JAR
+        working-directory: java_core
+        run: |
+          mvn -B package -DskipTests
+          java -cp target/java_core-1.0-SNAPSHOT-core.jar examples/core-consumer/CoreConsumer.java
+          unzip -p target/java_core-1.0-SNAPSHOT.jar META-INF/MANIFEST.MF | grep 'Start-Class: com.taticanalytics.Application'
+
   test-frontend:
     name: mvn test (frontend)
     runs-on: ubuntu-latest
