@@ -66,3 +66,72 @@ Clientes HTTP — especialmente clientes Java 17 — devem:
 
 1. **Validar o tamanho do arquivo antes do envio**, rejeitando localmente arquivos acima do limite configurado (20 MiB por padrão) com mensagem clara ao usuário.
 2. **Tratar `IOException` durante o upload** considerando que um encerramento antecipado da conexão pode representar rejeição por tamanho no servidor, evitando depender exclusivamente de receber o status `413` ou usar `expectContinue(true)` como contorno.
+
+## Núcleo como biblioteca (TA-86)
+
+`mvn package` gera, além da API, um JAR comum (`plain JAR`) só com o núcleo de análise.
+
+| Artefato em `target/` | Conteúdo |
+| --- | --- |
+| `java_core-1.0-SNAPSHOT.jar` | API executável do Spring Boot (`java -jar`), o artefato principal, como antes. |
+| `java_core-1.0-SNAPSHOT-core.jar` | Somente os `.class` de `model.*`, `AnalyticsService` (e suas classes internas), `service.event.*`, `service.strategy.*` e `util.MatchConstants`, além dos metadados padrão do Maven em `META-INF/`. |
+
+Ficam fora do JAR do núcleo `Application`, `Main`, o controller, a configuração web, o tratamento de exceções, `MatchStore`, a leitura e exportação de arquivos (`io.*`), `validation.*`, `util.LogSanitizer`, os recursos de aplicação (`application.properties`, `tracking_sample.json`) e o empacotamento do Spring Boot (`BOOT-INF/`, dependências aninhadas, `Start-Class` e `Main-Class`). Quem consome a biblioteca monta a própria lista de `FrameData`; as validações que o parser aplica na leitura não são executadas.
+
+### Decisão
+
+Fazer o corte com uma execução extra do `maven-jar-plugin`, no mesmo módulo. O ganho prático hoje é pequeno, porque o frontend consome a API por HTTP. O ganho é acadêmico: o artefato demonstra que o motor de análise roda sem a API, e a verificação no CI prova a fronteira do JAR (classes incluídas, exclusão de API/Spring Boot/recursos e dependências externas via `jdeps`) além de executar o consumidor independente. O custo é um bloco no `pom.xml`, dois arquivos de exemplo/verificação fora de `src/`, um passo no CI e um JAR de cerca de 28 KB no `mvn package`. O `mvn test` não muda.
+
+A separação em módulos Maven foi descartada por enquanto, pois exigiria um POM pai e mudanças nos caminhos e no CI. Consequências de manter um módulo:
+
+- O compilador não impõe a fronteira. Uma nova dependência do núcleo fora da lista de `includes` do `pom.xml` precisa ser adicionada ali (e a verificação `VerifyCoreJar.java` no CI falha se o bytecode do núcleo referenciar uma classe fora da fronteira).
+- Os dois JARs compartilham o mesmo POM, então as coordenadas Maven do núcleo trazem as dependências da API, a menos que o consumidor as exclua.
+
+Revisar a decisão quando houver um segundo consumidor real da biblioteca.
+
+### Gerar e testar
+
+Na pasta `java_core`:
+
+```powershell
+mvn clean package
+java examples/core-consumer/VerifyCoreJar.java target/java_core-1.0-SNAPSHOT-core.jar target/java_core-1.0-SNAPSHOT.jar
+java -cp target/java_core-1.0-SNAPSHOT-core.jar examples/core-consumer/CoreConsumer.java
+```
+
+O [verificador de fronteira](examples/core-consumer/VerifyCoreJar.java) confere o inventário de entradas do JAR `core`, valida com `jdeps` que o bytecode depende apenas de `java.base`, classes do próprio núcleo e das anotações opcionais documentadas, e garante que o JAR principal mantém `Start-Class: com.taticanalytics.Application`, `JarLauncher`, recursos da API e classes do núcleo idênticas.
+
+O [exemplo consumidor](examples/core-consumer/CoreConsumer.java) chama o `AnalyticsService` com uma lista de `FrameData` montada em código e termina com `Core JAR consumer: OK`. Ele roda só com o JAR do núcleo no classpath, tanto via execução direta (`java -cp ... CoreConsumer.java`) quanto compilado com `javac -cp target/java_core-1.0-SNAPSHOT-core.jar ...`. O `javac` pode avisar `unknown enum constant Include.ALWAYS`, porque `TrackedEntitySummary` tem anotações do Jackson; adicione `jackson-annotations` ao classpath para remover o aviso. Para serializar esse record com os nomes `team_id` e `frame_count`, adicione `jackson-databind`. A anotação `@Service` é ignorada pela JVM sem Spring; em um consumidor com Spring, registre `AnalyticsService` explicitamente no próprio contexto.
+
+### Consumir pelo Maven
+
+Instale os artefatos no repositório local com `mvn install` e declare o classificador `core` no projeto consumidor. O bloco `<exclusions>` remove as dependências transitivas da API (`spring-boot-starter-web`, Spring MVC, Tomcat), mas o Maven ainda lê o POM compartilhado de `java_core` e resolve o seu POM pai (`spring-boot-starter-parent:3.2.5`) durante a resolução de dependências.
+
+```xml
+<dependency>
+  <groupId>com.taticanalytics</groupId>
+  <artifactId>java_core</artifactId>
+  <version>1.0-SNAPSHOT</version>
+  <classifier>core</classifier>
+  <exclusions>
+    <exclusion>
+      <groupId>*</groupId>
+      <artifactId>*</artifactId>
+    </exclusion>
+  </exclusions>
+</dependency>
+<dependency>
+  <groupId>com.fasterxml.jackson.core</groupId>
+  <artifactId>jackson-annotations</artifactId>
+  <version>2.15.4</version>
+</dependency>
+```
+
+### Contrato e compatibilidade
+
+O classificador `core` entrega as classes listadas na tabela acima, compiladas para Java 17, para quem monta os `FrameData` em código.
+
+- **Exercitado pelo consumidor no CI:** `AnalyticsService` com o construtor sem argumentos, estatísticas de distância e velocidade, posse por jogador e por time com o raio padrão, registro e remoção de um `PossessionTimelineObserver`, mapa de calor de um jogador e listagem de entidades. As entradas são `FrameData` com `Player`, `Ball` e `Referee`.
+- **Incluído, mas não exercitado contra o JAR:** os demais membros públicos, como o construtor com estratégias próprias, as sobrecargas com raio e o uso direto de `service.strategy.*`. Os testes do módulo cobrem o código, mas não o consumo pelo classificador.
+- **Não suportado:** estender `Entity` fora do projeto ou acessar os campos `protected` dela. Leia os dados por `getId()`, `getX()` e `getY()`. `AnalyticsService.listEntities` reconhece apenas `Player`, `Ball` e `Referee`.
+- **Sem garantia:** a versão é `1.0-SNAPSHOT`, sem compatibilidade binária ou de fonte entre builds. Não há promessa sobre uso concorrente de instâncias compartilhadas nem sobre JDKs diferentes do 17. As validações de `io.*` e `validation.*` ficam fora, e o artefato não é publicado em repositório remoto.

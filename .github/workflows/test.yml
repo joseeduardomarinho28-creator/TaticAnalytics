@@ -34,6 +34,16 @@ jobs:
         working-directory: java_core
         run: mvn -B test
 
+      # TA-86: verify the core JAR boundary (expected classes only, no API,
+      # Spring Boot or app resources), run the standalone consumer, and confirm
+      # the main JAR keeps the Spring Boot API entry point.
+      - name: Check the core library JAR
+        working-directory: java_core
+        run: |
+          mvn -B package -DskipTests
+          java examples/core-consumer/VerifyCoreJar.java target/java_core-1.0-SNAPSHOT-core.jar target/java_core-1.0-SNAPSHOT.jar
+          java -cp target/java_core-1.0-SNAPSHOT-core.jar examples/core-consumer/CoreConsumer.java
+
   test-frontend:
     name: mvn test (frontend)
     runs-on: ubuntu-latest

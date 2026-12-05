@@ -141,6 +141,36 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
+
+            <!-- PLUGIN: Maven JAR Plugin (TA-86)
+                 Adds a second, plain JAR with the classifier "core": the domain classes,
+                 AnalyticsService and the project classes it needs. The executable API JAR
+                 stays the main artifact. A new dependency of the core outside these
+                 patterns must be listed here; see the library section in README.md.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>core-jar</id>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                        <configuration>
+                            <classifier>core</classifier>
+                            <includes>
+                                <include>com/taticanalytics/model/**/*.class</include>
+                                <include>com/taticanalytics/service/AnalyticsService.class</include>
+                                <include>com/taticanalytics/service/AnalyticsService$*.class</include>
+                                <include>com/taticanalytics/service/event/**/*.class</include>
+                                <include>com/taticanalytics/service/strategy/**/*.class</include>
+                                <include>com/taticanalytics/util/MatchConstants.class</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 
