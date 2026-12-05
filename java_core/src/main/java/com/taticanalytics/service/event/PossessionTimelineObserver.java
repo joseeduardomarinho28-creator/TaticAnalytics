@@ -8,7 +8,8 @@ import java.util.Objects;
 // A CONCRETE observer: it subscribes to the possession strategy and simply keeps every event it receives,
 // in order. At the end of the processing, `getEvents()` returns the whole "timeline" of the match:
 // who had the ball, when it changed hands, when it became loose. A frontend can show this as a list.
-// Use one timeline per calculation to keep matches separate.
+// Use one timeline per calculation, passed to that calculation, to keep matches separate. The methods are
+// `synchronized`, so sharing one timeline is safe for the list but still mixes the events.
 //
 // OOP CONCEPT: `implements` an interface
 // `implements PossessionObserver` is a promise: "I can receive possession events". The compiler forces us to

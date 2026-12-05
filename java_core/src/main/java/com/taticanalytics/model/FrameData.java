@@ -70,7 +70,21 @@ public class FrameData {
         this.entities.add(entity);
     }
 
-    /** Makes an exclusively owned frame and its entities read-only before publication. */
+    /**
+     * Makes this frame and the entities it holds read-only. There is no way to undo it; calling it again
+     * does nothing.
+     *
+     * <p><b>Exclusive ownership.</b> Call it only on a frame whose entities belong to the caller. An entity
+     * instance also placed in another frame becomes read-only there too, although that frame still accepts
+     * new entities.
+     *
+     * <p><b>Scope.</b> It covers the entity list and the state declared by {@code Entity} and {@code Player}.
+     * Fields declared by other subclasses of {@code Entity} are not protected.
+     *
+     * <p><b>Threads.</b> This method does not synchronize. Finish building and freezing in one thread, then
+     * hand the frame to other threads through a safe publication such as a lock or a concurrent collection,
+     * as {@code MatchStore} does.
+     */
     public void freeze() {
         if (frozen) {
             return;

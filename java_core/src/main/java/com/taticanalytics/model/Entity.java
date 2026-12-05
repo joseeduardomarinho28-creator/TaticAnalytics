@@ -19,6 +19,10 @@ public abstract class Entity {
     // `int` (integer) is used for the ID because IDs are whole numbers.
     // `double` is a primitive type used for numbers with decimal points (fractions), 
     // which is necessary for precise spatial coordinates (x, y) on the field.
+    // PUBLIC API DECISION (TA-83): these fields were `protected` before. They are `private` now, because a
+    // subclass writing to them directly would change an entity that is already published and shared between
+    // threads. Subclasses written outside this project that used the fields must call the getters, and the
+    // setters while the frame is still being built.
     private final int id;
     private double x;
     private double y;
@@ -54,7 +58,8 @@ public abstract class Entity {
 
     // OOP CONCEPT: Encapsulation & Mutability (Setters)
     // These methods allow the outside world to modify the x and y coordinates.
-    // Setters are available while building a frame.
+    // Setters are available while building a frame. After `FrameData.freeze()` they throw
+    // `UnsupportedOperationException`.
     public void setX(double x) {
         requireMutable();
         this.x = x;

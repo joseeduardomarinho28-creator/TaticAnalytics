@@ -27,7 +27,7 @@ public class Ball extends Entity {
         // properly initialized. 
         // `super(id, x, y)` takes the parameters provided to the `Ball` constructor 
         // and passes them "upwards" to the `Entity` constructor. The parent class 
-        // then stores them in its `protected` fields (id, x, y).
+        // then stores them in its `private` fields (id, x, y).
         super (id, x, y);
     }
 }

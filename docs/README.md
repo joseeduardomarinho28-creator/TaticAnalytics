@@ -191,7 +191,7 @@ The four strategy fields are one `DistanceSpeedStrategy`, two `PossessionStrateg
 
 `PossessionStrategy` publishes an immutable `PossessionChangeEvent` synchronously to its subscribers when the selected player id changes. It emits the first acquisition and changes to or from a loose or missing ball, as well as changes between players on the same team. The event has `frameId`, `timestamp` in seconds, `previousPlayerId`, `newPlayerId`, and `teamId` for the new possessor. A null player id means nobody held possession. `teamId` is null when `newPlayerId` is null.
 
-Events describe the change observed between processed frames, even after a frame gap or when a non-positive elapsed time credits no possession. Frame continuity (`frameId - previousFrameId == 1`) and positive elapsed time (`deltaTime > 0`) still restrict the accumulated possession totals ([continuity rule](#frame-continuity-rule)). `AnalyticsService` exposes observer subscription only for the per-player strategy (`addPossessionObserver` / `removePossessionObserver`), and `Main` registers a `PossessionTimelineObserver` during `calculatePossessionTimePerPlayer` to print the timeline. The per-team strategy (`PossessionStrategy.perTeam()`) is not exposed through the facade, though callers holding it directly can still subscribe via `addObserver` and receive `PossessionChangeEvent` instances carrying player IDs (`previousPlayerId`, `newPlayerId`, and `teamId`) even while seconds are grouped by `teamId`. The HTTP endpoints return aggregate metrics. [TA-78 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/90)
+Events describe the change observed at a frame, including after a frame gap. The [continuity rule](#frame-continuity-rule) still governs accumulated time. `AnalyticsService` offers observation of the per-player calculation in two ways (TA-83): an observer passed to one call, which is not registered, and a subscription that covers every per-player calculation on the same strategy instance until it is removed. `Main` passes a new `PossessionTimelineObserver` to its call to print the timeline; see the [limits of observation](#observing-possession-ta-83). The HTTP endpoints return aggregate metrics. [TA-78 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/90)
 
 ```mermaid
 sequenceDiagram
@@ -332,7 +332,7 @@ classDiagram
 - **`Player`** *(extends `Entity`)* — represents an athlete on the field; adds a `teamId` attribute associating the player with a team.
 - **`Referee`** *(extends `Entity`)* — represents the match referee, which `Main` prints when listing frame entities.
 - **`Ball`** *(extends `Entity`)* — represents the ball; used to identify ball-related entities during possession calculations.
-- **`FrameData`** — represents the state of the field at a single instant `T`: a `frameId`, a `timestamp`, and the list of `Entity` objects present in that frame (exposed as a read-only view).
+- **`FrameData`** — represents the state of the field at a single instant `T`: a `frameId`, a `timestamp`, and the list of `Entity` objects present in that frame (exposed as a read-only view). `freeze()` makes the frame and its entities read-only.
 - **`PlayerStats`** — output object encapsulating the kinematic results calculated for a player, exposing `getTotalDistance()`, `getMaxSpeed()`, and `getMaxSpeedKmh()`.
 - **`HeatmapGrid`** — output object encapsulating a spatial grid of accumulated time-on-cell values for a player, exposing `getGrid()` (a deep copy), `getRows()`, and `getCols()`.
 
@@ -344,7 +344,7 @@ classDiagram
 
 **Package:** `com.taticanalytics.service`
 
-**Responsibility:** summarizes tracked entities and delegates metric calculations to the configured strategies using `MetricParams`. Per-calculation state is local. The per-player possession strategy retains observer registrations until callers remove them.
+**Responsibility:** summarizes tracked entities and delegates metric calculations to the configured strategies using `MetricParams`. Per-calculation state is local in the default strategies. An observer passed to one calculation is not retained; the per-player possession strategy retains subscriptions until callers remove them.
 
 **Main methods:** `listEntities(...)`, `calculatePlayerStats(...)`, `calculatePossessionTimePerTeam(...)`, `calculatePossessionTimePerPlayer(...)`, `generatePlayerHeatmap(...)`.
 
@@ -374,13 +374,15 @@ classDiagram
 
 - `PossessionChangeEvent` is the immutable event record.
 - `PossessionObserver` defines `onPossessionChange(PossessionChangeEvent event)`.
-- `PossessionTimelineObserver` collects events in arrival order and returns an immutable snapshot from `getEvents()`. `Main` creates one for its possession calculation.
+- `PossessionTimelineObserver` collects events in arrival order and returns an immutable snapshot from `getEvents()`. Its methods are synchronized, but a timeline shared by several calculations mixes their events. `Main` creates one and passes it to its possession calculation.
 
 ### `MatchStore` (TA-81)
 
 **Package:** `com.taticanalytics.service`
 
 **Responsibility:** lazily caches the bundled sample (`sample()`) and keeps the 4 most recently uploaded matches in memory (`register(InputStream)`, `find(String)`). Upload parsing is serialized per instance while readers continue querying already-loaded matches. When full, the oldest upload is evicted only after a new upload parses cleanly; rejected uploads leave cached matches untouched. Uploaded match IDs live until evicted or until the instance restarts.
+
+**Publication (TA-83):** the sample and every upload are [frozen](#framedata) before readers can get them, so concurrent requests share read-only lists, frames, and entities. The store can freeze them because the parser creates new objects on each load and nothing else holds them (exclusive ownership). A reader that already holds an evicted match can finish its calculation, and that match stays in memory while the reader holds it. A slow upload delays other uploads, not reads of loaded matches.
 
 **Relationships:** uses `JsonFrameParser`; consumed by `AnalyticsController`.
 
@@ -460,7 +462,9 @@ classDiagram
 
 **Package:** `com.taticanalytics.model`
 
-**Responsibility:** base contract guaranteeing that every physical object on the field has an identifier and coordinates.
+**Responsibility:** base contract guaranteeing that every physical object on the field has an identifier and coordinates. `setX` and `setY` (and `Player.setTeamId`) work while a frame is being built and throw `UnsupportedOperationException` after its `freeze()`.
+
+**Public API change (TA-83):** `id`, `x`, and `y` changed from `protected` to `private`, and `id` is now `final`. A subclass outside this project that accessed those fields no longer compiles, and one compiled against the earlier classes fails with `IllegalAccessError` when it reaches the access. It has to use `getId()`, `getX()`, `getY()`, and `setX`/`setY` before the frame is frozen. Writable fields would let a subclass change a published entity, so the incompatibility is accepted.
 
 **Relationships:** superclass of `Player`, `Referee`, and `Ball`; aggregated by `FrameData`.
 
@@ -494,7 +498,15 @@ classDiagram
 
 **Responsibility:** groups all objects on the field at a single instant `T`.
 
-**Encapsulation (TA-73):** `getEntities()` returns a read-only view of the internal list, so `add`, `remove` and `clear` on it throw `UnsupportedOperationException`. The only way to add an entity is `addEntity(Entity)`. The protection is shallow: the entities inside the list can still be changed through their own methods.
+**Encapsulation (TA-73):** `getEntities()` returns a read-only view of the internal list, so `add`, `remove` and `clear` on it throw `UnsupportedOperationException`. The only way to add an entity is `addEntity(Entity)`. While the frame is being built, its entities can still be changed through their own methods.
+
+**Freezing (TA-83):** `freeze()` ends the building phase and cannot be undone. Afterwards `addEntity`, `setX`, `setY`, and `setTeamId` throw `UnsupportedOperationException`. Its limits:
+
+- **Exclusive ownership is the caller's duty.** An entity instance shared with another frame becomes read-only there too. The method does not detect sharing.
+- **Only the state of `FrameData`, `Entity`, and `Player` is covered.** Fields added by a subclass written elsewhere stay as that class defines them.
+- **No synchronization of its own.** Freeze first, then hand the frame to other threads through a lock or a concurrent collection, as `MatchStore` does.
+
+Frames returned directly by `JsonFrameParser` (as in `Main`) or built by a Java caller are not frozen unless the caller freezes them.
 
 **Relationships:** contains `Entity` objects; consumed by `AnalyticsService` and produced by `JsonFrameParser`.
 
@@ -552,6 +564,7 @@ classDiagram
 | `calculatePlayerStats(List<FrameData> frames, int entityId)` | `PlayerStats` | Calculates total distance covered and maximum speed for the given entity across the provided frames. |
 | `calculatePossessionTimePerTeam(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `teamId`. |
 | `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `playerId`. |
+| `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters, PossessionObserver observer)` | `Map<Integer, Double>` | Same totals, reporting the changes of this call to `observer` (not null). See [Observing possession](#observing-possession-ta-83). |
 | `generatePlayerHeatmap(List<FrameData> frames, int entityId, int rows, int cols, double fieldWidth, double fieldHeight)` | `HeatmapGrid` | Generates a spatial time-on-cell heatmap for the given entity, with custom grid resolution and field dimensions. |
 | `addPossessionObserver(PossessionObserver observer)` | `void` | Subscribes to changes during per-player possession calculations only (the facade does not expose observers for `calculatePossessionTimePerTeam`, though `PossessionStrategy.perTeam()` accepts direct `addObserver` subscriptions and emits player IDs). Throws `UnsupportedOperationException` if the configured per-player strategy does not support events. |
 | `removePossessionObserver(PossessionObserver observer)` | `void` | Removes the subscription from the per-player possession strategy. |
@@ -560,7 +573,19 @@ Overloaded variants of `calculatePossessionTimePerTeam`, `calculatePossessionTim
 
 `new AnalyticsService()` uses the default strategies. A second constructor, `AnalyticsService(distanceSpeedStrategy, playerPossessionStrategy, teamPossessionStrategy, heatmapStrategy)`, accepts other implementations of `MetricCalculationStrategy` (TA-77).
 
-Subscriptions belong to the `PossessionStrategy` instance and `PossessionTimelineObserver` appends events to a plain `ArrayList` across calls. To keep timelines from mixing across calculations, use a dedicated strategy instance (for example via a fresh `new AnalyticsService()` or a direct `PossessionStrategy`) together with a dedicated `PossessionTimelineObserver` collector per calculation, and remove the observer in a `finally` block if the strategy may be reused, as the console app does.
+#### Observing possession (TA-83)
+
+For a timeline of one calculation, pass a new `PossessionTimelineObserver` to that call, as the console app does:
+
+```java
+PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+analytics.calculatePossessionTimePerPlayer(frames, MatchConstants.BALL_CONTROL_RADIUS, timeline);
+```
+
+- Subscriptions belong to the strategy instance. Subscribers also receive the events of calls that pass their own observer; only that observer is limited to its call. Remove a temporary subscription in a `finally` block.
+- An instance that is both subscribed and passed to the call receives each event once.
+- Delivery runs on the calculating thread, subscribers first. An exception from a receiver aborts the calculation, and later receivers, including the one passed to the call, miss that event.
+- The overload with an observer throws `UnsupportedOperationException` for other `MetricCalculationStrategy` implementations and for subclasses of `PossessionStrategy`, so a custom `calculate(frames, params)` is never skipped. The other overloads keep calling it. `addPossessionObserver` still accepts a subclass; whether events are published then depends on that subclass.
 
 ### `PlayerStats`
 
@@ -845,7 +870,8 @@ mvn test
 At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cases. The Python suite ran 51 tests against the same revision.
 
 - `AnalyticsServiceTest` — covers entity summaries (frame counts and team votes), the ball-possession state machine (per team and per player), and kinematic calculations (distance/speed).
-- `AnalyticsServicePossessionObserverTest` — covers event sequences, unsubscription, custom strategies, and player ids in events when time is grouped by team.
+- `AnalyticsServicePossessionObserverTest` — covers event sequences, unsubscription, custom strategies and subclasses, single delivery to an observer both subscribed and passed to a call, and player ids in events when time is grouped by team.
+- `AnalyticsServiceConcurrencyTest` and `MatchStoreConcurrencyTest` (TA-83) — pause one operation at a known point to cover separate timelines and heatmaps, reads during an upload, a calculation on a match evicted halfway, and a single sample load. They also check that published frames are read-only.
 - `PossessionTimelineObserverTest` — checks that a null event is rejected and the collected timeline still contains the preceding event.
 - `AnalyticsServiceHeatmapTest` — covers heatmap cell accumulation, frame-gap handling, non-existent players, and default-dimension fallbacks.
 - `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, sanitized `WARN` diagnostics for invalid uploaded JSON, and HTTP 500 on sample load or internal upload I/O failures.
@@ -855,7 +881,7 @@ At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cas
 - `JsonFrameParserTest` — covers the unified DTO-based tracking reader across JSON strings, disk files (`Path` with `@TempDir`), classpath resources (including packaged JARs), and upload streams (`parseUpload`): I/O vs invalid-data exception separation (`InvalidTrackingDataException` vs `IOException`), error-formatting paths (missing file/resource, null/empty/blank inputs, directories vs malformed JSON, concise messages with chained causes and no duplicate `ERROR` logs), v1 contract enforcement, sanitized and per-parse capped unknown-type `WARN` logs, preserved legacy tolerances, and TA-76 coordinate/frame integrity rules.
 - `LogSanitizerTest` — covers control-character escaping and length truncation for untrusted log inputs.
 - `ExportServiceTest` — covers `ExportService` being picked up by Spring as a bean and the CSV output (header, rows, decimal dot, header-only file for an empty list, creation of missing parent folders, heatmap grid), all written to a temporary folder (`@TempDir`).
-- `FrameDataTest` — covers the encapsulation of `FrameData`: the list returned by `getEntities()` cannot be changed from outside (`UnsupportedOperationException`) and `addEntity` still works.
+- `FrameDataTest` — covers the encapsulation of `FrameData`: the list returned by `getEntities()` cannot be changed from outside (`UnsupportedOperationException`), `addEntity` still works, and `freeze()` also blocks an entity shared with another frame.
 - `HeatmapGridTest` — covers the encapsulation of `HeatmapGrid`: changing the matrix returned by `getGrid()` does not change the heatmap (deep copy), and, since TA-76, a position on the far edge counts in the last cell while positions outside the pitch are ignored.
 - `CoordinateValidatorTest` — covers the boundaries of the three coordinate zones (corner of the pitch, exactly 2 m outside, just past 2 m, `NaN`) and `clamp` (TA-76).
 - `CoordinateSanitizerTest` — covers keep/clamp/discard, the counters and the share of corrected readings used by the 5% alert (TA-76).

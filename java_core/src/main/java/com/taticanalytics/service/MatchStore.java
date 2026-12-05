@@ -52,8 +52,11 @@ public class MatchStore {
         return matchId;
     }
 
+    // Every list returned by this store is frozen and may be read by several threads at once. The parser
+    // creates new frames and entities on each load, so the store is their exclusive owner and can freeze them.
+    // This runs BEFORE the list is stored under a lock; readers take the same lock, so they see it frozen.
+    // An evicted match stays usable, and in memory, while a reader still holds its list.
     private static List<FrameData> prepareForPublication(List<FrameData> parsedFrames) {
-        // The parser creates an exclusively owned graph for each load.
         List<FrameData> frames = List.copyOf(parsedFrames);
         frames.forEach(FrameData::freeze);
         return frames;
