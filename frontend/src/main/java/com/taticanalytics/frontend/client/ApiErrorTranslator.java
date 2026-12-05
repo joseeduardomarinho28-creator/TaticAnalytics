@@ -18,6 +18,13 @@ public final class ApiErrorTranslator {
     private static final System.Logger LOGGER = System.getLogger(ApiErrorTranslator.class.getName());
     private static final int MAX_CAUSES = 10;
     private static final int MAX_FRAMES_PER_CAUSE = 8;
+    private static final String UPLOAD_ROUTE = "/matches";
+    // A request that got no usable answer may still be, or become, a registered match.
+    private static final String UNCONFIRMED_UPLOAD = " O servidor pode ter registrado a partida ou ainda registrá-la. "
+            + "Reenviar pode criar uma duplicata e remover uma partida mais antiga.";
+
+    /** UI text for an upload cancelled by the user. */
+    public static final String UPLOAD_CANCELLED = "Envio cancelado." + UNCONFIRMED_UPLOAD;
 
     // IllegalArgumentException messages from the backend can contain arbitrary text.
     // Only pass through the fixed validation messages for this API's parameters.
@@ -30,7 +37,8 @@ public final class ApiErrorTranslator {
                     + "|'(?:rows|cols)' should be of type Integer"
                     + "|'(?:radius|fieldWidth|fieldHeight)' should be of type Double"
                     + ")");
-    private static final Set<String> STATIC_ROUTES = Set.of("/players", "/possession/players", "/possession/teams");
+    private static final Set<String> STATIC_ROUTES = Set.of(
+            "/players", "/possession/players", "/possession/teams", UPLOAD_ROUTE);
     private static final Pattern PLAYER_ROUTE = Pattern.compile("/player/[^/]+/(stats|heatmap)");
 
     private ApiErrorTranslator() {
@@ -60,6 +68,8 @@ public final class ApiErrorTranslator {
                 case DESERIALIZATION_ERROR -> Level.ERROR;
                 case INTERRUPTED -> Level.INFO;
             };
+        } else if (failure instanceof UploadValidationException) {
+            level = Level.WARNING;
         } else if (failure instanceof CancellationException || failure instanceof InterruptedException) {
             level = Level.INFO;
         }
@@ -77,8 +87,18 @@ public final class ApiErrorTranslator {
         if (failure instanceof AnalyticsApiConfig.InvalidConfiguration) {
             return "A configuração da API de análises é inválida. Revise o endereço e os tempos limite.";
         }
+        // Local upload validation messages are fixed texts written for the UI.
+        if (failure instanceof UploadValidationException) {
+            return failure.getMessage();
+        }
         if (!(failure instanceof ApiClientException error)) {
             return "Ocorreu um erro inesperado. Tente novamente.";
+        }
+        if (isUpload(error)) {
+            String message = uploadMessage(error);
+            if (message != null) {
+                return message;
+            }
         }
         return switch (error.getKind()) {
             case HTTP_ERROR -> httpMessage(error);
@@ -92,6 +112,45 @@ public final class ApiErrorTranslator {
                     + "Verifique a conexão e tente novamente.";
             case DESERIALIZATION_ERROR -> "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.";
             case INTERRUPTED -> "A operação foi interrompida. Tente novamente.";
+        };
+    }
+
+    private static boolean isUpload(ApiClientException error) {
+        return endpointTemplate(error.getRequestUri()).equals(AnalyticsApiClient.API_PREFIX + UPLOAD_ROUTE);
+    }
+
+    /** Upload-specific text, or null when the generic message already applies. */
+    private static String uploadMessage(ApiClientException error) {
+        return switch (error.getKind()) {
+            case HTTP_ERROR -> uploadHttpMessage(error);
+            // A connection timeout happens before anything is sent.
+            case TIMEOUT -> isConnectionTimeout(error)
+                    ? null : "O prazo do envio terminou sem resposta do servidor." + UNCONFIRMED_UPLOAD;
+            case CONNECTION_ERROR -> null;
+            case TRANSPORT_ERROR -> "A comunicação falhou no meio do envio." + UNCONFIRMED_UPLOAD;
+            case DESERIALIZATION_ERROR -> "O servidor respondeu ao envio fora do contrato, "
+                    + "sem um identificador de partida válido." + UNCONFIRMED_UPLOAD;
+            case INTERRUPTED -> "O envio foi interrompido." + UNCONFIRMED_UPLOAD;
+        };
+    }
+
+    private static String uploadHttpMessage(ApiClientException error) {
+        int status = error.getStatusCode().orElseThrow();
+        String http = " (HTTP " + status + ")";
+        return switch (status) {
+            case 400 -> "O servidor recusou o arquivo" + http
+                    + ". Confira se o JSON segue o contrato de rastreamento v1.";
+            case 413 -> "O arquivo é grande demais para o servidor" + http + ". Selecione um arquivo menor.";
+            case 415 -> "O servidor não aceitou o formato do envio" + http
+                    + ". Verifique o endereço configurado e a versão do servidor.";
+            default -> {
+                if (error.isClientError()) {
+                    yield null;
+                }
+                yield (error.isServerError()
+                        ? "O servidor de análises encontrou um erro no envio"
+                        : "O servidor devolveu uma resposta inesperada ao envio") + http + "." + UNCONFIRMED_UPLOAD;
+            }
         };
     }
 
@@ -141,7 +200,8 @@ public final class ApiErrorTranslator {
     private static Throwable findRelevantFailure(Throwable failure) {
         Throwable cause = failure;
         for (int depth = 0; cause != null && depth < MAX_CAUSES; depth++, cause = cause.getCause()) {
-            if (cause instanceof ApiClientException || cause instanceof CancellationException
+            if (cause instanceof ApiClientException || cause instanceof UploadValidationException
+                    || cause instanceof CancellationException
                     || cause instanceof InterruptedException || cause instanceof AnalyticsApiConfig.InvalidConfiguration) {
                 return cause;
             }
@@ -163,6 +223,8 @@ public final class ApiErrorTranslator {
             if (detail != null) {
                 summary.append(" validation=").append(detail);
             }
+        } else if (failure instanceof UploadValidationException uploadError) {
+            summary.append("Upload file rejected: kind=").append(uploadError.getKind());
         } else if (failure instanceof AnalyticsApiConfig.InvalidConfiguration configError) {
             summary.append("Invalid API configuration: source=").append(configError.source);
         } else if (failure instanceof CancellationException) {
