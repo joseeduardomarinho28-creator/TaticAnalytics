@@ -100,10 +100,11 @@ public class FieldCanvas extends Region {
         graphics.setFill(GRASS);
         graphics.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
         fieldTransform().ifPresent(transform -> {
-            drawMarkings(graphics, transform);
+            // Data goes first so that the markings stay white over hot cells.
             if (heatmap != null) {
                 heatmap.draw(graphics, transform);
             }
+            drawMarkings(graphics, transform);
         });
     }
 

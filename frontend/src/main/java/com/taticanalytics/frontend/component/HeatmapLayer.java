@@ -6,10 +6,15 @@ import javafx.geometry.Rectangle2D;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 
-/** Draws accumulated cell times using a single hue and opacity proportional to the grid maximum. */
+/**
+ * Draws accumulated cell times with a single hue. Cells without time stay transparent; positive
+ * cells get an opacity that grows linearly with their share of the grid maximum, starting from a
+ * floor that keeps short times distinguishable from the grass.
+ */
 final class HeatmapLayer {
     private static final Color HEAT = Color.web("#ffbc37");
-    private static final double MAX_OPACITY = 0.65;
+    static final double MIN_OPACITY = 0.25;
+    static final double MAX_OPACITY = 0.65;
 
     private final double[][] times;
     private final int rows;
@@ -33,8 +38,13 @@ final class HeatmapLayer {
         return maxSeconds;
     }
 
+    /**
+     * Color of a cell with positive time, for {@code normalized} in {@code [0, 1]}. Zero is the
+     * lower end of the scale, approached by very short times; cells with no time are not painted.
+     */
     static Color color(double normalized) {
-        return new Color(HEAT.getRed(), HEAT.getGreen(), HEAT.getBlue(), MAX_OPACITY * normalized);
+        double opacity = MIN_OPACITY + (MAX_OPACITY - MIN_OPACITY) * normalized;
+        return new Color(HEAT.getRed(), HEAT.getGreen(), HEAT.getBlue(), opacity);
     }
 
     void draw(GraphicsContext graphics, FieldTransform transform) {

@@ -3,6 +3,7 @@ package com.taticanalytics.frontend.component;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -13,6 +14,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -20,15 +22,18 @@ import java.util.concurrent.TimeUnit;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.model.HeatmapGrid;
 
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
+import javafx.concurrent.Task;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.image.PixelReader;
+import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterAll;
@@ -44,6 +49,8 @@ class PlayerHeatmapViewIT {
     private static final String ZERO = """
             {"rows":2,"cols":3,"grid":[[0,0,0],[0,0,0]]}
             """;
+    private static final String INVALID =
+            "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.";
     private static final Color HOT = Color.web("#ffbc37");
 
     @BeforeAll
@@ -148,6 +155,180 @@ class PlayerHeatmapViewIT {
     }
 
     @Test
+    void cancelsWhileHiddenOrDetachedAndReloadsWhenShownAgain() throws Exception {
+        try (ServerSocket server = new ServerSocket()) {
+            server.bind(new InetSocketAddress("127.0.0.1", 0));
+            server.setSoTimeout(WAIT_SECONDS * 1000);
+            AnalyticsApiClient client = client("http://127.0.0.1:" + server.getLocalPort());
+            PlayerHeatmapView view = onFx(() -> new PlayerHeatmapView(client));
+            Label status = onFx(() -> (Label) view.getChildrenUnmodifiable().get(3));
+            String deferred = "O mapa de calor do jogador 7 será carregado quando a tela for exibida.";
+
+            // Selecting before the view is attached defers the request.
+            runOnFx(() -> {
+                view.setPlayerId(7);
+                assertNull(pending(view));
+                assertEquals(deferred, status.getText());
+            });
+            Stage stage = onFx(() -> {
+                Stage window = new Stage();
+                window.setScene(new Scene(view, 700, 500));
+                assertNull(pending(view), "A hidden window must not start requests");
+                window.show();
+                return window;
+            });
+            try {
+                // Replacing the scene root, as SceneManager does.
+                try (Socket held = server.accept()) {
+                    var request = readRequest(held, 7, 10, 15);
+                    runOnFx(() -> stage.getScene().setRoot(new VBox()));
+                    assertEquals(-1, request.read(), "Replacing the root should disconnect the request");
+                    runOnFx(() -> {
+                        assertNull(pending(view));
+                        assertEquals(deferred, status.getText());
+                    });
+                }
+                runOnFx(() -> stage.getScene().setRoot(view));
+
+                // Closing the window.
+                try (Socket held = server.accept()) {
+                    var request = readRequest(held, 7, 10, 15);
+                    runOnFx(stage::close);
+                    assertEquals(-1, request.read(), "Closing the window should disconnect the request");
+                    runOnFx(() -> assertNull(pending(view)));
+                }
+                runOnFx(stage::show);
+                try (Socket current = server.accept()) {
+                    readRequest(current, 7, 10, 15);
+                    awaitStatus(stage, "Mapa de calor do jogador 7.", () -> respond(current, 200, grid(10, 15, 4)));
+                }
+
+                // A finished load is reused.
+                runOnFx(() -> {
+                    stage.close();
+                    stage.show();
+                    stage.getScene().setRoot(new VBox());
+                    stage.getScene().setRoot(view);
+                    assertNull(pending(view), "A loaded heatmap should not be requested again");
+                    assertEquals("Mapa de calor do jogador 7.", status.getText());
+                    assertTrue(stage.getScene().lookup("#heatmapLegend").isVisible());
+                });
+            } finally {
+                runOnFx(() -> closeView(stage));
+            }
+        }
+    }
+
+    @Test
+    void discardsResultsOfASupersededPlayerAndRejectsInvalidGrids() throws Exception {
+        try (ServerSocket server = new ServerSocket()) {
+            server.bind(new InetSocketAddress("127.0.0.1", 0));
+            server.setSoTimeout(WAIT_SECONDS * 1000);
+            Stage stage = openView(client("http://127.0.0.1:" + server.getLocalPort()));
+            try {
+                // Switching players while the server holds the response.
+                runOnFx(() -> view(stage).setPlayerId(7));
+                try (Socket held = server.accept()) {
+                    var request = readRequest(held, 7, 10, 15);
+                    runOnFx(() -> view(stage).setPlayerId(8));
+                    assertEquals(-1, request.read(), "Switching players should disconnect the request");
+                }
+
+                // The result for player 8 completes, but its callback is still queued behind this
+                // FX event when player 9 is selected.
+                try (Socket completed = server.accept()) {
+                    readRequest(completed, 8, 10, 15);
+                    runOnFx(() -> {
+                        Task<?> task = pending(view(stage));
+                        try {
+                            respond(completed, 200, grid(10, 15, 4));
+                            task.get(WAIT_SECONDS, TimeUnit.SECONDS);
+                        } catch (Exception exception) {
+                            throw new AssertionError(exception);
+                        }
+                        view(stage).setPlayerId(9);
+                    });
+                }
+                try (Socket current = server.accept()) {
+                    readRequest(current, 9, 10, 15);
+                    runOnFx(() -> {
+                        assertEquals("Carregando o mapa de calor do jogador 9…", status(stage).getText());
+                        assertFalse(stage.getScene().lookup("#heatmapLegend").isVisible());
+                        assertNotNull(pending(view(stage)));
+                        assertColor(FieldCanvas.GRASS, sample(stage).cell(10, 15, 0, 0));
+                    });
+                    awaitStatus(stage, INVALID, () -> respond(current, 200, ASYMMETRIC));
+                }
+
+                Button refresh = onFx(() -> (Button) stage.getScene().lookup("#heatmapRefresh"));
+                runOnFx(refresh::fire);
+                try (Socket current = server.accept()) {
+                    readRequest(current, 9, 10, 15);
+                    awaitStatus(stage, INVALID, () -> respond(current, 200, grid(10, 15, -1)));
+                }
+                runOnFx(() -> {
+                    assertFalse(refresh.isDisabled());
+                    assertFalse(stage.getScene().lookup("#heatmapLegend").isVisible());
+                });
+            } finally {
+                runOnFx(() -> closeView(stage));
+            }
+        }
+    }
+
+    @Test
+    void keepsLayoutStableAndTextWholeAcrossLoadsAndSmallSizes() throws Exception {
+        try (ServerSocket server = new ServerSocket()) {
+            server.bind(new InetSocketAddress("127.0.0.1", 0));
+            server.setSoTimeout(WAIT_SECONDS * 1000);
+            Stage stage = openView(client("http://127.0.0.1:" + server.getLocalPort()));
+            try {
+                double initial = onFx(() -> laidOut(stage).getHeight());
+                runOnFx(() -> view(stage).setPlayerId(7));
+                try (Socket current = server.accept()) {
+                    readRequest(current, 7, 10, 15);
+                    assertEquals(initial, onFx(() -> laidOut(stage).getHeight()), 0.01);
+                    awaitStatus(stage, "Mapa de calor do jogador 7.", () -> respond(current, 200, grid(10, 15, 4)));
+                }
+                assertEquals(initial, onFx(() -> laidOut(stage).getHeight()), 0.01);
+
+                runOnFx(() -> {
+                    resizeView(stage, 220, 300);
+                    assertWhole(status(stage));
+                    assertTrue(stage.getScene().lookup("#heatmapLegend").isVisible());
+                    resizeView(stage, 126, 182);
+                    assertTrue(field(stage).fieldTransform().isEmpty());
+                    assertFalse(stage.getScene().lookup("#heatmapLegend").isVisible());
+                    resizeView(stage, 700, 500);
+                    assertTrue(stage.getScene().lookup("#heatmapLegend").isVisible());
+                });
+            } finally {
+                runOnFx(() -> closeView(stage));
+            }
+        }
+    }
+
+    @Test
+    void keepsMarkingsWhiteOverHotCells() throws Exception {
+        runOnFx(() -> {
+            FieldCanvas field = new FieldCanvas();
+            field.setHeatmap(new HeatmapLayer(new HeatmapGrid(1, 1, new double[][] {{4}})));
+            // 20 px per metre makes every marking wide enough to cover whole pixels.
+            field.resize(105 * 20 + 24, 68 * 20 + 24);
+            field.layout();
+            PixelReader pixels = field.snapshot(null, null).getPixelReader();
+            FieldTransform transform = field.fieldTransform().orElseThrow();
+            assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.65), pixelAt(pixels, transform, 30, 10));
+            double[][] markings = {
+                    {30, 0}, {52.5, 10}, {52.5 + 9.15, 34}, {16.5, 30}, {105 - 16.5, 30}, {5.5, 30}, {11, 34}
+            };
+            for (double[] metres : markings) {
+                assertColor(Color.WHITE, pixelAt(pixels, transform, metres[0], metres[1]));
+            }
+        });
+    }
+
+    @Test
     void rendersDistinctPlayersFromTheSampleBackend() throws Exception {
         String backend = System.getProperty("heatmap.test.backend.url");
         assumeTrue(backend != null, "Set heatmap.test.backend.url to a local instance of the sample API");
@@ -168,10 +349,52 @@ class PlayerHeatmapViewIT {
         }
     }
 
+    private static Color pixelAt(PixelReader pixels, FieldTransform transform, double x, double y) {
+        var point = transform.fromTracking(x, y);
+        return pixels.getColor((int) point.getX(), (int) point.getY());
+    }
+
+    private static String grid(int rows, int cols, double first) {
+        double[][] cells = new double[rows][cols];
+        cells[0][0] = first;
+        return "{\"rows\":" + rows + ",\"cols\":" + cols + ",\"grid\":" + Arrays.deepToString(cells) + "}";
+    }
+
+    private static Task<?> pending(PlayerHeatmapView view) {
+        try {
+            var field = PlayerHeatmapView.class.getDeclaredField("pending");
+            field.setAccessible(true);
+            return (Task<?>) field.get(view);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError(exception);
+        }
+    }
+
+    private static FieldCanvas laidOut(Stage stage) {
+        view(stage).applyCss();
+        view(stage).layout();
+        return field(stage);
+    }
+
+    /** Resizes the root directly, which is synchronous and not limited by window decorations. */
+    private static void resizeView(Stage stage, double width, double height) {
+        PlayerHeatmapView view = view(stage);
+        view.resize(width, height);
+        view.applyCss();
+        view.layout();
+    }
+
+    private static void assertWhole(Label label) {
+        assertTrue(label.getHeight() + 0.5 >= label.prefHeight(label.getWidth()), "The label should not be cut");
+        assertTrue(label.getBoundsInParent().getMaxY() <= ((VBox) label.getParent()).getHeight() + 0.5,
+                "The label should fit in the view");
+    }
+
     private static void verifyAsymmetricRendering(Stage stage) {
         CanvasSample sample = sample(stage);
         assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.65), sample.cell(2, 3, 0, 2));
-        assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.65 / 4), sample.cell(2, 3, 1, 0));
+        // A quarter of the maximum: 0.25 + (0.65 - 0.25) / 4.
+        assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.35), sample.cell(2, 3, 1, 0));
         assertColor(FieldCanvas.GRASS, sample.cell(2, 3, 0, 0));
         assertColor(FieldCanvas.GRASS, sample.cell(2, 3, 1, 2));
         assertColor(FieldCanvas.GRASS, sample.pixels().getColor(3, 3));
@@ -212,7 +435,6 @@ class PlayerHeatmapViewIT {
     }
 
     private static void closeView(Stage stage) {
-        view(stage).setPlayerId(null);
         stage.close();
     }
 
