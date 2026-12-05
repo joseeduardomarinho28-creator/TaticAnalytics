@@ -119,7 +119,7 @@ public class HomeController {
         }
     }
 
-    private static String formatPlayer(TrackedEntitySummary player) {
+    static String formatPlayer(TrackedEntitySummary player) {
         if (player == null) {
             return "";
         }
@@ -162,7 +162,7 @@ public class HomeController {
         }
 
         try {
-            sceneManager.showPlayerAnalysis(player.id());
+            sceneManager.showPlayerAnalysis(player.id(), List.copyOf(playerSelector.getItems()));
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player analysis.", error);
             statusLabel.setText("Não foi possível abrir a análise. Tente novamente.");

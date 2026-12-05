@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpEntity;
@@ -17,6 +18,10 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -45,6 +50,9 @@ class MatchUploadIntegrationTest {
 
     @Autowired
     private TestRestTemplate http;
+
+    @LocalServerPort
+    private int port;
 
     @Test
     void selectsUploadedMatchOnEveryRouteAndKeepsSampleAsDefault() throws IOException {
@@ -97,6 +105,46 @@ class MatchUploadIntegrationTest {
         parts.add("file", file("x".repeat(50 * 1024)));
         parts.add("attachment", file("x".repeat(50 * 1024)));
         assertError(postMultipart(parts), HttpStatus.PAYLOAD_TOO_LARGE, "limite");
+    }
+
+    @Test
+    void appliesCorsPolicyToOversizedAndUnsupportedUploads() throws Exception {
+        String allowed = "http://localhost:3000";
+        String blocked = "https://example.test";
+        URI matchesUri = URI.create("http://127.0.0.1:" + port + BASE + "/matches");
+        HttpClient client = HttpClient.newHttpClient();
+
+        String boundary = "----tatic-cors-boundary";
+        String multipartBody = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"tracking.json\"\r\n"
+                + "Content-Type: application/json\r\n\r\n"
+                + "x".repeat(65 * 1024) + "\r\n--" + boundary + "--\r\n";
+
+        HttpResponse<String> allowedTooLarge = client.send(HttpRequest.newBuilder(matchesUri)
+                .header(HttpHeaders.ORIGIN, allowed)
+                .header(HttpHeaders.CONTENT_TYPE, "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofString(multipartBody))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(413, allowedTooLarge.statusCode(), allowedTooLarge::body);
+        assertEquals(allowed, allowedTooLarge.headers().firstValue(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN).orElse(null));
+        assertTrue(allowedTooLarge.body().contains("limite"), allowedTooLarge::body);
+
+        HttpResponse<String> blockedTooLarge = client.send(HttpRequest.newBuilder(matchesUri)
+                .header(HttpHeaders.ORIGIN, blocked)
+                .header(HttpHeaders.CONTENT_TYPE, "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofString(multipartBody))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, blockedTooLarge.statusCode(), blockedTooLarge::body);
+        assertTrue(blockedTooLarge.headers().firstValue(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN).isEmpty());
+
+        HttpResponse<String> allowedUnsupported = client.send(HttpRequest.newBuilder(matchesUri)
+                .header(HttpHeaders.ORIGIN, allowed)
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(415, allowedUnsupported.statusCode(), allowedUnsupported::body);
+        assertEquals(allowed, allowedUnsupported.headers().firstValue(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN).orElse(null));
+        assertTrue(allowedUnsupported.body().contains("multipart/form-data"), allowedUnsupported::body);
     }
 
     @Test
