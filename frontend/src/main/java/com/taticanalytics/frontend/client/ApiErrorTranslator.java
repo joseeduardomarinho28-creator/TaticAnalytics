@@ -125,7 +125,7 @@ public final class ApiErrorTranslator {
             case HTTP_ERROR -> uploadHttpMessage(error);
             // A connection timeout happens before anything is sent.
             case TIMEOUT -> isConnectionTimeout(error)
-                    ? null : "O prazo do envio terminou sem resposta do servidor." + UNCONFIRMED_UPLOAD;
+                    ? null : "O prazo do envio terminou sem uma resposta completa do servidor." + UNCONFIRMED_UPLOAD;
             case CONNECTION_ERROR -> null;
             case TRANSPORT_ERROR -> "A comunicação falhou no meio do envio." + UNCONFIRMED_UPLOAD;
             case DESERIALIZATION_ERROR -> "O servidor respondeu ao envio fora do contrato, "
