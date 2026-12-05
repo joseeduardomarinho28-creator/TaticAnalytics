@@ -3,7 +3,7 @@ package com.taticanalytics.frontend.controller;
 import java.util.List;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
-import com.taticanalytics.frontend.client.ApiClientException;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
@@ -16,7 +16,6 @@ import javafx.scene.control.Label;
 import javafx.stage.Window;
 
 public class HomeController {
-    private static final System.Logger LOGGER = System.getLogger(HomeController.class.getName());
     private static final String QUERY_IDLE = "Aguardando a consulta.";
 
     @FXML
@@ -78,16 +77,7 @@ public class HomeController {
             return;
         }
 
-        String detail = error.getClass().getName();
-        if (error instanceof ApiClientException apiError) {
-            detail = apiError.getKind().name();
-            if (apiError.getStatusCode().isPresent()) {
-                detail += " (HTTP " + apiError.getStatusCode().getAsInt() + ")";
-            }
-        }
-        // Exception messages can contain configuration values, URLs or response data.
-        LOGGER.log(System.Logger.Level.WARNING, "Falha na consulta de entidades na Home ({0}).", detail);
-        finishQuery(version, "Não foi possível consultar a API.");
+        finishQuery(version, ApiErrorTranslator.report(error));
     }
 
     private void finishQuery(long version, String message) {

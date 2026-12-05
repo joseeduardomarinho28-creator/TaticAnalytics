@@ -170,7 +170,7 @@ mvn -f frontend/pom.xml clean test
 mvn -f frontend/pom.xml "-Dtest=HomeQueryIT" test
 ```
 
-O teste de janela usa portas de loopback escolhidas pelo sistema. Verifica a mensagem de falha e a reativação do botão com uma URL inválida e com uma porta reservada sem servidor HTTP. Enquanto a resposta de sucesso está pendente, a Home mostra `Consultando a API…`, aceita **Testar ação** e desabilita o botão da consulta. Após enviar a resposta, o teste verifica `Entidades encontradas: 1`. Nos cenários de fechamento da janela e troca de tela via `SceneManager`, o servidor confirma que o cliente encerrou a conexão enquanto ainda aguardava a resposta. O teste também verifica que a Home anterior voltou ao estado inicial.
+O teste de janela usa portas de loopback escolhidas pelo sistema. Verifica as mensagens traduzidas e a reativação do botão com uma URL inválida, uma porta reservada sem servidor HTTP e uma resposta HTTP 503. Também confere a quebra de linha da mensagem de conexão. Enquanto a resposta de sucesso está pendente, a Home mostra `Consultando a API…`, aceita **Testar ação** e desabilita o botão da consulta. Após enviar a resposta, o teste verifica `Entidades encontradas: 1`. Nos cenários de fechamento da janela e troca de tela via `SceneManager`, o servidor confirma que o cliente encerrou a conexão enquanto ainda aguardava a resposta. O teste também verifica que a Home anterior voltou ao estado inicial.
 
 ## Gerar o JAR
 

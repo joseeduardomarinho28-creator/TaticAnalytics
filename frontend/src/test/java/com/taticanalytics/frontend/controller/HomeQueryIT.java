@@ -39,7 +39,12 @@ class HomeQueryIT {
     private static final int SOCKET_WAIT_MS = 5000;
     private static final String IDLE = "Aguardando a consulta.";
     private static final String LOADING = "Consultando a API…";
-    private static final String FAILURE = "Não foi possível consultar a API.";
+    private static final String INVALID_CONFIG =
+            "A configuração da API de análises é inválida. Revise o endereço e os tempos limite.";
+    private static final String CONNECTION_FAILURE = "Não foi possível conectar ao servidor de análises. "
+            + "Verifique se o servidor está em execução e se o endereço configurado está correto.";
+    private static final String SERVER_FAILURE =
+            "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
     private static final String SUCCESS = "Entidades encontradas: 1";
 
     @Test
@@ -63,15 +68,25 @@ class HomeQueryIT {
                 app.start(stage);
                 return null;
             });
-            verifyFailedQuery(stage);
+            verifyFailedQuery(stage, INVALID_CONFIG);
 
             try (Socket socket = new Socket()) {
                 socket.bind(new InetSocketAddress("127.0.0.1", 0));
                 usePort(socket.getLocalPort());
-                showHome(stage);
-                verifyFailedQuery(stage);
+                // Retry on the same Home after correcting the invalid configuration.
+                verifyFailedQuery(stage, CONNECTION_FAILURE);
+                onFx(() -> {
+                    var root = stage.getScene().getRoot();
+                    root.applyCss();
+                    root.layout();
+                    Label status = queryStatus(stage);
+                    assertTrue(status.prefHeight(status.getWidth()) > status.prefHeight(Double.MAX_VALUE),
+                            "The long connection error should wrap within the Home layout");
+                    return null;
+                });
             }
 
+            verifyServerFailure(stage);
             verifyDelayedSuccess(stage);
             assertAll("Leaving Home with a pending request",
                     () -> verifyCancellation(stage, "closing the stage", () -> {
@@ -101,11 +116,27 @@ class HomeQueryIT {
         }
     }
 
-    private static void verifyFailedQuery(Stage stage) throws Exception {
-        CountDownLatch failure = observeStatus(stage, FAILURE);
+    private static void verifyFailedQuery(Stage stage, String expected) throws Exception {
+        CountDownLatch failure = observeStatus(stage, expected);
         fireQuery(stage);
         assertTrue(failure.await(5, TimeUnit.SECONDS), "Failed query should show a friendly error");
         assertFalse(onFx(() -> queryButton(stage).isDisabled()));
+    }
+
+    private static void verifyServerFailure(Stage stage) throws Exception {
+        try (ServerSocket server = new ServerSocket()) {
+            showHomeWithServer(stage, server);
+            CountDownLatch failure = observeStatus(stage, SERVER_FAILURE);
+            fireQuery(stage);
+            try (Socket connection = server.accept()) {
+                readRequest(connection);
+                writeJsonResponse(connection, "503 Service Unavailable", """
+                        {"message":"private backend detail"}
+                        """);
+                assertTrue(failure.await(5, TimeUnit.SECONDS), "Home should show the translated HTTP 503 message");
+                assertFalse(onFx(() -> queryButton(stage).isDisabled()));
+            }
+        }
     }
 
     private static void verifyDelayedSuccess(Stage stage) throws Exception {
@@ -124,17 +155,21 @@ class HomeQueryIT {
                     assertEquals("Botão acionado pelo controller.", ((Label) root.lookup("#statusLabel")).getText());
                     return null;
                 });
-                byte[] body = """
+                writeJsonResponse(connection, "200 OK", """
                         [{"id":1,"type":"player","team_id":1,"frame_count":1}]
-                        """.getBytes(StandardCharsets.UTF_8);
-                String headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
-                        + body.length + "\r\nConnection: close\r\n\r\n";
-                connection.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
-                connection.getOutputStream().write(body);
+                        """);
                 assertTrue(success.await(5, TimeUnit.SECONDS));
                 assertFalse(onFx(() -> queryButton(stage).isDisabled()));
             }
         }
+    }
+
+    private static void writeJsonResponse(Socket connection, String status, String json) throws IOException {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        String headers = "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: "
+                + body.length + "\r\nConnection: close\r\n\r\n";
+        connection.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+        connection.getOutputStream().write(body);
     }
 
     private static void verifyCancellation(Stage stage, String action, Callable<Void> leaveHome) throws Exception {
