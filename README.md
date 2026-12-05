@@ -64,7 +64,7 @@ On Windows PowerShell, use `curl.exe`. See [Running the Project](docs/README.md#
 - [x] Validate analytics query parameters for possession and heatmaps. [TA-68](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/28)
 - [ ] Set up the initial JavaFX desktop module. In progress. [TA-88](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48)
 - [ ] List players through the REST API. [Issue #34](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34)
-- [ ] Process real matches through the REST API. [Issue #41](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41)
+- [x] Process real matches through the REST API. [Issue #41](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41)
 - [ ] Package the core as a reusable Java library. [Issue #46](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/46)
 
 ## Contributing
