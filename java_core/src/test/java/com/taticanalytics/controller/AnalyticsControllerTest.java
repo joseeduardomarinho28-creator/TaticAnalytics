@@ -6,6 +6,8 @@ package com.taticanalytics.controller;
 // Python analogy: it works like `from module import function`.
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -14,12 +16,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 // LIBRARY: Java Collections Framework
 // `List` is the interface (the "type" of the list) and `ArrayList` is the concrete implementation.
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -47,8 +52,10 @@ import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.HeatmapGrid;
 import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.service.AnalyticsService;
+import com.taticanalytics.service.MatchStore;
 import com.taticanalytics.util.MatchConstants;
 import org.slf4j.LoggerFactory;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 // PURPOSE:
@@ -84,7 +91,7 @@ public class AnalyticsControllerTest {
     // `@Service`). The `AnalyticsController` receives its dependencies through its constructor,
     // and Spring fetches them from its container.
     // But `@WebMvcTest` loads ONLY the web layer, so the real `AnalyticsService` and
-    // `JsonFrameParser` are NOT in the container, and the controller could not be created.
+    // `MatchStore` are NOT in the container, and the controller could not be created.
     // `@MockBean` solves this: it creates a MOCK (a stand-in object with the same methods as the
     // real class, but that does nothing real) and puts it in the container in place of the real one.
     //
@@ -94,13 +101,13 @@ public class AnalyticsControllerTest {
     private AnalyticsService analyticsService;
 
     @MockBean
-    private JsonFrameParser frameParser;
+    private MatchStore matches;
 
     // ANNOTATION: `@Test`
     // Marks the method as a test case. Without it, JUnit would ignore the method.
     //
     // SYNTAX: `throws Exception`
-    // `frameParser.loadSampleData()` and `mockMvc.perform(...)` declare that they may throw
+    // `matches.sample()` and `mockMvc.perform(...)` declare that they may throw
     // checked exceptions. Instead of catching them, the test just passes them up: if one is
     // thrown, the test fails.
     @Test
@@ -115,8 +122,8 @@ public class AnalyticsControllerTest {
 
         // LEARNING NOTE: `when(...).thenReturn(...)`
         // Read it as a sentence: "WHEN this method is called on the mock, THEN return this value."
-        // The controller always calls the parser first, so we teach the fake parser to answer.
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        // The controller retrieves the sample from the match store before calculating stats.
+        when(matches.sample()).thenReturn(frames);
 
         // Same idea for the service: "when it is called with these frames and player id 7, return
         // stats with a total distance of 12.5 and a max speed of 5.0".
@@ -204,7 +211,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE: Teach the mocks. Team 10 held the ball for 2.0s and team 20 for 3.0s.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerTeam(frames))
                 .thenReturn(Map.of(10, 2.0, 20, 3.0));
 
@@ -230,7 +237,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE: Stub the two-argument method for the requested radius.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerTeam(frames, radius))
                 .thenReturn(Map.of(10, 4.0));
 
@@ -253,7 +260,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE: Player 1 held the ball for 4.5s and player 2 for 1.5s.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerPlayer(frames))
                 .thenReturn(Map.of(1, 4.5, 2, 1.5));
 
@@ -273,7 +280,7 @@ public class AnalyticsControllerTest {
     public void shouldUseCustomRadiusWhenRadiusIsProvidedForPlayers(double radius) throws Exception {
 
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerPlayer(frames, radius))
                 .thenReturn(Map.of(1, 6.0));
 
@@ -303,7 +310,7 @@ public class AnalyticsControllerTest {
         // LEARNING NOTE: We build a REAL `HeatmapGrid` here (it is just a data holder, not a
         // service), so it is fine to use it instead of mocking it.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.generatePlayerHeatmap(frames, 7))
                 .thenReturn(new HeatmapGrid(2, 3, 105.0, 68.0));
 
@@ -339,7 +346,7 @@ public class AnalyticsControllerTest {
         // If the controller used a different fallback, the stub would not match and the response
         // would be empty, so the test would fail.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.generatePlayerHeatmap(frames, 7, 20,
                 MatchConstants.DEFAULT_GRID_COLS, MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH))
                 .thenReturn(new HeatmapGrid(20, MatchConstants.DEFAULT_GRID_COLS,
@@ -360,7 +367,7 @@ public class AnalyticsControllerTest {
     @Test
     void shouldFillMissingHeatmapParametersWithDefaultsWhenOnlyFieldWidthIsProvided() throws Exception {
         List<FrameData> frames = List.of();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         HeatmapGrid heatmap = new HeatmapGrid(MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
                 100.0, MatchConstants.FIELD_WIDTH);
         when(analyticsService.generatePlayerHeatmap(frames, 7, MatchConstants.DEFAULT_GRID_ROWS,
@@ -384,7 +391,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.generatePlayerHeatmap(frames, 7, rows, cols, 100.0, 60.0))
                 .thenReturn(new HeatmapGrid(rows, cols, 100.0, 60.0));
 
@@ -413,7 +420,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.message")
                         .value("Parameter '" + parameter + "' must be an integer between 1 and 100 inclusive"));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @ParameterizedTest
@@ -429,7 +436,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.message")
                         .value("Parameter '" + parameter + "' must be a finite number greater than 0"));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @Test
@@ -442,7 +449,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.error").value("Bad Request"))
                 .andExpect(jsonPath("$.message").value("Parameter 'fieldHeight' must be a finite number greater than 0"));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @ParameterizedTest
@@ -457,7 +464,7 @@ public class AnalyticsControllerTest {
                             .value("Parameter 'radius' must be a finite number strictly between 0 and 50 meters"));
         }
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @ParameterizedTest
@@ -479,7 +486,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.error").value("Invalid Parameter Type"))
                 .andExpect(jsonPath("$.message").value("Parameter '" + parameter + "' should be of type " + type));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     // =====================================================================
@@ -489,7 +496,7 @@ public class AnalyticsControllerTest {
     // TESTING: Simulating a failure with `thenThrow`
     // `when(...).thenReturn(...)` teaches a mock to answer normally. `when(...).thenThrow(...)`
     // teaches it to FAIL. Here we simulate the sample file being unreadable (for example, missing
-    // from disk), which makes `frameParser.loadSampleData()` throw an `IOException`.
+    // from disk), which makes `matches.sample()` throw an `IOException`.
     //
     // The controller does not catch it (it just declares `throws IOException`), so the exception
     // goes up to the catch-all `handleGeneralException` in `GlobalExceptionHandler`, which must
@@ -502,10 +509,10 @@ public class AnalyticsControllerTest {
     @ValueSource(strings = {"/api/v1/analytics/player/7/stats", "/api/v1/analytics/players"})
     public void shouldReturnInternalServerErrorWhenSampleDataCannotBeLoaded(String path) throws Exception {
 
-        // ARRANGE: Make the fake parser fail.
+        // ARRANGE: Make sample loading fail.
         // Mockito only accepts a checked exception here if the real method declares it
-        // (`loadSampleData() throws IOException`), which protects us from impossible scenarios.
-        when(frameParser.loadSampleData()).thenThrow(new IOException("sample file not found"));
+        // (`sample() throws IOException`), which protects us from impossible scenarios.
+        when(matches.sample()).thenThrow(new IOException("sample file not found"));
 
         // ACT + ASSERT: `isInternalServerError()` checks that the HTTP status code is 500.
         // SECURITY NOTE: The message is the generic text from the handler. We also prove that the
@@ -530,7 +537,7 @@ public class AnalyticsControllerTest {
             }
         };
         MockMvc realMvc = MockMvcBuilders
-                .standaloneSetup(new AnalyticsController(new AnalyticsService(), failingRealParser))
+                .standaloneSetup(new AnalyticsController(new AnalyticsService(), new MatchStore(failingRealParser)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -579,7 +586,7 @@ public class AnalyticsControllerTest {
         int expectedEntityCount = realService.listEntities(cliFrames).size();
 
         MockMvc realMvc = MockMvcBuilders
-                .standaloneSetup(new AnalyticsController(realService, realParser))
+                .standaloneSetup(new AnalyticsController(realService, new MatchStore(realParser)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -601,5 +608,111 @@ public class AnalyticsControllerTest {
         realMvc.perform(get("/api/v1/analytics/players"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(expectedEntityCount)));
+    }
+
+    @Test
+    public void shouldReturnFriendly400AndLogSanitizedDiagnosticWhenUploadedJsonIsInvalid() throws Exception {
+        MockMvc realMvc = MockMvcBuilders
+                .standaloneSetup(new AnalyticsController(new AnalyticsService(), new MatchStore(new JsonFrameParser())))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> handlerAppender = new ListAppender<>();
+        handlerAppender.start();
+        handlerLogger.addAppender(handlerAppender);
+
+        try {
+            MockMultipartFile missingTimestamp = new MockMultipartFile(
+                    "file", "missing_ts.json", "application/json",
+                    "{\"frames\":[{\"frame_id\":1}]}".getBytes(StandardCharsets.UTF_8));
+            realMvc.perform(multipart("/api/v1/analytics/matches").file(missingTimestamp))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.message")
+                            .value("Arquivo de rastreamento inválido. Envie um documento JSON no formato v1."));
+
+            List<String> firstWarns = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.WARN)
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .toList();
+            assertEquals(1, firstWarns.size());
+            assertTrue(firstWarns.get(0).contains("\"timestamp\""));
+            assertTrue(firstWarns.get(0).contains("frame_id=1"));
+
+            handlerAppender.list.clear();
+            MockMultipartFile forgedField = new MockMultipartFile(
+                    "file", "forged.json", "application/json",
+                    "{\"bad\\n2099-01-01 ERROR FORGED\":1,\"frames\":[]}".getBytes(StandardCharsets.UTF_8));
+            realMvc.perform(multipart("/api/v1/analytics/matches").file(forgedField))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message")
+                            .value("Arquivo de rastreamento inválido. Envie um documento JSON no formato v1."));
+
+            List<String> secondWarns = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.WARN)
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .toList();
+            assertEquals(1, secondWarns.size());
+            assertFalse(secondWarns.get(0).contains("\n"));
+            assertFalse(secondWarns.get(0).contains("\r"));
+            assertTrue(secondWarns.get(0).contains("bad\\n2099-01-01 ERROR FORGED"));
+
+            long errors = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.ERROR)
+                    .count();
+            assertEquals(0, errors);
+        } finally {
+            handlerLogger.detachAppender(handlerAppender);
+            handlerAppender.stop();
+        }
+    }
+
+    @Test
+    public void shouldReturn500AndLogErrorWhenUploadFailsWithInternalIoException() throws Exception {
+        MockMvc realMvc = MockMvcBuilders
+                .standaloneSetup(new AnalyticsController(new AnalyticsService(), new MatchStore(new JsonFrameParser())))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> handlerAppender = new ListAppender<>();
+        handlerAppender.start();
+        handlerLogger.addAppender(handlerAppender);
+
+        try {
+            byte[] prefix = "{\"frames\":[".getBytes(StandardCharsets.UTF_8);
+            MockMultipartFile failingUpload = new MockMultipartFile("file", "broken_io.json", "application/json", prefix) {
+                @Override
+                public InputStream getInputStream() {
+                    return new InputStream() {
+                        private int offset = 0;
+
+                        @Override
+                        public int read() throws IOException {
+                            if (offset < prefix.length) {
+                                return prefix[offset++] & 0xFF;
+                            }
+                            throw new IOException("simulated temp storage read failure");
+                        }
+                    };
+                }
+            };
+
+            realMvc.perform(multipart("/api/v1/analytics/matches").file(failingUpload))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.status").value(500))
+                    .andExpect(jsonPath("$.error").value("Internal Server Error"))
+                    .andExpect(jsonPath("$.message")
+                            .value("An internal error occurred while processing the analytics request."));
+
+            long errors = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.ERROR)
+                    .count();
+            assertEquals(1, errors);
+        } finally {
+            handlerLogger.detachAppender(handlerAppender);
+            handlerAppender.stop();
+        }
     }
 }

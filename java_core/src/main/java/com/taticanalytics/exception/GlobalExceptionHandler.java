@@ -13,16 +13,22 @@ import java.util.Map;
 // SLF4J is the standard logging "interface" in the Java world. Spring Boot already ships with it
 // (through `spring-boot-starter-web` -> `spring-boot-starter-logging`), so no new dependency is needed.
 // `Logger` is what we call to write messages; `LoggerFactory` is what creates a Logger for a class.
+import com.taticanalytics.util.LogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 // LIBRARY: Spring Web & HTTP 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.server.ResponseStatusException;
 
 // PURPOSE:
 // This class acts as a global "safety net" or "interceptor" for your entire API.
@@ -47,6 +53,7 @@ public class GlobalExceptionHandler {
     // `final` = the reference never changes after being set.
     // We pass `GlobalExceptionHandler.class` so every log line is labeled with the class that wrote it.
     private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final int MAX_LOG_DETAIL_LENGTH = 256;
 
     // SPRING ANNOTATION: `@ExceptionHandler`
     // Tells Spring exactly which exception this specific method is responsible for handling.
@@ -100,9 +107,61 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(body, HttpStatus.BAD_REQUEST);
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Object> handleResponseStatus(ResponseStatusException ex, WebRequest request) {
+        HttpStatus status = HttpStatus.valueOf(ex.getStatusCode().value());
+        String uri = LogSanitizer.sanitize(request.getDescription(false), MAX_LOG_DETAIL_LENGTH);
+        Throwable cause = ex.getCause();
+        String diagnostic = (cause != null && cause.getMessage() != null && !cause.getMessage().isBlank())
+                ? cause.getMessage()
+                : ex.getReason();
+        String safeDiagnostic = LogSanitizer.sanitize(diagnostic, MAX_LOG_DETAIL_LENGTH);
+        if (status.is5xxServerError()) {
+            logger.error("Falha interna ({}) em {}: {}", status.value(), uri, safeDiagnostic, ex);
+        } else {
+            logger.warn("Requisição rejeitada ({}) em {}: {}", status.value(), uri, safeDiagnostic);
+        }
+        return clientError(status, ex.getReason());
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Object> handleUploadTooLarge(MaxUploadSizeExceededException ex, WebRequest request) {
+        logger.warn("Upload acima do limite em {}: {}",
+                LogSanitizer.sanitize(request.getDescription(false), MAX_LOG_DETAIL_LENGTH),
+                LogSanitizer.sanitize(ex.getMessage(), MAX_LOG_DETAIL_LENGTH));
+        return clientError(HttpStatus.PAYLOAD_TOO_LARGE,
+                "O arquivo ou a requisição excede o limite de tamanho permitido para upload.");
+    }
+
+    @ExceptionHandler({MultipartException.class, MissingServletRequestPartException.class})
+    public ResponseEntity<Object> handleInvalidMultipart(Exception ex, WebRequest request) {
+        logger.warn("Requisição multipart inválida em {}: {}",
+                LogSanitizer.sanitize(request.getDescription(false), MAX_LOG_DETAIL_LENGTH),
+                LogSanitizer.sanitize(ex.getMessage(), MAX_LOG_DETAIL_LENGTH));
+        return clientError(HttpStatus.BAD_REQUEST,
+                "Envie o arquivo de rastreamento no campo 'file' de uma requisição multipart.");
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<Object> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException ex, WebRequest request) {
+        logger.warn("Tipo de conteúdo não suportado em {}: {}",
+                LogSanitizer.sanitize(request.getDescription(false), MAX_LOG_DETAIL_LENGTH),
+                LogSanitizer.sanitize(ex.getMessage(), MAX_LOG_DETAIL_LENGTH));
+        return clientError(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Envie o arquivo de rastreamento com Content-Type multipart/form-data.");
+    }
+
+    private ResponseEntity<Object> clientError(HttpStatus status, String message) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("timestamp", LocalDateTime.now());
+        body.put("status", status.value());
+        body.put("error", status.getReasonPhrase());
+        body.put("message", message);
+        return new ResponseEntity<>(body, status);
+    }
+
     // SCENARIO 3: The Ultimate Safety Net (Catch-All)
-    // If a NullPointerException, IOException, or any other completely unexpected crash happens, 
-    // it falls back to this method because all exceptions inherit from the base `Exception` class.
+    // Unexpected failures fall back to this method.
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleGeneralException(Exception ex, WebRequest request) {
 

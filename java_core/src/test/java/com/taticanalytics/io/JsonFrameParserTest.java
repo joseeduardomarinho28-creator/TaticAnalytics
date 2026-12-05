@@ -22,8 +22,10 @@ import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.model.Referee;
 import com.taticanalytics.validation.CoordinateSanitizer;
+import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -846,6 +848,156 @@ public class JsonFrameParserTest {
         );
         assertTrue(nullEntityEx.getMessage().contains("position 1"));
         assertTrue(nullEntityEx.getMessage().contains("frame_id=5"));
+    }
+
+    @Test
+    public void shouldSanitizeAndTruncateUnknownEntityTypeWarnings() throws Exception {
+        Logger parserLogger = (Logger) LoggerFactory.getLogger(JsonFrameParser.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        parserLogger.addAppender(appender);
+
+        try {
+            String longType = "x".repeat(200);
+            String jsonContent = """
+                {
+                  "frames": [
+                    { "frame_id": 1, "timestamp": 0.04, "entities": [
+                      { "type": "bad\\n2099-01-01 ERROR FORGED\\r\\t\\u001b[31m", "id": 1, "x": 10.0, "y": 20.0 },
+                      { "type": "%s", "id": 2, "x": 10.0, "y": 20.0 }
+                    ] }
+                  ]
+                }
+                """.formatted(longType);
+            JsonFrameParser parser = new JsonFrameParser();
+
+            List<FrameData> frames = parser.parseUpload(new ByteArrayInputStream(jsonContent.getBytes(StandardCharsets.UTF_8)));
+
+            assertEquals(1, frames.size());
+            assertTrue(frames.get(0).getEntities().isEmpty());
+
+            List<String> warnings = appender.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .toList();
+            assertEquals(2, warnings.size());
+
+            String forgedWarning = warnings.get(0);
+            assertFalse(forgedWarning.contains("\n"));
+            assertFalse(forgedWarning.contains("\r"));
+            assertFalse(forgedWarning.contains("\t"));
+            assertFalse(forgedWarning.contains("\u001b"));
+            assertTrue(forgedWarning.contains("bad\\n2099-01-01 ERROR FORGED"));
+
+            String truncatedWarning = warnings.get(1);
+            assertTrue(truncatedWarning.contains("..."));
+            assertFalse(truncatedWarning.contains("x".repeat(100)));
+        } finally {
+            parserLogger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    public void shouldCapUnknownEntityTypeWarningsPerParse() throws Exception {
+        Logger parserLogger = (Logger) LoggerFactory.getLogger(JsonFrameParser.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        parserLogger.addAppender(appender);
+
+        try {
+            StringBuilder entities = new StringBuilder();
+            for (int i = 1; i <= 25; i++) {
+                if (i > 1) {
+                    entities.append(',');
+                }
+                entities.append("""
+                    {"type":"unknown_%d","id":%d,"x":10.0,"y":20.0}
+                    """.formatted(i, i).trim());
+            }
+            String jsonContent = "{\"frames\":[{\"frame_id\":1,\"timestamp\":0.04,\"entities\":[" + entities + "]}]}";
+            JsonFrameParser parser = new JsonFrameParser();
+
+            List<FrameData> frames = parser.parseUpload(new ByteArrayInputStream(jsonContent.getBytes(StandardCharsets.UTF_8)));
+
+            assertEquals(1, frames.size());
+            assertTrue(frames.get(0).getEntities().isEmpty());
+
+            List<String> firstParseWarnings = appender.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .toList();
+            assertEquals(11, firstParseWarnings.size(), "Expected 10 detailed warnings plus 1 aggregated summary");
+            assertTrue(firstParseWarnings.get(10).contains("25"));
+            assertTrue(firstParseWarnings.get(10).contains("15"));
+
+            appender.list.clear();
+            String secondJson = """
+                {"frames":[{"frame_id":1,"timestamp":0.04,"entities":[
+                  {"type":"camera","id":1,"x":10.0,"y":20.0},
+                  {"type":"drone","id":2,"x":10.0,"y":20.0}
+                ]}]}
+                """;
+            parser.parseUpload(new ByteArrayInputStream(secondJson.getBytes(StandardCharsets.UTF_8)));
+
+            long secondParseWarnings = appender.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .count();
+            assertEquals(2, secondParseWarnings, "Unknown-type warning counter must reset on each parse");
+        } finally {
+            parserLogger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    public void shouldDifferentiateInvalidTrackingDataFromInternalIoErrorsInParseUpload() {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        InvalidTrackingDataException missingTimestamp = assertThrows(
+            InvalidTrackingDataException.class,
+            () -> parser.parseUpload(new ByteArrayInputStream("{\"frames\":[{\"frame_id\":1}]}".getBytes(StandardCharsets.UTF_8)))
+        );
+        assertTrue(missingTimestamp.getMessage().contains("\"timestamp\""));
+
+        InvalidTrackingDataException badUtf8 = assertThrows(
+            InvalidTrackingDataException.class,
+            () -> parser.parseUpload(new ByteArrayInputStream(new byte[] {'{', (byte) 0xFF, (byte) 0xFE, '}'}))
+        );
+        assertConciseMessage(badUtf8.getMessage());
+
+        InvalidTrackingDataException forgedField = assertThrows(
+            InvalidTrackingDataException.class,
+            () -> parser.parseUpload(new ByteArrayInputStream("{\"bad\\nfield\":1,\"frames\":[]}".getBytes(StandardCharsets.UTF_8)))
+        );
+        assertConciseMessage(forgedField.getMessage());
+        assertTrue(forgedField.getMessage().contains("bad\\nfield"));
+
+        InputStream failingImmediately = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("simulated disk failure");
+            }
+        };
+        IOException immediateIoEx = assertThrows(IOException.class, () -> parser.parseUpload(failingImmediately));
+        assertFalse(immediateIoEx instanceof InvalidTrackingDataException,
+            "Stream read failure must remain a plain IOException, not InvalidTrackingDataException");
+
+        byte[] prefix = "{\"frames\":[".getBytes(StandardCharsets.UTF_8);
+        InputStream failingMidStream = new InputStream() {
+            private int offset = 0;
+
+            @Override
+            public int read() throws IOException {
+                if (offset < prefix.length) {
+                    return prefix[offset++] & 0xFF;
+                }
+                throw new IOException("simulated mid-stream disk failure");
+            }
+        };
+        IOException midStreamIoEx = assertThrows(IOException.class, () -> parser.parseUpload(failingMidStream));
+        assertFalse(midStreamIoEx instanceof InvalidTrackingDataException,
+            "Mid-stream I/O failure must remain a plain IOException, not InvalidTrackingDataException");
     }
 
     private static void writeJarEntry(JarOutputStream jos, String name, String content) throws IOException {

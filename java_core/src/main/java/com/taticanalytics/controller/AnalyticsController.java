@@ -7,15 +7,21 @@ import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.TrackedEntitySummary;
 
 // Services & Utilities
+import com.taticanalytics.io.InvalidTrackingDataException;
 import com.taticanalytics.service.AnalyticsService;
-import com.taticanalytics.io.JsonFrameParser; // <-- Changed: importing the new parser
+import com.taticanalytics.service.MatchStore;
 import com.taticanalytics.util.MatchConstants;
 
 // LIBRARY: Spring Web Annotations
 // These annotations map web concepts (URLs, HTTP Methods, Query Strings) directly to Java methods.
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 
@@ -32,34 +38,40 @@ public class AnalyticsController {
     // We declare our services as `private final`. We don't instantiate them with `new`.
     // Spring Boot automatically creates these services at startup and injects them here.
     private final AnalyticsService analyticsService;
-    private final JsonFrameParser frameParser; // <-- Changed: using JsonFrameParser
+    private final MatchStore matches;
 
-    public AnalyticsController(AnalyticsService analyticsService, JsonFrameParser frameParser) {
+    public AnalyticsController(AnalyticsService analyticsService, MatchStore matches) {
         this.analyticsService = analyticsService;
-        this.frameParser = frameParser; // <-- Changed: injecting the new dependency
+        this.matches = matches;
+    }
+
+    @PostMapping(path = "/matches", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, String> uploadMatch(@RequestPart("file") MultipartFile file) throws IOException {
+        try (InputStream input = file.getInputStream()) {
+            try {
+                return Map.of("matchId", matches.register(input));
+            } catch (InvalidTrackingDataException ex) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Arquivo de rastreamento inválido. Envie um documento JSON no formato v1.", ex);
+            }
+        }
     }
 
     @GetMapping("/players")
-    public List<TrackedEntitySummary> listPlayers() throws IOException {
-        return analyticsService.listEntities(frameParser.loadSampleData());
+    public List<TrackedEntitySummary> listPlayers(
+            @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
+        return analyticsService.listEntities(framesFor(matchId));
     }
 
-    // SPRING ANNOTATION: `@GetMapping`
-    // Maps HTTP GET requests to this method.
-    // The `{id}` in the path is a dynamic placeholder.
-    // LEARNING NOTE: Checked Exceptions (`throws IOException`)
-    // `frameParser.loadSampleData()` reads a file from disk, which can fail (e.g., file missing).
-    // Java forces us to acknowledge this risk: either `catch` it here, or `throws` it up the
-    // call stack, like we do below. Since we don't yet have custom error handling for this case,
-    // we let it propagate; Spring will turn any uncaught exception into an HTTP 500 response.
-    // This is a known gap (no dedicated error handling here yet) tracked in the README.
     @GetMapping("/player/{id}/stats")
     public PlayerStats getPlayerStats(
             // SPRING ANNOTATION: `@PathVariable`
             // Extracts the `{id}` from the URL (e.g., /player/10/stats -> id = 10) and assigns it to the `int id` variable.
-            @PathVariable("id") int id) throws IOException {
+            @PathVariable("id") int id,
+            @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
-        List<FrameData> frames = frameParser.loadSampleData(); // <-- Changed: calling the new parser
+        List<FrameData> frames = framesFor(matchId);
         return analyticsService.calculatePlayerStats(frames, id);
     }
 
@@ -72,10 +84,11 @@ public class AnalyticsController {
             // LEARNING NOTE: Wrapper Class (`Double`)
             // We use `Double` instead of the primitive `double` here. If the user doesn't provide the radius,
             // a `Double` can safely be `null`. A primitive `double` cannot be null and would cause a crash.
-            @RequestParam(name = "radius", required = false) Double radius) throws IOException {
+            @RequestParam(name = "radius", required = false) Double radius,
+            @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
         validateRadius(radius);
-        List<FrameData> frames = frameParser.loadSampleData(); // <-- Changed: calling the new parser
+        List<FrameData> frames = framesFor(matchId);
 
         // JAVA CONCEPT: Method Overloading execution
         if (radius != null) {
@@ -90,10 +103,11 @@ public class AnalyticsController {
     // 3. Possession Per Team
     @GetMapping("/possession/teams")
     public Map<Integer, Double> getPossessionPerTeam(
-            @RequestParam(name = "radius", required = false) Double radius) throws IOException {
+            @RequestParam(name = "radius", required = false) Double radius,
+            @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
         validateRadius(radius);
-        List<FrameData> frames = frameParser.loadSampleData(); // <-- Changed: calling the new parser
+        List<FrameData> frames = framesFor(matchId);
 
         if (radius != null) {
             return analyticsService.calculatePossessionTimePerTeam(frames, radius);
@@ -109,13 +123,14 @@ public class AnalyticsController {
             @RequestParam(name = "rows", required = false) Integer rows,
             @RequestParam(name = "cols", required = false) Integer cols,
             @RequestParam(name = "fieldWidth", required = false) Double fieldWidth,
-            @RequestParam(name = "fieldHeight", required = false) Double fieldHeight) throws IOException {
+            @RequestParam(name = "fieldHeight", required = false) Double fieldHeight,
+            @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
         validateGridSize("rows", rows);
         validateGridSize("cols", cols);
         validateFieldDimension("fieldWidth", fieldWidth);
         validateFieldDimension("fieldHeight", fieldHeight);
-        List<FrameData> frames = frameParser.loadSampleData(); // <-- Changed: calling the new parser
+        List<FrameData> frames = framesFor(matchId);
 
         // LOGIC: Graceful Fallbacks using Constants
         // If the user provided ANY of the custom parameters, we must use the full method signature.
@@ -134,6 +149,14 @@ public class AnalyticsController {
 
         // If the user provided absolutely no query parameters, use the simpler overloaded method.
         return analyticsService.generatePlayerHeatmap(frames, id);
+    }
+
+    private List<FrameData> framesFor(String matchId) throws IOException {
+        if (matchId == null) {
+            return matches.sample();
+        }
+        return matches.find(matchId).orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND, "Partida não encontrada. Confira o matchId ou envie o arquivo novamente."));
     }
 
     private static void validateRadius(Double radius) {
