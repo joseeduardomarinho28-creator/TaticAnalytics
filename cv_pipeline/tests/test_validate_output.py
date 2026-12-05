@@ -49,12 +49,7 @@ class ValidateOutputTest(unittest.TestCase):
         repository_root = Path(__file__).parents[2]
         root_sample = repository_root / "tracking_sample.json"
         java_sample = (
-            repository_root
-            / "java_core"
-            / "src"
-            / "main"
-            / "resources"
-            / "tracking_sample.json"
+            repository_root / "java_core" / "src" / "main" / "resources" / "tracking_sample.json"
         )
 
         self.assertEqual(
