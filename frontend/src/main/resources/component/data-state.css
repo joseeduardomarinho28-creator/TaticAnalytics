@@ -9,6 +9,15 @@
     -fx-border-color: -fx-focus-color;
 }
 
+/* The status panel is hidden over content, so the view outlines itself while it keeps the focus.
+   The negative insets draw outside the bounds and leave the layout unchanged. */
+.data-state:content:focused {
+    -fx-border-color: -fx-focus-color;
+    -fx-border-width: 2;
+    -fx-border-radius: 4;
+    -fx-border-insets: -4;
+}
+
 .data-state-indicator {
     -fx-max-width: 40;
     -fx-max-height: 40;

@@ -1,27 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<?import javafx.scene.control.Button?>
+<?import com.taticanalytics.frontend.component.DataStateView?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.layout.FlowPane?>
 <?import javafx.scene.layout.VBox?>
 
-<VBox alignment="CENTER" maxWidth="440.0" minHeight="-Infinity" spacing="12.0"
-      xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
-      fx:controller="com.taticanalytics.frontend.controller.PlayerStatsController">
-    <FlowPane alignment="CENTER" hgap="12.0" vgap="12.0" prefWrapLength="440.0" minHeight="-Infinity">
-        <VBox alignment="CENTER" spacing="6.0" minWidth="200.0" minHeight="-Infinity"
-              style="-fx-background-color: -fx-control-inner-background; -fx-background-radius: 8; -fx-padding: 16;">
-            <Label text="Distância total" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
-            <Label fx:id="distanceValue" text="—" minWidth="-Infinity" minHeight="-Infinity"
-                   style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
-        </VBox>
-        <VBox alignment="CENTER" spacing="6.0" minWidth="200.0" minHeight="-Infinity"
-              style="-fx-background-color: -fx-control-inner-background; -fx-background-radius: 8; -fx-padding: 16;">
-            <Label text="Velocidade máxima" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
-            <Label fx:id="speedValue" text="—" minWidth="-Infinity" minHeight="-Infinity"
-                   style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
-        </VBox>
-    </FlowPane>
-    <Label fx:id="statsStatus" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
-    <Button fx:id="statsRetry" text="Tentar novamente" onAction="#loadStats" visible="false" minHeight="-Infinity"/>
-</VBox>
+<DataStateView fx:id="statsState" maxWidth="440.0" minHeight="-Infinity"
+               xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+               fx:controller="com.taticanalytics.frontend.controller.PlayerStatsController">
+    <VBox alignment="CENTER" spacing="12.0" minHeight="-Infinity">
+        <FlowPane alignment="CENTER" hgap="12.0" vgap="12.0" prefWrapLength="440.0" minHeight="-Infinity">
+            <VBox alignment="CENTER" spacing="6.0" minWidth="200.0" minHeight="-Infinity"
+                  style="-fx-background-color: -fx-control-inner-background; -fx-background-radius: 8; -fx-padding: 16;">
+                <Label text="Distância total" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+                <Label fx:id="distanceValue" text="—" minWidth="-Infinity" minHeight="-Infinity"
+                       style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
+            </VBox>
+            <VBox alignment="CENTER" spacing="6.0" minWidth="200.0" minHeight="-Infinity"
+                  style="-fx-background-color: -fx-control-inner-background; -fx-background-radius: 8; -fx-padding: 16;">
+                <Label text="Velocidade máxima" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+                <Label fx:id="speedValue" text="—" minWidth="-Infinity" minHeight="-Infinity"
+                       style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
+            </VBox>
+        </FlowPane>
+        <Label fx:id="statsNote" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+    </VBox>
+</DataStateView>
