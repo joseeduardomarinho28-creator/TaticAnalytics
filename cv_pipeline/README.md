@@ -455,3 +455,124 @@ side.
 - **Instalação do PyTorch falha**: confira sistema, arquitetura e Python no
   seletor oficial do PyTorch. Não use uma versão diferente silenciosamente;
   registre a incompatibilidade antes de alterar o arquivo de dependências.
+
+## Comparação supervisionada (TA-54)
+
+**Estado: dez quadros conferidos; alternativa C escolhida pelo usuário em 01/12/2026 como base para otimização.**
+O comando `src/compare_models.py` compara A: YOLO26n COCO; B: detector de futebol
+Roboflow; C: mesmo detector de futebol com sua bola substituída pelo detector
+dedicado Roboflow. Nenhuma alteração no contrato Java ou na TA-53.
+
+Obter os pesos especializados pelos links do
+[setup oficial](https://github.com/roboflow/sports/blob/master/examples/soccer/setup.sh):
+`football-player-detection.pt` (Drive ID `17PXFNlx-jI7VjVo_vQnB1sONjRyvoB-q`)
+e `football-ball-detection.pt` (Drive ID `1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V`).
+Usar os pesos localmente; este caminho não exige chave de API nem baixar o dataset.
+Não executar o setup inteiro, que também baixa vídeos alheios ao experimento.
+YOLO26n: `https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt`.
+Os pesos testados estão fora do Git; hashes, versões e parâmetros da execução
+estão no [manifesto portátil](docs/ta54/manifest.json).
+
+Com a venv ativa, a partir de `cv_pipeline`:
+
+```bash
+python src/compare_models.py \
+  --video /caminho/TA-53-clipe-24s-1080p.mp4 \
+  --coco /caminho/modelos/yolo26n.pt \
+  --football /caminho/modelos/football-player-detection.pt \
+  --ball /caminho/modelos/football-ball-detection.pt \
+  --output output/ta54-pilot
+```
+
+O padrão executa somente o primeiro quadro. Após revisão humana, acrescentar
+`--all-frames` com outra pasta de saída; pastas existentes não são sobrescritas.
+Dez índices: `round(i * (N - 1) / 9)`, incluindo início e fim. Cada quadro é
+decodificado uma vez e os mesmos pixels são usados pelas três alternativas.
+CPU, `imgsz=1280`, confiança 0,25, IoU NMS 0,7, lote unitário, precisão padrão,
+sem máscara espacial ou recortes de inferência. `max_det=3000` evita o teto padrão
+de 300 sem restringir artificialmente a contagem a 23 pessoas.
+
+Cada alternativa recebe aquecimento e três medições em ordem rotativa. Tempo
+inclui pré-processamento, inferência e pós-processamento; exclui leitura,
+serialização e gravação. C inclui ambos os modelos. O piloto não mede o desempenho
+consolidado do vídeo.
+
+Saídas: imagens integrais com caixas numeradas (IDs locais, não tracking), JSON
+por alternativa, manifesto com hashes/versões/parâmetros, `results.json` e
+`review.csv`. Recortes `*-detail.png` mostram a mesma região inferior esquerda,
+onde está a bola do piloto; não seguem a bola nos demais quadros. Original e
+resultados integrais sempre ficam disponíveis. Imagens e pesos ficam fora do Git.
+
+A conferência humana registra acertos, omissões, classes incorretas, duplicações,
+detecções fora do campo e falsos candidatos de bola. Para a bola: `correta`,
+`falso candidato`, `omitida` ou `não visível/incerta`. Não preencher essas avaliações
+com contagens automáticas. Consolidar a tabela no PR após os dez quadros e decidir
+conjuntamente o equilíbrio entre qualidade e velocidade; então justificar a escolha
+aqui. Não concluir a issue somente com o piloto.
+
+Mapeamento: `player` e `goalkeeper` → `player`; `referee` → `referee`;
+`ball`/`sports ball` → `ball`. Classes originais permanecem no relatório.
+COCO `person` recebe `type: null` somente no relatório experimental: não confirma
+jogador/árbitro e não é exportado para o contrato Java. Se COCO vencer, registrar
+como uma etapa posterior resolverá o papel antes de exportar.
+
+
+### Decisão após conferência dos dez quadros — 01/12/2026
+
+Escolhida **C: detector de futebol + detector dedicado de bola**, aceitando maior
+custo de processamento para melhorar a cobertura da bola. A escolha define a
+base técnica; não comprova qualidade suficiente para posse de bola ou tracking.
+O usuário priorizou melhorar C porque ainda há omissões importantes.
+
+| Alternativa | Quadros com bola correta confirmada pelo usuário | Tempo mediano por quadro, CPU |
+| --- | ---: | ---: |
+| A — YOLO26n COCO | 0/10 | 139,8 ms |
+| B — Futebol | 1/10 | 1824,9 ms |
+| C — Futebol + bola dedicada | 3/10 | 3566,5 ms |
+
+Tempos: mediana das 30 medições por alternativa na execução completa, após
+ aquecimento. São dados deste clipe e desta máquina; não representam desempenho
+ universal. A conferência do primeiro quadro foi feita no piloto separado com
+ os mesmos pesos e parâmetros. Os números de bola não são recall: não houve
+ anotação independente de visibilidade em todos os quadros.
+
+| Quadro | Índice | A: bola correta | B: bola correta | C: bola correta |
+| --- | ---: | --- | --- | --- |
+| 1 | 0 | Não | Não | Não |
+| 2 | 80 | Não | Sim | Sim |
+| 3 | 160 | Não | Não | Não |
+| 4 | 239 | Não | Não | Não |
+| 5 | 319 | Não | Não | Não |
+| 6 | 399 | Não | Não | Sim* |
+| 7 | 479 | Não | Não | Não |
+| 8 | 558 | Não | Não | Não |
+| 9 | 638 | Não | Não | Sim |
+| 10 | 718 | Não** | Não | Não |
+
+* C gerou dois candidatos no quadro 6. O usuário confirmou a bola, mas não
+ especificou qual candidato era correto nem avaliou o outro.
+** Em A, quadro 10, o candidato de bola era um segurança fora do campo.
+
+B e C têm a mesma saída de pessoas. A conferência encontrou omissões de jogadores,
+caixas agrupando entidades e confusões entre jogador, árbitro e segurança.
+No piloto, IDs 22 (árbitro) e 23 (jogador) ocupam a mesma caixa. No quadro 7,
+dois jogadores foram agrupados e houve omissão de um argentino. No quadro 9,
+um segurança foi classificado como árbitro e um argelino foi omitido.
+Bandeirinhas são irrelevantes para a análise pretendida; sua detecção correta
+não deve ser confundida com falso positivo de classe. A restrição ao campo
+precisa ser validada por quadro, sem reutilizar a região estática da TA-53.
+
+Próxima rodada: preservar esta linha de base e variar um fator por vez no detector
+de bola (resolução, limiar de confiança, recortes sobrepostos), registrando acertos,
+falsos candidatos e custo. Não escolher simplesmente a bola de maior confiança.
+Conferência visual continua com o usuário. Para velocidade, avaliar aceleração
+compatível com a máquina em comparação separada. Erros de pessoas e distinção de
+papéis também permanecem abertos; a escolha de C não os resolve automaticamente.
+
+As evidências textuais estão no [relatório da comparação](docs/ta54/REPORT.md),
+com avaliações humanas, resultados, manifesto e hashes portáteis. Imagens, vídeos
+e pesos permanecem fora do Git. A revisão do primeiro quadro tem origem no piloto
+separado, indicada no relatório. Publicação do PR ainda pendente.
+
+Os experimentos de otimização são uma entrega posterior e não alteram a
+configuração C escolhida nesta comparação. Sua revisão permanece incompleta.

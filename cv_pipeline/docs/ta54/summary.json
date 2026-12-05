@@ -1,0 +1,18 @@
+{
+  "decision": "C original; otimização separada",
+  "alternatives": {
+    "A": {
+      "confirmed_ball_frames": 0,
+      "median_ms": 139.8
+    },
+    "B": {
+      "confirmed_ball_frames": 1,
+      "median_ms": 1824.9
+    },
+    "C": {
+      "confirmed_ball_frames": 3,
+      "median_ms": 3566.5
+    }
+  },
+  "unknown_counts": "não medido; see human-reviews.json for uncertain detection IDs"
+}
