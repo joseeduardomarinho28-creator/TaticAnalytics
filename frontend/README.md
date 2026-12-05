@@ -90,7 +90,8 @@ Os valores padrão ficam em `frontend/src/main/resources/application.properties`
 | --- | --- | --- | --- |
 | `taticanalytics.api.base-url` | `TATICANALYTICS_API_BASE_URL` | `http://localhost:8080` | URL base do servidor da API (sem `/api/v1/analytics`; barras finais são normalizadas). |
 | `taticanalytics.api.connect-timeout-ms` | `TATICANALYTICS_API_CONNECT_TIMEOUT_MS` | `5000` | Timeout de conexão HTTP em milissegundos (inteiro positivo). |
-| `taticanalytics.api.request-timeout-ms` | `TATICANALYTICS_API_REQUEST_TIMEOUT_MS` | `10000` | Timeout por requisição HTTP em milissegundos (inteiro positivo). |
+| `taticanalytics.api.request-timeout-ms` | `TATICANALYTICS_API_REQUEST_TIMEOUT_MS` | `10000` | Timeout das consultas (GET) em milissegundos (inteiro positivo). |
+| `taticanalytics.api.upload-timeout-ms` | `TATICANALYTICS_API_UPLOAD_TIMEOUT_MS` | `60000` | Prazo total do upload de partida, incluindo envio e processamento no Core, em milissegundos (inteiro positivo). |
 
 ### Precedência de override
 
@@ -130,6 +131,14 @@ Remove-Item Env:TATICANALYTICS_API_BASE_URL, Env:TATICANALYTICS_API_CONNECT_TIME
 
 As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081`) têm precedência sobre variáveis de ambiente quando passadas diretamente à JVM da aplicação (por exemplo, em execuções `java` diretas ou testes), e também é possível construir `AnalyticsApiConfig.of("http://localhost:8081")` programaticamente.
 
+### Upload de partida
+
+`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 20 MiB em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
+
+Não há retry automático. Timeout, cancelamento ou falha sem resposta **não garantem que o servidor deixou de registrar a partida**: ele pode já tê-la registrado ou ainda registrá-la. Repetir o envio pode criar uma duplicata e remover uma partida mais antiga do armazenamento do Core.
+
+Falhas locais lançam `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LARGE` ou `FILE_CHANGED`). Quando há evidência de alteração ou erro de leitura durante o envio, a causa original é preservada; exceções do callback de progresso são propagadas como vieram. A detecção de alteração compara tamanho e data de modificação antes do envio e o tamanho durante a leitura, portanto uma reescrita de mesmo tamanho durante o envio pode passar despercebida. As demais falhas de E/S continuam como `ApiClientException`; um `TRANSPORT_ERROR` sem status não indica, nem descarta, excesso de tamanho no servidor.
+
 ### Mensagens de erro e validação com o backend
 
 Use `ApiErrorTranslator.report(erro)` uma vez no ponto em que a falha é tratada. O método devolve a mensagem para a interface e registra no console o status, a origem, a rota sem valores de parâmetros e os primeiros frames das exceções, quando disponíveis. `userMessage(erro)` devolve o mesmo texto sem registrar outra ocorrência. O tradutor preserva o detalhe das validações conhecidas do backend para HTTP 400 e usa mensagens padrão para os demais detalhes recebidos.
@@ -155,19 +164,24 @@ A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não
 3. No painel **Document**, expanda **Controller** e confira a classe `com.taticanalytics.frontend.controller.HomeController`.
 4. Selecione o `ComboBox` e confira `playerSelector` no campo **fx:id** da seção **Code** do Inspector.
 5. Selecione o botão **Analisar jogador** e confira o vínculo de **On Action** com `handleAnalyze` na mesma seção. No FXML, esse vínculo aparece como `onAction="#handleAnalyze"`.
-6. Confira também `statusLabel`, `retryButton` (`onAction="#loadPlayers"`) e, em `player-analysis.fxml`, `PlayerAnalysisController` com `playerLabel`, `analysisPlayerSelector`, `statusLabel`, o botão **Voltar** (`onAction="#handleBack"`) e o painel incluído `player-stats.fxml` (`PlayerStatsController` com `distanceValue`, `speedValue`, `statsStatus` e `statsRetry` em `onAction="#loadStats"`).
+6. Confira também `statusLabel`, `retryButton` (`onAction="#loadPlayers"`) e, em `player-analysis.fxml`, `PlayerAnalysisController` com `playerLabel`, `analysisPlayerSelector`, `statusLabel`, o botão **Voltar** (`onAction="#handleBack"`) e o painel incluído `player-stats.fxml` (`PlayerStatsController` com `statsState`, `distanceValue`, `speedValue` e `statsNote`). O elemento raiz `statsState` é o componente `DataStateView` do projeto; o botão de nova tentativa pertence a ele e o controller define a ação com `setOnRetry`, sem **On Action** no FXML. A abertura desse componente no Scene Builder não foi verificada (pode ser preciso importar as classes do projeto em **JAR/FXML Manager**).
 
 ## Verificar a consulta em segundo plano
 
-Execute a partir da raiz do clone com JDK 17 e Maven. O segundo comando abre uma janela JavaFX e deve rodar em uma sessão gráfica de teste para preservar o foco da sessão de trabalho.
+Execute a partir da raiz do clone com JDK 17 e Maven. Os dois últimos comandos abrem janelas JavaFX e devem rodar em uma sessão gráfica de teste para preservar o foco da sessão de trabalho.
 
 ```sh
 mvn -version
 mvn -f frontend/pom.xml clean test
 mvn -f frontend/pom.xml "-Dtest=HomeQueryIT" test
+mvn -f frontend/pom.xml "-Dtest=PlayerStatsPanelIT" test
 ```
 
-O teste de janela usa portas de loopback escolhidas pelo sistema. Cobre configuração inválida com nova tentativa após correção, servidor indisponível com quebra de linha da mensagem, HTTP 503 com nova tentativa, timeout de resposta com recuperação em nova tentativa, partida sem jogadores (lista vazia ou sem entidades `player`), filtragem e rótulos no `ComboBox`, preservação do prompt ao reexibir a Home após seleção, seleção, navegação para a análise e retorno reutilizando o cliente HTTP do `SceneManager`, painel de estatísticas na análise (formatação em `pt-BR` de `m`/`km` e `km/h`, troca de jogador com rótulo de time, dados insuficientes com `frame_count < 2`, aviso de zero ambíguo, nova tentativa após HTTP 503, cancelamento ao trocar de jogador ou voltar e legibilidade em janelas estreitas e baixas), cancelamento da consulta pendente ao fechar a janela ou trocar de tela, e descarte de callbacks já enfileirados (sucesso e erro) após cancelamento.
+Rode uma classe de teste de janela por invocação do Maven.
+
+O `HomeQueryIT` usa portas de loopback escolhidas pelo sistema. Cobre configuração inválida com nova tentativa após correção, servidor indisponível com quebra de linha da mensagem, HTTP 503 com nova tentativa, timeout de resposta com recuperação em nova tentativa, partida sem jogadores (lista vazia ou sem entidades `player`), filtragem e rótulos no `ComboBox`, preservação do prompt ao reexibir a Home após seleção, seleção, navegação para a análise e retorno reutilizando o cliente HTTP do `SceneManager`, painel de estatísticas na análise (formatação em `pt-BR` de `m`/`km` e `km/h`, troca de jogador com rótulo de time, dados insuficientes com `frame_count < 2`, aviso de zero ambíguo, nova tentativa após HTTP 503, cancelamento ao trocar de jogador ou voltar e legibilidade em janelas estreitas e baixas), cancelamento da consulta pendente ao fechar a janela ou trocar de tela, e descarte de callbacks já enfileirados (sucesso e erro) após cancelamento.
+
+O `PlayerStatsPanelIT` cobre os estados de carregamento, dados, vazio e falha do painel de estatísticas, a nova tentativa que repete apenas a consulta de estatísticas, o foco do teclado, a falha em 300 px de largura, o cancelamento ao ocultar a janela e o descarte de respostas obsoletas. Acrescente `"-DplayerStats.test.evidence.dir=<pasta temporária>"` para salvar um PNG de cada estado.
 
 ## Gerar o JAR
 

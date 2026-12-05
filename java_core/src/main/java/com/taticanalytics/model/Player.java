@@ -16,7 +16,6 @@ public class Player extends Entity {
     // SYNTAX & OOP CONCEPT: Encapsulation (Private fields)
     // `private` means this specific variable can ONLY be seen and modified from 
     // inside this exact `Player` class. 
-    // This is stricter than the `protected` modifier we saw in `Entity`. 
     // It is a best practice to make fields private and control access via methods.
     private int teamId;
 
@@ -53,6 +52,7 @@ public class Player extends Entity {
     // from the method names. A setter called `setTeam` would be seen as a different property
     // (`team`), which can cause surprises when `Player` is serialized in the future.
     public void setTeamId(int teamId) {
+        requireMutable();
         this.teamId = teamId;
     }
     

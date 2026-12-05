@@ -36,6 +36,7 @@ import com.taticanalytics.model.Player;
 import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.model.Referee;
 import com.taticanalytics.model.Ball;
+import com.taticanalytics.util.MatchConstants;
 
 // LIBRARY: SLF4J (Simple Logging Facade for Java)
 import org.slf4j.Logger;
@@ -154,17 +155,10 @@ public class Main {
         // and the Value is a `Double` (Accumulated possession time in seconds).
         //
         // DESIGN PATTERN (TA-78): Observer, in action
-        // Before running the calculation we SUBSCRIBE a `PossessionTimelineObserver`. While the service goes
-        // through the frames, the possession strategy tells it every time the ball changes hands, and the
-        // observer stores each change. Afterwards we unsubscribe, because we no longer need the events.
+        // The timeline receives possession changes from this calculation only.
         PossessionTimelineObserver timeline = new PossessionTimelineObserver();
-        Map<Integer, Double> possessionMap;
-        analyticsService.addPossessionObserver(timeline);
-        try {
-            possessionMap = analyticsService.calculatePossessionTimePerPlayer(frames);
-        } finally {
-            analyticsService.removePossessionObserver(timeline);
-        }
+        Map<Integer, Double> possessionMap = analyticsService.calculatePossessionTimePerPlayer(
+                frames, MatchConstants.BALL_CONTROL_RADIUS, timeline);
 
         System.out.println("Ball Possession Time per Player (Default Radius):");
         if (possessionMap.isEmpty()) {
