@@ -148,7 +148,7 @@ Falhas locais lançam `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LAR
 
 ### Tela de envio de partida
 
-**Enviar partida**, na tela inicial, abre `match-upload.fxml` (`MatchUploadController`, ou `SceneManager.showMatchUpload()`). O `FileChooser` filtra `*.json`; formato e tamanho são validados pelo cliente antes de qualquer requisição. O envio roda fora da JavaFX Application Thread, com progresso dos bytes entregues ao cliente HTTP e, depois disso, espera indeterminada pela confirmação. Durante o envio, a saída é por **Cancelar envio**, que avisa que a partida ainda pode ser registrada; fechar a janela ou trocar a raiz da cena também cancela. Não há retry automático.
+**Enviar partida**, na tela inicial, abre `match-upload.fxml` (`MatchUploadController`, ou `SceneManager.showMatchUpload()`). O `FileChooser` filtra `*.json`; formato e tamanho são validados pelo cliente antes de qualquer requisição. O envio roda fora da JavaFX Application Thread, com progresso dos bytes entregues ao cliente HTTP e, depois disso, espera indeterminada pela confirmação. Durante o envio, a saída é por **Cancelar envio**, que avisa que a partida ainda pode ser registrada; fechar a janela ou trocar a raiz da cena também cancela. Não há retry automático. Em janelas baixas, a tela ganha rolagem vertical para manter os avisos e **Voltar** acessíveis.
 
 Ponto de integração com o dashboard: `MatchUploadController.setOnMatchUploaded(matchId -> …)` é chamado na JavaFX Application Thread somente após uma resposta 201 válida. A transição automática ainda não está ligada; por enquanto a tela mostra o identificador, que não é persistido nem usado pelas outras telas.
 
