@@ -1,54 +1,74 @@
 package com.taticanalytics.config;
 
-// LIBRARY: Spring Context & Web Config
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.servlet.config.annotation.CorsRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
 
-// PURPOSE:
-// This class configures CORS (Cross-Origin Resource Sharing) for the application.
-// By default, web browsers block web pages from making requests to a different domain, 
-// port, or protocol than the one that served the web page (Same-Origin Policy).
-// This configuration tells the browser: "It is safe to let outside applications talk to this API."
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.Arrays;
+import java.util.List;
 
-// SPRING ANNOTATION: `@Configuration`
-// Tells Spring Boot that this class contains application-level configuration.
-// Spring reads this file during startup before establishing the web server rules.
 @Configuration
-public class WebConfig implements WebMvcConfigurer {
+public class WebConfig {
+    private final List<String> allowedOrigins;
 
-    // JAVA CONCEPT: Method Overriding
-    // `WebMvcConfigurer` is an interface with many default methods for configuring Spring MVC.
-    // By overriding `addCorsMappings`, we are injecting our custom CORS rules into the Spring framework.
-    @Override
-    public void addCorsMappings(CorsRegistry registry) {
-        
-        // 1. WHICH endpoints are affected?
-        // `/api/**` means: Apply this rule to any URL starting with "/api/". 
-        // The `**` is a wildcard matching any nested path (e.g., /api/v1/analytics/player/1/stats).
-        registry.addMapping("/api/**")
-        
-                // 2. WHO can call the API?
-                // `*` means ALL origins are allowed. 
-                // A front-end running on http://localhost:3000 (React/Vue) or a Python script 
-                // can successfully request data. (Note: In production, you usually replace "*" 
-                // with your actual front-end domain, like "https://meusite.com").
-                .allowedOrigins("*")
-                
-                // 3. WHAT actions can they perform?
-                // Explicitly listing the allowed HTTP methods. 
-                // "OPTIONS" is critical here: browsers send an invisible "OPTIONS" request (a preflight check) 
-                // before sending a POST/PUT/DELETE to ask the server for permission.
-                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                
-                // 4. WHAT headers can they send?
-                // `*` allows the client to send any HTTP headers (like Authorization tokens, Content-Type, etc.).
-                .allowedHeaders("*")
-                
-                // 5. CACHING the permission
-                // Tells the browser to remember this CORS permission for 3600 seconds (1 hour).
-                // This improves performance because the browser won't have to send that invisible "OPTIONS" 
-                // preflight request before every single actual request.
-                .maxAge(3600);
+    public WebConfig(@Value("${taticanalytics.cors.allowed-origins}") String origins) {
+        allowedOrigins = origins.isBlank() ? List.of() : Arrays.stream(origins.split(",", -1))
+                .map(String::strip)
+                .map(WebConfig::normalizeOrigin)
+                .distinct()
+                .toList();
+    }
+
+    @Bean
+    public FilterRegistrationBean<CorsFilter> analyticsCorsFilter() {
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOrigins(allowedOrigins);
+        // Spring handles OPTIONS preflight using the requested GET or POST method.
+        config.setAllowedMethods(List.of("GET", "POST"));
+        config.setAllowedHeaders(List.of(HttpHeaders.ACCEPT, HttpHeaders.CONTENT_TYPE));
+        config.setAllowCredentials(false);
+        config.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/v1/analytics/**", config);
+
+        FilterRegistrationBean<CorsFilter> registration = new FilterRegistrationBean<>(new CorsFilter(source));
+        registration.addUrlPatterns("/api/v1/analytics/*");
+        // Run before DispatcherServlet so allowed origins keep CORS headers on 413/415
+        // and blocked origins fail fast with 403 before multipart parsing.
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
+        return registration;
+    }
+
+    private static String normalizeOrigin(String origin) {
+        try {
+            URI uri = new URI(origin);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            int port = uri.getPort();
+            if (("http".equals(scheme) || "https".equals(scheme))
+                    && host != null && uri.getRawUserInfo() == null
+                    && !uri.getRawAuthority().endsWith(":")
+                    && (port == -1 || (port > 0 && port <= 65535))
+                    && uri.getRawPath().isEmpty() && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+                boolean defaultPort = ("http".equals(scheme) && port == 80)
+                        || ("https".equals(scheme) && port == 443);
+                return (port == -1 || defaultPort)
+                        ? scheme + "://" + host
+                        : scheme + "://" + host + ":" + port;
+            }
+        } catch (URISyntaxException ignored) {
+            // Keep invalid configuration values out of the startup diagnostic.
+        }
+        throw new IllegalArgumentException(
+                "taticanalytics.cors.allowed-origins must contain explicit HTTP(S) origins (scheme, host, optional port)");
     }
 }
