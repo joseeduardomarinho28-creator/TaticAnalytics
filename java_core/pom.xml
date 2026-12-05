@@ -160,10 +160,11 @@
                         <configuration>
                             <classifier>core</classifier>
                             <includes>
-                                <include>com/taticanalytics/model/**</include>
-                                <include>com/taticanalytics/service/AnalyticsService*.class</include>
-                                <include>com/taticanalytics/service/event/**</include>
-                                <include>com/taticanalytics/service/strategy/**</include>
+                                <include>com/taticanalytics/model/**/*.class</include>
+                                <include>com/taticanalytics/service/AnalyticsService.class</include>
+                                <include>com/taticanalytics/service/AnalyticsService$*.class</include>
+                                <include>com/taticanalytics/service/event/**/*.class</include>
+                                <include>com/taticanalytics/service/strategy/**/*.class</include>
                                 <include>com/taticanalytics/util/MatchConstants.class</include>
                             </includes>
                         </configuration>
