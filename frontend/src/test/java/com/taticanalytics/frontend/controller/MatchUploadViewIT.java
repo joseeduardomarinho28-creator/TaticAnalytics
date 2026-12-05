@@ -3,6 +3,7 @@ package com.taticanalytics.frontend.controller;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -22,8 +23,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.UnaryOperator;
 
 import javax.imageio.ImageIO;
 
@@ -33,6 +36,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.client.UploadProgress;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 
 import javafx.application.Platform;
@@ -54,6 +58,7 @@ class MatchUploadViewIT {
     private final AtomicReference<HttpHandler> handler = new AtomicReference<>();
     private final AtomicInteger requests = new AtomicInteger();
     private final List<String> uploaded = new CopyOnWriteArrayList<>();
+    private final CountDownLatch release = new CountDownLatch(1);
     private Stage stage;
     private SceneManager scenes;
     private MatchUploadController controller;
@@ -80,9 +85,23 @@ class MatchUploadViewIT {
         });
         server.start();
         String previous = System.getProperty(AnalyticsApiConfig.BASE_URL_PROPERTY);
+        String previousTimeout = System.getProperty(AnalyticsApiConfig.UPLOAD_TIMEOUT_PROPERTY);
         System.setProperty(AnalyticsApiConfig.BASE_URL_PROPERTY,
                 "http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            runInWindow();
+        } finally {
+            release.countDown();
+            server.stop(0);
+            executor.shutdownNow();
+            restore(AnalyticsApiConfig.BASE_URL_PROPERTY, previous);
+            restore(AnalyticsApiConfig.UPLOAD_TIMEOUT_PROPERTY, previousTimeout);
+        }
+    }
+
+    private void runInWindow() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
+        // Fails if JavaFX already runs in this JVM, so each window test class needs its own invocation.
         Platform.startup(() -> {
             Platform.setImplicitExit(false);
             started.countDown();
@@ -96,25 +115,29 @@ class MatchUploadViewIT {
             verifyLocalRejections();
             verifyProgressAndSuccess();
             verifyServerFailures();
+            verifyFailureDuringPublication();
             verifyFileChangedDuringUpload();
             verifyCancellation();
+            verifyQueuedOutcomes();
+            verifyWindowClose();
+            verifyDeadline();
         } finally {
-            try {
-                onFx(() -> {
+            onFx(() -> {
+                if (stage != null) {
                     stage.close();
-                    ApiTasks.shutdown();
-                    Platform.exit();
-                    return null;
-                });
-            } finally {
-                server.stop(0);
-                executor.shutdownNow();
-                if (previous == null) {
-                    System.clearProperty(AnalyticsApiConfig.BASE_URL_PROPERTY);
-                } else {
-                    System.setProperty(AnalyticsApiConfig.BASE_URL_PROPERTY, previous);
                 }
-            }
+                ApiTasks.shutdown();
+                Platform.exit();
+                return null;
+            });
+        }
+    }
+
+    private static void restore(String property, String value) {
+        if (value == null) {
+            System.clearProperty(property);
+        } else {
+            System.setProperty(property, value);
         }
     }
 
@@ -146,6 +169,8 @@ class MatchUploadViewIT {
             controller.setSceneManager(scenes);
             controller.setOnMatchUploaded(uploaded::add);
             stage.getScene().setRoot(root);
+            // The scroll pane attaches its content when CSS creates the skin.
+            root.applyCss();
             return null;
         });
     }
@@ -168,16 +193,16 @@ class MatchUploadViewIT {
     }
 
     private void verifyProgressAndSuccess() throws Exception {
-        CountDownLatch read = new CountDownLatch(1);
         CountDownLatch answer = new CountDownLatch(1);
         handler.set(exchange -> {
-            await(read);
             drain(exchange);
             await(answer);
             reply(exchange, 201, CREATED);
         });
+        Hold hold = holdNextUpload();
+        int before = requests.get();
         send(largeTracking("partida.json"));
-        // The stub is not reading yet, so only part of the file can leave the client.
+        hold.awaitReached();
         awaitFx(() -> label("#progressLabel").getText().startsWith("Enviando:"));
         onFx(() -> {
             double progress = progressBar().getProgress();
@@ -186,10 +211,15 @@ class MatchUploadViewIT {
             assertTrue(button("#sendButton").isDisabled());
             assertTrue(button("#backButton").isDisabled());
             assertTrue(button("#cancelButton").isVisible());
+            // Neither the disabled button nor a direct second activation starts another upload.
+            Task<String> first = controller.pendingUpload();
+            button("#sendButton").fire();
+            controller.handleSend();
+            assertSame(first, controller.pendingUpload());
             return null;
         });
         snapshot("03-progresso");
-        read.countDown();
+        hold.release();
         awaitFx(() -> label("#progressLabel").getText().contains("Aguardando a confirmação"));
         snapshot("04-aguardando");
         assertTrue(uploaded.isEmpty());
@@ -202,6 +232,7 @@ class MatchUploadViewIT {
             return null;
         });
         assertEquals(List.of("d397f39a-cf9c-4f65-b376-96ce5d0bbfc8"), uploaded);
+        assertEquals(before + 1, requests.get(), "A repeated activation must not send another POST");
         snapshot("05-sucesso");
     }
 
@@ -220,37 +251,51 @@ class MatchUploadViewIT {
         retry();
         awaitStatusContaining("fora do contrato");
         snapshot("06-resposta-fora-do-contrato");
-        handler.set(MatchUploadViewIT::drain);
-        retry();
+        assertEquals(1, uploaded.size());
+    }
+
+    private void verifyFailureDuringPublication() throws Exception {
+        CountDownLatch dropped = new CountDownLatch(1);
+        handler.set(exchange -> {
+            // Closing before any response drops the connection while the client still holds most of the file.
+            exchange.close();
+            dropped.countDown();
+        });
+        Hold hold = holdNextUpload();
+        send(largeTracking("interrompida.json"));
+        hold.awaitReached();
+        assertTrue(dropped.await(10, TimeUnit.SECONDS));
+        hold.release();
         awaitStatusContaining("falhou no meio do envio");
+        assertTrue(hold.published.get() < hold.total.get(), "The whole file was published");
         snapshot("07-falha-no-meio");
         assertEquals(1, uploaded.size());
     }
 
     private void verifyFileChangedDuringUpload() throws Exception {
-        CountDownLatch read = new CountDownLatch(1);
         handler.set(exchange -> {
-            await(read);
             drain(exchange);
             reply(exchange, 201, CREATED);
         });
         Path file = largeTracking("alterada.json");
+        Hold hold = holdNextUpload();
         send(file);
-        awaitFx(() -> label("#progressLabel").getText().startsWith("Enviando:"));
+        hold.awaitReached();
         try (RandomAccessFile target = new RandomAccessFile(file.toFile(), "rw")) {
             target.setLength(1);
         }
-        read.countDown();
+        hold.release();
         awaitStatus("O arquivo foi alterado durante o envio. Selecione-o novamente.");
         snapshot("08-arquivo-alterado");
         assertEquals(1, uploaded.size());
     }
 
     private void verifyCancellation() throws Exception {
-        CountDownLatch release = new CountDownLatch(1);
         handler.set(exchange -> await(release));
         Path file = largeTracking("cancelada.json");
+        Hold hold = holdNextUpload();
         send(file);
+        hold.awaitReached();
         awaitFx(() -> label("#progressLabel").getText().startsWith("Enviando:"));
         Task<String> cancelled = onFx(() -> {
             Task<String> task = controller.pendingUpload();
@@ -262,6 +307,8 @@ class MatchUploadViewIT {
         });
         assertTrue(cancelled.isCancelled());
         snapshot("09-cancelado");
+        hold.release();
+        controller.setProgressDecorator(UnaryOperator.identity());
 
         // Replacing the screen also cancels, after the cancelled upload released its worker.
         int before = requests.get();
@@ -274,8 +321,142 @@ class MatchUploadViewIT {
             return task;
         });
         assertTrue(abandoned.isCancelled());
-        release.countDown();
         assertEquals(1, uploaded.size());
+    }
+
+    /** Success and failure already queued for the JavaFX thread when the user acts. */
+    private void verifyQueuedOutcomes() throws Exception {
+        Path file = Files.writeString(files.resolve("enfileirada.json"), "{\"frames\":[]}");
+        for (int status : new int[] {201, 400}) {
+            handler.set(exchange -> {
+                drain(exchange);
+                reply(exchange, status, status == 201 ? CREATED : "{}");
+            });
+            openUpload();
+            AtomicReference<Parent> abandonedRoot = new AtomicReference<>();
+            Task<String> queued = onFx(() -> {
+                Task<String> task = startAndHoldFxUntilDone(file);
+                abandonedRoot.set(stage.getScene().getRoot());
+                scenes.showHome();
+                assertNull(controller.pendingUpload());
+                return task;
+            });
+            Task.State expected = status == 201 ? Task.State.SUCCEEDED : Task.State.FAILED;
+            awaitFx(() -> queued.getState() == expected);
+            onFx(() -> {
+                Label abandonedStatus = (Label) abandonedRoot.get().lookup("#statusLabel");
+                assertEquals(ApiErrorTranslator.UPLOAD_CANCELLED, abandonedStatus.getText());
+                return null;
+            });
+            assertEquals(1, uploaded.size(), "An abandoned screen must not report the match");
+        }
+
+        // Cancel pressed too late keeps the queued result.
+        handler.set(exchange -> {
+            drain(exchange);
+            reply(exchange, 201, CREATED);
+        });
+        openUpload();
+        onFx(() -> {
+            startAndHoldFxUntilDone(file);
+            button("#cancelButton").fire();
+            return null;
+        });
+        awaitStatusContaining("Partida registrada.");
+        assertEquals(2, uploaded.size());
+    }
+
+    /** Must run on the JavaFX thread, which stays busy so the terminal callback cannot run yet. */
+    private Task<String> startAndHoldFxUntilDone(Path file) throws InterruptedException {
+        controller.setFileDialog(window -> file.toFile());
+        button("#chooseButton").fire();
+        button("#sendButton").fire();
+        Task<String> task = controller.pendingUpload();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (!task.isDone()) {
+            assertTrue(System.nanoTime() < deadline, "The upload did not finish");
+            Thread.sleep(5);
+        }
+        assertSame(task, controller.pendingUpload());
+        return task;
+    }
+
+    private void verifyWindowClose() throws Exception {
+        handler.set(exchange -> await(release));
+        openUpload();
+        Hold hold = holdNextUpload();
+        send(largeTracking("janela-fechada.json"));
+        hold.awaitReached();
+        Task<String> closed = onFx(() -> {
+            Task<String> task = controller.pendingUpload();
+            stage.hide();
+            assertNull(controller.pendingUpload());
+            assertEquals(ApiErrorTranslator.UPLOAD_CANCELLED, label("#statusLabel").getText());
+            stage.show();
+            return task;
+        });
+        assertTrue(closed.isCancelled());
+        hold.release();
+    }
+
+    private void verifyDeadline() throws Exception {
+        handler.set(exchange -> {
+            drain(exchange);
+            exchange.sendResponseHeaders(201, 100);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+            await(release);
+        });
+        System.setProperty(AnalyticsApiConfig.UPLOAD_TIMEOUT_PROPERTY, "1500");
+        // The client reads its configuration once per SceneManager.
+        scenes = new SceneManager(stage);
+        openUpload();
+        send(Files.writeString(files.resolve("lenta.json"), "{\"frames\":[]}"));
+        awaitStatusContaining("O prazo do envio terminou");
+        onFx(() -> {
+            assertFalse(button("#backButton").isDisabled());
+            return null;
+        });
+        snapshot("11-prazo");
+        assertEquals(2, uploaded.size());
+    }
+
+    private Hold holdNextUpload() {
+        Hold hold = new Hold();
+        controller.setProgressDecorator(hold::decorate);
+        return hold;
+    }
+
+    /** Stops publication at its first progress report, independently of socket buffer sizes. */
+    private static final class Hold {
+        private final CountDownLatch reached = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+        private final AtomicLong published = new AtomicLong();
+        private final AtomicLong total = new AtomicLong();
+
+        private UploadProgress decorate(UploadProgress screen) {
+            return (bytes, size) -> {
+                published.set(bytes);
+                total.set(size);
+                screen.onProgress(bytes, size);
+                if (reached.getCount() > 0) {
+                    reached.countDown();
+                    try {
+                        released.await(20, TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            };
+        }
+
+        private void awaitReached() throws InterruptedException {
+            assertTrue(reached.await(10, TimeUnit.SECONDS), "No progress was reported");
+        }
+
+        private void release() {
+            released.countDown();
+        }
     }
 
     private Path largeTracking(String name) throws IOException {
