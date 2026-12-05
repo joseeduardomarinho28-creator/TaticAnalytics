@@ -9,7 +9,7 @@
 <?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.VBox?>
 
-<VBox prefHeight="600.0" prefWidth="800.0" spacing="10.0" styleClass="distance-ranking"
+<VBox fx:id="root" prefHeight="600.0" prefWidth="800.0" spacing="10.0" styleClass="distance-ranking"
       stylesheets="@distance-ranking.css"
       xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
       fx:controller="com.taticanalytics.frontend.ranking.DistanceRankingController">
@@ -31,14 +31,14 @@
             <Label text="Nenhum jogador para exibir."/>
         </placeholder>
         <columns>
-            <TableColumn fx:id="positionColumn" text="Posição" prefWidth="70.0" sortable="false" reorderable="false"/>
-            <TableColumn fx:id="playerColumn" text="Jogador" prefWidth="120.0" sortable="false" reorderable="false"/>
-            <TableColumn fx:id="teamColumn" text="Time" prefWidth="120.0" sortable="false" reorderable="false"/>
-            <TableColumn fx:id="distanceColumn" text="Distância" prefWidth="110.0" sortable="false" reorderable="false"/>
-            <TableColumn fx:id="framesColumn" text="Quadros" prefWidth="70.0" sortable="false" reorderable="false"/>
-            <TableColumn fx:id="statusColumn" text="Situação" prefWidth="150.0" sortable="false" reorderable="false"/>
+            <TableColumn fx:id="positionColumn" text="Posição" prefWidth="65.0" sortable="false" reorderable="false"/>
+            <TableColumn fx:id="playerColumn" text="Jogador" prefWidth="100.0" sortable="false" reorderable="false"/>
+            <TableColumn fx:id="teamColumn" text="Time" prefWidth="115.0" sortable="false" reorderable="false"/>
+            <TableColumn fx:id="distanceColumn" text="Distância" prefWidth="95.0" sortable="false" reorderable="false"/>
+            <TableColumn fx:id="framesColumn" text="Quadros" prefWidth="65.0" sortable="false" reorderable="false"/>
+            <TableColumn fx:id="statusColumn" text="Situação" prefWidth="230.0" sortable="false" reorderable="false"/>
         </columns>
     </TableView>
     <Label styleClass="ranking-note" wrapText="true" minHeight="-Infinity"
-           text="A distância soma apenas deslocamentos entre quadros consecutivos. Jogadores com menos de dois quadros ficam fora do ranking."/>
+           text="A distância soma apenas deslocamentos entre quadros consecutivos. Jogadores com menos de dois quadros ficam fora do ranking; retornos de 0,00 m também ficam sem posição porque a API atual não confirma se houve quadros consecutivos."/>
 </VBox>

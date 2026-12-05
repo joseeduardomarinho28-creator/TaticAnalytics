@@ -94,6 +94,7 @@ final class RankingLoader {
         current = null;
         if (load.listCancellation != null) {
             load.listCancellation.run();
+            load.listCancellation = null;
         }
         List.copyOf(load.inFlight.values()).forEach(Runnable::run);
         load.inFlight.clear();
@@ -165,11 +166,15 @@ final class RankingLoader {
             if (current != this) {
                 return;
             }
-            if (stats.totalDistance() < 0) {
+            double distance = stats.totalDistance();
+            if (distance < 0) {
                 failedToLoad(player, new IllegalStateException("Negative total distance"));
                 return;
             }
-            settle(player, RankingEntry.measured(player, stats.totalDistance()));
+            RankingEntry entry = distance == 0.0
+                    ? RankingEntry.unconfirmedZero(player)
+                    : RankingEntry.measured(player, distance);
+            settle(player, entry);
         }
 
         private void failedToLoad(TrackedEntitySummary player, Throwable error) {

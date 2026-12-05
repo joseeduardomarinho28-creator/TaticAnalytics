@@ -16,6 +16,7 @@ import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
 import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -23,6 +24,7 @@ import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
+import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 /**
@@ -31,8 +33,9 @@ import javafx.stage.Window;
  *
  * <p>Load the FXML directly or through {@code fx:include}. Nothing is requested until the
  * user presses the load button or the host calls {@link #load()}. A pending load is
- * cancelled when the component leaves a showing window. All methods must be called on the
- * JavaFX Application Thread.
+ * cancelled and its queued callbacks are discarded when the component or any ancestor is
+ * hidden, detached from the scene, or its window closes. Showing the component again leaves
+ * it idle and ready to load. All methods must be called on the JavaFX Application Thread.
  */
 public final class DistanceRankingController {
     /** Matches the size of the {@link ApiTasks} pool, so other screens wait behind one request at most. */
@@ -45,6 +48,8 @@ public final class DistanceRankingController {
             PseudoClass.getPseudoClass("second"),
             PseudoClass.getPseudoClass("third"));
 
+    @FXML
+    private VBox root;
     @FXML
     private Button loadButton;
     @FXML
@@ -68,9 +73,17 @@ public final class DistanceRankingController {
     @FXML
     private TableColumn<RankingEntry, String> statusColumn;
 
-    private final RankingLoader loader =
-            new RankingLoader(new ApiSource(), DistanceRankingController::runOnApiTasks, MAX_IN_FLIGHT);
+    private final RankingLoader loader;
+    private ObservableValue<Boolean> windowShowing;
     private ObservableValue<Boolean> showing;
+
+    public DistanceRankingController() {
+        this(new ApiSource(), DistanceRankingController::runOnApiTasks);
+    }
+
+    DistanceRankingController(RankingLoader.PlayerSource source, RankingLoader.CallRunner runner) {
+        this.loader = new RankingLoader(source, runner, MAX_IN_FLIGHT);
+    }
 
     @FXML
     private void initialize() {
@@ -84,22 +97,45 @@ public final class DistanceRankingController {
             @Override
             protected void updateItem(RankingEntry entry, boolean empty) {
                 super.updateItem(entry, empty);
-                int position = empty || entry == null ? RankingEntry.UNRANKED : entry.position();
+                int position = empty || entry == null || entry.status() != RankingEntry.Status.MEASURED
+                        ? RankingEntry.UNRANKED
+                        : entry.position();
                 for (int index = 0; index < PODIUM.size(); index++) {
                     pseudoClassStateChanged(PODIUM.get(index), position == index + 1);
                 }
             }
         });
 
-        showing = statusLabel.sceneProperty()
+        windowShowing = root.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
                 .orElse(false);
+        showing = effectiveVisibility(root, windowShowing);
         showing.addListener((observable, wasShowing, isShowing) -> {
             if (!isShowing && loader.isLoading()) {
                 stop(IDLE);
             }
         });
+        windowShowing.addListener((observable, wasOpen, isOpen) -> {
+            if (!isOpen && loader.isLoading()) {
+                stop(IDLE);
+            }
+        });
+    }
+
+    static ObservableValue<Boolean> effectiveVisibility(Node root, ObservableValue<Boolean> windowShowing) {
+        return windowShowing
+                .flatMap(open -> Boolean.TRUE.equals(open) ? treeVisible(root) : null)
+                .orElse(false);
+    }
+
+    private static ObservableValue<Boolean> treeVisible(Node node) {
+        ObservableValue<Boolean> parentVisible = node.parentProperty()
+                .flatMap(DistanceRankingController::treeVisible)
+                .orElse(true);
+        return node.visibleProperty()
+                .flatMap(visible -> Boolean.TRUE.equals(visible) ? parentVisible : null)
+                .orElse(false);
     }
 
     /** Discards the current rows and loads the ranking again. */

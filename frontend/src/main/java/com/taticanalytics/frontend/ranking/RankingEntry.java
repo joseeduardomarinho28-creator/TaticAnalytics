@@ -10,7 +10,7 @@ import com.taticanalytics.frontend.model.TrackedEntitySummary;
  * @param teamId team ID, or {@code null} when the backend could not determine it
  * @param frameCount number of frames in which the player appears
  * @param status whether the distance can be compared with the others
- * @param distanceMeters total distance, present only for {@link Status#MEASURED}
+ * @param distanceMeters total distance, present for {@link Status#MEASURED} and {@link Status#UNCONFIRMED_ZERO}
  */
 public record RankingEntry(
         int position,
@@ -30,8 +30,13 @@ public record RankingEntry(
     public static final int MIN_FRAMES = 2;
 
     public enum Status {
-        /** The distance is comparable. Zero is a legitimate value here. */
+        /** Positive distance, proving at least one consecutive-frame measurement exists. */
         MEASURED,
+        /**
+         * Returned zero with at least {@link #MIN_FRAMES} appearances; the current Core
+         * contract does not confirm whether any two appearances were in consecutive frames.
+         */
+        UNCONFIRMED_ZERO,
         /** Too few appearances to measure any movement. */
         INSUFFICIENT_DATA,
         /** The statistics request did not produce a usable result. */
@@ -39,7 +44,14 @@ public record RankingEntry(
     }
 
     static RankingEntry measured(TrackedEntitySummary player, double distanceMeters) {
+        if (!Double.isFinite(distanceMeters) || distanceMeters <= 0.0) {
+            throw new IllegalArgumentException("Measured distance must be positive: " + distanceMeters);
+        }
         return of(player, Status.MEASURED, distanceMeters);
+    }
+
+    static RankingEntry unconfirmedZero(TrackedEntitySummary player) {
+        return of(player, Status.UNCONFIRMED_ZERO, 0.0);
     }
 
     static RankingEntry insufficientData(TrackedEntitySummary player) {

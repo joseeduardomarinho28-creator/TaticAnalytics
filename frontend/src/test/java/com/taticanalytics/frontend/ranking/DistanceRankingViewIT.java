@@ -1,10 +1,13 @@
 package com.taticanalytics.frontend.ranking;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
@@ -16,7 +19,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -28,9 +33,12 @@ import javax.imageio.ImageIO;
 
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
+import com.taticanalytics.frontend.model.PlayerStats;
+import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
+import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
@@ -84,6 +92,7 @@ class DistanceRankingViewIT {
             System.setProperty(REQUEST_TIMEOUT, "30000");
 
             verifyRanking(stage, server);
+            verifyUnconfirmedZeroGetsNoPodiumOrPosition(stage, server);
             verifyEmptyAndListFailure(stage, server);
             verifyCancellation(stage, server, "the cancel button",
                     view -> button(view, "#cancelButton").fire(), "Carregamento cancelado.");
@@ -91,6 +100,14 @@ class DistanceRankingViewIT {
                     view -> stage.close(), "Aguardando o carregamento.");
             verifyCancellation(stage, server, "removing the component",
                     view -> stage.getScene().setRoot(new StackPane()), "Aguardando o carregamento.");
+            verifyCancellation(stage, server, "hiding the attached component",
+                    view -> {
+                        view.setVisible(false);
+                        view.setManaged(false);
+                    }, "Aguardando o carregamento.");
+            verifyAncestorHideCancellation(stage, server);
+            verifyHideDiscardsQueuedCallbacksAndReloadsPredictably(stage);
+            verifyFxIncludeHideAndReloadOverHttp(stage, server);
         } finally {
             try {
                 onFx(() -> {
@@ -147,24 +164,114 @@ class DistanceRankingViewIT {
             TableView<RankingEntry> table = table(view);
             assertEquals(List.of(2, 1, 3, 4, 6, 5),
                     table.getItems().stream().map(RankingEntry::playerId).toList());
-            assertEquals(List.of(1, 2, 3, 4, 0, 0),
+            assertEquals(List.of(1, 2, 3, 0, 0, 0),
                     table.getItems().stream().map(RankingEntry::position).toList());
             assertEquals("Ranking parcial: as posições consideram apenas quem foi carregado. Falhas: 1 de 5. "
+                    + "Com 0,00 m sem trecho consecutivo confirmado: 1. "
                     + "Com dados insuficientes: 1. O servidor de análises encontrou um erro (HTTP 500). "
                     + "Tente novamente em instantes.", status(view));
             assertTrue(hasRowState(view, 2, "first"));
             assertTrue(hasRowState(view, 1, "second"));
             assertTrue(hasRowState(view, 3, "third"));
             for (String state : List.of("first", "second", "third")) {
-                assertTrue(!hasRowState(view, 4, state) && !hasRowState(view, 5, state));
+                assertFalse(hasRowState(view, 4, state));
+                assertFalse(hasRowState(view, 5, state));
+                assertFalse(hasRowState(view, 6, state));
             }
+            assertEquals("—", table.getColumns().get(0).getCellData(3));
             assertEquals("0,00 m", table.getColumns().get(3).getCellData(3));
+            assertEquals("Trecho consecutivo não confirmado", table.getColumns().get(5).getCellData(3));
             assertEquals("Time indefinido", table.getColumns().get(2).getCellData(2));
             assertEquals("Falha ao carregar", table.getColumns().get(5).getCellData(4));
             assertEquals("Dados insuficientes", table.getColumns().get(5).getCellData(5));
             return null;
         });
         snapshot(view, "ranking.png");
+    }
+
+    private static void verifyUnconfirmedZeroGetsNoPodiumOrPosition(Stage stage, ServerSocket server) throws Exception {
+        String mixedPlayers = """
+                [{"id":10,"type":"player","team_id":1,"frame_count":2},
+                 {"id":11,"type":"player","team_id":1,"frame_count":2},
+                 {"id":1,"type":"player","team_id":2,"frame_count":2},
+                 {"id":2,"type":"player","team_id":2,"frame_count":2},
+                 {"id":3,"type":"player","team_id":2,"frame_count":1}]
+                """;
+        Parent view = show(stage);
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", mixedPlayers);
+        }
+        answerAll(server, 4, Map.of(
+                "/api/v1/analytics/player/10/stats", 12.0,
+                "/api/v1/analytics/player/11/stats", 5.0,
+                "/api/v1/analytics/player/1/stats", 0.0,
+                "/api/v1/analytics/player/2/stats", 0.0));
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "mixed zero load finished");
+        onFx(() -> {
+            view.applyCss();
+            view.layout();
+            TableView<RankingEntry> table = table(view);
+            assertEquals(List.of(10, 11, 1, 2, 3),
+                    table.getItems().stream().map(RankingEntry::playerId).toList());
+            assertEquals(List.of(1, 2, 0, 0, 0),
+                    table.getItems().stream().map(RankingEntry::position).toList());
+            assertTrue(hasRowState(view, 10, "first"));
+            assertTrue(hasRowState(view, 11, "second"));
+            for (String state : List.of("first", "second", "third")) {
+                assertFalse(hasRowState(view, 1, state));
+                assertFalse(hasRowState(view, 2, state));
+                assertFalse(hasRowState(view, 3, state));
+            }
+            assertEquals("0,00 m", table.getColumns().get(3).getCellData(2));
+            assertEquals("Trecho consecutivo não confirmado", table.getColumns().get(5).getCellData(2));
+            assertEquals("0,00 m", table.getColumns().get(3).getCellData(3));
+            assertEquals("Trecho consecutivo não confirmado", table.getColumns().get(5).getCellData(3));
+            assertEquals("—", table.getColumns().get(3).getCellData(4));
+            assertEquals("Dados insuficientes", table.getColumns().get(5).getCellData(4));
+            assertEquals("Ranking carregado. Jogadores classificados: 2. "
+                    + "Com 0,00 m sem trecho consecutivo confirmado: 2. Com dados insuficientes: 1.", status(view));
+            return null;
+        });
+
+        String onlyZerosPlayers = """
+                [{"id":1,"type":"player","team_id":1,"frame_count":2},
+                 {"id":2,"type":"player","team_id":2,"frame_count":2},
+                 {"id":3,"type":"player","team_id":2,"frame_count":1}]
+                """;
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", onlyZerosPlayers);
+        }
+        answerAll(server, 2, Map.of(
+                "/api/v1/analytics/player/1/stats", 0.0,
+                "/api/v1/analytics/player/2/stats", 0.0));
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "all-zero load finished");
+        onFx(() -> {
+            view.applyCss();
+            view.layout();
+            TableView<RankingEntry> table = table(view);
+            assertEquals(List.of(0, 0, 0),
+                    table.getItems().stream().map(RankingEntry::position).toList());
+            for (int id : List.of(1, 2, 3)) {
+                for (String state : List.of("first", "second", "third")) {
+                    assertFalse(hasRowState(view, id, state));
+                }
+            }
+            assertEquals("Nenhum jogador entrou no ranking: retornos de 0,00 m não confirmam trecho consecutivo. "
+                    + "Com 0,00 m sem trecho consecutivo confirmado: 2. Com dados insuficientes: 1.", status(view));
+            return null;
+        });
+    }
+
+    private static void answerAll(ServerSocket server, int count, Map<String, Double> distances) throws IOException {
+        for (int index = 0; index < count; index++) {
+            try (Request request = accept(server)) {
+                Double distance = distances.get(request.path);
+                assertNotNull(distance, "Unexpected request: " + request.path);
+                request.respond("200 OK", "{\"totalDistance\":" + distance + ",\"maxSpeed\":0.0,\"maxSpeedKmh\":0.0}");
+            }
+        }
     }
 
     private static void respondWithStats(Request request) throws IOException {
@@ -225,9 +332,233 @@ class DistanceRankingViewIT {
         onFx(() -> {
             assertEquals(expectedStatus, status(view));
             assertTrue(!button(view, "#loadButton").isDisabled());
+            assertTrue(button(view, "#cancelButton").isDisabled());
             assertTrue(table(view).getItems().isEmpty());
             return null;
         });
+    }
+
+    private static void verifyAncestorHideCancellation(Stage stage, ServerSocket server) throws Exception {
+        StackPane container = onFx(() -> {
+            Parent view = FXMLLoader.load(
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+            StackPane wrapper = new StackPane(view);
+            stage.setScene(new Scene(new StackPane(wrapper), 800, 600));
+            stage.show();
+            return wrapper;
+        });
+        Parent view = (Parent) container.getChildren().get(0);
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", PLAYERS);
+        }
+        try (Request first = accept(server); Request second = accept(server)) {
+            onFx(() -> {
+                container.setVisible(false);
+                container.setManaged(false);
+                return null;
+            });
+            first.assertClosedByClient("hiding an ancestor container");
+            second.assertClosedByClient("hiding an ancestor container");
+        }
+        assertNoRequest(server);
+        onFx(() -> {
+            assertEquals("Aguardando o carregamento.", status(view));
+            assertFalse(button(view, "#loadButton").isDisabled());
+            assertTrue(button(view, "#cancelButton").isDisabled());
+            assertTrue(table(view).getItems().isEmpty());
+            return null;
+        });
+    }
+
+    private static void verifyHideDiscardsQueuedCallbacksAndReloadsPredictably(Stage stage) throws Exception {
+        FakeSource source = new FakeSource();
+        source.entities = List.of(
+                new TrackedEntitySummary(1, "player", 1, 5),
+                new TrackedEntitySummary(2, "player", 2, 5),
+                new TrackedEntitySummary(3, "player", 2, 2));
+        source.distances.putAll(Map.of(1, 20.0, 2, 10.0, 3, 0.0));
+        ManualRunner runner = new ManualRunner();
+
+        onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+            loader.setControllerFactory(type -> new DistanceRankingController(source, runner));
+            Parent view = loader.load();
+            DistanceRankingController controller = loader.getController();
+            StackPane container = new StackPane(view);
+            stage.setScene(new Scene(new StackPane(container), 800, 600));
+            stage.show();
+
+            controller.load();
+            ManualCall listCall = runner.calls.get(0);
+            listCall.complete();
+            assertEquals(3, runner.calls.size());
+            ManualCall firstStats = runner.calls.get(1);
+            ManualCall secondStats = runner.calls.get(2);
+
+            // Hide the attached component itself while two requests are in flight.
+            view.setVisible(false);
+            view.setManaged(false);
+
+            assertTrue(firstStats.cancelled);
+            assertTrue(secondStats.cancelled);
+            assertEquals("Aguardando o carregamento.", status(view));
+            assertFalse(button(view, "#loadButton").isDisabled());
+            assertTrue(button(view, "#cancelButton").isDisabled());
+            assertFalse(view.lookup("#progressBar").isVisible());
+
+            // Simulate callbacks that were already queued on the FX thread before hide.
+            firstStats.complete();
+            secondStats.complete();
+            listCall.complete();
+            assertEquals(3, runner.calls.size(), "Discarded callbacks must not queue new calls");
+            assertTrue(table(view).getItems().isEmpty());
+            assertEquals("Aguardando o carregamento.", status(view));
+
+            // Show again: stays idle until explicitly loaded, then reloads cleanly.
+            view.setVisible(true);
+            view.setManaged(true);
+            assertEquals(3, runner.calls.size());
+            assertEquals("Aguardando o carregamento.", status(view));
+
+            controller.load();
+            runner.completePending();
+            assertEquals(List.of(1, 2, 3),
+                    table(view).getItems().stream().map(RankingEntry::playerId).toList());
+            assertEquals(List.of(1, 2, 0),
+                    table(view).getItems().stream().map(RankingEntry::position).toList());
+
+            // Hiding an idle component preserves already-loaded rows when shown again.
+            container.setVisible(false);
+            container.setVisible(true);
+            assertEquals(List.of(1, 2, 3),
+                    table(view).getItems().stream().map(RankingEntry::playerId).toList());
+            return null;
+        });
+    }
+
+    private static void verifyFxIncludeHideAndReloadOverHttp(Stage stage, ServerSocket server) throws Exception {
+        String hostFxml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <?import javafx.scene.layout.StackPane?>
+                <StackPane xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+                           fx:controller="com.taticanalytics.frontend.ranking.DistanceRankingViewIT$IncludeHost">
+                    <fx:include fx:id="ranking" source="/fxml/ranking/distance-ranking.fxml"/>
+                </StackPane>
+                """;
+        IncludeHost host = onFx(() -> {
+            FXMLLoader loader = new FXMLLoader();
+            Parent root = loader.load(new ByteArrayInputStream(hostFxml.getBytes(StandardCharsets.UTF_8)));
+            IncludeHost controller = loader.getController();
+            stage.setScene(new Scene(root, 800, 600));
+            stage.show();
+            return controller;
+        });
+
+        onFx(() -> {
+            assertNotNull(host.ranking);
+            assertNotNull(host.rankingController);
+            host.rankingController.load();
+            return null;
+        });
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", PLAYERS);
+        }
+        try (Request first = accept(server); Request second = accept(server)) {
+            onFx(() -> {
+                host.ranking.setVisible(false);
+                host.ranking.setManaged(false);
+                return null;
+            });
+            first.assertClosedByClient("hiding an fx:include component");
+            second.assertClosedByClient("hiding an fx:include component");
+        }
+        assertNoRequest(server);
+        onFx(() -> {
+            assertEquals("Aguardando o carregamento.", status(host.ranking));
+            assertFalse(button(host.ranking, "#loadButton").isDisabled());
+            assertTrue(button(host.ranking, "#cancelButton").isDisabled());
+            host.ranking.setVisible(true);
+            host.ranking.setManaged(true);
+            host.rankingController.load();
+            return null;
+        });
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", "[{\"id\":7,\"type\":\"player\",\"team_id\":1,\"frame_count\":4}]");
+        }
+        answerAll(server, 1, Map.of("/api/v1/analytics/player/7/stats", 42.5));
+        await(host.ranking, () -> !button(host.ranking, "#loadButton").isDisabled(), "fx:include reload finished");
+        onFx(() -> {
+            assertEquals(List.of(7), table(host.ranking).getItems().stream().map(RankingEntry::playerId).toList());
+            assertEquals(List.of(1), table(host.ranking).getItems().stream().map(RankingEntry::position).toList());
+            assertEquals("Ranking carregado. Jogadores classificados: 1.", status(host.ranking));
+            return null;
+        });
+    }
+
+    public static final class IncludeHost {
+        @FXML
+        private Parent ranking;
+        @FXML
+        private DistanceRankingController rankingController;
+    }
+
+    private static final class FakeSource implements RankingLoader.PlayerSource {
+        private List<TrackedEntitySummary> entities = List.of();
+        private final Map<Integer, Double> distances = new HashMap<>();
+
+        @Override
+        public List<TrackedEntitySummary> listEntities() {
+            return entities;
+        }
+
+        @Override
+        public PlayerStats getPlayerStats(int playerId) {
+            return new PlayerStats(distances.get(playerId), 0, 0);
+        }
+    }
+
+    private static final class ManualRunner implements RankingLoader.CallRunner {
+        private final List<ManualCall> calls = new ArrayList<>();
+
+        @Override
+        public <T> Runnable submit(Callable<T> action, Consumer<? super T> onSuccess,
+                Consumer<? super Throwable> onFailure) {
+            ManualCall call = new ManualCall();
+            call.delivery = () -> {
+                T value;
+                try {
+                    value = action.call();
+                } catch (Exception error) {
+                    onFailure.accept(error);
+                    return;
+                }
+                onSuccess.accept(value);
+            };
+            calls.add(call);
+            return () -> call.cancelled = true;
+        }
+
+        private void completePending() {
+            for (int index = 0; index < calls.size(); index++) {
+                ManualCall call = calls.get(index);
+                if (!call.settled && !call.cancelled) {
+                    call.complete();
+                }
+            }
+        }
+    }
+
+    private static final class ManualCall {
+        private Runnable delivery;
+        private boolean settled;
+        private boolean cancelled;
+
+        private void complete() {
+            settled = true;
+            delivery.run();
+        }
     }
 
     private static Parent show(Stage stage) throws Exception {

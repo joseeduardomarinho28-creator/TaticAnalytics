@@ -53,7 +53,7 @@ class RankingLoaderTest {
     }
 
     @Test
-    void requestsOnlyDistinctPlayersWithEnoughFrames() {
+    void requestsOnlyDistinctPlayersWithEnoughFramesAndDistinguishesUnconfirmedZero() {
         source.entities = List.of(
                 new TrackedEntitySummary(0, "ball", null, 9),
                 new TrackedEntitySummary(1, "referee", null, 9),
@@ -61,19 +61,85 @@ class RankingLoaderTest {
                 player(1),
                 new TrackedEntitySummary(2, "player", 1, 1),
                 new TrackedEntitySummary(3, "player", null, 0),
-                new TrackedEntitySummary(4, "player", 2, 2));
-        source.distances.putAll(Map.of(1, 7.0, 4, 0.0));
+                new TrackedEntitySummary(4, "player", 2, 2),
+                new TrackedEntitySummary(5, "player", 2, 2));
+        source.distances.putAll(Map.of(1, 7.0, 4, 0.0, 5, -0.0));
 
         loader.load(recorder);
         runner.completeAll();
 
-        assertEquals(List.of(1, 4), source.requestedIds);
-        assertEquals(List.of(1, 4, 2, 3), recorder.rankedIds());
-        assertEquals(RankingEntry.Status.MEASURED, recorder.result.entries().get(1).status());
-        assertEquals(2, recorder.result.entries().get(1).position());
-        assertEquals(RankingEntry.Status.INSUFFICIENT_DATA, recorder.result.entries().get(2).status());
+        assertEquals(List.of(1, 4, 5), source.requestedIds);
+        assertEquals(List.of(1, 4, 5, 2, 3), recorder.rankedIds());
+
+        RankingEntry measured = recorder.result.entries().get(0);
+        assertEquals(RankingEntry.Status.MEASURED, measured.status());
+        assertEquals(1, measured.position());
+        assertEquals(7.0, measured.distanceMeters());
+
+        RankingEntry zero = recorder.result.entries().get(1);
+        assertEquals(RankingEntry.Status.UNCONFIRMED_ZERO, zero.status());
+        assertEquals(RankingEntry.UNRANKED, zero.position());
+        assertEquals(0.0, zero.distanceMeters());
+
+        RankingEntry normalizedNegativeZero = recorder.result.entries().get(2);
+        assertEquals(RankingEntry.Status.UNCONFIRMED_ZERO, normalizedNegativeZero.status());
+        assertEquals(RankingEntry.UNRANKED, normalizedNegativeZero.position());
+        assertEquals(Double.doubleToLongBits(0.0), Double.doubleToLongBits(normalizedNegativeZero.distanceMeters()));
+
+        RankingEntry insufficient = recorder.result.entries().get(3);
+        assertEquals(RankingEntry.Status.INSUFFICIENT_DATA, insufficient.status());
+        assertEquals(RankingEntry.UNRANKED, insufficient.position());
+        assertNull(insufficient.distanceMeters());
+        assertEquals(3, recorder.result.requested());
+    }
+
+    @Test
+    void neverRanksUnconfirmedZerosEvenWhenPodiumSlotsRemainOpen() {
+        source.entities = List.of(
+                new TrackedEntitySummary(10, "player", 1, 2),
+                new TrackedEntitySummary(11, "player", 1, 2),
+                new TrackedEntitySummary(1, "player", 2, 2),
+                new TrackedEntitySummary(2, "player", 2, 2),
+                new TrackedEntitySummary(3, "player", 2, 1));
+        source.distances.putAll(Map.of(10, 5.0, 11, 5.0, 1, 0.0, 2, 0.0));
+
+        loader.load(recorder);
+        runner.completeAll();
+
+        assertEquals(List.of(10, 11, 1, 2, 3), recorder.rankedIds());
+        assertEquals(List.of(1, 1, 0, 0, 0),
+                recorder.result.entries().stream().map(RankingEntry::position).toList());
+        assertEquals(List.of(
+                RankingEntry.Status.MEASURED,
+                RankingEntry.Status.MEASURED,
+                RankingEntry.Status.UNCONFIRMED_ZERO,
+                RankingEntry.Status.UNCONFIRMED_ZERO,
+                RankingEntry.Status.INSUFFICIENT_DATA),
+                recorder.result.entries().stream().map(RankingEntry::status).toList());
+    }
+
+    @Test
+    void leavesAllPlayersUnrankedWhenEveryLoadedPlayerReturnsZero() {
+        source.entities = List.of(
+                new TrackedEntitySummary(1, "player", 1, 2),
+                new TrackedEntitySummary(2, "player", 2, 4),
+                new TrackedEntitySummary(3, "player", 1, 1));
+        source.distances.putAll(Map.of(1, 0.0, 2, 0.0));
+
+        loader.load(recorder);
+        runner.completeAll();
+
+        assertEquals(List.of(1, 2, 3), recorder.rankedIds());
+        assertEquals(List.of(0, 0, 0),
+                recorder.result.entries().stream().map(RankingEntry::position).toList());
+        assertEquals(List.of(
+                RankingEntry.Status.UNCONFIRMED_ZERO,
+                RankingEntry.Status.UNCONFIRMED_ZERO,
+                RankingEntry.Status.INSUFFICIENT_DATA),
+                recorder.result.entries().stream().map(RankingEntry::status).toList());
+        assertEquals(0.0, recorder.result.entries().get(0).distanceMeters());
+        assertEquals(0.0, recorder.result.entries().get(1).distanceMeters());
         assertNull(recorder.result.entries().get(2).distanceMeters());
-        assertEquals(2, recorder.result.requested());
     }
 
     @Test
