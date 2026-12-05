@@ -11,7 +11,7 @@ public class TaticAnalyticsApplication extends Application {
     @Override
     public void start(Stage stage) throws IOException {
         stage.setTitle("TaticAnalytics");
-        new SceneManager(stage).show("/fxml/home.fxml");
+        new SceneManager(stage).showHome();
     }
 
     @Override
