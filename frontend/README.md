@@ -1,6 +1,6 @@
 # Frontend TaticAnalytics
 
-Aplicação desktop JavaFX 21. A janela inicial funciona de forma independente do backend.
+Aplicação desktop JavaFX 21. A janela abre sem o backend, mas a lista de jogadores exige a API em execução.
 
 ## Pré-requisitos
 
@@ -19,9 +19,7 @@ cd frontend
 mvn clean javafx:run
 ```
 
-Na tela inicial, clique em **Testar ação** para mudar o texto de `Aguardando o clique.` para `Botão acionado pelo controller.`. Feche a janela para encerrar a execução.
-
-Clique em **Consultar entidades** para chamar `GET /api/v1/analytics/players`. A demonstração mostra o total de entidades ou a mensagem `Não foi possível consultar a API.`. Durante a requisição, **Testar ação** continua disponível e **Consultar entidades** fica temporariamente desabilitado.
+Ao abrir, a tela inicial consulta `GET /api/v1/analytics/players` em segundo plano e lista somente as entidades do tipo `player`, como `Jogador 7 (Time 1)` (ou `Jogador 21 (Time não informado)` quando o time é nulo). Enquanto carrega, exibe `Carregando jogadores…` com o seletor e o botão desabilitados. Selecione um jogador e clique em **Analisar jogador** para abrir a tela de análise com o ID escolhido; **Voltar** retorna à tela inicial e recarrega a lista. Partidas sem jogadores mostram `Nenhum jogador encontrado nesta partida.`, e falhas exibem a mensagem do erro com o botão **Tentar novamente**. Feche a janela para encerrar a execução.
 
 Na IDE, importe `frontend/pom.xml` como projeto Maven. Configure o executor Maven da IDE para usar o JDK 17 e execute `clean javafx:run` em uma configuração Maven do módulo `frontend`. O goal `javafx:run` configura os módulos JavaFX no lançamento. O botão **Run** padrão da classe principal exige essa configuração de JavaFX para iniciar a aplicação.
 
@@ -31,8 +29,8 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 
 | Pacote | Responsabilidade |
 | --- | --- |
-| `app` | Entrada JavaFX e troca da raiz FXML da `Scene` pelo `SceneManager`. |
-| `controller` | Tratamento dos eventos e atualização dos controles da tela. O `HomeController` recebe o `Label` injetado pelo FXML e responde ao botão. |
+| `app` | Entrada JavaFX, troca da raiz FXML da `Scene` e compartilhamento sob demanda do cliente HTTP pelo `SceneManager`. |
+| `controller` | Tratamento dos eventos e atualização dos controles. O `HomeController` carrega e seleciona jogadores; o `PlayerAnalysisController` recebe o ID e permite voltar. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
 | `concurrent` | Execução das chamadas síncronas em tarefas JavaFX e entrega dos resultados na thread da interface. |
 | `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
@@ -40,7 +38,7 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 
 Os arquivos das telas ficam em `src/main/resources/fxml/` e a configuração padrão do cliente HTTP fica em `src/main/resources/application.properties`, ambos carregados do classpath.
 
-Passe o caminho a partir da raiz do classpath, como `sceneManager.show("/fxml/home.fxml")`. A barra inicial é opcional. `sceneManager.show("fxml/home.fxml")` encontra o mesmo arquivo.
+Passe o caminho a partir da raiz do classpath, como `sceneManager.show("/fxml/home.fxml")`. A barra inicial é opcional. `sceneManager.show("fxml/home.fxml")` encontra o mesmo arquivo. Para navegar para a tela inicial ou para a análise, use `showHome()` e `showPlayerAnalysis(id)`; `show` sem ID não abre `player-analysis.fxml`.
 
 ## Componente do campo
 
@@ -153,12 +151,11 @@ A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não
 ## Abrir o FXML no Scene Builder
 
 1. Use o [Scene Builder 21.0.0 da Gluon](https://github.com/gluonhq/scenebuilder/releases/tag/21.0.0), a versão testada com o FXML do frontend.
-2. Selecione **File → Open** e abra `frontend/src/main/resources/fxml/home.fxml`.
+2. Selecione **File → Open** e abra `frontend/src/main/resources/fxml/home.fxml` (ou `player-analysis.fxml` para a tela de análise).
 3. No painel **Document**, expanda **Controller** e confira a classe `com.taticanalytics.frontend.controller.HomeController`.
-4. Selecione o `Label` e confira `statusLabel` no campo **fx:id** da seção **Code** do Inspector.
-5. Selecione o botão **Testar ação** e confira o vínculo de **On Action** com `handleTestAction` na mesma seção. No FXML, esse vínculo aparece como `onAction="#handleTestAction"`.
-
-Para verificar a mudança de texto do controller, execute o frontend pelo Maven e clique em **Testar ação**.
+4. Selecione o `ComboBox` e confira `playerSelector` no campo **fx:id** da seção **Code** do Inspector.
+5. Selecione o botão **Analisar jogador** e confira o vínculo de **On Action** com `handleAnalyze` na mesma seção. No FXML, esse vínculo aparece como `onAction="#handleAnalyze"`.
+6. Confira também `statusLabel`, `retryButton` (`onAction="#loadPlayers"`) e, em `player-analysis.fxml`, `PlayerAnalysisController` com `playerLabel`, `statusLabel` e o botão **Voltar** (`onAction="#handleBack"`).
 
 ## Verificar a consulta em segundo plano
 
@@ -170,7 +167,7 @@ mvn -f frontend/pom.xml clean test
 mvn -f frontend/pom.xml "-Dtest=HomeQueryIT" test
 ```
 
-O teste de janela usa portas de loopback escolhidas pelo sistema. Verifica as mensagens traduzidas e a reativação do botão com uma URL inválida, uma porta reservada sem servidor HTTP e uma resposta HTTP 503. Também confere a quebra de linha da mensagem de conexão. Enquanto a resposta de sucesso está pendente, a Home mostra `Consultando a API…`, aceita **Testar ação** e desabilita o botão da consulta. Após enviar a resposta, o teste verifica `Entidades encontradas: 1`. Nos cenários de fechamento da janela e troca de tela via `SceneManager`, o servidor confirma que o cliente encerrou a conexão enquanto ainda aguardava a resposta. O teste também verifica que a Home anterior voltou ao estado inicial.
+O teste de janela usa portas de loopback escolhidas pelo sistema. Cobre configuração inválida com nova tentativa após correção, servidor indisponível com quebra de linha da mensagem, HTTP 503 com nova tentativa, timeout de resposta com recuperação em nova tentativa, partida sem jogadores (lista vazia ou sem entidades `player`), filtragem e rótulos no `ComboBox`, preservação do prompt ao reexibir a Home após seleção, seleção, navegação para a análise e retorno reutilizando o cliente HTTP do `SceneManager`, cancelamento da consulta pendente ao fechar a janela ou trocar de tela, e descarte de callbacks já enfileirados (sucesso e erro) após cancelamento.
 
 ## Gerar o JAR
 
