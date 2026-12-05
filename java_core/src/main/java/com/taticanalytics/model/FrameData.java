@@ -22,8 +22,8 @@ public class FrameData {
     
     // SYNTAX & ENCAPSULATION:
     // `private` fields protect the internal state of the frame.
-    private int frameId;
-    private double timestamp;
+    private final int frameId;
+    private final double timestamp;
     
     // OOP CONCEPT: Generics and Interfaces
     // `List<Entity>` uses Java Generics (the angle brackets `< >`). 
@@ -36,7 +36,9 @@ public class FrameData {
     // It is a Java best practice to declare variables using the Interface type (`List`) 
     // rather than the implementation type (`ArrayList`). This gives you the flexibility 
     // to swap out the underlying implementation later without changing the rest of your code.
-    private List<Entity> entities;
+    private final List<Entity> entities;
+    private final List<Entity> entityView;
+    private boolean frozen;
 
     // OOP CONCEPT: Constructor and Object Initialization
     public FrameData(int frameId, double timestamp) {
@@ -50,6 +52,7 @@ public class FrameData {
         // The `<>` is called the "diamond operator" and it automatically infers the 
         // type (`Entity`) from the variable declaration above.
         this.entities = new ArrayList<>();
+        this.entityView = Collections.unmodifiableList(entities);
     }
 
     // OOP CONCEPT: Mutator Method & Polymorphism
@@ -60,8 +63,36 @@ public class FrameData {
     // you can pass `player1`, `player2`, and `matchBall` into this exact same method, 
     // and they will all be safely stored in the list.
     public void addEntity(Entity entity) {
+        if (frozen) {
+            throw new UnsupportedOperationException("Published frames are read-only");
+        }
         // We delegate the action to the built-in `.add()` method of the ArrayList.
         this.entities.add(entity);
+    }
+
+    /**
+     * Makes this frame and the entities it holds read-only. There is no way to undo it; calling it again
+     * does nothing.
+     *
+     * <p><b>Exclusive ownership.</b> Call it only on a frame whose entities belong to the caller. An entity
+     * instance also placed in another frame becomes read-only there too, although that frame still accepts
+     * new entities.
+     *
+     * <p><b>Scope.</b> It covers the entity list and the state declared by {@code Entity} and {@code Player}.
+     * Fields declared by other subclasses of {@code Entity} are not protected.
+     *
+     * <p><b>Threads.</b> This method does not synchronize. Finish building and freezing in one thread, then
+     * hand the frame to other threads through a safe publication such as a lock or a concurrent collection,
+     * as {@code MatchStore} does.
+     */
+    public void freeze() {
+        if (frozen) {
+            return;
+        }
+        for (Entity entity : entities) {
+            entity.freeze();
+        }
+        frozen = true;
     }
 
     // GETTERS:
@@ -83,9 +114,8 @@ public class FrameData {
     //   instead of corrupting the data without anyone noticing.
     // - It is a view, so it always reflects the internal list, including entities added later through
     //   `addEntity`. That method is the only way to add an entity to a frame.
-    // LIMIT: the protection is shallow. The list cannot be changed, but the objects inside it
-    // (the `Player`, `Ball` and `Referee` instances) can still be changed through their own methods.
+    // Entities remain editable while building the frame. Publication freezes them along with the frame.
     public List<Entity> getEntities() {
-        return Collections.unmodifiableList(entities);
+        return entityView;
     }
 }
