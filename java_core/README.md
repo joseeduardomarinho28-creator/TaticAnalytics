@@ -15,11 +15,13 @@ Para desenvolvimento e apresentações locais, execute a API em loopback com `--
 
 Em um navegador, a política CORS controla o acesso de páginas de outra origem às rotas em `/api/v1/analytics/`. Por padrão, aceita `http://localhost:3000` e `http://127.0.0.1:3000` para ferramentas web de desenvolvimento, com `GET` para consultas e `POST` para upload multipart. O Spring responde ao preflight `OPTIONS` para esses métodos e aceita os cabeçalhos `Accept` e `Content-Type`, sem habilitar credenciais CORS.
 
-Para usar outra origem no navegador, sobrescreva `taticanalytics.cors.allowed-origins` com uma lista separada por vírgulas. Use o esquema, o host e a porta da página, sem caminho, barra final ou curingas. Um valor vazio desabilita permissões CORS para outras origens. A lista substitui os padrões e pode ser ajustada sem recompilar.
+Para usar outra origem no navegador, sobrescreva `taticanalytics.cors.allowed-origins` com uma lista separada por vírgulas. Use o esquema, o host e, quando não for padrão, a porta da página, sem caminho, barra final ou curingas; portas padrão explícitas (`:80` em `http` e `:443` em `https`) são normalizadas automaticamente para o formato enviado pelos navegadores. Um valor vazio desabilita permissões CORS para outras origens. A lista substitui os padrões e pode ser ajustada sem recompilar.
 
 ```powershell
 mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081 --taticanalytics.cors.allowed-origins=http://localhost:5173,http://127.0.0.1:5173"
 ```
+
+Origens não listadas, métodos diferentes de `GET`/`POST` ou cabeçalhos fora de `Accept`/`Content-Type` no preflight recebem `403 Forbidden` sem `Access-Control-Allow-Origin`, antes mesmo do parsing multipart. Para origens permitidas, o filtro CORS em `/api/v1/analytics/*` preserva os cabeçalhos CORS também nas respostas `413` e `415` (sujeito ao encerramento antecipado de conexão pelo Tomcat em uploads muito acima de `max-swallow-size`).
 
 CORS atua sobre requisições com origem de navegador. O bind restringe quais interfaces recebem conexões, enquanto autenticação e autorização controlam quem pode usar a API. O endpoint de upload continua acessível sem autenticação a clientes HTTP que alcançam o backend, inclusive JavaFX e `curl`. Mantenha a API em loopback para uso local.
 
