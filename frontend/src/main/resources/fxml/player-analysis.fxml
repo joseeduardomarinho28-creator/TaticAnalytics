@@ -2,7 +2,9 @@
 
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
+<?import javafx.scene.control.ChoiceBox?>
 <?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.VBox?>
 
 <VBox alignment="CENTER" prefHeight="600.0" prefWidth="800.0" spacing="16.0"
@@ -13,6 +15,11 @@
     </padding>
     <Label text="Análise do jogador" style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
     <Label fx:id="playerLabel"/>
+    <HBox fx:id="analysisPlayerSelection" alignment="CENTER" spacing="8.0">
+        <Label text="Trocar jogador"/>
+        <ChoiceBox fx:id="analysisPlayerSelector" accessibleText="Trocar jogador"/>
+    </HBox>
+    <fx:include fx:id="playerStats" source="player-stats.fxml"/>
     <Button fx:id="backButton" text="Voltar" onAction="#handleBack"/>
     <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
 </VBox>
