@@ -26,6 +26,7 @@ class ApiErrorTranslatorUploadTest {
             "413, O arquivo é grande demais para o servidor (HTTP 413), false",
             "415, O servidor não aceitou o formato do envio (HTTP 415), false",
             "404, O recurso solicitado não foi encontrado (HTTP 404), false",
+            "408, O servidor encerrou o envio por tempo limite (HTTP 408), true",
             "500, O servidor de análises encontrou um erro no envio (HTTP 500), true",
             "200, O servidor devolveu uma resposta inesperada ao envio (HTTP 200), true"
     })
