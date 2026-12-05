@@ -67,9 +67,10 @@
         <profile>
             <id>windows-app-image</id>
             <properties>
-                <windows.package.staging>${project.build.directory}/windows-package</windows.package.staging>
+                <windows.package.staging>${project.basedir}/target/windows-package</windows.package.staging>
             </properties>
             <build>
+                <directory>${windows.package.staging}</directory>
                 <finalName>TaticAnalytics</finalName>
                 <plugins>
                     <plugin>
@@ -77,7 +78,7 @@
                         <artifactId>maven-jar-plugin</artifactId>
                         <version>3.5.0</version>
                         <configuration>
-                            <outputDirectory>${windows.package.staging}/app</outputDirectory>
+                            <outputDirectory>${project.build.directory}/app</outputDirectory>
                         </configuration>
                     </plugin>
                     <plugin>
@@ -94,7 +95,7 @@
                                 <configuration>
                                     <includeScope>runtime</includeScope>
                                     <excludeGroupIds>org.openjfx</excludeGroupIds>
-                                    <outputDirectory>${windows.package.staging}/app</outputDirectory>
+                                    <outputDirectory>${project.build.directory}/app</outputDirectory>
                                 </configuration>
                             </execution>
                             <execution>
@@ -107,7 +108,7 @@
                                     <includeScope>runtime</includeScope>
                                     <includeGroupIds>org.openjfx</includeGroupIds>
                                     <includeClassifiers>win</includeClassifiers>
-                                    <outputDirectory>${windows.package.staging}/javafx</outputDirectory>
+                                    <outputDirectory>${project.build.directory}/javafx</outputDirectory>
                                 </configuration>
                             </execution>
                         </executions>
