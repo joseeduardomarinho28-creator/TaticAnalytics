@@ -52,7 +52,8 @@ import javafx.scene.text.TextAlignment;
  *
  * <p>The content is hidden, not removed, outside {@link State#CONTENT}, so it keeps its space.
  * Controls that must stay usable in every state, such as filters, belong outside the view. The
- * status is a tab stop and receives focus if a transition hides the focused control in this view.
+ * status is a tab stop and receives focus if a transition hides the focused control in this view;
+ * the view is outlined while it still holds that focus over its content.
  * All methods must be called on the JavaFX Application Thread.
  *
  * <p>The window tests are opt-in and need a JavaFX-capable desktop. From the repository root:
@@ -72,6 +73,7 @@ public final class DataStateView extends StackPane {
     static final String ERROR_MESSAGE = "Não foi possível carregar os dados.";
     static final String RETRY_TEXT = "Tentar novamente";
     private static final PseudoClass ERROR_STYLE = PseudoClass.getPseudoClass("error");
+    private static final PseudoClass CONTENT_STYLE = PseudoClass.getPseudoClass("content");
 
     private final ReadOnlyObjectWrapper<State> state = new ReadOnlyObjectWrapper<>(this, "state");
     private final ProgressIndicator indicator = new ProgressIndicator();
@@ -260,6 +262,7 @@ public final class DataStateView extends StackPane {
         updateRetry(next == State.ERROR, text);
         panel.pseudoClassStateChanged(ERROR_STYLE, next == State.ERROR);
         panel.setVisible(!showsContent);
+        pseudoClassStateChanged(CONTENT_STYLE, showsContent);
         if (content != null) {
             if (!showsContent) {
                 retainFocusFrom(content);

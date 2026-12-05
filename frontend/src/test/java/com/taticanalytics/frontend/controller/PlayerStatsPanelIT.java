@@ -3,6 +3,7 @@ package com.taticanalytics.frontend.controller;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,6 +36,8 @@ import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.application.Platform;
 import javafx.concurrent.Task;
+import javafx.css.PseudoClass;
+import javafx.geometry.Insets;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
 import javafx.scene.Parent;
@@ -58,6 +61,9 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
             {"totalDistance":0,"maxSpeed":0,"maxSpeedKmh":0}
             """;
     private static final String UNAVAILABLE = "503 Service Unavailable";
+    // The first FX action also loads the FXML classes and opens the first window of a cold JVM. It once
+    // exceeded the 5 s of onFx right after the machine resumed, and then finished before the teardown.
+    private static final int FIRST_WINDOW_WAIT_SECONDS = 30;
 
     private final List<LogRecord> failures = new CopyOnWriteArrayList<>();
     private Parent root;
@@ -95,7 +101,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
     }
 
     private void verifyStatesAndRetry(ServerSocket server) throws Exception {
-        onFx(() -> {
+        FutureTask<Void> firstWindow = new FutureTask<>(() -> {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/player-analysis.fxml"));
             root = loader.load();
             PlayerAnalysisController analysis = loader.getController();
@@ -108,6 +114,8 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
             controller = (PlayerStatsController) loader.getNamespace().get("playerStatsController");
             return null;
         });
+        Platform.runLater(firstWindow);
+        firstWindow.get(FIRST_WINDOW_WAIT_SECONDS, TimeUnit.SECONDS);
 
         // The FX thread keeps answering while the stub holds the response.
         try (Socket request = server.accept()) {
@@ -183,9 +191,16 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
             assertValues("0,0 m", "0,0 km/h");
             assertTrue(label("#statsNote").getText().startsWith("A API retornou zero para as duas métricas."));
             assertTrue(label("#statsNote").isManaged());
+            assertSame(view(), root.getScene().getFocusOwner(), "The panel keeps the focus over its content");
+            // The isolated test desktop may not focus the window, so the style state is set by hand.
+            assertOutline(true);
             return null;
         });
         capture("6-nova-tentativa-zero");
+        onFx(() -> {
+            assertOutline(false);
+            return null;
+        });
     }
 
     private void verifyCancellationOnHide(ServerSocket server) throws Exception {
@@ -291,6 +306,18 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         } finally {
             server.setSoTimeout(SOCKET_WAIT_MS);
         }
+    }
+
+    /** The outline of a focused view over content must not take layout space. */
+    private void assertOutline(boolean focused) {
+        view().pseudoClassStateChanged(PseudoClass.getPseudoClass("focused"), focused);
+        view().applyCss();
+        if (focused) {
+            assertNotNull(view().getBorder(), "The retained focus should be visible");
+        } else {
+            assertNull(view().getBorder());
+        }
+        assertEquals(Insets.EMPTY, view().getInsets());
     }
 
     private void assertState(State state, String message) {

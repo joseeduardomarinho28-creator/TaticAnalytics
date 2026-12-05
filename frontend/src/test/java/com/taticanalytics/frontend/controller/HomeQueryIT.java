@@ -280,7 +280,8 @@ class HomeQueryIT {
         var analysis = onFx(() -> stage.getScene().getRoot());
         selectAnalysisPlayer(stage, 3);
         assertStats(stage, "—", "—", STATS_INSUFFICIENT);
-        // The empty state replaces the cards, so the page only needs to scroll below 320 px.
+        // The empty message is drawn over the hidden cards, which keep their space, so the page
+        // only needs to scroll below 320 px.
         assertNotTruncatedAtSize(stage, 800, 280, STATS_MESSAGE);
 
         selectAnalysisPlayer(stage, 21);
