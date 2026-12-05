@@ -749,6 +749,14 @@ At the end of each load, one line summarizes how many readings were checked, cla
 
 ---
 
+### Game status inference (TA-84)
+
+`JsonFrameParser` infers `FrameData.gameStatus` from sanitized Java observations before `MatchStore` freezes the frames. The tracking JSON v1 schema continues to carry observations only. A new frame defaults to `IN_PLAY`. Java callers can assign `HALF_TIME` before freezing when they have independent evidence of the break.
+
+The classifier marks an entire run `OUT_OF_PLAY` once it observes at least 3 seconds of consecutive frame IDs with positive timestamp steps up to 0.25 seconds. Throughout that run, the same ball ID must stay within 0.5 m of a pitch boundary and within 0.3 m of its first position. Each frame must show players from both teams, all more than 2 m from the ball (`BALL_CONTROL_RADIUS`). A missing or discarded ball interrupts the run, as do a discontinuity, movement outside the tolerance, or a player approaching the ball.
+
+A motionless loose ball near a line can still be live, especially when nearby players are occluded or calibration places the ball at the boundary. The heuristic can miss short stoppages, stationary balls away from the lines, restarts with a nearby player, and stoppages where the ball is missing or discarded. Genuine breaks and other stoppages without enough evidence retain the `IN_PLAY` default. The classifier has no signal to infer `HALF_TIME`.
+
 ## Usage
 
 ### Java (embedding the core directly)
