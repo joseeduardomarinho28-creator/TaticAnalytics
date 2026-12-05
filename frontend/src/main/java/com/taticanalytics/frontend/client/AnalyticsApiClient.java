@@ -20,6 +20,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -37,6 +42,9 @@ import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 public class AnalyticsApiClient {
     static final String API_PREFIX = "/api/v1/analytics";
+    // The Core registers uploads under UUID.toString(); UUID.fromString would also accept shortened groups.
+    private static final Pattern MATCH_ID = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
     private final AnalyticsApiConfig config;
     private final HttpClient httpClient;
@@ -103,9 +111,9 @@ public class AnalyticsApiClient {
     }
 
     /**
-     * Validates and uploads a local tracking JSON file, returning the match ID from HTTP 201.
-     * Uses {@link AnalyticsApiConfig#uploadTimeout()} (separate from query timeouts) and never
-     * retries automatically. Keep the file stable until this method returns. Call off the UI
+     * Validates and uploads a local tracking JSON file, returning the match ID (a UUID) from HTTP 201.
+     * Uses {@link AnalyticsApiConfig#uploadTimeout()} (separate from query timeouts) as the deadline
+     * for the whole exchange, including the response body, and never retries automatically. Keep the file stable until this method returns. Call off the UI
      * thread and interrupt the calling thread to request cancellation. Neither a timeout nor
      * cancellation guarantees that the server did not receive or register the match; retrying
      * blindly may register a duplicate and evict an older match from the server store. Progress
@@ -138,7 +146,7 @@ public class AnalyticsApiClient {
                     .build();
             String responseBody = requireSuccess(sendUpload(request, upload), uri, 201, 201);
             JsonNode matchId = deserialize(uri, responseBody, JsonNode.class).path("matchId");
-            if (!matchId.isTextual() || matchId.textValue().isBlank()) {
+            if (!matchId.isTextual() || !MATCH_ID.matcher(matchId.textValue()).matches()) {
                 throw ApiClientException.deserializationError(uri, responseBody, "matchId ausente ou inválido.", null);
             }
             return matchId.textValue();
@@ -287,7 +295,7 @@ public class AnalyticsApiClient {
     private HttpResponse<String> sendUpload(HttpRequest request, MatchUploadBody upload) {
         URI uri = request.uri();
         try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return sendWithinUploadTimeout(request);
         } catch (HttpTimeoutException ex) {
             throw ApiClientException.timeout(uri, ex);
         } catch (IOException ex) {
@@ -302,6 +310,37 @@ public class AnalyticsApiClient {
         } catch (RuntimeException ex) {
             rethrowLocalFailureIfPresent(upload);
             throw ex;
+        }
+    }
+
+    /**
+     * {@link HttpRequest#timeout()} stops counting once the response headers arrive, so the deadline
+     * is also applied to the complete response. Abandoning the wait cancels the exchange.
+     */
+    private HttpResponse<String> sendWithinUploadTimeout(HttpRequest request)
+            throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> exchange = httpClient.sendAsync(
+                request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        try {
+            return exchange.get(TimeUnit.NANOSECONDS.convert(config.uploadTimeout()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException ex) {
+            exchange.cancel(true);
+            throw new HttpTimeoutException("Upload deadline exceeded.");
+        } catch (InterruptedException ex) {
+            exchange.cancel(true);
+            throw ex;
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IOException("Upload request failed.", cause);
         }
     }
 
