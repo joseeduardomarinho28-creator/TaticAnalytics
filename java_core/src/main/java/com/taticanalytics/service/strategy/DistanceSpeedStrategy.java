@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.GameStatus;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.model.PlayerStats;
 
@@ -41,6 +42,10 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
 
         // Iterate sequentially through time
         for (FrameData frame : frames) {
+            if (frame.getGameStatus() != GameStatus.IN_PLAY) {
+                previousEntity = null;
+                continue;
+            }
             for (Entity entity : frame.getEntities()) {
                 
                 // If this is the player we are looking for...
