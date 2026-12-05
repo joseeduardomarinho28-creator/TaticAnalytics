@@ -1,0 +1,174 @@
+/* Stylesheet for the embeddable Team Possession panel (TA-95). */
+
+.possession-panel {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #dbe3ec;
+    -fx-border-width: 1;
+    -fx-border-radius: 12;
+    -fx-background-radius: 12;
+    -fx-padding: 14 20 14 20;
+}
+
+.panel-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
+}
+
+.panel-subtitle {
+    -fx-font-size: 12px;
+    -fx-text-fill: #475569;
+}
+
+.refresh-button {
+    -fx-background-color: #f1f5f9;
+    -fx-text-fill: #1e293b;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-padding: 6 12 6 12;
+    -fx-background-radius: 8;
+    -fx-border-color: #cbd5e1;
+    -fx-border-radius: 8;
+    -fx-cursor: hand;
+}
+
+.refresh-button:hover {
+    -fx-background-color: #e2e8f0;
+}
+
+.refresh-button:focused,
+.possession-bar:focused,
+.state-message:focused,
+.unattributed-note:focused {
+    -fx-effect: dropshadow(gaussian, #2563eb, 4, 0.6, 0, 0);
+}
+
+.refresh-button:disabled {
+    -fx-opacity: 0.6;
+}
+
+.state-banner {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #e2e8f0;
+    -fx-border-width: 1;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 12 14 12 14;
+}
+
+.state-banner.state-loading {
+    -fx-background-color: #eff6ff;
+    -fx-border-color: #bfdbfe;
+}
+
+.state-banner.state-empty {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #cbd5e1;
+}
+
+.state-banner.state-error {
+    -fx-background-color: #fef2f2;
+    -fx-border-color: #fecaca;
+}
+
+.state-message {
+    -fx-font-size: 13px;
+    -fx-text-fill: #334155;
+}
+
+.state-banner.state-error .state-message {
+    -fx-text-fill: #991b1b;
+}
+
+.team-swatch {
+    -fx-min-width: 10px;
+    -fx-pref-width: 10px;
+    -fx-max-width: 10px;
+    -fx-min-height: 10px;
+    -fx-pref-height: 10px;
+    -fx-max-height: 10px;
+    -fx-background-radius: 5;
+}
+
+.team1-swatch {
+    -fx-background-color: #1d4ed8;
+}
+
+.team2-swatch {
+    -fx-background-color: #ea580c;
+}
+
+.team-name {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #334155;
+}
+
+.team-percentage {
+    -fx-font-size: 25px;
+    -fx-font-weight: bold;
+}
+
+.team1-percentage {
+    -fx-text-fill: #1d4ed8;
+}
+
+.team2-percentage {
+    -fx-text-fill: #c2410c;
+}
+
+.team-duration {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #475569;
+}
+
+.total-caption {
+    -fx-font-size: 11px;
+    -fx-text-fill: #64748b;
+}
+
+.total-duration {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
+}
+
+.possession-bar {
+    -fx-background-color: #e2e8f0;
+    -fx-background-radius: 12;
+}
+
+.team1-segment {
+    -fx-background-color: #1d4ed8;
+}
+
+.team2-segment {
+    -fx-background-color: #ea580c;
+}
+
+.bar-segment-left {
+    -fx-background-radius: 12 0 0 12;
+}
+
+.bar-segment-right {
+    -fx-background-radius: 0 12 12 0;
+}
+
+.bar-segment-full {
+    -fx-background-radius: 12;
+    -fx-border-width: 0;
+}
+
+.detail-note {
+    -fx-font-size: 12px;
+    -fx-text-fill: #334155;
+}
+
+.unattributed-note {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: #475569;
+    -fx-background-color: #f1f5f9;
+    -fx-background-radius: 8;
+    -fx-padding: 10 12 10 12;
+}

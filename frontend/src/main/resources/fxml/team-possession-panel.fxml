@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ProgressIndicator?>
+<?import javafx.scene.layout.ColumnConstraints?>
+<?import javafx.scene.layout.GridPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.RowConstraints?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox fx:id="rootPane" styleClass="possession-panel" spacing="10.0" minWidth="280.0" prefWidth="480.0" maxWidth="Infinity"
+      stylesheets="@../css/team-possession-panel.css"
+      xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="com.taticanalytics.frontend.controller.TeamPossessionController">
+    <VBox spacing="4.0">
+        <HBox alignment="CENTER_LEFT" spacing="8.0">
+            <Label fx:id="titleLabel" styleClass="panel-title" text="Posse por time"
+                   wrapText="true" minHeight="-Infinity" maxWidth="Infinity" HBox.hgrow="ALWAYS"/>
+            <Button fx:id="refreshButton" styleClass="refresh-button" text="Atualizar"
+                    accessibleHelp="Consulta novamente a posse de bola por time." minWidth="-Infinity"
+                    onAction="#handleRefresh"/>
+        </HBox>
+        <Label fx:id="subtitleLabel" styleClass="panel-subtitle"
+               wrapText="true" minHeight="-Infinity" maxWidth="Infinity"/>
+    </VBox>
+
+    <HBox fx:id="stateContainer" styleClass="state-banner" alignment="CENTER_LEFT" spacing="10.0">
+        <ProgressIndicator fx:id="loadingIndicator" prefHeight="18.0" prefWidth="18.0"
+                           minHeight="18.0" minWidth="18.0" maxHeight="18.0" maxWidth="18.0"
+                           visible="false" managed="false" accessibleText="Carregando posse por time"/>
+        <Label fx:id="statusMessageLabel" styleClass="state-message" text="Aguardando dados de posse de bola."
+               wrapText="true" minHeight="-Infinity" HBox.hgrow="ALWAYS"
+               maxWidth="Infinity" focusTraversable="true"/>
+    </HBox>
+
+    <VBox fx:id="comparisonContainer" spacing="8.0" visible="false" managed="false">
+        <GridPane hgap="8.0">
+            <columnConstraints>
+                <ColumnConstraints percentWidth="50.0"/>
+                <ColumnConstraints percentWidth="50.0"/>
+            </columnConstraints>
+            <VBox alignment="TOP_LEFT" spacing="2.0">
+                <HBox alignment="CENTER_LEFT" spacing="6.0">
+                    <Region styleClass="team-swatch, team1-swatch"/>
+                    <Label styleClass="team-name" text="Time 1"/>
+                </HBox>
+                <Label fx:id="team1PercentageLabel" styleClass="team-percentage, team1-percentage" text="0,0%"/>
+                <Label fx:id="team1TimeLabel" styleClass="team-duration" text="00:00" wrapText="true"/>
+            </VBox>
+
+            <VBox alignment="TOP_RIGHT" spacing="2.0" GridPane.columnIndex="1">
+                <HBox alignment="CENTER_RIGHT" spacing="6.0">
+                    <Label styleClass="team-name" text="Time 2"/>
+                    <Region styleClass="team-swatch, team2-swatch"/>
+                </HBox>
+                <Label fx:id="team2PercentageLabel" styleClass="team-percentage, team2-percentage" text="0,0%"/>
+                <Label fx:id="team2TimeLabel" styleClass="team-duration" text="00:00" wrapText="true"/>
+            </VBox>
+        </GridPane>
+
+        <GridPane fx:id="possessionBar" styleClass="possession-bar"
+                  minHeight="24.0" prefHeight="24.0" maxHeight="24.0" maxWidth="Infinity"
+                  focusTraversable="true" accessibleRole="TEXT"
+                  accessibleHelp="Comparação da posse atribuída. Tempos em minutos e segundos, com frações quando exibidas.">
+            <columnConstraints>
+                <ColumnConstraints fx:id="team1Column" hgrow="ALWAYS" minWidth="0.0" percentWidth="50.0"/>
+                <ColumnConstraints fx:id="team2Column" hgrow="ALWAYS" minWidth="0.0" percentWidth="50.0"/>
+            </columnConstraints>
+            <rowConstraints>
+                <RowConstraints vgrow="ALWAYS" minHeight="24.0" prefHeight="24.0" maxHeight="24.0"/>
+            </rowConstraints>
+            <children>
+                <Region fx:id="team1BarSegment" styleClass="bar-segment, team1-segment, bar-segment-left"
+                        minWidth="0.0" prefWidth="0.0" maxWidth="Infinity" maxHeight="Infinity"
+                        GridPane.columnIndex="0" GridPane.rowIndex="0"/>
+                <Region fx:id="team2BarSegment" styleClass="bar-segment, team2-segment, bar-segment-right"
+                        minWidth="0.0" prefWidth="0.0" maxWidth="Infinity" maxHeight="Infinity"
+                        GridPane.columnIndex="1" GridPane.rowIndex="0"/>
+            </children>
+        </GridPane>
+
+        <VBox spacing="2.0" alignment="CENTER">
+            <Label styleClass="total-caption" text="Posse atribuída"/>
+            <Label fx:id="totalAttributedTimeLabel" styleClass="total-duration" text="00:00" wrapText="true"/>
+        </VBox>
+    </VBox>
+
+    <Label fx:id="detailNoteLabel" styleClass="detail-note" wrapText="true" minHeight="-Infinity" maxWidth="Infinity"
+           visible="false" managed="false"/>
+    <Label fx:id="unattributedNoteLabel" styleClass="unattributed-note" wrapText="true" minHeight="-Infinity" maxWidth="Infinity"
+           focusTraversable="true"/>
+</VBox>
