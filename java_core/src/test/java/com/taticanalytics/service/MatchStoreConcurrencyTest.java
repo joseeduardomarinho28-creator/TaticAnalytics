@@ -12,11 +12,14 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -84,6 +87,87 @@ class MatchStoreConcurrencyTest {
     }
 
     @Test
+    void finishesACalculationOnAMatchEvictedHalfway() throws Exception {
+        MatchStore store = new MatchStore(new JsonFrameParser());
+        String oldest = store.register(possession(1));
+        List<FrameData> frames = store.find(oldest).orElseThrow();
+        CountDownLatch calculating = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+
+        try {
+            Future<Map<Integer, Double>> reading = worker.submit(() -> new AnalyticsService()
+                    .calculatePossessionTimePerPlayer(frames, 2.0, event -> {
+                        calculating.countDown();
+                        try {
+                            assertTrue(resume.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError("Calculation interrupted", ex);
+                        }
+                    }));
+            assertTrue(calculating.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            for (int playerId = 2; playerId <= 5; playerId++) {
+                store.register(possession(playerId));
+            }
+            assertTrue(store.find(oldest).isEmpty());
+            resume.countDown();
+
+            assertEquals(Map.of(1, 0.5), reading.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        } finally {
+            resume.countDown();
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
+    void loadsTheSampleOnceWhenTheFirstReadsOverlap() throws Exception {
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch finishLoading = new CountDownLatch(1);
+        AtomicInteger loads = new AtomicInteger();
+        MatchStore store = new MatchStore(new JsonFrameParser() {
+            @Override
+            public List<FrameData> loadSampleData() throws IOException {
+                loads.incrementAndGet();
+                loading.countDown();
+                try {
+                    if (!finishLoading.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                        throw new IOException("Timed out waiting to finish the sample load");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Sample load interrupted", ex);
+                }
+                return parseUpload(tracking(7));
+            }
+        });
+        FutureTask<List<FrameData>> first = new FutureTask<>(store::sample);
+        FutureTask<List<FrameData>> second = new FutureTask<>(store::sample);
+        Thread firstReader = new Thread(first);
+        Thread secondReader = new Thread(second);
+
+        try {
+            firstReader.start();
+            assertTrue(loading.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            secondReader.start();
+            // Wait until the second reader is really held by the lock before the load is allowed to end.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+            while (secondReader.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertEquals(Thread.State.BLOCKED, secondReader.getState());
+            finishLoading.countDown();
+
+            assertSame(first.get(TIMEOUT_SECONDS, TimeUnit.SECONDS), second.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            assertEquals(1, loads.get());
+        } finally {
+            finishLoading.countDown();
+            firstReader.interrupt();
+            secondReader.interrupt();
+        }
+    }
+
+    @Test
     void publishesReadOnlyFramesAndEntitiesForUploadsAndSample() throws IOException {
         MatchStore store = new MatchStore(new JsonFrameParser() {
             @Override
@@ -116,6 +200,18 @@ class MatchStoreConcurrencyTest {
         assertEquals(10.0, player.getX());
         assertEquals(10.0, player.getY());
         assertEquals(1, player.getTeamId());
+    }
+
+    // Two consecutive frames, 0.5 s apart, with the ball on the player.
+    private static InputStream possession(int playerId) {
+        String frame = """
+                {"frame_id":%d,"timestamp":%s,"entities":[
+                  {"type":"player","id":%d,"team_id":1,"x":10.0,"y":10.0},
+                  {"type":"ball","id":0,"team_id":null,"x":10.0,"y":10.0}
+                ]}""";
+        String json = "{\"frames\":[" + frame.formatted(1, "0.0", playerId) + ","
+                + frame.formatted(2, "0.5", playerId) + "]}";
+        return new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
     }
 
     private static InputStream tracking(int playerId) {

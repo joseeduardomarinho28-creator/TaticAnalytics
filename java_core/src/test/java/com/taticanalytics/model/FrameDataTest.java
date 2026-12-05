@@ -48,4 +48,21 @@ public class FrameDataTest {
         // This proves the protection blocks changes from the outside without breaking `addEntity`.
         assertEquals(2, frame.getEntities().size());
     }
+
+    @Test
+    public void freezingAFrameAlsoFreezesAnEntitySharedWithAnotherFrame() {
+        Player shared = new Player(7, 10.0, 10.0, 1);
+        FrameData published = new FrameData(1, 0.0);
+        FrameData draft = new FrameData(2, 0.5);
+        published.addEntity(shared);
+        draft.addEntity(shared);
+
+        published.freeze();
+        published.freeze();
+
+        assertThrows(UnsupportedOperationException.class, () -> shared.setX(20.0));
+        // The other frame was not frozen: it still accepts new entities.
+        draft.addEntity(new Ball(0, 10.0, 10.0));
+        assertEquals(2, draft.getEntities().size());
+    }
 }
