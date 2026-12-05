@@ -145,6 +145,12 @@ Falhas locais lançam `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LAR
 
 Ponto de integração com o dashboard: `MatchUploadController.setOnMatchUploaded(matchId -> …)` é chamado na JavaFX Application Thread somente após uma resposta 201 válida. A transição automática ainda não está ligada; por enquanto a tela mostra o identificador, que não é persistido nem usado pelas outras telas.
 
+```sh
+mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
+```
+
+O teste abre uma janela JavaFX contra um stub em loopback; rode-o em uma sessão gráfica de teste, em uma invocação própria do Maven. Cobre navegação, rejeições locais, progresso, disparo repetido, falhas, cancelamento, resultados já enfileirados, fechamento da janela e prazo do envio. Com `"-Dta101.evidence-dir=<pasta>"`, ele grava capturas PNG da tela.
+
 ### Mensagens de erro e validação com o backend
 
 Use `ApiErrorTranslator.report(erro)` uma vez no ponto em que a falha é tratada. O método devolve a mensagem para a interface e registra no console o status, a origem, a rota sem valores de parâmetros e os primeiros frames das exceções, quando disponíveis. `userMessage(erro)` devolve o mesmo texto sem registrar outra ocorrência. O tradutor preserva o detalhe das validações conhecidas do backend para HTTP 400 e usa mensagens padrão para os demais detalhes recebidos.
