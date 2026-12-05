@@ -1,14 +1,21 @@
 package com.taticanalytics.frontend.controller;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -20,6 +27,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,6 +44,8 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Labeled;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.VBox;
@@ -53,6 +63,22 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
     private static final String IDLE = "Aguardando dados de posse de bola.";
     private static final String LOADING = "Carregando posse por time…";
+    private static final String EMPTY =
+            "Nenhuma posse de bola atribuída foi registrada para os times.";
+    private static final String ZERO =
+            "Os times registrados possuem 00:00 de posse atribuída; não há proporção comparativa para exibir.";
+    private static final String INVALID_DATA =
+            "Os dados de posse recebidos da API são inválidos.";
+    private static final String INVALID_JSON =
+            "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.";
+    private static final String INVALID_CONFIG =
+            "A configuração da API de análises é inválida. Revise o endereço e os tempos limite.";
+    private static final String CONNECTION_FAILURE = "Não foi possível conectar ao servidor de análises. "
+            + "Verifique se o servidor está em execução e se o endereço configurado está correto.";
+    private static final String SERVER_FAILURE =
+            "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
+    private static final String INVALID_RADIUS = "A solicitação é inválida (HTTP 400): "
+            + "Parameter 'radius' must be a finite number strictly between 0 and 50 meters";
     private static final String TEAMS_PATH = "/api/v1/analytics/possession/teams";
 
     @Test
@@ -170,6 +196,296 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
     }
 
     @Test
+    void rejectsExtremeAndDuplicatePayloadsAndShowsIgnoredTeamsWithZero() throws Exception {
+        try (ServerSocket server = bindLoopbackServer()) {
+            usePort(server.getLocalPort());
+            LoadedPanel loaded = showPanel(false);
+            requestAndRespond(server, loaded, null, "200 OK", """
+                    {"1":1e308,"2":1e308}
+                    """, () -> observeText(loaded.statusLabel(), INVALID_DATA));
+            for (String json : new String[]{"{\"1\":10,\"1\":20}", "{\"1\":10,\"01\":20}", "{\"1\":null}"}) {
+                requestAndRespond(server, loaded, null, "200 OK", json,
+                        () -> observeText(loaded.statusLabel(), INVALID_JSON));
+                onFx(() -> {
+                    assertFalse(loaded.comparisonContainer().isVisible());
+                    assertTrue(loaded.statusLabel().isFocusTraversable());
+                    assertFalse(loaded.refreshButton().isDisabled());
+                    assertNull(loaded.controller().getCurrentSummary());
+                    return null;
+                });
+            }
+            requestAndRespond(server, loaded, null, "200 OK", """
+                    {"1":0,"3":10}
+                    """, () -> observeText(loaded.statusLabel(), ZERO));
+            assertTrue(onFx(() -> loaded.detailNoteLabel().isVisible()));
+        }
+    }
+
+    @Test
+    void handlesSingleTeamEmptyZeroAndInvalidPayloads() throws Exception {
+        try (ServerSocket server = bindLoopbackServer()) {
+            usePort(server.getLocalPort());
+            LoadedPanel loaded = showPanel(false);
+
+            // 1. Single team (only Team 1)
+            requestAndRespond(server, loaded, null, "200 OK", """
+                    {"1":75.0}
+                    """, () -> observeText(loaded.team1PercentageLabel(), "100,0%"));
+            onFx(() -> {
+                stage.getScene().getRoot().applyCss();
+                stage.getScene().getRoot().layout();
+                assertTrue(loaded.comparisonContainer().isVisible());
+                assertEquals("100,0%", loaded.team1PercentageLabel().getText());
+                assertEquals("0,0%", loaded.team2PercentageLabel().getText());
+                assertEquals("01:15", loaded.team1TimeLabel().getText());
+                assertEquals("00:00", loaded.team2TimeLabel().getText());
+                assertTrue(loaded.team1BarSegment().isVisible());
+                assertFalse(loaded.team2BarSegment().isVisible());
+                assertEquals(loaded.possessionBar().getWidth(), loaded.team1BarSegment().getWidth(), 1.5);
+                assertTrue(loaded.detailNoteLabel().isVisible());
+                assertTrue(loaded.detailNoteLabel().getText().contains("Time 1"));
+                return null;
+            });
+
+            // 2. Single team (only Team 2)
+            requestAndRespond(server, loaded, null, "200 OK", """
+                    {"2":30.0}
+                    """, () -> observeText(loaded.team2PercentageLabel(), "100,0%"));
+            onFx(() -> {
+                stage.getScene().getRoot().applyCss();
+                stage.getScene().getRoot().layout();
+                assertEquals("0,0%", loaded.team1PercentageLabel().getText());
+                assertEquals("100,0%", loaded.team2PercentageLabel().getText());
+                assertEquals("00:00", loaded.team1TimeLabel().getText());
+                assertEquals("00:30", loaded.team2TimeLabel().getText());
+                assertFalse(loaded.team1BarSegment().isVisible());
+                assertTrue(loaded.team2BarSegment().isVisible());
+                assertEquals(loaded.possessionBar().getWidth(), loaded.team2BarSegment().getWidth(), 1.5);
+                assertTrue(loaded.detailNoteLabel().isVisible());
+                assertTrue(loaded.detailNoteLabel().getText().contains("Time 2"));
+                return null;
+            });
+
+            // 3. Empty map -> message shown, bar hidden
+            requestAndRespond(server, loaded, null, "200 OK", "{}",
+                    () -> observeText(loaded.statusLabel(), EMPTY));
+            onFx(() -> {
+                assertFalse(loaded.comparisonContainer().isVisible());
+                assertTrue(loaded.stateContainer().isVisible());
+                assertEquals(EMPTY, loaded.statusLabel().getText());
+                assertTrue(loaded.unattributedNoteLabel().isVisible());
+                return null;
+            });
+
+            // 4. Zero-total map -> zero message shown, bar hidden
+            requestAndRespond(server, loaded, null, "200 OK", """
+                    {"1":0.0,"2":0.0}
+                    """, () -> observeText(loaded.statusLabel(), ZERO));
+            onFx(() -> {
+                assertFalse(loaded.comparisonContainer().isVisible());
+                assertTrue(loaded.stateContainer().isVisible());
+                assertEquals(ZERO, loaded.statusLabel().getText());
+                return null;
+            });
+
+            // 5. Negative seconds -> invalid data error banner
+            requestAndRespond(server, loaded, null, "200 OK", """
+                    {"1":-5.0,"2":10.0}
+                    """, () -> observeText(loaded.statusLabel(), INVALID_DATA));
+            onFx(() -> {
+                assertFalse(loaded.comparisonContainer().isVisible());
+                assertTrue(loaded.stateContainer().isVisible());
+                assertFalse(loaded.refreshButton().isDisabled());
+                assertEquals(INVALID_DATA, loaded.statusLabel().getText());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void translatesApiErrorsAndPropagatesOptionalRadius() throws Exception {
+        // Invalid config
+        System.setProperty(BASE_URL, "not-a-valid-url");
+        LoadedPanel loaded = showPanel(false);
+        CountDownLatch invalidConfig = observeText(loaded.statusLabel(), INVALID_CONFIG);
+        onFx(() -> {
+            loaded.controller().loadPossession();
+            return null;
+        });
+        assertTrue(invalidConfig.await(5, TimeUnit.SECONDS));
+        assertFalse(onFx(() -> loaded.refreshButton().isDisabled()));
+
+        // Connection refused (bound unbound-server port)
+        try (Socket reserved = new Socket()) {
+            reserved.bind(new InetSocketAddress("127.0.0.1", 0));
+            usePort(reserved.getLocalPort());
+            CountDownLatch connectionError = observeText(loaded.statusLabel(), CONNECTION_FAILURE);
+            onFx(() -> {
+                loaded.controller().setApiClient(null);
+                loaded.refreshButton().fire();
+                return null;
+            });
+            assertTrue(connectionError.await(5, TimeUnit.SECONDS));
+            assertFalse(onFx(() -> loaded.refreshButton().isDisabled()));
+        }
+
+        // HTTP 503 and HTTP 400 with radius parameter
+        try (ServerSocket server = bindLoopbackServer()) {
+            usePort(server.getLocalPort());
+            onFx(() -> {
+                loaded.controller().setApiClient(null);
+                return null;
+            });
+
+            requestAndRespond(server, loaded, null, "503 Service Unavailable", """
+                    {"message":"private backend detail"}
+                    """, () -> observeText(loaded.statusLabel(), SERVER_FAILURE));
+            assertFalse(onFx(() -> loaded.refreshButton().isDisabled()));
+
+            requestAndRespond(server, loaded, 0.0, "400 Bad Request", """
+                    {"status":400,"error":"Bad Request","message":"Parameter 'radius' must be a finite number strictly between 0 and 50 meters"}
+                    """, () -> observeText(loaded.statusLabel(), INVALID_RADIUS));
+            assertFalse(onFx(() -> loaded.refreshButton().isDisabled()));
+
+            // Valid custom radius succeeds
+            requestAndRespond(server, loaded, 3.25, "200 OK", """
+                    {"1":40.0,"2":60.0}
+                    """, () -> observeVisibility(loaded.comparisonContainer(), true));
+            onFx(() -> {
+                assertEquals("40,0%", loaded.team1PercentageLabel().getText());
+                assertEquals("60,0%", loaded.team2PercentageLabel().getText());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void cancelsPendingRequestsOnCloseRootReplacementAndNodeDetach() throws Exception {
+        assertAll(
+                () -> verifyCancellation("closing the stage", (loaded, container) -> {
+                    stage.close();
+                    assertFalse(stage.isShowing());
+                    return null;
+                }),
+                () -> verifyCancellation("replacing the scene root", (loaded, container) -> {
+                    stage.getScene().setRoot(new VBox());
+                    assertTrue(stage.isShowing());
+                    return null;
+                }),
+                () -> verifyCancellation("detaching the embedded panel", (loaded, container) -> {
+                    container.getChildren().remove(loaded.root());
+                    assertTrue(stage.isShowing());
+                    return null;
+                }),
+                () -> verifyCancellation("hiding the panel", (loaded, container) -> {
+                    loaded.root().setVisible(false);
+                    return null;
+                }),
+                () -> verifyCancellation("hiding an ancestor", (loaded, container) -> {
+                    container.setVisible(false);
+                    return null;
+                }));
+    }
+
+    @Test
+    void resumesLatestRadiusAfterTabSwitchAndRejectsStaleData() throws Exception {
+        try (ServerSocket server = bindLoopbackServer()) {
+            usePort(server.getLocalPort());
+            LoadedPanel loaded = loadEmbeddedPanel(false);
+            TabPane tabs = onFx(() -> {
+                Tab other = new Tab("Outra aba", new VBox());
+                Tab panel = new Tab("Posse", loaded.root());
+                TabPane host = new TabPane(other, panel);
+                stage.setScene(new Scene(host, 360, 420));
+                stage.show();
+                loaded.controller().displayPossession(Map.of(1, 60.0, 2, 40.0));
+                loaded.controller().loadPossession(3.0);
+                assertFalse(loaded.comparisonContainer().isVisible());
+                assertNull(loaded.controller().getCurrentSummary());
+                return host;
+            });
+            assertNoRequest(server);
+            onFx(() -> {
+                tabs.getSelectionModel().select(1);
+                return null;
+            });
+            try (Socket old = server.accept()) {
+                BufferedReader connection = readRequest(old, TEAMS_PATH + "?radius=3.0");
+                onFx(() -> {
+                    tabs.getSelectionModel().select(0);
+                    loaded.controller().loadPossession(4.0);
+                    loaded.controller().loadPossession(5.0);
+                    assertFalse(loaded.comparisonContainer().isVisible());
+                    return null;
+                });
+                assertEquals(-1, connection.read());
+                assertNoRequest(server);
+            }
+            CountDownLatch rendered = onFx(() -> {
+                CountDownLatch done = observeVisibility(loaded.comparisonContainer(), true);
+                tabs.getSelectionModel().select(1);
+                return done;
+            });
+            try (Socket old = server.accept()) {
+                BufferedReader connection = readRequest(old, TEAMS_PATH + "?radius=5.0");
+                onFx(() -> {
+                    loaded.controller().setControlRadius(6.0);
+                    assertFalse(loaded.comparisonContainer().isVisible());
+                    assertTrue(loaded.subtitleLabel().getText().contains("6,0 m"));
+                    return null;
+                });
+                assertEquals(-1, connection.read());
+            }
+            respond(server, TEAMS_PATH + "?radius=6.0", "200 OK", "{\"1\":10,\"2\":90}");
+            assertTrue(rendered.await(5, TimeUnit.SECONDS));
+            assertEquals("10,0%", onFx(() -> loaded.team1PercentageLabel().getText()));
+        }
+    }
+
+    @Test
+    void defersHiddenLoadsAfterSuccessAndResumesRetryAfterFailure() throws Exception {
+        try (ServerSocket server = bindLoopbackServer()) {
+            usePort(server.getLocalPort());
+            LoadedPanel loaded = showPanel(false);
+            onFx(() -> {
+                loaded.controller().displayPossession(Map.of(1, 60.0, 2, 40.0));
+                stage.hide();
+                loaded.controller().loadPossession(5.0);
+                assertFalse(loaded.comparisonContainer().isVisible());
+                return null;
+            });
+            assertNoRequest(server);
+            CountDownLatch failed = observeText(loaded.statusLabel(), SERVER_FAILURE);
+            onFx(() -> {
+                stage.show();
+                return null;
+            });
+            respond(server, TEAMS_PATH + "?radius=5.0", "503 Service Unavailable", "{}");
+            assertTrue(failed.await(5, TimeUnit.SECONDS));
+            onFx(() -> {
+                loaded.refreshButton().fire();
+                return null;
+            });
+            try (Socket retry = server.accept()) {
+                BufferedReader connection = readRequest(retry, TEAMS_PATH + "?radius=5.0");
+                onFx(() -> {
+                    stage.hide();
+                    return null;
+                });
+                assertEquals(-1, connection.read());
+            }
+            CountDownLatch rendered = onFx(() -> {
+                CountDownLatch done = observeVisibility(loaded.comparisonContainer(), true);
+                stage.show();
+                return done;
+            });
+            respond(server, TEAMS_PATH + "?radius=5.0", "200 OK", "{\"1\":20,\"2\":80}");
+            assertTrue(rendered.await(5, TimeUnit.SECONDS));
+            assertEquals("20,0%", onFx(() -> loaded.team1PercentageLabel().getText()));
+        }
+    }
+
+    @Test
     @EnabledIfSystemProperty(named = "ta95.backend-url", matches = ".+")
     void matchesRawResponseFromRunningJavaCoreBackend() throws Exception {
         String backendUrl = System.getProperty("ta95.backend-url");
@@ -248,6 +564,66 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
         System.out.println("TA-95 Core " + rawUri + " -> " + rawResponse.body());
     }
 
+    private void verifyCancellation(String action, CancellationTrigger trigger) throws Exception {
+        try (ServerSocket server = bindLoopbackServer()) {
+            usePort(server.getLocalPort());
+            LoadedPanel loaded = loadEmbeddedPanel(true);
+            VBox container = onFx(() -> {
+                VBox box = new VBox(loaded.root());
+                stage.setScene(new Scene(box, 520.0, 320.0));
+                stage.show();
+                return box;
+            });
+
+            try (Socket connection = server.accept()) {
+                BufferedReader request = readRequest(connection, "/api/v1/analytics/possession/teams");
+                onFx(() -> trigger.leave(loaded, container));
+
+                int nextByte = assertDoesNotThrow(() -> request.read(),
+                        "Client should disconnect after " + action);
+                assertEquals(-1, nextByte, "Client should close the pending socket after " + action);
+
+                onFx(() -> {
+                    assertEquals(IDLE, loaded.statusLabel().getText());
+                    assertFalse(loaded.loadingIndicator().isVisible());
+                    assertFalse(loaded.refreshButton().isDisabled());
+                    return null;
+                });
+            }
+        }
+    }
+
+    private void requestAndRespond(
+            ServerSocket server,
+            LoadedPanel loaded,
+            Double radius,
+            String status,
+            String json,
+            Callable<CountDownLatch> latchFactory) throws Exception {
+        CountDownLatch settled = onFx(() -> {
+            loaded.controller().loadPossession(radius);
+            return latchFactory.call();
+        });
+        String expectedPath = radius == null
+                ? TEAMS_PATH : TEAMS_PATH + "?radius=" + radius;
+        respond(server, expectedPath, status, json);
+        assertTrue(settled.await(5, TimeUnit.SECONDS), "Panel should settle after response " + status);
+    }
+
+    private static void assertNoRequest(ServerSocket server) throws IOException {
+        int timeout = server.getSoTimeout();
+        try {
+            server.setSoTimeout(250);
+            assertThrows(SocketTimeoutException.class, () -> {
+                try (Socket ignored = server.accept()) {
+                    // Any accepted socket fails the assertion and is closed.
+                }
+            });
+        } finally {
+            server.setSoTimeout(timeout);
+        }
+    }
+
     private static void assertRenderedText(Labeled control) {
         Text rendered = (Text) control.lookup(".text");
         assertNotNull(rendered);
@@ -270,5 +646,10 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
         }
         Path path = Files.createDirectories(Path.of(directory)).resolve(filename + ".png");
         ImageIO.write(output, "png", path.toFile());
+    }
+
+    @FunctionalInterface
+    private interface CancellationTrigger {
+        Void leave(LoadedPanel loaded, VBox container);
     }
 }
