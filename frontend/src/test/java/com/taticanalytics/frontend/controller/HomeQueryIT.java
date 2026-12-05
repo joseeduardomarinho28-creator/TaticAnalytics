@@ -14,6 +14,7 @@ import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -225,8 +226,7 @@ class HomeQueryIT {
         verifyPlayerStats(stage, server);
 
         selectAnalysisPlayer(stage, 7);
-        try (Socket outdated = server.accept()) {
-            BufferedReader request = readRequest(outdated, "/player/7/stats");
+        try (Socket outdated = acceptRequest(server, "/player/7/stats")) {
             onFx(() -> {
                 var analysis = analysisScene.getRoot();
                 button(stage, "#backButton").fire();
@@ -234,7 +234,7 @@ class HomeQueryIT {
                 assertNotSame(analysis, analysisScene.getRoot());
                 return null;
             });
-            assertEquals(-1, request.read(), "Leaving the analysis should cancel the pending request");
+            assertEquals(-1, outdated.getInputStream().read(), "Leaving the analysis should cancel the pending request");
         }
         try (Socket connection = acceptRequest(server)) {
             verifyLoading(stage);
@@ -309,10 +309,9 @@ class HomeQueryIT {
         assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsNote");
 
         selectAnalysisPlayer(stage, 7);
-        try (Socket outdated = server.accept()) {
-            BufferedReader request = readRequest(outdated, "/player/7/stats");
+        try (Socket outdated = acceptRequest(server, "/player/7/stats")) {
             selectAnalysisPlayer(stage, 21);
-            assertEquals(-1, request.read(), "Changing player should cancel the previous request");
+            assertEquals(-1, outdated.getInputStream().read(), "Changing player should cancel the previous request");
             try (Socket current = acceptRequest(server, "/player/21/stats")) {
                 assertStats(stage, "—", "—", STATS_LOADING);
                 writeJsonResponse(current, "200 OK", """
@@ -670,13 +669,32 @@ class HomeQueryIT {
     }
 
     private static Socket acceptRequest(ServerSocket server, String route) throws IOException {
-        Socket connection = server.accept();
-        try {
-            readRequest(connection, route);
-            return connection;
-        } catch (IOException | RuntimeException | AssertionError error) {
-            connection.close();
-            throw error;
+        while (true) {
+            Socket connection = server.accept();
+            try {
+                BufferedReader request = requestReader(connection);
+                String line = request.readLine();
+                if (line == null) {
+                    connection.close();
+                } else if (line.matches(
+                        "GET /api/v1/analytics/player/[0-9]+/heatmap\\?rows=10&cols=15 HTTP/1\\.1")) {
+                    try (connection) {
+                        readHeaders(request);
+                        String cells = "0,".repeat(14) + "0";
+                        String grid = ("[" + cells + "],").repeat(9) + "[" + cells + "]";
+                        writeJsonResponse(connection, "200 OK", "{\"rows\":10,\"cols\":15,\"grid\":[" + grid + "]}");
+                    } catch (SocketException cancelled) {
+                        // The selector also cancels the heatmap request when switching players.
+                    }
+                } else {
+                    assertEquals("GET /api/v1/analytics" + route + " HTTP/1.1", line);
+                    readHeaders(request);
+                    return connection;
+                }
+            } catch (IOException | RuntimeException | AssertionError error) {
+                connection.close();
+                throw error;
+            }
         }
     }
 
@@ -685,16 +703,23 @@ class HomeQueryIT {
     }
 
     private static BufferedReader readRequest(Socket connection, String route) throws IOException {
-        connection.setSoTimeout(WAIT_MS);
-        BufferedReader request = new BufferedReader(
-                new InputStreamReader(connection.getInputStream(), StandardCharsets.US_ASCII));
+        BufferedReader request = requestReader(connection);
         assertEquals("GET /api/v1/analytics" + route + " HTTP/1.1", request.readLine());
+        readHeaders(request);
+        return request;
+    }
+
+    private static BufferedReader requestReader(Socket connection) throws IOException {
+        connection.setSoTimeout(WAIT_MS);
+        return new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.US_ASCII));
+    }
+
+    private static void readHeaders(BufferedReader request) throws IOException {
         String header;
         do {
             header = request.readLine();
             assertNotNull(header, "Client should send complete HTTP request headers");
         } while (!header.isEmpty());
-        return request;
     }
 
     private static void writeJsonResponse(Socket connection, String status, String json) throws IOException {

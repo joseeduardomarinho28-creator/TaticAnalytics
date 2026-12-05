@@ -1,15 +1,17 @@
 package com.taticanalytics.frontend.component;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiClientException;
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.HeatmapGrid;
 
@@ -19,16 +21,14 @@ import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ObservableValue;
 import javafx.collections.FXCollections;
 import javafx.concurrent.Task;
-import javafx.geometry.Pos;
+import javafx.fxml.FXML;
+import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.CycleMethod;
@@ -57,22 +57,35 @@ import javafx.stage.Window;
  * <p>The window tests are opt-in and need a JavaFX-capable desktop. From the repository root:
  * {@code mvn -f frontend/pom.xml "-Dtest=PlayerHeatmapViewIT" test}. Add
  * {@code "-Dheatmap.test.backend.url=http://127.0.0.1:<port>"} to also run the test against a local
- * Java core serving the sample data.
+ * Java core serving the sample data. Add {@code "-Dheatmap.test.evidence.dir=<temporary folder>"}
+ * to save snapshots from the loopback test.
  */
 public final class PlayerHeatmapView extends VBox {
     private static final int MAX_GRID_SIZE = 100;
     private static final Locale PORTUGUESE = Locale.forLanguageTag("pt-BR");
     private static final String NO_PLAYER = "Selecione um jogador para ver o mapa de calor.";
 
-    private final AnalyticsApiClient client;
-    private final FieldCanvas field = new FieldCanvas();
-    private final ComboBox<Integer> rows = gridSizeControl("heatmapRows", 10);
-    private final ComboBox<Integer> cols = gridSizeControl("heatmapCols", 15);
-    private final Button refresh = new Button("Atualizar");
-    private final Label status = new Label(NO_PLAYER);
-    private final Label maximum = new Label();
+    @FXML
+    private FieldCanvas field;
+    @FXML
+    private ComboBox<Integer> rows;
+    @FXML
+    private ComboBox<Integer> cols;
+    @FXML
+    private Button refresh;
+    @FXML
+    private Label status;
+    @FXML
+    private DataStateView dataState;
+    @FXML
+    private VBox legend;
+    @FXML
+    private Region scale;
+    @FXML
+    private Label maximum;
+
+    private Supplier<AnalyticsApiClient> client;
     private final BooleanProperty hasScale = new SimpleBooleanProperty();
-    private final VBox legend = createLegend();
     private final ObservableValue<Boolean> showing = sceneProperty()
             .flatMap(Scene::windowProperty)
             .flatMap(Window::showingProperty)
@@ -83,28 +96,49 @@ public final class PlayerHeatmapView extends VBox {
     private long requestVersion;
     private boolean deferred;
 
+    /** Creates the view for FXML. Supply the client before selecting a player. */
+    public PlayerHeatmapView() {
+        FXMLLoader loader = new FXMLLoader(PlayerHeatmapView.class.getResource("/fxml/player-heatmap.fxml"));
+        loader.setRoot(this);
+        loader.setController(this);
+        try {
+            loader.load();
+        } catch (IOException error) {
+            throw new UncheckedIOException("Could not load the player heatmap view.", error);
+        }
+    }
+
     /**
      * Creates the view using the caller's analytics client. Create and use this control on the
      * JavaFX Application Thread.
      */
     public PlayerHeatmapView(AnalyticsApiClient client) {
+        this();
+        Objects.requireNonNull(client, "client");
+        setApiClient(() -> client);
+    }
+
+    /** Supplies the client on the request thread, so configuration failures use the panel state. */
+    public void setApiClient(Supplier<AnalyticsApiClient> client) {
         this.client = Objects.requireNonNull(client, "client");
-        field.setId("heatmapField");
-        status.setId("heatmapStatus");
-        status.setWrapText(true);
-        status.setMinHeight(Region.USE_PREF_SIZE);
-        refresh.setId("heatmapRefresh");
-        refresh.setDisable(true);
+    }
+
+    @FXML
+    private void initialize() {
+        configureGridSize(rows, 10);
+        configureGridSize(cols, 15);
         refresh.setOnAction(event -> reload());
         rows.valueProperty().addListener((observable, previous, current) -> reload());
         cols.valueProperty().addListener((observable, previous, current) -> reload());
 
-        FlowPane controls = new FlowPane(12, 6,
-                labeledControl("Linhas", rows), labeledControl("Colunas", cols), refresh);
-        controls.setAlignment(Pos.CENTER_LEFT);
-        setSpacing(8);
-        getChildren().addAll(controls, field, legend, status);
-        VBox.setVgrow(field, Priority.ALWAYS);
+        dataState.setOnRetry(this::reload);
+        dataState.showEmpty(NO_PLAYER);
+        status.visibleProperty().bind(dataState.stateProperty().isEqualTo(DataStateView.State.CONTENT));
+
+        scale.setBackground(new Background(
+                new BackgroundFill(FieldCanvas.GRASS, null, null),
+                new BackgroundFill(new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+                        new Stop(0, HeatmapLayer.color(0)), new Stop(1, HeatmapLayer.color(1))), null, null)));
         // The legend keeps its space while hidden so that loading does not resize the pitch.
         legend.visibleProperty().bind(Bindings.createBooleanBinding(
                 () -> hasScale.get() && field.fieldTransform().isPresent(),
@@ -140,39 +174,42 @@ public final class PlayerHeatmapView extends VBox {
         deferred = false;
 
         if (playerId == null) {
-            status.setText(NO_PLAYER);
+            dataState.showEmpty(NO_PLAYER);
             refresh.setDisable(true);
             return;
         }
         int id = playerId;
         if (!showing.getValue()) {
             deferred = true;
-            status.setText("O mapa de calor do jogador " + id + " será carregado quando a tela for exibida.");
+            dataState.showLoading(
+                    "O mapa de calor do jogador " + id + " será carregado quando a tela for exibida.", false);
             refresh.setDisable(true);
             return;
         }
         int requestedRows = rows.getValue();
         int requestedCols = cols.getValue();
-        status.setText("Carregando o mapa de calor do jogador " + id + "…");
+        dataState.showLoading("Carregando o mapa de calor do jogador " + id + "…", true);
         refresh.setDisable(true);
+        Supplier<AnalyticsApiClient> requestedClient = client;
         pending = ApiTasks.submit(() -> {
-            var grid = client.getPlayerHeatmap(id, requestedRows, requestedCols, null, null);
+            var grid = requestedClient.get().getPlayerHeatmap(id, requestedRows, requestedCols, null, null);
             validate(grid, requestedRows, requestedCols);
             return new HeatmapLayer(grid);
         }, layer -> {
             if (complete(version)) {
-                field.setHeatmap(layer);
                 if (layer.maxSeconds() > 0) {
+                    field.setHeatmap(layer);
                     maximum.setText(formatSeconds(layer.maxSeconds()));
                     hasScale.set(true);
                     status.setText("Mapa de calor do jogador " + id + ".");
+                    dataState.showContent();
                 } else {
-                    status.setText("Sem tempo registrado no campo para o jogador " + id + ".");
+                    dataState.showEmpty("Sem tempo registrado no campo para o jogador " + id + ".");
                 }
             }
         }, error -> {
             if (complete(version)) {
-                status.setText(ApiErrorTranslator.report(error));
+                dataState.showFailure(error);
             }
         });
     }
@@ -204,29 +241,6 @@ public final class PlayerHeatmapView extends VBox {
         return ApiClientException.deserializationError(null, null, detail, null);
     }
 
-    private VBox createLegend() {
-        Region scale = new Region();
-        scale.setMinHeight(10);
-        scale.setBackground(new Background(
-                new BackgroundFill(FieldCanvas.GRASS, null, null),
-                new BackgroundFill(new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
-                        new Stop(0, HeatmapLayer.color(0)), new Stop(1, HeatmapLayer.color(1))), null, null)));
-        HBox.setHgrow(scale, Priority.ALWAYS);
-
-        Label minimum = new Label(">0 s");
-        minimum.setMinWidth(Region.USE_PREF_SIZE);
-        maximum.setMinWidth(Region.USE_PREF_SIZE);
-        maximum.setId("heatmapMaximum");
-        HBox range = new HBox(8, minimum, scale, maximum);
-        range.setAlignment(Pos.CENTER_LEFT);
-        Label title = new Label("Tempo acumulado por célula (sem cor: 0 s)");
-        title.setWrapText(true);
-        title.setMinHeight(Region.USE_PREF_SIZE);
-        VBox box = new VBox(4, title, range);
-        box.setId("heatmapLegend");
-        return box;
-    }
-
     static String formatSeconds(double seconds) {
         NumberFormat format = NumberFormat.getNumberInstance(PORTUGUESE);
         if (seconds < 0.001 || seconds >= 1_000_000) {
@@ -235,19 +249,8 @@ public final class PlayerHeatmapView extends VBox {
         return format.format(seconds) + " s";
     }
 
-    private static ComboBox<Integer> gridSizeControl(String id, int initialValue) {
-        ComboBox<Integer> control = new ComboBox<>(FXCollections.observableArrayList(
-                IntStream.rangeClosed(1, MAX_GRID_SIZE).boxed().toList()));
-        control.setId(id);
+    private static void configureGridSize(ComboBox<Integer> control, int initialValue) {
+        control.setItems(FXCollections.observableArrayList(IntStream.rangeClosed(1, MAX_GRID_SIZE).boxed().toList()));
         control.setValue(initialValue);
-        return control;
-    }
-
-    private static HBox labeledControl(String text, ComboBox<Integer> control) {
-        Label label = new Label(text);
-        label.setLabelFor(control);
-        HBox pair = new HBox(6, label, control);
-        pair.setAlignment(Pos.CENTER_LEFT);
-        return pair;
     }
 }
