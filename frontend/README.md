@@ -19,7 +19,14 @@ cd frontend
 mvn clean javafx:run
 ```
 
-Ao abrir, a tela inicial consulta `GET /api/v1/analytics/players` em segundo plano e lista somente as entidades do tipo `player`, como `Jogador 7 (Time 1)` (ou `Jogador 21 (Time não informado)` quando o time é nulo). Enquanto carrega, exibe `Carregando jogadores…` com o seletor e o botão desabilitados. Selecione um jogador e clique em **Analisar jogador** para abrir a tela de análise (`player-analysis.fxml`) com o ID escolhido, o seletor **Trocar jogador** (exibido com o time quando há mais de um jogador) e o painel de estatísticas (`player-stats.fxml`). O painel consulta `GET /api/v1/analytics/player/{id}/stats` em segundo plano e mostra **Distância total** (`m`, ou `km` acima de `1000 m`, em `pt-BR`) e **Velocidade máxima** (`km/h`): para menos de dois quadros (`frame_count < 2`), exibe `—` com aviso de dados insuficientes sem chamar `/stats`; quando a API retorna zero nas duas métricas, preserva `0,0 m` e `0,0 km/h` e informa que não há evidência de trecho consecutivo; em falhas, exibe a mensagem traduzida com **Tentar novamente**. Trocar de jogador, clicar em **Voltar** ou fechar a janela cancela qualquer consulta pendente, e **Voltar** retorna à tela inicial recarregando a lista. Partidas sem jogadores mostram `Nenhum jogador encontrado nesta partida.`, e falhas na tela inicial exibem a mensagem do erro com o botão **Tentar novamente**. Feche a janela para encerrar a execução.
+Ao abrir, a tela inicial consulta `GET /api/v1/analytics/players` em segundo plano e lista somente as entidades do tipo `player`, como `Jogador 7 (Time 1)` (ou `Jogador 21 (Time não informado)` quando o time é nulo). Enquanto carrega, exibe `Carregando jogadores…` com o seletor e o botão desabilitados. Partidas sem jogadores mostram `Nenhum jogador encontrado nesta partida.`, e falhas exibem a mensagem do erro com **Tentar novamente**.
+
+Selecione um jogador e clique em **Analisar jogador** para abrir `player-analysis.fxml`. A tela exibe o ID escolhido, o seletor **Trocar jogador** com os times quando há mais de um jogador e dois painéis que carregam em segundo plano.
+
+- **Estatísticas** consulta `GET /api/v1/analytics/player/{id}/stats` e mostra **Distância total** (`m`, ou `km` acima de `1000 m`, em `pt-BR`) e **Velocidade máxima** (`km/h`). Para menos de dois quadros (`frame_count < 2`), exibe `—` com aviso de dados insuficientes sem chamar `/stats`. Quando a API retorna zero nas duas métricas, preserva `0,0 m` e `0,0 km/h` e informa que não há evidência de trecho consecutivo.
+- **Mapa de calor** consulta `GET /api/v1/analytics/player/{id}/heatmap` e sobrepõe ao campo o tempo acumulado por célula. A grade começa em 10 linhas por 15 colunas e aceita de 1 a 100 em cada dimensão. Alterar as dimensões ou clicar em **Atualizar** recarrega o mapa. Uma grade zerada exibe a mensagem de ausência de tempo registrado no campo.
+
+Os painéis exibem estados de carregamento, conteúdo, vazio e falha. Em caso de falha, **Tentar novamente** repete só a consulta daquele painel. Trocar de jogador cancela as consultas pendentes e atualiza os painéis para a nova seleção. **Voltar**, acima dos painéis, cancela as consultas e recarrega a lista na tela inicial. Fechar a janela cancela as consultas e encerra a execução.
 
 Na IDE, importe `frontend/pom.xml` como projeto Maven. Configure o executor Maven da IDE para usar o JDK 17 e execute `clean javafx:run` em uma configuração Maven do módulo `frontend`. O goal `javafx:run` configura os módulos JavaFX no lançamento. O botão **Run** padrão da classe principal exige essa configuração de JavaFX para iniciar a aplicação.
 
@@ -30,11 +37,11 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | Pacote | Responsabilidade |
 | --- | --- |
 | `app` | Entrada JavaFX, troca da raiz FXML da `Scene` e compartilhamento sob demanda do cliente HTTP pelo `SceneManager`. |
-| `controller` | Tratamento dos eventos e atualização dos controles. O `HomeController` carrega e seleciona jogadores; o `PlayerAnalysisController` recebe o ID, permite trocar de jogador e voltar; o `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
+| `controller` | O `HomeController` carrega e seleciona jogadores. O `PlayerAnalysisController` atualiza as estatísticas e o mapa de calor ao trocar de jogador e permite voltar. O `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
 | `concurrent` | Execução das chamadas síncronas em tarefas JavaFX e entrega dos resultados na thread da interface. |
 | `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
-| `component` | Controles JavaFX reutilizáveis pelas telas: o campo (`FieldCanvas`), suas medidas (`FieldGeometry`) e a conversão de metros para pixels (`FieldTransform`). |
+| `component` | O `DataStateView` exibe os estados dos painéis e o `PlayerHeatmapView` carrega e desenha o mapa de calor sobre o `FieldCanvas`. `FieldGeometry` define as medidas e `FieldTransform` converte metros em pixels. |
 
 Os arquivos das telas ficam em `src/main/resources/fxml/` e a configuração padrão do cliente HTTP fica em `src/main/resources/application.properties`, ambos carregados do classpath.
 
@@ -42,7 +49,7 @@ Passe o caminho a partir da raiz do classpath, como `sceneManager.show("/fxml/ho
 
 ## Componente do campo
 
-`FieldCanvas` desenha um campo de 105 × 68 m com contorno, linha do meio, círculo central, grandes e pequenas áreas e marcas de pênalti, nas medidas da [Law 1 da IFAB](https://www.theifab.com/laws/latest/the-field-of-play/). Ele usa a mesma escala nos dois eixos, fica centralizado e é redesenhado quando o tamanho muda. Ainda não está ligado a nenhuma tela.
+`FieldCanvas` desenha um campo de 105 × 68 m com contorno, linha do meio, círculo central, grandes e pequenas áreas e marcas de pênalti, nas medidas da [Law 1 da IFAB](https://www.theifab.com/laws/latest/the-field-of-play/). Ele usa a mesma escala nos dois eixos, fica centralizado e é redesenhado quando o tamanho muda. O painel de mapa de calor usa esse componente na tela de análise do jogador.
 
 ```java
 FieldCanvas field = new FieldCanvas();
@@ -164,17 +171,19 @@ A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não
 3. No painel **Document**, expanda **Controller** e confira a classe `com.taticanalytics.frontend.controller.HomeController`.
 4. Selecione o `ComboBox` e confira `playerSelector` no campo **fx:id** da seção **Code** do Inspector.
 5. Selecione o botão **Analisar jogador** e confira o vínculo de **On Action** com `handleAnalyze` na mesma seção. No FXML, esse vínculo aparece como `onAction="#handleAnalyze"`.
-6. Confira também `statusLabel`, `retryButton` (`onAction="#loadPlayers"`) e, em `player-analysis.fxml`, `PlayerAnalysisController` com `playerLabel`, `analysisPlayerSelector`, `statusLabel`, o botão **Voltar** (`onAction="#handleBack"`) e o painel incluído `player-stats.fxml` (`PlayerStatsController` com `statsState`, `distanceValue`, `speedValue` e `statsNote`). O elemento raiz `statsState` é o componente `DataStateView` do projeto; o botão de nova tentativa pertence a ele e o controller define a ação com `setOnRetry`, sem **On Action** no FXML. A abertura desse componente no Scene Builder não foi verificada (pode ser preciso importar as classes do projeto em **JAR/FXML Manager**).
+6. Na tela inicial, confira também `statusLabel` e `retryButton` (`onAction="#loadPlayers"`). Em `player-analysis.fxml`, confira `PlayerAnalysisController`, `playerLabel`, `analysisPlayerSelector`, `statusLabel`, o botão **Voltar** (`onAction="#handleBack"`), o painel incluído `player-stats.fxml` e `playerHeatmap` (`PlayerHeatmapView`, definido em `player-heatmap.fxml`).
+7. Confira `statsState`, `distanceValue`, `speedValue` e `statsNote` em `player-stats.fxml`. `statsState` e o estado do heatmap (`heatmapDataState` no CSS) são controles `DataStateView`. Os painéis vinculam **Tentar novamente** em Java com `setOnRetry`. A abertura dos controles próprios no Scene Builder não foi verificada. Se as classes não forem resolvidas, gere o JAR do frontend e tente importá-lo em **JAR/FXML Manager**.
 
 ## Verificar a consulta em segundo plano
 
-Execute a partir da raiz do clone com JDK 17 e Maven. Os dois últimos comandos abrem janelas JavaFX e devem rodar em uma sessão gráfica de teste para preservar o foco da sessão de trabalho.
+Execute a partir da raiz do clone com JDK 17 e Maven. Os comandos com `-Dtest=…IT` abrem janelas JavaFX e devem rodar em uma sessão gráfica de teste para preservar o foco da sessão de trabalho.
 
 ```sh
 mvn -version
 mvn -f frontend/pom.xml clean test
 mvn -f frontend/pom.xml "-Dtest=HomeQueryIT" test
 mvn -f frontend/pom.xml "-Dtest=PlayerStatsPanelIT" test
+mvn -f frontend/pom.xml "-Dtest=PlayerHeatmapViewIT" test
 ```
 
 Rode uma classe de teste de janela por invocação do Maven.
@@ -182,6 +191,8 @@ Rode uma classe de teste de janela por invocação do Maven.
 O `HomeQueryIT` usa portas de loopback escolhidas pelo sistema. Cobre configuração inválida com nova tentativa após correção, servidor indisponível com quebra de linha da mensagem, HTTP 503 com nova tentativa, timeout de resposta com recuperação em nova tentativa, partida sem jogadores (lista vazia ou sem entidades `player`), filtragem e rótulos no `ComboBox`, preservação do prompt ao reexibir a Home após seleção, seleção, navegação para a análise e retorno reutilizando o cliente HTTP do `SceneManager`, painel de estatísticas na análise (formatação em `pt-BR` de `m`/`km` e `km/h`, troca de jogador com rótulo de time, dados insuficientes com `frame_count < 2`, aviso de zero ambíguo, nova tentativa após HTTP 503, cancelamento ao trocar de jogador ou voltar e legibilidade em janelas estreitas e baixas), cancelamento da consulta pendente ao fechar a janela ou trocar de tela, e descarte de callbacks já enfileirados (sucesso e erro) após cancelamento.
 
 O `PlayerStatsPanelIT` cobre os estados de carregamento, dados, vazio e falha do painel de estatísticas, a nova tentativa que repete apenas a consulta de estatísticas, o foco do teclado, a falha em 300 px de largura, o cancelamento ao ocultar a janela e o descarte de respostas obsoletas. Acrescente `"-DplayerStats.test.evidence.dir=<pasta temporária>"` para salvar um PNG de cada estado.
+
+O `PlayerHeatmapViewIT` cobre os estados do mapa, a troca de jogador pelo seletor, a mudança da grade, a renderização e a legenda, a nova tentativa independente das estatísticas e o cancelamento de consultas. Use `"-Dheatmap.test.evidence.dir=<pasta temporária>"` para salvar PNGs e `"-Dheatmap.test.backend.url=http://127.0.0.1:18091"` para incluir o cenário com o Java core e os dados de amostra.
 
 ## Gerar o JAR
 

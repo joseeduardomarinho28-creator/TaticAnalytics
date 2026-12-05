@@ -14,7 +14,6 @@ import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -226,7 +225,7 @@ class HomeQueryIT {
         verifyPlayerStats(stage, server);
 
         selectAnalysisPlayer(stage, 7);
-        try (Socket outdated = acceptRequest(server, "/player/7/stats")) {
+        try (Socket outdated = acceptAnalysisStats(server, 7)) {
             onFx(() -> {
                 var analysis = analysisScene.getRoot();
                 button(stage, "#backButton").fire();
@@ -255,7 +254,7 @@ class HomeQueryIT {
     }
 
     private static void verifyPlayerStats(Stage stage, ServerSocket server) throws Exception {
-        try (Socket request = acceptRequest(server, "/player/7/stats")) {
+        try (Socket request = acceptAnalysisStats(server, 7)) {
             assertStats(stage, "—", "—", STATS_LOADING);
             writeJsonResponse(request, "200 OK", """
                     {"totalDistance":1234.5,"maxSpeed":5,"maxSpeedKmh":21.8}
@@ -279,13 +278,14 @@ class HomeQueryIT {
 
         var analysis = onFx(() -> stage.getScene().getRoot());
         selectAnalysisPlayer(stage, 3);
+        respondEmptyHeatmap(server, heatmapRoute(3));
         assertStats(stage, "—", "—", STATS_INSUFFICIENT);
         // The empty message is drawn over the hidden cards, which keep their space, so the page
         // only needs to scroll below 320 px.
         assertNotTruncatedAtSize(stage, 800, 280, STATS_MESSAGE);
 
         selectAnalysisPlayer(stage, 21);
-        try (Socket request = acceptRequest(server, "/player/21/stats")) {
+        try (Socket request = acceptAnalysisStats(server, 21)) {
             writeJsonResponse(request, "503 Service Unavailable", "{}");
         }
         awaitStats(stage, SERVER_FAILURE);
@@ -309,10 +309,10 @@ class HomeQueryIT {
         assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsNote");
 
         selectAnalysisPlayer(stage, 7);
-        try (Socket outdated = acceptRequest(server, "/player/7/stats")) {
+        try (Socket outdated = acceptAnalysisStats(server, 7)) {
             selectAnalysisPlayer(stage, 21);
             assertEquals(-1, outdated.getInputStream().read(), "Changing player should cancel the previous request");
-            try (Socket current = acceptRequest(server, "/player/21/stats")) {
+            try (Socket current = acceptAnalysisStats(server, 21)) {
                 assertStats(stage, "—", "—", STATS_LOADING);
                 writeJsonResponse(current, "200 OK", """
                         {"totalDistance":1000,"maxSpeed":0,"maxSpeedKmh":0}
@@ -669,33 +669,54 @@ class HomeQueryIT {
     }
 
     private static Socket acceptRequest(ServerSocket server, String route) throws IOException {
-        while (true) {
-            Socket connection = server.accept();
-            try {
-                BufferedReader request = requestReader(connection);
-                String line = request.readLine();
-                if (line == null) {
-                    connection.close();
-                } else if (line.matches(
-                        "GET /api/v1/analytics/player/[0-9]+/heatmap\\?rows=10&cols=15 HTTP/1\\.1")) {
-                    try (connection) {
-                        readHeaders(request);
-                        String cells = "0,".repeat(14) + "0";
-                        String grid = ("[" + cells + "],").repeat(9) + "[" + cells + "]";
-                        writeJsonResponse(connection, "200 OK", "{\"rows\":10,\"cols\":15,\"grid\":[" + grid + "]}");
-                    } catch (SocketException cancelled) {
-                        // The selector also cancels the heatmap request when switching players.
-                    }
-                } else {
-                    assertEquals("GET /api/v1/analytics" + route + " HTTP/1.1", line);
-                    readHeaders(request);
-                    return connection;
-                }
-            } catch (IOException | RuntimeException | AssertionError error) {
-                connection.close();
-                throw error;
-            }
+        Socket connection = server.accept();
+        try {
+            readRequest(connection, route);
+            return connection;
+        } catch (IOException | RuntimeException | AssertionError error) {
+            connection.close();
+            throw error;
         }
+    }
+
+    private static Socket acceptAnalysisStats(ServerSocket server, int id) throws IOException {
+        String stats = "/player/" + id + "/stats";
+        String heatmap = heatmapRoute(id);
+        Socket first = server.accept();
+        try {
+            BufferedReader request = requestReader(first);
+            String line = request.readLine();
+            if (requestLine(heatmap).equals(line)) {
+                try (first) {
+                    readHeaders(request);
+                    writeEmptyHeatmap(first);
+                }
+                return acceptRequest(server, stats);
+            }
+            assertEquals(requestLine(stats), line);
+            readHeaders(request);
+            respondEmptyHeatmap(server, heatmap);
+            return first;
+        } catch (IOException | RuntimeException | AssertionError error) {
+            first.close();
+            throw error;
+        }
+    }
+
+    private static String heatmapRoute(int id) {
+        return "/player/" + id + "/heatmap?rows=10&cols=15";
+    }
+
+    private static void respondEmptyHeatmap(ServerSocket server, String route) throws IOException {
+        try (Socket connection = acceptRequest(server, route)) {
+            writeEmptyHeatmap(connection);
+        }
+    }
+
+    private static void writeEmptyHeatmap(Socket connection) throws IOException {
+        String row = "[" + "0,".repeat(14) + "0]";
+        String grid = (row + ",").repeat(9) + row;
+        writeJsonResponse(connection, "200 OK", "{\"rows\":10,\"cols\":15,\"grid\":[" + grid + "]}");
     }
 
     private static BufferedReader readRequest(Socket connection) throws IOException {
@@ -704,9 +725,13 @@ class HomeQueryIT {
 
     private static BufferedReader readRequest(Socket connection, String route) throws IOException {
         BufferedReader request = requestReader(connection);
-        assertEquals("GET /api/v1/analytics" + route + " HTTP/1.1", request.readLine());
+        assertEquals(requestLine(route), request.readLine());
         readHeaders(request);
         return request;
+    }
+
+    private static String requestLine(String route) {
+        return "GET /api/v1/analytics" + route + " HTTP/1.1";
     }
 
     private static BufferedReader requestReader(Socket connection) throws IOException {

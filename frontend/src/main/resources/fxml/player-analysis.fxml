@@ -26,10 +26,10 @@
                 <Label text="Trocar jogador"/>
                 <ChoiceBox fx:id="analysisPlayerSelector" accessibleText="Trocar jogador"/>
             </FlowPane>
-            <fx:include fx:id="playerStats" source="player-stats.fxml"/>
-            <PlayerHeatmapView fx:id="playerHeatmap"/>
             <Button fx:id="backButton" text="Voltar" onAction="#handleBack" minHeight="-Infinity"/>
             <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+            <fx:include fx:id="playerStats" source="player-stats.fxml"/>
+            <PlayerHeatmapView fx:id="playerHeatmap"/>
         </VBox>
     </content>
 </ScrollPane>

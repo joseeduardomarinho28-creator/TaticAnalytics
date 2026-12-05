@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -32,13 +33,16 @@ import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.component.DataStateView.State;
 import com.taticanalytics.frontend.model.HeatmapGrid;
+import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.concurrent.Task;
+import javafx.css.PseudoClass;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.image.PixelFormat;
@@ -76,7 +80,7 @@ class PlayerHeatmapViewIT {
     }
 
     @Test
-    void retryInPlayerAnalysisLeavesStatsLoaded() throws Exception {
+    void analysisRetriesOnlyTheHeatmapSwitchesPlayersAndCancelsOnBack() throws Exception {
         try (ServerSocket server = new ServerSocket()) {
             server.bind(new InetSocketAddress("127.0.0.1", 0));
             server.setSoTimeout(WAIT_SECONDS * 1000);
@@ -89,7 +93,9 @@ class PlayerHeatmapViewIT {
                         return client;
                     }
                 };
-                scenes.showPlayerAnalysis(7);
+                scenes.showPlayerAnalysis(7, List.of(
+                        new TrackedEntitySummary(7, "player", 1, 10),
+                        new TrackedEntitySummary(8, "player", 1, 1)));
                 return window;
             });
             try {
@@ -119,15 +125,55 @@ class PlayerHeatmapViewIT {
                     assertTrue(statsLoaded.await(WAIT_SECONDS, TimeUnit.SECONDS));
                     awaitStatus(stage, UNAVAILABLE, () -> respond(heatmapFirst ? first : second, 503, "{}"));
                 }
-                runOnFx(() -> retry(stage).fire());
+                runOnFx(() -> {
+                    retry(stage).requestFocus();
+                    retry(stage).fire();
+                });
                 try (Socket current = server.accept()) {
                     readRequest(current, 7, 10, 15);
                     awaitStatus(stage, "Mapa de calor do jogador 7.", () -> respond(current, 200, grid(10, 15, 4)));
                 }
                 assertEquals("1,2 km", onFx(distance::getText));
+                runOnFx(() -> {
+                    DataStateView heatmapState = state(view(stage));
+                    assertEquals(heatmapState, stage.getScene().getFocusOwner());
+                    // The isolated desktop may not grant window focus.
+                    var focused = PseudoClass.getPseudoClass("focused");
+                    heatmapState.pseudoClassStateChanged(focused, true);
+                    heatmapState.applyCss();
+                    assertNotNull(heatmapState.getBorder(), "The retained focus should be visible");
+                    heatmapState.pseudoClassStateChanged(focused, false);
+                });
                 server.setSoTimeout(250);
                 assertThrows(SocketTimeoutException.class, () -> server.accept().close(),
                         "Retry should only request the heatmap");
+                server.setSoTimeout(WAIT_SECONDS * 1000);
+                runOnFx(() -> {
+                    @SuppressWarnings("unchecked")
+                    var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
+                    selector.setValue(8);
+                });
+                try (Socket current = server.accept()) {
+                    readRequest(current, 8, 10, 15);
+                    awaitStatus(stage, "Mapa de calor do jogador 8.", () -> respond(current, 200, grid(10, 15, 2)));
+                }
+                assertEquals("2 s", onFx(() -> ((Label) stage.getScene().lookup("#heatmapMaximum")).getText()));
+                runOnFx(() -> ((Button) stage.getScene().lookup("#heatmapRefresh")).fire());
+                try (Socket current = server.accept()) {
+                    var request = readRequest(current, 8, 10, 15);
+                    runOnFx(() -> {
+                        Button back = (Button) stage.getScene().lookup("#backButton");
+                        stage.getScene().getRoot().layout();
+                        assertTrue(back.localToScene(back.getBoundsInLocal()).getMaxY() <= stage.getScene().getHeight(),
+                                "Back should be visible when analysis opens");
+                        back.fire();
+                    });
+                    assertEquals(-1, request.read(), "Returning to Home should cancel the heatmap");
+                }
+                try (Socket home = server.accept()) {
+                    assertEquals("GET /api/v1/analytics/players HTTP/1.1", readRequestLine(home));
+                    respond(home, 200, "[]");
+                }
             } finally {
                 runOnFx(() -> closeView(stage));
             }
