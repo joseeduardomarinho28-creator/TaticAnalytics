@@ -1,15 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
+<?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
+<?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.layout.VBox?>
 
 <VBox alignment="CENTER" prefHeight="600.0" prefWidth="800.0" spacing="16.0"
       xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
       fx:controller="com.taticanalytics.frontend.controller.HomeController">
-    <Label fx:id="statusLabel" text="Aguardando o clique."/>
-    <Button text="Testar ação" onAction="#handleTestAction"/>
-    <Label fx:id="queryStatusLabel" text="Aguardando a consulta."
-           maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
-    <Button fx:id="queryButton" text="Consultar entidades" onAction="#handleQuery"/>
+    <padding>
+        <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
+    </padding>
+    <Label text="Análise de jogadores" style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
+    <VBox alignment="CENTER_LEFT" maxWidth="300.0" spacing="6.0">
+        <Label text="Jogador"/>
+        <ComboBox fx:id="playerSelector" promptText="Selecione um jogador" accessibleText="Jogador"
+                  maxWidth="Infinity"/>
+    </VBox>
+    <Button fx:id="analyzeButton" text="Analisar jogador" onAction="#handleAnalyze"/>
+    <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
+    <Button fx:id="retryButton" text="Tentar novamente" onAction="#loadPlayers" visible="false"/>
 </VBox>

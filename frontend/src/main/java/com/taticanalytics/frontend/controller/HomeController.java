@@ -1,30 +1,38 @@
 package com.taticanalytics.frontend.controller;
 
+import java.io.IOException;
 import java.util.List;
 
+import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
+import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.stage.Window;
+import javafx.util.StringConverter;
 
 public class HomeController {
-    private static final String QUERY_IDLE = "Aguardando a consulta.";
+    private static final System.Logger LOGGER = System.getLogger(HomeController.class.getName());
 
+    @FXML
+    private ComboBox<TrackedEntitySummary> playerSelector;
     @FXML
     private Label statusLabel;
     @FXML
-    private Label queryStatusLabel;
+    private Button analyzeButton;
     @FXML
-    private Button queryButton;
+    private Button retryButton;
 
+    private SceneManager sceneManager;
     private AnalyticsApiClient apiClient;
     private ObservableValue<Boolean> showing;
     private Task<List<TrackedEntitySummary>> pendingQuery;
@@ -32,37 +40,60 @@ public class HomeController {
 
     @FXML
     private void initialize() {
-        showing = queryStatusLabel.sceneProperty()
+        playerSelector.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(TrackedEntitySummary player) {
+                if (player == null) {
+                    return "";
+                }
+                String team = player.teamId() == null ? "Time não informado" : "Time " + player.teamId();
+                return "Jogador " + player.id() + " (" + team + ")";
+            }
+
+            @Override
+            public TrackedEntitySummary fromString(String text) {
+                throw new UnsupportedOperationException("The player selector is not editable.");
+            }
+        });
+        playerSelector.disableProperty().bind(Bindings.isEmpty(playerSelector.getItems()));
+        analyzeButton.disableProperty().bind(playerSelector.valueProperty().isNull());
+        retryButton.managedProperty().bind(retryButton.visibleProperty());
+
+        showing = statusLabel.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
                 .orElse(false);
         showing.addListener((observable, wasShowing, isShowing) -> {
-            if (!isShowing && pendingQuery != null) {
-                Task<?> query = pendingQuery;
-                finishQuery(++queryVersion, QUERY_IDLE);
-                query.cancel();
+            if (isShowing) {
+                loadPlayers();
+            } else {
+                cancelQuery();
             }
         });
     }
 
-    @FXML
-    private void handleTestAction() {
-        statusLabel.setText("Botão acionado pelo controller.");
+    public void setSceneManager(SceneManager sceneManager) {
+        this.sceneManager = sceneManager;
     }
 
     @FXML
-    private void handleQuery() {
+    private void loadPlayers() {
         if (!showing.getValue() || pendingQuery != null) {
             return;
         }
 
+        playerSelector.setValue(null);
+        playerSelector.getItems().clear();
+        retryButton.setVisible(false);
+        statusLabel.setText("Carregando jogadores…");
+
         long version = ++queryVersion;
         pendingQuery = ApiTasks.submit(
-                () -> apiClient().listEntities(),
-                entities -> finishQuery(version, "Entidades encontradas: " + entities.size()),
-                error -> handleQueryFailure(version, error));
-        queryStatusLabel.setText("Consultando a API…");
-        queryButton.setDisable(true);
+                () -> apiClient().listEntities().stream()
+                        .filter(entity -> "player".equals(entity.type()))
+                        .toList(),
+                players -> showPlayers(version, players),
+                error -> showQueryFailure(version, error));
     }
 
     private synchronized AnalyticsApiClient apiClient() {
@@ -72,20 +103,45 @@ public class HomeController {
         return apiClient;
     }
 
-    private void handleQueryFailure(long version, Throwable error) {
-        if (version != queryVersion) {
+    private void showPlayers(long version, List<TrackedEntitySummary> players) {
+        if (version == queryVersion) {
+            pendingQuery = null;
+            playerSelector.getItems().setAll(players);
+            statusLabel.setText(players.isEmpty() ? "Nenhum jogador encontrado nesta partida." : "");
+        }
+    }
+
+    private void showQueryFailure(long version, Throwable error) {
+        if (version == queryVersion) {
+            pendingQuery = null;
+            statusLabel.setText(ApiErrorTranslator.report(error));
+            retryButton.setVisible(true);
+        }
+    }
+
+    private void cancelQuery() {
+        if (pendingQuery != null) {
+            // Invalidate any completion event already queued on the FX thread.
+            queryVersion++;
+            Task<?> query = pendingQuery;
+            pendingQuery = null;
+            statusLabel.setText("");
+            query.cancel();
+        }
+    }
+
+    @FXML
+    private void handleAnalyze() {
+        TrackedEntitySummary player = playerSelector.getValue();
+        if (player == null) {
             return;
         }
 
-        finishQuery(version, ApiErrorTranslator.report(error));
-    }
-
-    private void finishQuery(long version, String message) {
-        // A completed task can still have an FX event queued when the screen is hidden.
-        if (version == queryVersion) {
-            pendingQuery = null;
-            queryStatusLabel.setText(message);
-            queryButton.setDisable(false);
+        try {
+            sceneManager.showPlayerAnalysis(player.id());
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open player analysis.", error);
+            statusLabel.setText("Não foi possível abrir a análise. Tente novamente.");
         }
     }
 }
