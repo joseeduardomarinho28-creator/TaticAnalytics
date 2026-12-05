@@ -12,6 +12,7 @@ TaticAnalytics turns football tracking data into player distance and top speed, 
   - [Prerequisites](#prerequisites)
   - [Installation](#installation)
 - [Usage](#usage)
+- [Design Patterns](#design-patterns)
 - [Dados de entrada](#dados-de-entrada)
   - [Contrato JSON de tracking v1](#contrato-json-de-tracking-v1)
 - [Roadmap](#roadmap)
@@ -60,6 +61,18 @@ curl http://localhost:8080/api/v1/analytics/player/7/stats
 ```
 
 On Windows PowerShell, use `curl.exe`. See [Running the Project](docs/README.md#running-the-project) for console and CSV usage and the [REST API reference](docs/README.md#rest-api) for possession, heatmaps, and query parameters.
+
+## Design Patterns
+
+The Java core applies these patterns. Each link leads to the classes and packages, the problem solved, and the trade-offs, with Mermaid diagrams for Strategy and Observer.
+
+- [Strategy](docs/README.md#design-pattern-strategy-ta-77): one class per metric algorithm behind `MetricCalculationStrategy<T>`.
+- [Observer](docs/README.md#observer-pattern-ta-78): possession changes build a timeline during the calculation.
+- [Data Transfer Object](docs/README.md#data-transfer-object-dto): records receive the tracking JSON before validation.
+- [Informal factory](docs/README.md#entity-selection-informal-factory): the entity `type` selects the domain subclass.
+- [Immutable objects](docs/README.md#immutable-objects): events, calculation inputs, and player stats are not reassigned.
+- [Dependency injection](docs/README.md#dependency-injection): Spring passes collaborators through constructors.
+- [Centralized error handling](docs/README.md#centralized-error-handling): `GlobalExceptionHandler` builds the API error responses.
 
 ## Dados de entrada
 

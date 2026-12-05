@@ -9,9 +9,15 @@ This guide covers the Java analytics core and the tracking JSON it receives. The
 - [Overview](#overview)
 - [Features](#features)
 - [Architecture](#architecture)
+  - [Frontend architecture decision (TA-87)](#frontend-architecture-decision-ta-87)
+- [Design Patterns](#design-patterns)
   - [Design pattern: Strategy (TA-77)](#design-pattern-strategy-ta-77)
   - [Observer pattern (TA-78)](#observer-pattern-ta-78)
-  - [Frontend architecture decision (TA-87)](#frontend-architecture-decision-ta-87)
+  - [Data Transfer Object (DTO)](#data-transfer-object-dto)
+  - [Entity selection (informal factory)](#entity-selection-informal-factory)
+  - [Immutable objects](#immutable-objects)
+  - [Dependency injection](#dependency-injection)
+  - [Centralized error handling](#centralized-error-handling)
 - [Data Flow](#data-flow)
 - [Domain Model](#domain-model)
 - [Class Guide](#class-guide)
@@ -102,31 +108,7 @@ Its internal design separates domain modeling, data loading, and analytical logi
 
 `AnalyticsService` operates entirely on domain objects and has no dependency on how the tracking data was loaded — `JsonFrameParser` handles ingestion for both `Main` and `AnalyticsController`.
 
-### Design pattern: Strategy (TA-77)
-
-Before TA-77, `AnalyticsService` held every algorithm (about 250 lines), including two almost identical copies of the possession logic (one keyed by player id, one keyed by team id). Each algorithm now lives in its own class in `service.strategy`, all implementing the same interface, and `AnalyticsService` only packs the inputs into a `MetricParams` and delegates.
-
-```text
-  AnalyticsService ───uses──▶ MetricCalculationStrategy<T>
-  (facade, same public API)    T calculate(List<FrameData> frames, MetricParams params)
-                                        ▲                 ▲                  ▲
-                                        │                 │                  │
-                            DistanceSpeedStrategy  PossessionStrategy   HeatmapStrategy
-                            T = PlayerStats        T = Map<Integer,     T = HeatmapGrid
-                                                       Double>
-                                                   perPlayer() / perTeam()
-```
-
-- **One interface, three result types:** the generic `<T>` lets the same contract return a `PlayerStats`, a `Map<Integer, Double>` or a `HeatmapGrid`.
-- **`MetricParams`** (a Parameter Object, implemented as a `record`) carries every possible input (entity id, radius, grid size, field size). Static factories (`forPlayer`, `forPossession`, `forHeatmap`) fill the fields a metric does not use with neutral defaults.
-- **No duplication in the possession logic:** `PossessionStrategy` receives a `Function<Player, Integer>` that extracts the key under which the time is credited. `perPlayer()` passes `Player::getId` and `perTeam()` passes `Player::getTeamId`; the algorithm is the same.
-- **Analytics facade.** `new AnalyticsService()` builds the default strategies. A second constructor accepts other strategies, so a Java caller can substitute an algorithm.
-
-### Observer pattern (TA-78)
-
-`PossessionStrategy` publishes an immutable `PossessionChangeEvent` synchronously to its subscribers when the selected player id changes. It emits the first acquisition and changes to or from a loose or missing ball, as well as changes between players on the same team. The event has `frameId`, `timestamp` in seconds, `previousPlayerId`, `newPlayerId`, and `teamId` for the new possessor. A null player id means nobody held possession. `teamId` is null when `newPlayerId` is null.
-
-Events describe the change observed at a frame, including after a frame gap. The [continuity rule](#frame-continuity-rule) still governs accumulated time. `AnalyticsService` exposes subscription for the per-player calculation, and `Main` registers a `PossessionTimelineObserver` during that calculation to print the timeline. The HTTP endpoints return aggregate metrics. [TA-78 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/90)
+The patterns applied inside these packages, with their classes and trade-offs, are described in [Design Patterns](#design-patterns).
 
 ### Frontend architecture decision (TA-87)
 
@@ -137,6 +119,153 @@ The confirmed frontend decision (Linear TA-87) uses JavaFX 21 for the desktop cl
 - HTTP keeps the desktop client independent of the Java core's classes. The client needs a running API and depends on its endpoints, response formats, and error handling. Another client can use the same API.
 
 José Eduardo owns the frontend and will reduce its scope if the deadline gets tight. The standalone Maven module and initial window are in development under [TA-88](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48).
+
+---
+
+## Design Patterns
+
+| Pattern | Main classes | Package (under `com.taticanalytics`) | Problem it solves here |
+| --- | --- | --- | --- |
+| [Strategy](#design-pattern-strategy-ta-77) | `MetricCalculationStrategy<T>` and three implementations | `service.strategy` | Keeps each metric algorithm apart from the `AnalyticsService` facade. |
+| [Observer](#observer-pattern-ta-78) | `PossessionObserver`, `PossessionTimelineObserver`, `PossessionStrategy` | `service.event`, `service.strategy` | Builds a possession timeline during the calculation. |
+| [Data Transfer Object](#data-transfer-object-dto) | `TrackingFileDTO`, `FrameDataDTO`, `EntityDTO` | `io.dto` | Reads untrusted JSON before any domain object exists. |
+| [Informal factory](#entity-selection-informal-factory) | `JsonFrameParser.mapEntity` | `io` | Turns the `type` string into a `Player`, `Ball`, or `Referee`. |
+| [Immutable objects](#immutable-objects) | `PossessionChangeEvent`, `MetricParams`, `PlayerStats` | `service.event`, `service.strategy`, `model` | Hands out values that receivers cannot reassign. |
+| [Dependency injection](#dependency-injection) | `AnalyticsController`, `MatchStore` | `controller`, `service` | Receives collaborators instead of building them. |
+| [Centralized error handling](#centralized-error-handling) | `GlobalExceptionHandler` | `exception` | Maps exceptions to HTTP responses in one place. |
+
+Strategy and Observer are Gang of Four patterns. The others are common Java and Spring techniques.
+
+### Design pattern: Strategy (TA-77)
+
+Before TA-77, `AnalyticsService` held every algorithm (about 250 lines), including two almost identical copies of the possession logic (one keyed by player id, one keyed by team id). Each algorithm now lives in its own class in `service.strategy`, all implementing the same interface, and `AnalyticsService` only packs the inputs into a `MetricParams` and delegates.
+
+```mermaid
+classDiagram
+    class AnalyticsService {
+        +calculatePlayerStats(frames, entityId) PlayerStats
+        +calculatePossessionTimePerPlayer(frames, radiusMeters)
+        +calculatePossessionTimePerTeam(frames, radiusMeters)
+        +generatePlayerHeatmap(frames, entityId)
+    }
+    class MetricCalculationStrategy~T~ {
+        <<interface>>
+        +calculate(frames, params) T
+    }
+    class MetricParams {
+        <<record>>
+    }
+    class DistanceSpeedStrategy {
+        T = PlayerStats
+    }
+    class PossessionStrategy {
+        T = map from key to seconds
+        -keyExtractor
+        +perPlayer()$ PossessionStrategy
+        +perTeam()$ PossessionStrategy
+    }
+    class HeatmapStrategy {
+        T = HeatmapGrid
+    }
+
+    AnalyticsService --> "4" MetricCalculationStrategy : delegates to
+    AnalyticsService ..> MetricParams : creates
+    MetricCalculationStrategy ..> MetricParams : receives
+    MetricCalculationStrategy <|.. DistanceSpeedStrategy
+    MetricCalculationStrategy <|.. PossessionStrategy
+    MetricCalculationStrategy <|.. HeatmapStrategy
+```
+
+The four strategy fields are one `DistanceSpeedStrategy`, two `PossessionStrategy` instances (per player and per team), and one `HeatmapStrategy`.
+
+- **One interface, three result types:** the generic `<T>` lets the same contract return a `PlayerStats`, a `Map<Integer, Double>` or a `HeatmapGrid`.
+- **`MetricParams`** (a Parameter Object, implemented as a `record`) carries every possible input (entity id, radius, grid size, field size). Static factories (`forPlayer`, `forPossession`, `forHeatmap`) fill the fields a metric does not use with neutral defaults.
+- **No duplication in the possession logic:** `PossessionStrategy` receives a `Function<Player, Integer>` that extracts the key under which the time is credited. `perPlayer()` passes `Player::getId` and `perTeam()` passes `Player::getTeamId`; the algorithm is the same.
+- **Analytics facade.** `new AnalyticsService()` builds the default strategies. A second constructor accepts other strategies, so a Java caller can substitute an algorithm.
+
+**Why not keep private methods or a `switch` on a metric name?** Private methods would leave every algorithm in the service, and a `switch` would need one return type and a new branch for each metric. Separate classes can be read and replaced one at a time.
+
+**Trade-offs:** there are more types to navigate, and `MetricParams` offers every field to every algorithm, so the compiler does not show which ones a strategy reads. Spring creates `AnalyticsService` through its no-argument constructor, and the strategies are not beans. Replacing one is a choice made in Java code, not in configuration or over HTTP. `listEntities` is not a metric strategy and stays in the service.
+
+### Observer pattern (TA-78)
+
+`PossessionStrategy` publishes an immutable `PossessionChangeEvent` synchronously to its subscribers when the selected player id changes. It emits the first acquisition and changes to or from a loose or missing ball, as well as changes between players on the same team. The event has `frameId`, `timestamp` in seconds, `previousPlayerId`, `newPlayerId`, and `teamId` for the new possessor. A null player id means nobody held possession. `teamId` is null when `newPlayerId` is null.
+
+Events describe the change observed at a frame, including after a frame gap. The [continuity rule](#frame-continuity-rule) still governs accumulated time. `AnalyticsService` exposes subscription for the per-player calculation, and `Main` registers a `PossessionTimelineObserver` during that calculation to print the timeline. The HTTP endpoints return aggregate metrics. [TA-78 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/90)
+
+```mermaid
+sequenceDiagram
+    participant M as Main
+    participant S as AnalyticsService
+    participant P as PossessionStrategy (per player)
+    participant T as PossessionTimelineObserver
+
+    M->>T: new
+    M->>S: addPossessionObserver(timeline)
+    S->>P: addObserver(timeline)
+    M->>S: calculatePossessionTimePerPlayer(frames)
+    S->>P: calculate(frames, params)
+    loop each frame
+        opt possessor id differs from the previous frame
+            P->>T: onPossessionChange(event)
+        end
+    end
+    P-->>S: seconds per player id
+    S-->>M: seconds per player id
+    M->>S: removePossessionObserver(timeline) in finally
+    S->>P: removeObserver(timeline)
+    M->>T: getEvents()
+    T-->>M: copy of the event list
+```
+
+**Why not return the events with the result, or scan the frames again?** Returning them would change the `Map<Integer, Double>` contract shared by both possession strategies, including for callers that want only totals. A second pass would repeat the possession state machine. With an observer, the timeline comes out of the same pass, and `PossessionStrategy` knows only the `PossessionObserver` interface.
+
+**Trade-offs:**
+
+- Delivery runs on the calculating thread. A slow observer slows the calculation, and an exception from an observer aborts it.
+- Registrations stay on the strategy instance. In the Spring application `AnalyticsService` is a shared bean, so an observer registered on it would receive events from every per-player calculation on that instance, including concurrent ones. `CopyOnWriteArrayList` protects the registration list, while `PossessionTimelineObserver` keeps its events in a plain `ArrayList` that accumulates across calculations. Use one service and one timeline per calculation, as `Main` does.
+- Subscription is not part of `MetricCalculationStrategy`. `AnalyticsService` checks `instanceof PossessionStrategy`, so a substitute per-player strategy of another class cannot publish through the service.
+
+### Data Transfer Object (DTO)
+
+**Where:** the records `TrackingFileDTO`, `FrameDataDTO`, and `EntityDTO` in `com.taticanalytics.io.dto`, consumed by `JsonFrameParser` (`com.taticanalytics.io`).
+
+**Problem:** the file uses names such as `frame_id` and `team_id`, may omit values, and must be checked before it reaches the calculations. Jackson fills the DTOs, and `JsonFrameParser` validates them and then builds `FrameData` and `Entity` objects. Wrapper types such as `Integer` and `Double` keep a missing value visible as `null`.
+
+**Why not deserialize straight into the domain classes?** The model would carry Jackson input rules, and a missing primitive could silently become zero. **Trade-off:** fields are declared twice and mapped by hand, so a contract change touches the DTOs, the parser, and possibly the model. The DTOs cover input only. The REST API serializes `PlayerStats`, `HeatmapGrid`, and `TrackedEntitySummary` as they are.
+
+### Entity selection (informal factory)
+
+**Where:** the private method `mapEntity` of `JsonFrameParser` (`com.taticanalytics.io`). After checking required fields and sanitizing the position, a `switch` on the lowercased `type` creates a `Player`, `Ball`, or `Referee`. An unknown type or a discarded position yields `null`, and the parser skips that entity. This is a simple factory method, not the Gang of Four Factory Method or Abstract Factory.
+
+**Why not Jackson polymorphic deserialization (`@JsonTypeInfo`) or a factory hierarchy?** The explicit `switch` keeps validation order, per-entity discards, and unknown-type warnings visible in one method, and three subtypes do not justify more classes. **Trade-off:** a new entity type requires editing the type check and the `switch` in the parser, plus the code that distinguishes subtypes, such as `AnalyticsService.listEntities`.
+
+### Immutable objects
+
+**Where:**
+
+- `PossessionChangeEvent` (`service.event`) is a record, so one observer cannot alter what the next one receives.
+- `MetricParams` (`service.strategy`) is a record that carries the inputs of one calculation.
+- `PlayerStats` (`model`) has `final` fields and no setters.
+- `TrackedEntitySummary` (`model`) is a record returned by the entity listing.
+
+**Why not JavaBeans with setters?** These objects represent finished facts or inputs, and nothing needs to change them after construction. **Trade-off:** a different value requires a new object.
+
+Immutability is not general in the model. `Entity` has `setX` and `setY`, `Player` has `setTeamId`, and `HeatmapGrid.addTime` accumulates values. `FrameData.getEntities()` returns a read-only view and `HeatmapGrid.getGrid()` returns a copy ([Class Guide](#framedata)). `MatchStore` applies `List.copyOf` to the frame list, which fixes the list and leaves its objects mutable. Records are shallow too: `FrameDataDTO` and `TrackingFileDTO` hold a list or a `JsonNode`.
+
+### Dependency injection
+
+**Where:** `AnalyticsController` (`controller`) receives `AnalyticsService` and `MatchStore` in its constructor, and `MatchStore` (`service`) receives `JsonFrameParser`. Spring creates these beans (`@RestController`, `@Service`, `@Component`) and passes them in.
+
+**Why not call `new` inside the controller or inject into fields?** Constructor parameters make dependencies explicit and allow `final` fields. Tests can pass their own instances, and the web tests replace beans with `@MockBean`. **Trade-off:** the wiring is resolved by Spring at startup and is less visible than a direct `new`. `Main` runs without Spring and builds its objects itself, and `AnalyticsService` builds its default strategies as described under [Strategy](#design-pattern-strategy-ta-77).
+
+### Centralized error handling
+
+**Where:** `GlobalExceptionHandler` (`com.taticanalytics.exception`), a `@ControllerAdvice` with `@ExceptionHandler` methods. The [REST API](#rest-api) section lists the responses.
+
+**Why not a `try`/`catch` in each endpoint?** One class keeps the JSON error shape and the logging rules consistent, and endpoints stay focused on the request. `AnalyticsController.uploadMatch` still catches `InvalidTrackingDataException`, because only that endpoint knows the failure means a bad upload. It rethrows it as a `ResponseStatusException` for the handler.
+
+**Trade-offs:** the mapping is far from the code that throws. Any `IllegalArgumentException` raised during a request becomes a 400 with its message, even if it comes from a programming error, and an exception without a more specific handler method ends in the generic 500. The console app is outside this mechanism and handles its own failures.
 
 ---
 
@@ -341,7 +470,7 @@ classDiagram
 
 **Responsibility:** represents an athlete on the field; adds `teamId`.
 
-**Relationships:** used by `AnalyticsService` in distance, speed, and possession calculations.
+**Relationships:** used by `DistanceSpeedStrategy`, `PossessionStrategy` and `HeatmapStrategy`; `AnalyticsService.listEntities` also reads it.
 
 ### `Referee` *(extends `Entity`)*
 
@@ -357,7 +486,7 @@ classDiagram
 
 **Responsibility:** represents the ball on the field.
 
-**Relationships:** used by `AnalyticsService` in the possession logic.
+**Relationships:** used by `PossessionStrategy` to find the possessor; `AnalyticsService.listEntities` also summarizes it.
 
 ### `FrameData`
 
@@ -377,7 +506,7 @@ classDiagram
 
 **Main methods:** `getTotalDistance()`, `getMaxSpeed()`, `getMaxSpeedKmh()`.
 
-**Relationships:** produced by `AnalyticsService`; consumed by `Main` and `AnalyticsController`.
+**Relationships:** produced by `DistanceSpeedStrategy` and returned through `AnalyticsService`; consumed by `Main` and `AnalyticsController`.
 
 ### `HeatmapGrid`
 
@@ -391,7 +520,7 @@ classDiagram
 
 **Edge behavior (TA-76):** a position exactly on the far edge of the pitch (`x = 105.0` or `y = 68.0`) is valid and counts in the last column/row; before, its index was one past the end and the time was silently dropped. A position outside the pitch (including `NaN`) is ignored; before, a small negative value such as `x = -0.5` was wrongly counted in column 0 because casting to `int` truncates toward zero.
 
-**Relationships:** produced by `AnalyticsService`; consumed by `Main` and `AnalyticsController`.
+**Relationships:** produced by `HeatmapStrategy` and returned through `AnalyticsService`; consumed by `Main` and `AnalyticsController`.
 
 ### `MatchConstants`
 
