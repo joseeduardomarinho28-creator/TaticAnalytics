@@ -34,8 +34,11 @@ import javafx.concurrent.Worker;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 
@@ -55,6 +58,11 @@ class HomeQueryIT {
             "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
     private static final String RESPONSE_TIMEOUT =
             "O servidor demorou demais para responder. Tente novamente.";
+    private static final String STATS_LOADING = "Carregando estatísticas…";
+    private static final String STATS_INSUFFICIENT =
+            "Dados insuficientes. O jogador apareceu em menos de dois quadros.";
+    private static final String STATS_ZERO =
+            "A API retornou zero para as duas métricas. Não há evidência de trecho consecutivo para distinguir ausência de movimento de lacunas entre quadros.";
     private static final String NON_PLAYERS = """
             [
               {"id":0,"type":"ball","team_id":null,"frame_count":1},
@@ -65,9 +73,9 @@ class HomeQueryIT {
             [
               {"id":0,"type":"ball","team_id":null,"frame_count":1},
               {"id":3,"type":"player","team_id":0,"frame_count":1},
-              {"id":7,"type":"player","team_id":1,"frame_count":1},
+              {"id":7,"type":"player","team_id":1,"frame_count":2},
               {"id":7,"type":"referee","team_id":null,"frame_count":1},
-              {"id":21,"type":"player","team_id":null,"frame_count":1}
+              {"id":21,"type":"player","team_id":null,"frame_count":4}
             ]
             """;
 
@@ -186,7 +194,7 @@ class HomeQueryIT {
         }
         awaitStatus(stage, "");
         AnalyticsApiClient sharedClient = scenes.apiClient();
-        onFx(() -> {
+        var analysisScene = onFx(() -> {
             var scene = stage.getScene();
             var home = scene.getRoot();
             home.applyCss();
@@ -208,12 +216,23 @@ class HomeQueryIT {
             assertSame(scene, stage.getScene());
             assertNotSame(home, scene.getRoot());
             assertEquals("Jogador 7", label(stage, "#playerLabel").getText());
-
-            button(stage, "#backButton").fire();
-            assertSame(scene, stage.getScene());
-            assertNotSame(home, scene.getRoot());
-            return null;
+            return scene;
         });
+
+        verifyPlayerStats(stage, server);
+
+        selectAnalysisPlayer(stage, 7);
+        try (Socket outdated = server.accept()) {
+            BufferedReader request = readRequest(outdated, "/player/7/stats");
+            onFx(() -> {
+                var analysis = analysisScene.getRoot();
+                button(stage, "#backButton").fire();
+                assertSame(analysisScene, stage.getScene());
+                assertNotSame(analysis, analysisScene.getRoot());
+                return null;
+            });
+            assertEquals(-1, request.read(), "Leaving the analysis should cancel the pending request");
+        }
         try (Socket connection = acceptRequest(server)) {
             verifyLoading(stage);
             writeJsonResponse(connection, "200 OK", MIXED_ENTITIES);
@@ -228,6 +247,172 @@ class HomeQueryIT {
             assertNull(selector.getValue());
             assertEquals(PROMPT, buttonCellText(selector));
             assertTrue(button(stage, "#analyzeButton").isDisabled());
+            return null;
+        });
+    }
+
+    private static void verifyPlayerStats(Stage stage, ServerSocket server) throws Exception {
+        try (Socket request = acceptRequest(server, "/player/7/stats")) {
+            assertStats(stage, "—", "—", STATS_LOADING);
+            writeJsonResponse(request, "200 OK", """
+                    {"totalDistance":1234.5,"maxSpeed":5,"maxSpeedKmh":21.8}
+                    """);
+        }
+        awaitStatus(stage, "#statsStatus", "");
+        assertStats(stage, "1,2 km", "21,8 km/h", "");
+        onFx(() -> {
+            @SuppressWarnings("unchecked")
+            var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
+            assertEquals("Jogador 3 (Time 0)", selector.getConverter().toString(3));
+            assertEquals("Jogador 7 (Time 1)", selector.getConverter().toString(7));
+            assertEquals("Jogador 21 (Time não informado)", selector.getConverter().toString(21));
+            Label analysisStatus = label(stage, "#statusLabel");
+            assertFalse(analysisStatus.isVisible());
+            assertFalse(analysisStatus.isManaged());
+            return null;
+        });
+        assertNotTruncatedAtSize(stage, 360, 600, "#distanceValue", "#speedValue");
+        assertNotTruncatedAtSize(stage, 300, 600, "#distanceValue", "#speedValue");
+
+        var analysis = onFx(() -> stage.getScene().getRoot());
+        selectAnalysisPlayer(stage, 3);
+        assertStats(stage, "—", "—", STATS_INSUFFICIENT);
+        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
+
+        selectAnalysisPlayer(stage, 21);
+        try (Socket request = acceptRequest(server, "/player/21/stats")) {
+            writeJsonResponse(request, "503 Service Unavailable", "{}");
+        }
+        awaitStatus(stage, "#statsStatus", SERVER_FAILURE);
+        assertStats(stage, "—", "—", SERVER_FAILURE);
+        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
+        onFx(() -> {
+            assertSame(analysis, stage.getScene().getRoot());
+            Button retry = button(stage, "#statsRetry");
+            assertTrue(retry.isVisible());
+            retry.fire();
+            return null;
+        });
+        try (Socket request = acceptRequest(server, "/player/21/stats")) {
+            writeJsonResponse(request, "200 OK", """
+                    {"totalDistance":0,"maxSpeed":0,"maxSpeedKmh":0}
+                    """);
+        }
+        awaitStatus(stage, "#statsStatus", STATS_ZERO);
+        assertStats(stage, "0,0 m", "0,0 km/h", STATS_ZERO);
+        assertNotTruncatedAtSize(stage, 800, 320, "#statsStatus");
+        assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsStatus");
+
+        selectAnalysisPlayer(stage, 7);
+        try (Socket outdated = server.accept()) {
+            BufferedReader request = readRequest(outdated, "/player/7/stats");
+            selectAnalysisPlayer(stage, 21);
+            assertEquals(-1, request.read(), "Changing player should cancel the previous request");
+            try (Socket current = acceptRequest(server, "/player/21/stats")) {
+                assertStats(stage, "—", "—", STATS_LOADING);
+                writeJsonResponse(current, "200 OK", """
+                        {"totalDistance":1000,"maxSpeed":0,"maxSpeedKmh":0}
+                        """);
+            }
+        }
+        awaitStatus(stage, "#statsStatus", "");
+        assertStats(stage, "1000,0 m", "0,0 km/h", "");
+        assertNotTruncatedAtSize(stage, 300, 600, "#distanceValue", "#speedValue");
+    }
+
+    private static void assertNotTruncatedAtSize(Stage stage, double width, double height, String... labelIds)
+            throws Exception {
+        double[] previous = onFx(() -> new double[] {
+                stage.getWidth(),
+                stage.getHeight(),
+                stage.getScene().getWidth(),
+                stage.getScene().getHeight()
+        });
+        double chromeWidth = previous[0] - previous[2];
+        double chromeHeight = previous[1] - previous[3];
+        try {
+            resizeScene(stage, width, height, chromeWidth, chromeHeight);
+            onFx(() -> {
+                Parent root = stage.getScene().getRoot();
+                root.applyCss();
+                root.layout();
+                if (root instanceof ScrollPane scrollPane && scrollPane.getContent() instanceof Parent content) {
+                    content.applyCss();
+                    content.layout();
+                    root.layout();
+                }
+                assertEquals(width, stage.getScene().getWidth(), 2.0, "Scene should resize to target width");
+                assertEquals(height, stage.getScene().getHeight(), 2.0, "Scene should resize to target height");
+                for (String id : labelIds) {
+                    Label target = label(stage, id);
+                    Text rendered = (Text) target.lookup(".text");
+                    assertNotNull(rendered, "Expected rendered text node for " + id);
+                    assertEquals(target.getText(), rendered.getText(),
+                            "Label " + id + " should not be truncated at " + width + "x" + height);
+                    assertTrue(target.getHeight() >= target.prefHeight(target.getWidth()) - 1.0,
+                            "Label " + id + " should preserve full wrapped height at " + width + "x" + height);
+                    assertTrue(target.localToScene(target.getBoundsInLocal()).getMaxX() <= width + 1.0,
+                            "Label " + id + " should fit inside narrow viewport at " + width + "x" + height);
+                }
+                if (height <= 382 && root instanceof ScrollPane scrollPane && scrollPane.getContent() != null) {
+                    assertTrue(scrollPane.getContent().getBoundsInLocal().getHeight()
+                                    > scrollPane.getViewportBounds().getHeight(),
+                            "Short viewport should preserve full content height and enable scrolling");
+                    scrollPane.setVvalue(1.0);
+                    root.layout();
+                    Button back = button(stage, "#backButton");
+                    assertTrue(back.getHeight() >= back.prefHeight(-1) - 1.0,
+                            "Back button should preserve full height at " + width + "x" + height);
+                    scrollPane.setVvalue(0.0);
+                }
+                return null;
+            });
+        } finally {
+            resizeScene(stage, previous[2], previous[3], chromeWidth, chromeHeight);
+        }
+    }
+
+    private static void resizeScene(Stage stage, double width, double height, double chromeWidth, double chromeHeight)
+            throws Exception {
+        CountDownLatch resized = onFx(() -> {
+            var scene = stage.getScene();
+            CountDownLatch latch = new CountDownLatch(1);
+            Runnable check = () -> {
+                if (Math.abs(scene.getWidth() - width) <= 2.0 && Math.abs(scene.getHeight() - height) <= 2.0) {
+                    latch.countDown();
+                }
+            };
+            scene.widthProperty().addListener((obs, oldVal, newVal) -> check.run());
+            scene.heightProperty().addListener((obs, oldVal, newVal) -> check.run());
+            stage.setWidth(width + chromeWidth);
+            stage.setHeight(height + chromeHeight);
+            check.run();
+            return latch;
+        });
+        assertTrue(resized.await(WAIT_MS, TimeUnit.MILLISECONDS),
+                () -> "Timed out waiting for scene resize to " + width + "x" + height);
+        onFx(() -> {
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            return null;
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void selectAnalysisPlayer(Stage stage, int id) throws Exception {
+        onFx(() -> {
+            var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
+            selector.setValue(id);
+            assertEquals("Jogador " + id, label(stage, "#playerLabel").getText());
+            return null;
+        });
+    }
+
+    private static void assertStats(Stage stage, String distance, String speed, String status) throws Exception {
+        onFx(() -> {
+            assertEquals(distance, label(stage, "#distanceValue").getText());
+            assertEquals(speed, label(stage, "#speedValue").getText());
+            assertEquals(status, label(stage, "#statsStatus").getText());
             return null;
         });
     }
@@ -450,9 +635,13 @@ class HomeQueryIT {
     }
 
     private static Socket acceptRequest(ServerSocket server) throws IOException {
+        return acceptRequest(server, "/players");
+    }
+
+    private static Socket acceptRequest(ServerSocket server, String route) throws IOException {
         Socket connection = server.accept();
         try {
-            readRequest(connection);
+            readRequest(connection, route);
             return connection;
         } catch (IOException | RuntimeException | AssertionError error) {
             connection.close();
@@ -461,10 +650,14 @@ class HomeQueryIT {
     }
 
     private static BufferedReader readRequest(Socket connection) throws IOException {
+        return readRequest(connection, "/players");
+    }
+
+    private static BufferedReader readRequest(Socket connection, String route) throws IOException {
         connection.setSoTimeout(WAIT_MS);
         BufferedReader request = new BufferedReader(
                 new InputStreamReader(connection.getInputStream(), StandardCharsets.US_ASCII));
-        assertEquals("GET /api/v1/analytics/players HTTP/1.1", request.readLine());
+        assertEquals("GET /api/v1/analytics" + route + " HTTP/1.1", request.readLine());
         String header;
         do {
             header = request.readLine();
@@ -513,8 +706,12 @@ class HomeQueryIT {
     }
 
     private static void awaitStatus(Stage stage, String expected) throws Exception {
+        awaitStatus(stage, "#statusLabel", expected);
+    }
+
+    private static void awaitStatus(Stage stage, String selector, String expected) throws Exception {
         CountDownLatch matched = onFx(() -> {
-            Label status = label(stage, "#statusLabel");
+            Label status = label(stage, selector);
             CountDownLatch changed = new CountDownLatch(1);
             if (expected.equals(status.getText())) {
                 changed.countDown();
@@ -527,7 +724,7 @@ class HomeQueryIT {
             return changed;
         });
         assertTrue(matched.await(WAIT_MS, TimeUnit.MILLISECONDS),
-                () -> "The Home should display status: " + expected);
+                () -> "Expected " + selector + " to display: " + expected);
     }
 
     @SuppressWarnings("unchecked")
