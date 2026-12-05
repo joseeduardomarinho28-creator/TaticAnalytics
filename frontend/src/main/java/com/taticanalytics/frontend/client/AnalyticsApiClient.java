@@ -1,6 +1,7 @@
 package com.taticanalytics.frontend.client;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -108,10 +109,14 @@ public class AnalyticsApiClient {
      * thread and interrupt the calling thread to request cancellation. Neither a timeout nor
      * cancellation guarantees that the server did not receive or register the match; retrying
      * blindly may register a duplicate and evict an older match from the server store. Progress
-     * callbacks may run on another thread and must return promptly. Publishing all file bytes does
-     * not confirm receipt or completion of server processing.
+     * callbacks may run on another thread and must return promptly; any {@link RuntimeException}
+     * or {@link Error} thrown by the callback aborts publication and propagates directly.
+     * Publishing all file bytes does not confirm receipt or completion of server processing.
+     * Generic transport {@link IOException}s without local file evidence are reported as
+     * {@link ApiClientException.ErrorKind#TRANSPORT_ERROR} and are not classified as size errors.
      *
-     * @throws UploadValidationException for an invalid local file or one over the 20 MiB default limit
+     * @throws UploadValidationException for an invalid local file, one over the 20 MiB default
+     *         limit, a file changed before or during publication, or a local file read failure
      * @throws ApiClientException for cancellation, upload timeout, a failed request (including
      *         HTTP 400, 413, 415 or 500), or an invalid server response
      */
@@ -131,7 +136,7 @@ public class AnalyticsApiClient {
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(upload.publisher())
                     .build();
-            String responseBody = requireSuccess(send(request), uri, 201, 201);
+            String responseBody = requireSuccess(sendUpload(request, upload), uri, 201, 201);
             JsonNode matchId = deserialize(uri, responseBody, JsonNode.class).path("matchId");
             if (!matchId.isTextual() || matchId.textValue().isBlank()) {
                 throw ApiClientException.deserializationError(uri, responseBody, "matchId ausente ou inválido.", null);
@@ -277,6 +282,44 @@ public class AnalyticsApiClient {
             Thread.currentThread().interrupt();
             throw ApiClientException.interrupted(uri, ex);
         }
+    }
+
+    private HttpResponse<String> sendUpload(HttpRequest request, MatchUploadBody upload) {
+        URI uri = request.uri();
+        try {
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (HttpTimeoutException ex) {
+            throw ApiClientException.timeout(uri, ex);
+        } catch (IOException ex) {
+            rethrowLocalFailureIfPresent(upload);
+            throw translateIoException(uri, ex);
+        } catch (UncheckedIOException ex) {
+            rethrowLocalFailureIfPresent(upload);
+            throw translateIoException(uri, ex.getCause());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw ApiClientException.interrupted(uri, ex);
+        } catch (RuntimeException ex) {
+            rethrowLocalFailureIfPresent(upload);
+            throw ex;
+        }
+    }
+
+    private static void rethrowLocalFailureIfPresent(MatchUploadBody upload) {
+        Throwable localFailure = upload.localFailure();
+        if (localFailure == null) {
+            return;
+        }
+        if (localFailure instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (localFailure instanceof Error error) {
+            throw error;
+        }
+        throw new UploadValidationException(
+                UploadValidationException.Kind.INVALID_FILE,
+                "Não foi possível ler o arquivo durante o envio.",
+                localFailure);
     }
 
     private String requireSuccess(HttpResponse<String> response, URI uri, int minStatus, int maxStatus) {
