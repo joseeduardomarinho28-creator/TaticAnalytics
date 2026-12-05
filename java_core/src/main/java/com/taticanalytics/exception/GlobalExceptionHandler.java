@@ -19,10 +19,15 @@ import org.slf4j.LoggerFactory;
 // LIBRARY: Spring Web & HTTP 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.server.ResponseStatusException;
 
 // PURPOSE:
 // This class acts as a global "safety net" or "interceptor" for your entire API.
@@ -100,9 +105,40 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(body, HttpStatus.BAD_REQUEST);
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Object> handleResponseStatus(ResponseStatusException ex) {
+        return clientError(HttpStatus.valueOf(ex.getStatusCode().value()), ex.getReason());
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Object> handleUploadTooLarge() {
+        return clientError(HttpStatus.PAYLOAD_TOO_LARGE,
+                "O arquivo ou a requisição excede o limite de tamanho permitido para upload.");
+    }
+
+    @ExceptionHandler({MultipartException.class, MissingServletRequestPartException.class})
+    public ResponseEntity<Object> handleInvalidMultipart() {
+        return clientError(HttpStatus.BAD_REQUEST,
+                "Envie o arquivo de rastreamento no campo 'file' de uma requisição multipart.");
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<Object> handleUnsupportedMediaType() {
+        return clientError(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Envie o arquivo de rastreamento com Content-Type multipart/form-data.");
+    }
+
+    private ResponseEntity<Object> clientError(HttpStatus status, String message) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("timestamp", LocalDateTime.now());
+        body.put("status", status.value());
+        body.put("error", status.getReasonPhrase());
+        body.put("message", message);
+        return new ResponseEntity<>(body, status);
+    }
+
     // SCENARIO 3: The Ultimate Safety Net (Catch-All)
-    // If a NullPointerException, IOException, or any other completely unexpected crash happens, 
-    // it falls back to this method because all exceptions inherit from the base `Exception` class.
+    // Unexpected failures fall back to this method.
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleGeneralException(Exception ex, WebRequest request) {
 

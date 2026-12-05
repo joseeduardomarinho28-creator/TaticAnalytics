@@ -47,6 +47,7 @@ import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.HeatmapGrid;
 import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.service.AnalyticsService;
+import com.taticanalytics.service.MatchStore;
 import com.taticanalytics.util.MatchConstants;
 import org.slf4j.LoggerFactory;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -84,7 +85,7 @@ public class AnalyticsControllerTest {
     // `@Service`). The `AnalyticsController` receives its dependencies through its constructor,
     // and Spring fetches them from its container.
     // But `@WebMvcTest` loads ONLY the web layer, so the real `AnalyticsService` and
-    // `JsonFrameParser` are NOT in the container, and the controller could not be created.
+    // `MatchStore` are NOT in the container, and the controller could not be created.
     // `@MockBean` solves this: it creates a MOCK (a stand-in object with the same methods as the
     // real class, but that does nothing real) and puts it in the container in place of the real one.
     //
@@ -94,13 +95,13 @@ public class AnalyticsControllerTest {
     private AnalyticsService analyticsService;
 
     @MockBean
-    private JsonFrameParser frameParser;
+    private MatchStore matches;
 
     // ANNOTATION: `@Test`
     // Marks the method as a test case. Without it, JUnit would ignore the method.
     //
     // SYNTAX: `throws Exception`
-    // `frameParser.loadSampleData()` and `mockMvc.perform(...)` declare that they may throw
+    // `matches.sample()` and `mockMvc.perform(...)` declare that they may throw
     // checked exceptions. Instead of catching them, the test just passes them up: if one is
     // thrown, the test fails.
     @Test
@@ -115,8 +116,8 @@ public class AnalyticsControllerTest {
 
         // LEARNING NOTE: `when(...).thenReturn(...)`
         // Read it as a sentence: "WHEN this method is called on the mock, THEN return this value."
-        // The controller always calls the parser first, so we teach the fake parser to answer.
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        // The controller retrieves the sample from the match store before calculating stats.
+        when(matches.sample()).thenReturn(frames);
 
         // Same idea for the service: "when it is called with these frames and player id 7, return
         // stats with a total distance of 12.5 and a max speed of 5.0".
@@ -204,7 +205,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE: Teach the mocks. Team 10 held the ball for 2.0s and team 20 for 3.0s.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerTeam(frames))
                 .thenReturn(Map.of(10, 2.0, 20, 3.0));
 
@@ -230,7 +231,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE: Stub the two-argument method for the requested radius.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerTeam(frames, radius))
                 .thenReturn(Map.of(10, 4.0));
 
@@ -253,7 +254,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE: Player 1 held the ball for 4.5s and player 2 for 1.5s.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerPlayer(frames))
                 .thenReturn(Map.of(1, 4.5, 2, 1.5));
 
@@ -273,7 +274,7 @@ public class AnalyticsControllerTest {
     public void shouldUseCustomRadiusWhenRadiusIsProvidedForPlayers(double radius) throws Exception {
 
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.calculatePossessionTimePerPlayer(frames, radius))
                 .thenReturn(Map.of(1, 6.0));
 
@@ -303,7 +304,7 @@ public class AnalyticsControllerTest {
         // LEARNING NOTE: We build a REAL `HeatmapGrid` here (it is just a data holder, not a
         // service), so it is fine to use it instead of mocking it.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.generatePlayerHeatmap(frames, 7))
                 .thenReturn(new HeatmapGrid(2, 3, 105.0, 68.0));
 
@@ -339,7 +340,7 @@ public class AnalyticsControllerTest {
         // If the controller used a different fallback, the stub would not match and the response
         // would be empty, so the test would fail.
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.generatePlayerHeatmap(frames, 7, 20,
                 MatchConstants.DEFAULT_GRID_COLS, MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH))
                 .thenReturn(new HeatmapGrid(20, MatchConstants.DEFAULT_GRID_COLS,
@@ -360,7 +361,7 @@ public class AnalyticsControllerTest {
     @Test
     void shouldFillMissingHeatmapParametersWithDefaultsWhenOnlyFieldWidthIsProvided() throws Exception {
         List<FrameData> frames = List.of();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         HeatmapGrid heatmap = new HeatmapGrid(MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
                 100.0, MatchConstants.FIELD_WIDTH);
         when(analyticsService.generatePlayerHeatmap(frames, 7, MatchConstants.DEFAULT_GRID_ROWS,
@@ -384,7 +385,7 @@ public class AnalyticsControllerTest {
 
         // ARRANGE
         List<FrameData> frames = new ArrayList<>();
-        when(frameParser.loadSampleData()).thenReturn(frames);
+        when(matches.sample()).thenReturn(frames);
         when(analyticsService.generatePlayerHeatmap(frames, 7, rows, cols, 100.0, 60.0))
                 .thenReturn(new HeatmapGrid(rows, cols, 100.0, 60.0));
 
@@ -413,7 +414,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.message")
                         .value("Parameter '" + parameter + "' must be an integer between 1 and 100 inclusive"));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @ParameterizedTest
@@ -429,7 +430,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.message")
                         .value("Parameter '" + parameter + "' must be a finite number greater than 0"));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @Test
@@ -442,7 +443,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.error").value("Bad Request"))
                 .andExpect(jsonPath("$.message").value("Parameter 'fieldHeight' must be a finite number greater than 0"));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @ParameterizedTest
@@ -457,7 +458,7 @@ public class AnalyticsControllerTest {
                             .value("Parameter 'radius' must be a finite number strictly between 0 and 50 meters"));
         }
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     @ParameterizedTest
@@ -479,7 +480,7 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.error").value("Invalid Parameter Type"))
                 .andExpect(jsonPath("$.message").value("Parameter '" + parameter + "' should be of type " + type));
 
-        verifyNoInteractions(frameParser, analyticsService);
+        verifyNoInteractions(matches, analyticsService);
     }
 
     // =====================================================================
@@ -489,7 +490,7 @@ public class AnalyticsControllerTest {
     // TESTING: Simulating a failure with `thenThrow`
     // `when(...).thenReturn(...)` teaches a mock to answer normally. `when(...).thenThrow(...)`
     // teaches it to FAIL. Here we simulate the sample file being unreadable (for example, missing
-    // from disk), which makes `frameParser.loadSampleData()` throw an `IOException`.
+    // from disk), which makes `matches.sample()` throw an `IOException`.
     //
     // The controller does not catch it (it just declares `throws IOException`), so the exception
     // goes up to the catch-all `handleGeneralException` in `GlobalExceptionHandler`, which must
@@ -502,10 +503,10 @@ public class AnalyticsControllerTest {
     @ValueSource(strings = {"/api/v1/analytics/player/7/stats", "/api/v1/analytics/players"})
     public void shouldReturnInternalServerErrorWhenSampleDataCannotBeLoaded(String path) throws Exception {
 
-        // ARRANGE: Make the fake parser fail.
+        // ARRANGE: Make sample loading fail.
         // Mockito only accepts a checked exception here if the real method declares it
-        // (`loadSampleData() throws IOException`), which protects us from impossible scenarios.
-        when(frameParser.loadSampleData()).thenThrow(new IOException("sample file not found"));
+        // (`sample() throws IOException`), which protects us from impossible scenarios.
+        when(matches.sample()).thenThrow(new IOException("sample file not found"));
 
         // ACT + ASSERT: `isInternalServerError()` checks that the HTTP status code is 500.
         // SECURITY NOTE: The message is the generic text from the handler. We also prove that the
@@ -530,7 +531,7 @@ public class AnalyticsControllerTest {
             }
         };
         MockMvc realMvc = MockMvcBuilders
-                .standaloneSetup(new AnalyticsController(new AnalyticsService(), failingRealParser))
+                .standaloneSetup(new AnalyticsController(new AnalyticsService(), new MatchStore(failingRealParser)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -579,7 +580,7 @@ public class AnalyticsControllerTest {
         int expectedEntityCount = realService.listEntities(cliFrames).size();
 
         MockMvc realMvc = MockMvcBuilders
-                .standaloneSetup(new AnalyticsController(realService, realParser))
+                .standaloneSetup(new AnalyticsController(realService, new MatchStore(realParser)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 

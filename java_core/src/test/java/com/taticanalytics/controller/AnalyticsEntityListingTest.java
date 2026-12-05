@@ -1,6 +1,6 @@
 package com.taticanalytics.controller;
 
-import com.taticanalytics.io.JsonFrameParser;
+import com.taticanalytics.service.MatchStore;
 import com.taticanalytics.model.Ball;
 import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.Player;
@@ -30,7 +30,7 @@ class AnalyticsEntityListingTest {
     private MockMvc mockMvc;
 
     @MockBean
-    private JsonFrameParser frameParser;
+    private MatchStore matches;
 
     @Test
     void shouldListAllEntityTypesWithFrameCountsAsJson() throws Exception {
@@ -47,7 +47,7 @@ class AnalyticsEntityListingTest {
         FrameData third = new FrameData(3, 0.2);
         third.addEntity(new Player(1000, 10, 10, 2));
         third.addEntity(new Ball(0, 12, 10));
-        when(frameParser.loadSampleData()).thenReturn(List.of(first, second, third));
+        when(matches.sample()).thenReturn(List.of(first, second, third));
 
         mockMvc.perform(get("/api/v1/analytics/players"))
                 .andExpect(status().isOk())
@@ -61,12 +61,12 @@ class AnalyticsEntityListingTest {
                         ]
                         """, true));
 
-        verify(frameParser).loadSampleData();
+        verify(matches).sample();
     }
 
     @Test
     void shouldReturnAnEmptyJsonArrayForAMatchWithoutEntities() throws Exception {
-        when(frameParser.loadSampleData()).thenReturn(List.of(new FrameData(1, 0.0)));
+        when(matches.sample()).thenReturn(List.of(new FrameData(1, 0.0)));
 
         mockMvc.perform(get("/api/v1/analytics/players"))
                 .andExpect(status().isOk())

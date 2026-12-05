@@ -8,6 +8,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
@@ -77,12 +78,20 @@ public class JsonFrameParser {
     // The Jackson engine that does the heavy lifting of reading JSON.
     // ObjectMapper is thread-safe after configuration, so a single final instance is reused.
     private final ObjectMapper objectMapper;
+    private final ObjectReader uploadReader;
 
     public JsonFrameParser() {
         this.objectMapper = new ObjectMapper();
         // TA-50 / v1 contract: reject unexpected extra fields at root, frame, and entity levels.
         // (`match_info` stays as optional JsonNode metadata on the root DTO.)
         this.objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
+        this.uploadReader = objectMapper.readerFor(TrackingFileDTO.class)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }
+
+    /** Parses a complete uploaded tracking document through the same validation as the sample. */
+    public List<FrameData> parseUpload(InputStream inputStream) throws IOException {
+        return parseInputStream(inputStream, uploadReader, "Failed to parse uploaded tracking JSON", null);
     }
 
     // PURPOSE:
@@ -185,9 +194,14 @@ public class JsonFrameParser {
 
     private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken)
             throws IOException {
+        return parseInputStream(inputStream, objectMapper.readerFor(TrackingFileDTO.class), sourcePrefix, sourceToken);
+    }
+
+    private List<FrameData> parseInputStream(InputStream inputStream, ObjectReader reader,
+                                             String sourcePrefix, String sourceToken) throws IOException {
         TrackingFileDTO trackingFile;
         try {
-            trackingFile = objectMapper.readValue(inputStream, TrackingFileDTO.class);
+            trackingFile = reader.readValue(inputStream);
         } catch (JsonProcessingException e) {
             throw new IOException(sourcePrefix + ": " + formatJacksonError(e), e);
         } catch (IOException e) {
