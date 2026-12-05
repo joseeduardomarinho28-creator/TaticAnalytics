@@ -43,7 +43,7 @@ The project has two entry points today:
 - A **standalone console application** (`Main`), the original MVP, used for quick verification and batch inspection of tracking data.
 - A **Spring Boot REST API** (`Application`), which exposes the same analytics engine (`AnalyticsService`) over HTTP endpoints.
 
-Its internal design separates domain modeling, data loading, and analytical logic. The Python CV tools can export compatible JSON from calibrated observations. The console and HTTP entry points use the bundled sample, and Java callers can load an external tracking file directly via `JsonFrameParser.loadFromFile(Path)`.
+Its internal design separates domain modeling, data loading, and analytical logic. The Python CV tools can export compatible JSON from calibrated observations. The console entry point uses the bundled sample, the REST API serves the bundled sample by default and accepts uploaded tracking JSON files via `POST /api/v1/analytics/matches` (TA-81), and Java callers can load an external tracking file directly via `JsonFrameParser.loadFromFile(Path)`.
 
 ---
 
@@ -58,8 +58,8 @@ Its internal design separates domain modeling, data loading, and analytical logi
 - **Spatial heatmap generation** per player (`HeatmapGrid`), with configurable grid resolution and field dimensions.
 - **Strategy pattern in the analytics (TA-77)**: each metric algorithm (distance/speed, possession, heatmap) lives in its own class behind the `MetricCalculationStrategy<T>` interface. `AnalyticsService` delegates metric calculations to these strategies. See [Design pattern: Strategy](#design-pattern-strategy-ta-77).
 - **Observer pattern for possession (TA-78).** Java callers can subscribe to changes of possessor. The console prints a timeline for the bundled match. See [Observer pattern](#observer-pattern-ta-78).
-- A **Spring Boot REST API** (`AnalyticsController`) exposing tracked entities, player stats, possession (per player/team), and heatmaps.
-- **Global exception handling** (`GlobalExceptionHandler`) returning standardized JSON error responses instead of raw stack traces.
+- A **Spring Boot REST API** (`AnalyticsController` + `MatchStore`) exposing tracked entities, player stats, possession (per player/team), heatmaps, and multipart match uploads (`POST /api/v1/analytics/matches`) with optional `matchId` selection and bounded in-memory retention (TA-81).
+- **Global exception handling** (`GlobalExceptionHandler`) returning standardized JSON error responses (`400`, `404`, `413`, `415`, `500`) instead of raw stack traces while logging sanitized diagnostics server-side.
 - **CORS configuration** (`WebConfig`) allowing cross-origin requests to the API.
 - An **export service** (`ExportService`, a Spring `@Service`) that writes results to JSON and CSV files. The console app uses it to export player stats to CSV when given an output path. See [Running the Project](#running-the-project).
 
@@ -89,7 +89,7 @@ Its internal design separates domain modeling, data loading, and analytical logi
 ```
 
 - **`model`** — domain entities representing the state of the field at a given moment, plus output objects (`TrackedEntitySummary`, `PlayerStats`, `HeatmapGrid`).
-- **`service`** — `AnalyticsService`, the facade that exposes the analytics.
+- **`service`** — `AnalyticsService` (the analytics facade) and `MatchStore` (lazy cache for the bundled sample plus bounded FIFO in-memory store for uploaded matches).
 - **`service.strategy`** — the analytics algorithms themselves (kinematic calculations, possession state machine, heatmap generation), one class per algorithm behind a common interface (TA-77).
 - **`service.event`** — the possession event, observer contract, and timeline collector (TA-78).
 - **`io`** — the unified DTO-based JSON parser used by both the console app and the REST API (`JsonFrameParser`, `io.dto.*`) and the export service (`ExportService`).
@@ -97,7 +97,7 @@ Its internal design separates domain modeling, data loading, and analytical logi
 - **`controller`** — the REST API surface (`AnalyticsController`).
 - **`config`** — Spring web configuration (`WebConfig`, CORS).
 - **`exception`** — centralized error handling (`GlobalExceptionHandler`).
-- **`util`** — shared constants (`MatchConstants`).
+- **`util`** — shared constants (`MatchConstants`) and log text sanitization (`LogSanitizer`).
 - **root (`Main`, `Application`)** — the two entry points: console app and Spring Boot web app.
 
 `AnalyticsService` operates entirely on domain objects and has no dependency on how the tracking data was loaded — `JsonFrameParser` handles ingestion for both `Main` and `AnalyticsController`.
@@ -157,7 +157,7 @@ flowchart TD
     E --> G4["Possession change events observed by Main"]
 ```
 
-Both entry points call `JsonFrameParser.loadSampleData()` to read the bundled tracking file through the same parsing and validation pipeline. The parser produces a list of `FrameData` objects populated with domain entities (`Player`, `Referee`, `Ball`). The caller passes the frames to `AnalyticsService` for kinematics, possession, and heatmaps. `Main` prints the results and possession timeline, and can export player stats as CSV. `AnalyticsController` serializes its results as JSON over HTTP.
+`Main` calls `JsonFrameParser.loadSampleData()` directly, while `AnalyticsController` resolves frames through `MatchStore`, which lazily caches the bundled sample and stores up to four uploaded tracking files parsed via `JsonFrameParser.parseUpload(InputStream)`. The parser produces a list of `FrameData` objects populated with domain entities (`Player`, `Referee`, `Ball`). The caller passes the frames to `AnalyticsService` for kinematics, possession, and heatmaps. `Main` prints the results and possession timeline, and can export player stats as CSV. `AnalyticsController` serializes its results as JSON over HTTP.
 
 ---
 
@@ -247,15 +247,23 @@ classDiagram
 - `PossessionObserver` defines `onPossessionChange(PossessionChangeEvent event)`.
 - `PossessionTimelineObserver` collects events in arrival order and returns an immutable snapshot from `getEvents()`. `Main` creates one for its possession calculation.
 
+### `MatchStore` (TA-81)
+
+**Package:** `com.taticanalytics.service`
+
+**Responsibility:** lazily caches the bundled sample (`sample()`) and keeps the 4 most recently uploaded matches in memory (`register(InputStream)`, `find(String)`). Upload parsing is serialized per instance while readers continue querying already-loaded matches. When full, the oldest upload is evicted only after a new upload parses cleanly; rejected uploads leave cached matches untouched. Uploaded match IDs live until evicted or until the instance restarts.
+
+**Relationships:** uses `JsonFrameParser`; consumed by `AnalyticsController`.
+
 ### `JsonFrameParser`
 
 **Package:** `com.taticanalytics.io`
 
-**Responsibility:** unified Spring `@Component` (also instantiable directly in plain Java) used by both the console app (`Main`) and the REST API (`AnalyticsController`). It deserializes tracking JSON from raw strings, disk files (`Path`), or classpath resources with Jackson and maps the DTOs into the domain model through one pipeline. Per-frame progress is logged at `DEBUG` level, unknown entity types are logged at `WARN` level and ignored, unexpected extra fields are rejected per the v1 contract, and missing required root/frame/entity fields or I/O failures raise `IOException` (or `FileNotFoundException` for a missing classpath resource) with diagnostic context. See [Validation on load](#validation-on-load-ta-76).
+**Responsibility:** unified Spring `@Component` (also instantiable directly in plain Java) used by both the console app (`Main`) and the REST API (`AnalyticsController` via `MatchStore`). It deserializes tracking JSON from raw strings, disk files (`Path`), classpath resources, or uploaded streams (`parseUpload(InputStream)`) with Jackson and maps the DTOs into the domain model through one pipeline. Per-frame progress is logged at `DEBUG` level, unknown entity types are sanitized, capped per parse, logged at `WARN` level, and ignored, unexpected extra fields are rejected per the v1 contract, invalid JSON or contract violations throw `InvalidTrackingDataException` (a subclass of `IOException`), and stream/filesystem failures throw `IOException` (or `FileNotFoundException` for a missing classpath resource) with diagnostic context. See [Validation on load](#validation-on-load-ta-76).
 
-**Main methods:** `parseJsonString(String jsonContent)`, `loadFromFile(Path filePath)`, `loadFromClasspath(String resourceName)`, `loadSampleData()`.
+**Main methods:** `parseUpload(InputStream inputStream)`, `parseJsonString(String jsonContent)`, `loadFromFile(Path filePath)`, `loadFromClasspath(String resourceName)`, `loadSampleData()`.
 
-**Relationships:** produces `List<FrameData>`; consumed by `Main` and `AnalyticsController`; uses `CoordinateSanitizer` and `FrameIntegrityChecker`.
+**Relationships:** produces `List<FrameData>`; consumed by `Main` and `MatchStore`; uses `CoordinateSanitizer`, `FrameIntegrityChecker`, and `LogSanitizer`.
 
 ### `TrackingFileDTO` / `FrameDataDTO` / `EntityDTO`
 
@@ -303,9 +311,9 @@ classDiagram
 
 **Package:** `com.taticanalytics.controller`
 
-**Responsibility:** exposes `AnalyticsService`'s capabilities as a REST API under `/api/v1/analytics`. See [REST API](#rest-api) for the endpoint list.
+**Responsibility:** exposes `AnalyticsService`'s capabilities and multipart match uploads as a REST API under `/api/v1/analytics`. See [REST API](#rest-api) for the endpoint list.
 
-**Relationships:** depends on `AnalyticsService` and `JsonFrameParser` via constructor injection.
+**Relationships:** depends on `AnalyticsService` and `MatchStore` via constructor injection.
 
 ### `WebConfig`
 
@@ -317,7 +325,7 @@ classDiagram
 
 **Package:** `com.taticanalytics.exception`
 
-**Responsibility:** maps parameter type mismatches and `IllegalArgumentException` to HTTP 400. For unexpected exceptions (including `IOException` from `JsonFrameParser`) it logs the underlying exception server-side (TA-67) and returns a generic HTTP 500 JSON response.
+**Responsibility:** maps parameter type mismatches, `IllegalArgumentException`, and invalid multipart requests to HTTP 400; `ResponseStatusException` to its HTTP status (400 for invalid uploaded tracking JSON with a friendly client message and a sanitized `WARN` diagnostic server-side, 404 for unknown/evicted `matchId`); `MaxUploadSizeExceededException` to HTTP 413; and `HttpMediaTypeNotSupportedException` to HTTP 415. For unexpected exceptions (including internal `IOException` failures while reading the sample or an upload stream) it logs the underlying exception server-side at `ERROR` (TA-67) and returns a generic HTTP 500 JSON response.
 
 ### `Entity` *(abstract)*
 
@@ -445,24 +453,30 @@ Subscriptions belong to the strategy instance. For a timeline scoped to one calc
 
 | Method | Returns | Description |
 | --- | --- | --- |
-| `parseJsonString(String jsonContent)` | `List<FrameData>` | Deserializes a JSON string into DTOs, validates contract/TA-76 rules, and maps it into the domain model. Throws `IOException` on malformed JSON, extra properties, or missing required fields. |
-| `loadFromFile(Path filePath)` | `List<FrameData>` | Loads and parses a tracking JSON file from disk. Logs the failure and throws `IOException` with the file path in the message and the underlying `IOException` as cause. |
-| `loadFromClasspath(String resourceName)` | `List<FrameData>` | Reads a bundled classpath resource (relative to `src/main/resources`) and parses it. Throws `FileNotFoundException` with the resource name if missing, or `IOException` with the resource name and cause if reading/parsing fails. |
+| `parseUpload(InputStream inputStream)` | `List<FrameData>` | Parses a complete uploaded tracking JSON stream (rejecting trailing tokens) through the unified validation pipeline. Throws `InvalidTrackingDataException` (subclass of `IOException`) on malformed JSON, invalid UTF-8, extra properties, or contract violations, and plain `IOException` on underlying stream read failures. |
+| `parseJsonString(String jsonContent)` | `List<FrameData>` | Deserializes a JSON string into DTOs, validates contract/TA-76 rules, and maps it into the domain model. Throws `InvalidTrackingDataException` (subclass of `IOException`) on malformed JSON, extra properties, or missing required fields. |
+| `loadFromFile(Path filePath)` | `List<FrameData>` | Loads and parses a tracking JSON file from disk. Throws `FileNotFoundException` if missing, `InvalidTrackingDataException` for invalid JSON/contract data, or `IOException` for filesystem errors, with the file path in the message and the underlying cause chained. |
+| `loadFromClasspath(String resourceName)` | `List<FrameData>` | Reads a bundled classpath resource (relative to `src/main/resources`) and parses it. Throws `FileNotFoundException` with the resource name if missing, or `IOException` (`InvalidTrackingDataException` for invalid JSON/contract data) with the resource name and cause if reading/parsing fails. |
 | `loadSampleData()` | `List<FrameData>` | Convenience method that loads and parses the bundled `tracking_sample.json` from the classpath. |
 
 ---
 
 ## REST API
 
-Base path: `/api/v1/analytics`. All endpoints currently operate on the sample dataset (`tracking_sample.json`) loaded via `JsonFrameParser.loadSampleData()` — there is no way yet to submit a different match/tracking file through the API.
+Base path: `/api/v1/analytics`. Clients can upload a v1 tracking JSON file with `POST /api/v1/analytics/matches` and pass the returned `matchId` to any of the five `GET` analytics endpoints (TA-81). When `matchId` is omitted, every `GET` endpoint continues to operate on the bundled sample dataset (`tracking_sample.json`).
 
-| Method | Path | Query Params | Description |
+| Method | Path | Query Params / Body | Description |
 | --- | --- | --- | --- |
-| `GET` | `/players` | — | Lists the distinct players, referees, and ball observed in the match. |
-| `GET` | `/player/{id}/stats` | — | Returns `PlayerStats` (distance, max speed) for the given player `id`. |
-| `GET` | `/possession/players` | `radius` | Returns possession time per player (`Map<Integer, Double>`). |
-| `GET` | `/possession/teams` | `radius` | Returns possession time per team (`Map<Integer, Double>`). |
-| `GET` | `/player/{id}/heatmap` | `rows`, `cols`, `fieldWidth`, `fieldHeight` | Returns a `HeatmapGrid` for the given player `id`. |
+| `POST` | `/matches` | `multipart/form-data` part `file` | Parses and registers an uploaded tracking JSON v1 document; returns `201 Created` with `{"matchId": "<UUID>"}`. |
+| `GET` | `/players` | `matchId` (optional) | Lists the distinct players, referees, and ball observed in the match. |
+| `GET` | `/player/{id}/stats` | `matchId` (optional) | Returns `PlayerStats` (distance, max speed) for the given player `id`. |
+| `GET` | `/possession/players` | `radius`, `matchId` (optional) | Returns possession time per player (`Map<Integer, Double>`). |
+| `GET` | `/possession/teams` | `radius`, `matchId` (optional) | Returns possession time per team (`Map<Integer, Double>`). |
+| `GET` | `/player/{id}/heatmap` | `rows`, `cols`, `fieldWidth`, `fieldHeight`, `matchId` (optional) | Returns a `HeatmapGrid` for the given player `id`. |
+
+**Match uploads and retention (TA-81).** `POST /api/v1/analytics/matches` parses the `file` multipart field through `JsonFrameParser.parseUpload(InputStream)` (rejecting trailing JSON tokens, extra properties, invalid UTF-8, and missing required v1 fields). Each API instance keeps the **4 most recently uploaded matches** in memory alongside the bundled sample. Once full, the next valid upload evicts the oldest uploaded match; a rejected upload never evicts existing matches. Uploaded `matchId` values remain valid until evicted or until the API restarts.
+
+Default multipart limits are **20 MiB per file** and **21 MiB per request**, configurable via `spring.servlet.multipart.max-file-size` and `spring.servlet.multipart.max-request-size`.
 
 `GET /api/v1/analytics/players` returns `200 OK` with a JSON array sorted by ascending `id`, then alphabetically by `type`. Each `(id, type)` pair has one entry. The player selector filters the response to entries where `type == "player"`. JSON object properties can appear in any order.
 
@@ -484,25 +498,33 @@ Each query parameter is optional and uses its own default when omitted. [TA-68 i
 
 | Query parameter | Accepted value | Default |
 | --- | --- | --- |
+| `matchId` (all five `GET` endpoints) | UUID returned by `POST /api/v1/analytics/matches` | Bundled sample (`tracking_sample.json`) |
 | `radius` (both possession endpoints) | Finite number in meters, strictly between 0 and 50 | 2 m |
 | `rows` | Integer from 1 through 100, inclusive | 10 |
 | `cols` | Integer from 1 through 100, inclusive | 15 |
 | `fieldWidth` (x-axis extent) | Finite number in meters, strictly greater than 0 | 105 m |
 | `fieldHeight` (y-axis extent) | Finite number in meters, strictly greater than 0 | 68 m |
 
-`GlobalExceptionHandler` returns JSON with `timestamp`, `status`, `error`, and `message`. A type mismatch and a numeric value outside the allowed range both produce HTTP 400.
+`GlobalExceptionHandler` returns JSON with `timestamp`, `status`, `error`, and `message`.
 
-| Request (relative to the API base path) | `error` | `message` |
-| --- | --- | --- |
-| `/player/abc/stats` | `Invalid Parameter Type` | `Parameter 'id' should be of type int` |
-| `/player/7/heatmap?rows=1.5` | `Invalid Parameter Type` | `Parameter 'rows' should be of type Integer` |
-| `/possession/players?radius=-1` or `/possession/teams?radius=50` | `Bad Request` | `Parameter 'radius' must be a finite number strictly between 0 and 50 meters` |
-| `/player/7/heatmap?rows=-1` | `Bad Request` | `Parameter 'rows' must be an integer between 1 and 100 inclusive` |
-| `/player/7/heatmap?fieldHeight=Infinity` | `Bad Request` | `Parameter 'fieldHeight' must be a finite number greater than 0` |
+| Request / condition (relative to the API base path) | HTTP | `error` | `message` |
+| --- | --- | --- | --- |
+| `/player/abc/stats` | `400` | `Invalid Parameter Type` | `Parameter 'id' should be of type int` |
+| `/player/7/heatmap?rows=1.5` | `400` | `Invalid Parameter Type` | `Parameter 'rows' should be of type Integer` |
+| `/possession/players?radius=-1` or `/possession/teams?radius=50` | `400` | `Bad Request` | `Parameter 'radius' must be a finite number strictly between 0 and 50 meters` |
+| `/player/7/heatmap?rows=-1` | `400` | `Bad Request` | `Parameter 'rows' must be an integer between 1 and 100 inclusive` |
+| `/player/7/heatmap?fieldHeight=Infinity` | `400` | `Bad Request` | `Parameter 'fieldHeight' must be a finite number greater than 0` |
+| `POST /matches` with invalid JSON, invalid UTF-8, or v1 parser validation error | `400` | `Bad Request` | `Arquivo de rastreamento inválido. Envie um documento JSON no formato v1.` |
+| `POST /matches` missing multipart part `file` or malformed multipart body | `400` | `Bad Request` | `Envie o arquivo de rastreamento no campo 'file' de uma requisição multipart.` |
+| Any `GET` endpoint with empty, unknown, or evicted `matchId` | `404` | `Not Found` | `Partida não encontrada. Confira o matchId ou envie o arquivo novamente.` |
+| `POST /matches` exceeding `max-file-size` or `max-request-size` | `413` | `Payload Too Large` | `O arquivo ou a requisição excede o limite de tamanho permitido para upload.` |
+| `POST /matches` with `Content-Type` other than `multipart/form-data` | `415` | `Unsupported Media Type` | `Envie o arquivo de rastreamento com Content-Type multipart/form-data.` |
 
-An unexpected exception, such as a failure to load the sample, returns HTTP 500 with `error` set to `Internal Server Error` and a generic message. The server logs the underlying exception.
+For `400` upload rejections, the API preserves the friendly client message while logging a sanitized, length-bounded parser diagnostic (field/line/column) at `WARN` level server-side. Genuine internal I/O failures while reading the sample or an upload stream, as well as other unexpected exceptions, return HTTP `500` with `error` set to `Internal Server Error` and a generic message, and are logged once at `ERROR` level.
 
-CORS allows all origins for `/api/**` during development. See [WebConfig](../java_core/src/main/java/com/taticanalytics/config/WebConfig.java) for the configured methods and headers.
+**Oversized uploads (`413`) and HTTP/1.1 clients (Java 17).** The server enforces multipart size limits and keeps Tomcat's bounded swallow limit (`max-swallow-size`) rather than draining unbounded request bodies. When an upload exceeds the limit by more than the swallow buffer over HTTP/1.1, Tomcat may close the TCP connection right after writing the `413` response. In loopback verification, `curl.exe` and Python `http.client` reliably receive `413`, whereas JDK 17's `java.net.http.HttpClient` can raise an `IOException` before reading the `413` status (both with and without `expectContinue(true)`). Clients should validate the file size locally before uploading (20 MiB default) and treat an `IOException` during upload as a potential early close after server-side size rejection instead of relying solely on HTTP `413`.
+
+**Local loopback vs. exposing the API.** CORS currently allows all origins (`*`) for `/api/**` (scoping is tracked under [TA-83 / issue #43](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/43)), and `POST /api/v1/analytics/matches` has no authentication yet. Running with `--server.address=127.0.0.1` restricts access to local loopback, whereas omitting `--server.address` binds to all network interfaces (`0.0.0.0`), allowing any reachable client or browser origin to upload four files and evict cached matches. Keep the server bound to `127.0.0.1` for local development and do not expose it directly on external networks without authentication, restricted CORS, and a reverse proxy. See [WebConfig](../java_core/src/main/java/com/taticanalytics/config/WebConfig.java) for the configured methods and headers.
 
 ---
 
@@ -550,7 +572,7 @@ The sample was also regenerated with 30 frames and 8 players (4 per team, plus t
 | Parsed coordinate more than 2 m outside (for example `x: 960` in pixels), or a non-finite coordinate | The entity is **discarded** from that frame, with a `WARN`. The frame itself is kept. |
 | Missing required field (`frames`, `frame_id`, `timestamp`, entity `type`/`id`/`x`/`y`, or player `team_id`), null frame/entity entry, or non-finite `timestamp` | The **whole load is rejected** with an `IOException` and a concise message distinguishing 1-based entry position from `frame_id`, instead of silently defaulting to zero. |
 | Unexpected extra property at root, frame, or entity level | The **whole load is rejected** with an `IOException` across `parseJsonString`, `loadFromFile`, and `loadFromClasspath`, chaining Jackson's `UnrecognizedPropertyException` as its cause (`match_info` remains optional metadata). |
-| Unknown entity `type` (not `player`, `ball`, or `referee`) | Logged at `WARN` level and **ignored** without failing the file or polluting coordinate counters. |
+| Unknown entity `type` (not `player`, `ball`, or `referee`) | Sanitized (control characters escaped, length truncated), capped per parse (first 10 detailed + aggregated count), logged at `WARN` level, and **ignored** without failing the file or polluting coordinate counters. |
 | Player whose `team_id` is not 1 or 2 | The entity is discarded, with a `WARN`. |
 | A second ball in the same frame | The extra ball is discarded, with a `WARN` (the first one wins). |
 | An `id` already used by another entity in the same frame | The later entity is discarded, with a `WARN` (the first one wins). |
@@ -560,8 +582,8 @@ The sample was also regenerated with 30 frames and 8 players (4 per team, plus t
 - **Missing file or classpath resource:** throws `FileNotFoundException` (a subclass of `IOException`), naming the missing path or resource once (chaining `NoSuchFileException` for missing disk files, and `null` cause when a classpath lookup finds nothing).
 - **Null, empty, or whitespace-only inputs (paths, resource names, or JSON content):** throws `IOException` with a clear message across all three entry points.
 - **Directories:** passing a directory path on disk or a classpath directory (including inside a packaged JAR when directory entries exist) throws `IOException` identifying it as a directory instead of failing as malformed JSON.
-- **Malformed JSON, invalid field types, or unexpected properties:** throws `IOException` with a concise, single-line message (without duplicating paths or leaking internal Java class names) and chains the underlying Jackson exception (`JsonParseException`, `InvalidFormatException`, `MismatchedInputException`, `UnrecognizedPropertyException`) as its cause.
-- **Logging boundary:** `JsonFrameParser` logs entity-level `WARN` messages and per-load summaries, but does not log `ERROR` on load failures. `GlobalExceptionHandler` logs once at `ERROR` and returns a generic HTTP 500; `Main` logs the failure and prints the concise error message to `stderr`.
+- **Malformed JSON, invalid UTF-8, invalid field types, or unexpected properties:** throws `InvalidTrackingDataException` (a subclass of `IOException`) with a concise, single-line, sanitized message (without duplicating paths or leaking internal Java class names) and chains the underlying Jackson or charset exception (`JsonParseException`, `InvalidFormatException`, `MismatchedInputException`, `UnrecognizedPropertyException`, `CharConversionException`) as its cause. Underlying stream or disk read failures remain plain `IOException`, allowing the REST layer to return HTTP `500` instead of `400`.
+- **Logging boundary:** `JsonFrameParser` logs sanitized, bounded entity-level `WARN` messages and per-load summaries, but does not log `ERROR` on load failures. `GlobalExceptionHandler` logs sanitized `WARN` diagnostics for rejected uploads (`400`/`404`/`413`/`415`), logs once at `ERROR` for unexpected or internal I/O failures (`500`), and `Main` logs the failure and prints the concise error message to `stderr`.
 
 **Preserved legacy tolerances (versus `validate_output.py`):** While `cv_pipeline/src/validate_output.py` enforces the full producer contract, `JsonFrameParser` preserves these legacy tolerances so existing fixtures and valid payloads continue to load:
 
@@ -608,16 +630,32 @@ HeatmapGrid heatmap = analytics.generatePlayerHeatmap(frames, /* entityId */ 7);
 
 ### REST API (via HTTP)
 
+Query the bundled sample (default when `matchId` is omitted):
+
 ```bash
-curl http://localhost:8080/api/v1/analytics/players
-curl http://localhost:8080/api/v1/analytics/player/7/stats
-curl "http://localhost:8080/api/v1/analytics/possession/players?radius=3.5"
-curl http://localhost:8080/api/v1/analytics/possession/teams
-curl "http://localhost:8080/api/v1/analytics/player/7/heatmap?rows=5&cols=8"
-curl -i "http://localhost:8080/api/v1/analytics/possession/teams?radius=50"
+curl http://127.0.0.1:18081/api/v1/analytics/players
+curl http://127.0.0.1:18081/api/v1/analytics/player/7/stats
+curl "http://127.0.0.1:18081/api/v1/analytics/possession/players?radius=3.5"
+curl http://127.0.0.1:18081/api/v1/analytics/possession/teams
+curl "http://127.0.0.1:18081/api/v1/analytics/player/7/heatmap?rows=5&cols=8"
+curl -i "http://127.0.0.1:18081/api/v1/analytics/possession/teams?radius=50"
 ```
 
-Use `curl.exe` in Windows PowerShell. The last request shows the HTTP 400 response for an invalid radius.
+Upload a tracking JSON v1 file from `java_core/` and query the uploaded match (in PowerShell, use `curl.exe` and `ConvertFrom-Json`; see [`java_core/README.md`](../java_core/README.md#enviar-e-selecionar-uma-partida)):
+
+```bash
+MATCH_ID=$(curl --fail-with-body -sS \
+  -F "file=@src/test/resources/tracking_upload.json" \
+  http://127.0.0.1:18081/api/v1/analytics/matches | sed -E 's/.*"matchId":"([^"]+)".*/\1/')
+
+curl "http://127.0.0.1:18081/api/v1/analytics/players?matchId=${MATCH_ID}"
+curl "http://127.0.0.1:18081/api/v1/analytics/player/81/stats?matchId=${MATCH_ID}"
+curl "http://127.0.0.1:18081/api/v1/analytics/possession/players?matchId=${MATCH_ID}&radius=1"
+curl "http://127.0.0.1:18081/api/v1/analytics/possession/teams?matchId=${MATCH_ID}"
+curl "http://127.0.0.1:18081/api/v1/analytics/player/81/heatmap?matchId=${MATCH_ID}&rows=1&cols=1"
+```
+
+In the synthetic fixture (`tracking_upload.json`), player 81 covers `1.5` m and holds possession for `0.5` s. The invalid-radius request above shows the HTTP `400` JSON response.
 
 ---
 
@@ -657,13 +695,13 @@ playerId,teamId,totalDistance,maxSpeed
 
 Distance is in meters and max speed in m/s. If the file cannot be written, `Main` prints a clear message to the error stream and exits with code `1`. The `java_core/output/` folder is ignored by Git.
 
-**Run the REST API:**
+**Run the REST API (local loopback):**
 
 ```bash
-mvn spring-boot:run
+mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081"
 ```
 
-This starts the embedded Tomcat server (default port `8080`) and exposes the endpoints documented in [REST API](#rest-api).
+This starts the embedded Tomcat server bound to loopback (`127.0.0.1:18081`) and exposes the endpoints documented in [REST API](#rest-api). Running `mvn spring-boot:run` without `--server.address` binds to all interfaces on port `8080`; avoid exposing the API beyond loopback until authentication and CORS scoping (TA-83) are in place.
 
 ---
 
@@ -681,9 +719,11 @@ At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cas
 - `AnalyticsServicePossessionObserverTest` — covers event sequences, unsubscription, custom strategies, and player ids in events when time is grouped by team.
 - `PossessionTimelineObserverTest` — checks that a null event is rejected and the collected timeline still contains the preceding event.
 - `AnalyticsServiceHeatmapTest` — covers heatmap cell accumulation, frame-gap handling, non-existent players, and default-dimension fallbacks.
-- `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, and HTTP 500 on the stats and entity listing routes if the sample cannot be loaded.
+- `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, sanitized `WARN` diagnostics for invalid uploaded JSON, and HTTP 500 on sample load or internal upload I/O failures.
 - `AnalyticsEntityListingTest` checks the JSON returned by the entity listing route for populated and empty matches.
-- `JsonFrameParserTest` — covers the unified DTO-based tracking reader across JSON strings, disk files (`Path` with `@TempDir`), and classpath resources (including packaged JARs): I/O and error-formatting paths (missing file/resource, null/empty/blank inputs, directories vs malformed JSON, concise messages with chained causes and no duplicate `ERROR` logs), v1 contract enforcement (root shape, extra fields across all three paths, required root/frame/entity fields with clear position vs `frame_id` labels, unknown entity type `WARN` without polluting sanitizer counters), preserved legacy tolerances, and TA-76 coordinate/frame integrity rules.
+- `MatchUploadIntegrationTest` starts the embedded server on an ephemeral loopback port (`@SpringBootTest`) and covers multipart uploads, `matchId` selection across all five routes while preserving the bundled sample, `400`/`404`/`413`/`415` error handling (including invalid UTF-8 and both multipart limits), FIFO eviction of the 4-match cache, and concurrent uploads.
+- `JsonFrameParserTest` — covers the unified DTO-based tracking reader across JSON strings, disk files (`Path` with `@TempDir`), classpath resources (including packaged JARs), and upload streams (`parseUpload`): I/O vs invalid-data exception separation (`InvalidTrackingDataException` vs `IOException`), error-formatting paths (missing file/resource, null/empty/blank inputs, directories vs malformed JSON, concise messages with chained causes and no duplicate `ERROR` logs), v1 contract enforcement, sanitized and per-parse capped unknown-type `WARN` logs, preserved legacy tolerances, and TA-76 coordinate/frame integrity rules.
+- `LogSanitizerTest` — covers control-character escaping and length truncation for untrusted log inputs.
 - `ExportServiceTest` — covers `ExportService` being picked up by Spring as a bean and the CSV output (header, rows, decimal dot, header-only file for an empty list, creation of missing parent folders, heatmap grid), all written to a temporary folder (`@TempDir`).
 - `FrameDataTest` — covers the encapsulation of `FrameData`: the list returned by `getEntities()` cannot be changed from outside (`UnsupportedOperationException`) and `addEntity` still works.
 - `HeatmapGridTest` — covers the encapsulation of `HeatmapGrid`: changing the matrix returned by `getGrid()` does not change the heatmap (deep copy), and, since TA-76, a position on the far edge counts in the last cell while positions outside the pitch are ignored.
@@ -735,7 +775,7 @@ All three algorithms require `frame.getFrameId() - previousFrameId == 1` before 
 
 ## Current Limitations
 
-- The REST endpoints load the bundled sample for every request. Real-match processing is [planned](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41).
+- Uploaded matches are kept in a bounded in-memory cache (4 matches per instance) without persistence across restarts or authentication; keep the API bound to loopback (`127.0.0.1`) for local use.
 - The console app exports CSV and `ExportService` writes to disk. A download endpoint remains planned, following the [player-list endpoint](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34).
 - Frame gaps can reduce metric totals when observations are missing. [Validation against real CV output](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/42) is planned.
 - `WebConfig` currently allows all origins. [CORS scoping for a real client](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/43) is planned.
@@ -797,6 +837,7 @@ Update the affected documentation in the same pull request as the code that chan
 ## Roadmap
 
 - **Merged.** The REST API validates [query parameters](#rest-api) for both possession endpoints and the heatmap endpoint. [TA-68 implementation](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/pull/91)
+- **Implemented (TA-81).** The REST API accepts uploaded tracking JSON files via `POST /api/v1/analytics/matches` and serves analytics for an uploaded match via `matchId`, while keeping the bundled sample as the default. [Issue #41](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41)
 - **In progress.** Set up the [initial JavaFX desktop module (TA-88)](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/48).
-- **Planned.** [Filter out-of-play and half-time intervals](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/44), [process real matches through the REST API](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/41), and [package the core as a reusable Java library](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/46).
+- **Planned.** [Filter out-of-play and half-time intervals](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/44) and [package the core as a reusable Java library](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/46).
 - **Planned.** Add a REST CSV download after the [player-list endpoint](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues/34).
