@@ -1,0 +1,232 @@
+package com.taticanalytics.frontend.ranking;
+
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.concurrent.ApiTasks;
+import com.taticanalytics.frontend.model.PlayerStats;
+import com.taticanalytics.frontend.model.TrackedEntitySummary;
+
+import javafx.beans.property.ReadOnlyStringWrapper;
+import javafx.beans.value.ObservableValue;
+import javafx.concurrent.Task;
+import javafx.css.PseudoClass;
+import javafx.fxml.FXML;
+import javafx.scene.Node;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableRow;
+import javafx.scene.control.TableView;
+import javafx.scene.layout.VBox;
+import javafx.stage.Window;
+
+/**
+ * Controller of the reusable distance ranking component,
+ * {@code /fxml/ranking/distance-ranking.fxml}.
+ *
+ * <p>Load the FXML directly or through {@code fx:include}. Nothing is requested until the
+ * user presses the load button or the host calls {@link #load()}. A pending load is
+ * cancelled and its queued callbacks are discarded when the component or any ancestor is
+ * hidden, detached from the scene, or its window closes. Showing the component again leaves
+ * it idle and ready to load. All methods must be called on the JavaFX Application Thread.
+ */
+public final class DistanceRankingController {
+    /** Matches the size of the {@link ApiTasks} pool, so other screens wait behind one request at most. */
+    private static final int MAX_IN_FLIGHT = 2;
+    private static final String IDLE = "Aguardando o carregamento.";
+    private static final String LISTING = "Buscando a lista de jogadores…";
+    private static final String CANCELLED = "Carregamento cancelado.";
+    private static final List<PseudoClass> PODIUM = List.of(
+            PseudoClass.getPseudoClass("first"),
+            PseudoClass.getPseudoClass("second"),
+            PseudoClass.getPseudoClass("third"));
+
+    @FXML
+    private VBox root;
+    @FXML
+    private Button loadButton;
+    @FXML
+    private Button cancelButton;
+    @FXML
+    private ProgressBar progressBar;
+    @FXML
+    private Label statusLabel;
+    @FXML
+    private TableView<RankingEntry> table;
+    @FXML
+    private TableColumn<RankingEntry, String> positionColumn;
+    @FXML
+    private TableColumn<RankingEntry, String> playerColumn;
+    @FXML
+    private TableColumn<RankingEntry, String> teamColumn;
+    @FXML
+    private TableColumn<RankingEntry, String> distanceColumn;
+    @FXML
+    private TableColumn<RankingEntry, String> framesColumn;
+    @FXML
+    private TableColumn<RankingEntry, String> statusColumn;
+
+    private final RankingLoader loader;
+    private ObservableValue<Boolean> windowShowing;
+    private ObservableValue<Boolean> showing;
+
+    public DistanceRankingController() {
+        this(new ApiSource(), DistanceRankingController::runOnApiTasks);
+    }
+
+    DistanceRankingController(RankingLoader.PlayerSource source, RankingLoader.CallRunner runner) {
+        this.loader = new RankingLoader(source, runner, MAX_IN_FLIGHT);
+    }
+
+    @FXML
+    private void initialize() {
+        bind(positionColumn, RankingText::position);
+        bind(playerColumn, RankingText::player);
+        bind(teamColumn, RankingText::team);
+        bind(distanceColumn, RankingText::distance);
+        bind(framesColumn, entry -> Integer.toString(entry.frameCount()));
+        bind(statusColumn, RankingText::status);
+        table.setRowFactory(view -> new TableRow<>() {
+            @Override
+            protected void updateItem(RankingEntry entry, boolean empty) {
+                super.updateItem(entry, empty);
+                int position = empty || entry == null || entry.status() != RankingEntry.Status.MEASURED
+                        ? RankingEntry.UNRANKED
+                        : entry.position();
+                for (int index = 0; index < PODIUM.size(); index++) {
+                    pseudoClassStateChanged(PODIUM.get(index), position == index + 1);
+                }
+            }
+        });
+
+        windowShowing = root.sceneProperty()
+                .flatMap(Scene::windowProperty)
+                .flatMap(Window::showingProperty)
+                .orElse(false);
+        showing = effectiveVisibility(root, windowShowing);
+        showing.addListener((observable, wasShowing, isShowing) -> {
+            if (!isShowing && loader.isLoading()) {
+                stop(IDLE);
+            }
+        });
+        windowShowing.addListener((observable, wasOpen, isOpen) -> {
+            if (!isOpen && loader.isLoading()) {
+                stop(IDLE);
+            }
+        });
+    }
+
+    static ObservableValue<Boolean> effectiveVisibility(Node root, ObservableValue<Boolean> windowShowing) {
+        return windowShowing
+                .flatMap(open -> Boolean.TRUE.equals(open) ? treeVisible(root) : null)
+                .orElse(false);
+    }
+
+    private static ObservableValue<Boolean> treeVisible(Node node) {
+        ObservableValue<Boolean> parentVisible = node.parentProperty()
+                .flatMap(DistanceRankingController::treeVisible)
+                .orElse(true);
+        return node.visibleProperty()
+                .flatMap(visible -> Boolean.TRUE.equals(visible) ? parentVisible : null)
+                .orElse(false);
+    }
+
+    /** Discards the current rows and loads the ranking again. */
+    public void load() {
+        table.getItems().clear();
+        setLoading(true);
+        statusLabel.setText(LISTING);
+        progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+        loader.load(new RankingLoader.Listener() {
+            @Override
+            public void onProgress(int completed, int total) {
+                statusLabel.setText(RankingText.progress(completed, total));
+                progressBar.setProgress((double) completed / total);
+            }
+
+            @Override
+            public void onFinished(RankingLoader.Result result) {
+                // One log entry per load is enough; the rows already mark every failed player.
+                String failure = result.firstFailure() == null ? "" : ApiErrorTranslator.report(result.firstFailure());
+                table.getItems().setAll(result.entries());
+                statusLabel.setText(RankingText.summary(result, failure));
+                setLoading(false);
+            }
+
+            @Override
+            public void onListFailure(Throwable error) {
+                statusLabel.setText(ApiErrorTranslator.report(error));
+                setLoading(false);
+            }
+        });
+    }
+
+    /** Cancels a pending load. Does nothing when idle. */
+    public void cancel() {
+        if (loader.isLoading()) {
+            stop(CANCELLED);
+        }
+    }
+
+    @FXML
+    private void handleLoad() {
+        load();
+    }
+
+    @FXML
+    private void handleCancel() {
+        cancel();
+    }
+
+    private void stop(String message) {
+        loader.cancel();
+        statusLabel.setText(message);
+        setLoading(false);
+    }
+
+    private void setLoading(boolean loading) {
+        loadButton.setDisable(loading);
+        cancelButton.setDisable(!loading);
+        progressBar.setVisible(loading);
+        progressBar.setManaged(loading);
+    }
+
+    private static void bind(TableColumn<RankingEntry, String> column, Function<RankingEntry, String> text) {
+        column.setCellValueFactory(cell -> new ReadOnlyStringWrapper(text.apply(cell.getValue())));
+    }
+
+    private static <T> Runnable runOnApiTasks(Callable<T> call, Consumer<? super T> onSuccess,
+            Consumer<? super Throwable> onFailure) {
+        Task<T> task = ApiTasks.submit(call, onSuccess, onFailure);
+        return task::cancel;
+    }
+
+    /** Creates the client on a worker thread, so configuration errors reach the failure path. */
+    private static final class ApiSource implements RankingLoader.PlayerSource {
+        private AnalyticsApiClient client;
+
+        @Override
+        public List<TrackedEntitySummary> listEntities() {
+            return client().listEntities();
+        }
+
+        @Override
+        public PlayerStats getPlayerStats(int playerId) {
+            return client().getPlayerStats(playerId);
+        }
+
+        private synchronized AnalyticsApiClient client() {
+            if (client == null) {
+                client = new AnalyticsApiClient();
+            }
+            return client;
+        }
+    }
+}
