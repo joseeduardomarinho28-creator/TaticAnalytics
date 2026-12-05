@@ -21,6 +21,8 @@ mvn clean javafx:run
 
 Na tela inicial, clique em **Testar ação** para mudar o texto de `Aguardando o clique.` para `Botão acionado pelo controller.`. Feche a janela para encerrar a execução.
 
+Clique em **Consultar entidades** para chamar `GET /api/v1/analytics/players`. A demonstração mostra o total de entidades ou a mensagem `Não foi possível consultar a API.`. Durante a requisição, **Testar ação** continua disponível e **Consultar entidades** fica temporariamente desabilitado.
+
 Na IDE, importe `frontend/pom.xml` como projeto Maven. Configure o executor Maven da IDE para usar o JDK 17 e execute `clean javafx:run` em uma configuração Maven do módulo `frontend`. O goal `javafx:run` configura os módulos JavaFX no lançamento. O botão **Run** padrão da classe principal exige essa configuração de JavaFX para iniciar a aplicação.
 
 ## Estrutura
@@ -32,6 +34,7 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | `app` | Entrada JavaFX e troca da raiz FXML da `Scene` pelo `SceneManager`. |
 | `controller` | Tratamento dos eventos e atualização dos controles da tela. O `HomeController` recebe o `Label` injetado pelo FXML e responde ao botão. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
+| `concurrent` | Execução das chamadas síncronas em tarefas JavaFX e entrega dos resultados na thread da interface. |
 | `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
 | `component` | Controles JavaFX reutilizáveis pelas telas: o campo (`FieldCanvas`), suas medidas (`FieldGeometry`) e a conversão de metros para pixels (`FieldTransform`). |
 
@@ -138,6 +141,18 @@ As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081
 5. Selecione o botão **Testar ação** e confira o vínculo de **On Action** com `handleTestAction` na mesma seção. No FXML, esse vínculo aparece como `onAction="#handleTestAction"`.
 
 Para verificar a mudança de texto do controller, execute o frontend pelo Maven e clique em **Testar ação**.
+
+## Verificar a consulta em segundo plano
+
+Execute a partir da raiz do clone com JDK 17 e Maven. O segundo comando abre uma janela JavaFX e deve rodar em uma sessão gráfica de teste para preservar o foco da sessão de trabalho.
+
+```sh
+mvn -version
+mvn -f frontend/pom.xml clean test
+mvn -f frontend/pom.xml "-Dtest=HomeQueryIT" test
+```
+
+O teste de janela usa portas de loopback escolhidas pelo sistema. Verifica a mensagem de falha e a reativação do botão com uma URL inválida e com uma porta reservada sem servidor HTTP. Enquanto a resposta de sucesso está pendente, a Home mostra `Consultando a API…`, aceita **Testar ação** e desabilita o botão da consulta. Após enviar a resposta, o teste verifica `Entidades encontradas: 1`. Nos cenários de fechamento da janela e troca de tela via `SceneManager`, o servidor confirma que o cliente encerrou a conexão enquanto ainda aguardava a resposta. O teste também verifica que a Home anterior voltou ao estado inicial.
 
 ## Gerar o JAR
 
