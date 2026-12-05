@@ -8,6 +8,8 @@ import java.util.Objects;
 // A CONCRETE observer: it subscribes to the possession strategy and simply keeps every event it receives,
 // in order. At the end of the processing, `getEvents()` returns the whole "timeline" of the match:
 // who had the ball, when it changed hands, when it became loose. A frontend can show this as a list.
+// Use one timeline per calculation, passed to that calculation, to keep matches separate. The methods are
+// `synchronized`, so sharing one timeline is safe for the list but still mixes the events.
 //
 // OOP CONCEPT: `implements` an interface
 // `implements PossessionObserver` is a promise: "I can receive possession events". The compiler forces us to
@@ -20,14 +22,14 @@ public class PossessionTimelineObserver implements PossessionObserver {
 
     // Called by the strategy every time the ball changes hands: we only store the event.
     @Override
-    public void onPossessionChange(PossessionChangeEvent event) {
+    public synchronized void onPossessionChange(PossessionChangeEvent event) {
         events.add(Objects.requireNonNull(event, "event"));
     }
 
     // JAVA CONCEPT: defensive copy (the same idea used in `FrameData.getEntities` in TA-73)
     // We return a COPY that cannot be modified, so no outside code can change our timeline by accident.
     // `List.copyOf` creates that immutable copy.
-    public List<PossessionChangeEvent> getEvents() {
+    public synchronized List<PossessionChangeEvent> getEvents() {
         return List.copyOf(events);
     }
 }

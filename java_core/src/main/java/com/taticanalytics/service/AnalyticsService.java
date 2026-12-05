@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 // Domain model imports
@@ -44,9 +45,9 @@ import org.springframework.stereotype.Service;
 //                    (PlayerStats)         (Map<Integer,Double>)   (HeatmapGrid)
 //
 // DESIGN PATTERN (TA-78): Observer
-// The possession strategy also announces every change of possessor. This class is the door for it: other
-// code subscribes with `addPossessionObserver` and is told when the ball changes hands, while the
-// calculation is running. See `PossessionObserver` and `PossessionChangeEvent` in the `event` package.
+// The possession strategy announces changes of possessor. An observer can be passed to a single
+// calculation, or subscribed with `addPossessionObserver` to receive the changes of every calculation.
+// See `PossessionObserver` and `PossessionChangeEvent` in the `event` package.
 //
 // SPRING BOOT CONCEPT: @Service annotation
 // By placing @Service here, we tell the Spring Framework:
@@ -174,7 +175,33 @@ public class AnalyticsService {
     }
 
     /**
-     * Subscribes to player changes reported by the configured per-player strategy.
+     * Calculates possession per player and reports this calculation's changes to {@code observer}, which is
+     * not registered and receives nothing from other calculations unless it is also subscribed.
+     *
+     * <p>Observers added with {@link #addPossessionObserver} are not isolated: they also receive these events.
+     * See {@link PossessionStrategy#calculate(List, MetricParams, PossessionObserver)} for the delivery rules.
+     *
+     * @throws NullPointerException if {@code observer} is null
+     * @throws UnsupportedOperationException unless the per-player strategy is a {@code PossessionStrategy}
+     *     itself. Other strategies, including subclasses, are rejected because this call could skip their
+     *     own {@code calculate(frames, params)}
+     */
+    public Map<Integer, Double> calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters,
+                                                                 PossessionObserver observer) {
+        Objects.requireNonNull(observer, "observer");
+        // Exact class on purpose: `instanceof` would also accept a subclass and bypass its override.
+        if (playerPossessionStrategy.getClass() == PossessionStrategy.class) {
+            return ((PossessionStrategy) playerPossessionStrategy)
+                    .calculate(frames, MetricParams.forPossession(radiusMeters), observer);
+        }
+        throw new UnsupportedOperationException(
+                "The configured player possession strategy does not support per-calculation observers");
+    }
+
+    /**
+     * Subscribes to player changes across all calculations on the configured per-player strategy.
+     * The subscription lasts until it is removed. A subscriber shared by concurrent calculations must handle
+     * concurrent callbacks, and its events do not say which calculation produced them.
      *
      * @throws UnsupportedOperationException if a custom strategy does not support possession events
      */
