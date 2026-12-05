@@ -16,15 +16,13 @@ package com.taticanalytics.model;
 public abstract class Entity {
     
     // SYNTAX & OOP CONCEPT: Access Modifiers & State
-    // `protected` means these variables are hidden from the outside world (like `private`),
-    // BUT they are directly accessible to any subclass that `extends Entity` (like Player or Ball).
-    // 
     // `int` (integer) is used for the ID because IDs are whole numbers.
     // `double` is a primitive type used for numbers with decimal points (fractions), 
     // which is necessary for precise spatial coordinates (x, y) on the field.
-    protected int id;
-    protected double x;
-    protected double y;
+    private final int id;
+    private double x;
+    private double y;
+    private boolean frozen;
 
     // OOP CONCEPT: Constructor
     // This is the constructor. Even though `Entity` is abstract and cannot be instantiated
@@ -41,7 +39,7 @@ public abstract class Entity {
     }
     
     // OOP CONCEPT: Encapsulation (Getters)
-    // These public methods allow the outside world to read the hidden (protected) data safely.
+    // These public methods allow the outside world to read the private data safely.
     public int getId() {
         return this.id;
     }
@@ -56,14 +54,25 @@ public abstract class Entity {
 
     // OOP CONCEPT: Encapsulation & Mutability (Setters)
     // These methods allow the outside world to modify the x and y coordinates.
-    // Because the tracking system updates the positions frame by frame, the coordinates
-    // must be mutable (changeable).
+    // Setters are available while building a frame.
     public void setX(double x) {
+        requireMutable();
         this.x = x;
     }
 
     public void setY(double y) {
+        requireMutable();
         this.y = y;
+    }
+
+    final void freeze() {
+        frozen = true;
+    }
+
+    final void requireMutable() {
+        if (frozen) {
+            throw new UnsupportedOperationException("Published entities are read-only");
+        }
     }
     
     // LEARNING NOTE: 

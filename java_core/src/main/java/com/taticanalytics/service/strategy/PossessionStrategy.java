@@ -79,15 +79,13 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
         observers.remove(observer);
     }
 
-    // Sends the SAME event to every subscriber. `private`: only this class decides WHEN to notify.
-    private void notifyObservers(PossessionChangeEvent event) {
-        for (PossessionObserver observer : observers) {
-            observer.onPossessionChange(event);
-        }
-    }
-
     @Override
     public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params) {
+        return calculate(frames, params, null);
+    }
+
+    /** Also reports this calculation's events to the supplied observer, when present. */
+    public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params, PossessionObserver observer) {
 
         // The old methods received the radius as a parameter. Now it arrives packed in `params`.
         double radiusMeters = params.radiusMeters();
@@ -137,13 +135,19 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
 
             // A loose or missing ball has no possessor. Report entry to and exit from that state
             // so the timeline captures when a player loses control and when play resumes with possession.
-            if (!Objects.equals(previousPlayerId, newPlayerId) && !observers.isEmpty()) {
-                notifyObservers(new PossessionChangeEvent(
+            if (!Objects.equals(previousPlayerId, newPlayerId) && (observer != null || !observers.isEmpty())) {
+                PossessionChangeEvent event = new PossessionChangeEvent(
                         frame.getFrameId(),
                         frame.getTimestamp(),
                         previousPlayerId,
                         newPlayerId,
-                        newPossessor == null ? null : newPossessor.getTeamId()));
+                        newPossessor == null ? null : newPossessor.getTeamId());
+                for (PossessionObserver subscriber : observers) {
+                    subscriber.onPossessionChange(event);
+                }
+                if (observer != null) {
+                    observer.onPossessionChange(event);
+                }
             }
             previousPlayerId = newPlayerId;
 

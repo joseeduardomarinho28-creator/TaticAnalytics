@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 // Domain model imports
@@ -44,9 +45,8 @@ import org.springframework.stereotype.Service;
 //                    (PlayerStats)         (Map<Integer,Double>)   (HeatmapGrid)
 //
 // DESIGN PATTERN (TA-78): Observer
-// The possession strategy also announces every change of possessor. This class is the door for it: other
-// code subscribes with `addPossessionObserver` and is told when the ball changes hands, while the
-// calculation is running. See `PossessionObserver` and `PossessionChangeEvent` in the `event` package.
+// The possession strategy announces changes of possessor. A timeline can pass its observer to a
+// single calculation. See `PossessionObserver` and `PossessionChangeEvent` in the `event` package.
 //
 // SPRING BOOT CONCEPT: @Service annotation
 // By placing @Service here, we tell the Spring Framework:
@@ -173,8 +173,19 @@ public class AnalyticsService {
         return calculatePossessionTimePerPlayer(frames, MatchConstants.BALL_CONTROL_RADIUS);
     }
 
+    /** Reports possession changes to an observer for this calculation only. */
+    public Map<Integer, Double> calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters,
+                                                                 PossessionObserver observer) {
+        if (playerPossessionStrategy instanceof PossessionStrategy strategy) {
+            return strategy.calculate(frames, MetricParams.forPossession(radiusMeters),
+                    Objects.requireNonNull(observer, "observer"));
+        }
+        throw new UnsupportedOperationException("The configured player possession strategy does not support events");
+    }
+
     /**
-     * Subscribes to player changes reported by the configured per-player strategy.
+     * Subscribes to player changes across all calculations on the configured per-player strategy.
+     * A subscriber shared by concurrent calculations must handle concurrent callbacks.
      *
      * @throws UnsupportedOperationException if a custom strategy does not support possession events
      */

@@ -27,7 +27,7 @@ public class MatchStore {
     public List<FrameData> sample() throws IOException {
         synchronized (sampleLock) {
             if (sample == null) {
-                sample = List.copyOf(parser.loadSampleData());
+                sample = prepareForPublication(parser.loadSampleData());
             }
             return sample;
         }
@@ -41,7 +41,7 @@ public class MatchStore {
 
     public synchronized String register(InputStream input) throws IOException {
         // Only one upload is parsed at a time. Readers can continue using matches already loaded.
-        List<FrameData> frames = List.copyOf(parser.parseUpload(input));
+        List<FrameData> frames = prepareForPublication(parser.parseUpload(input));
         String matchId = UUID.randomUUID().toString();
         synchronized (uploads) {
             if (uploads.size() == MAX_UPLOADS) {
@@ -50,5 +50,12 @@ public class MatchStore {
             uploads.put(matchId, frames);
         }
         return matchId;
+    }
+
+    private static List<FrameData> prepareForPublication(List<FrameData> parsedFrames) {
+        // The parser creates an exclusively owned graph for each load.
+        List<FrameData> frames = List.copyOf(parsedFrames);
+        frames.forEach(FrameData::freeze);
+        return frames;
     }
 }
