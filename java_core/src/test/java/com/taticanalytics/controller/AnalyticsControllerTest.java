@@ -6,6 +6,8 @@ package com.taticanalytics.controller;
 // Python analogy: it works like `from module import function`.
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -14,12 +16,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 // LIBRARY: Java Collections Framework
 // `List` is the interface (the "type" of the list) and `ArrayList` is the concrete implementation.
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +55,7 @@ import com.taticanalytics.service.AnalyticsService;
 import com.taticanalytics.service.MatchStore;
 import com.taticanalytics.util.MatchConstants;
 import org.slf4j.LoggerFactory;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 // PURPOSE:
@@ -602,5 +608,111 @@ public class AnalyticsControllerTest {
         realMvc.perform(get("/api/v1/analytics/players"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(expectedEntityCount)));
+    }
+
+    @Test
+    public void shouldReturnFriendly400AndLogSanitizedDiagnosticWhenUploadedJsonIsInvalid() throws Exception {
+        MockMvc realMvc = MockMvcBuilders
+                .standaloneSetup(new AnalyticsController(new AnalyticsService(), new MatchStore(new JsonFrameParser())))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> handlerAppender = new ListAppender<>();
+        handlerAppender.start();
+        handlerLogger.addAppender(handlerAppender);
+
+        try {
+            MockMultipartFile missingTimestamp = new MockMultipartFile(
+                    "file", "missing_ts.json", "application/json",
+                    "{\"frames\":[{\"frame_id\":1}]}".getBytes(StandardCharsets.UTF_8));
+            realMvc.perform(multipart("/api/v1/analytics/matches").file(missingTimestamp))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.message")
+                            .value("Arquivo de rastreamento inválido. Envie um documento JSON no formato v1."));
+
+            List<String> firstWarns = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.WARN)
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .toList();
+            assertEquals(1, firstWarns.size());
+            assertTrue(firstWarns.get(0).contains("\"timestamp\""));
+            assertTrue(firstWarns.get(0).contains("frame_id=1"));
+
+            handlerAppender.list.clear();
+            MockMultipartFile forgedField = new MockMultipartFile(
+                    "file", "forged.json", "application/json",
+                    "{\"bad\\n2099-01-01 ERROR FORGED\":1,\"frames\":[]}".getBytes(StandardCharsets.UTF_8));
+            realMvc.perform(multipart("/api/v1/analytics/matches").file(forgedField))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message")
+                            .value("Arquivo de rastreamento inválido. Envie um documento JSON no formato v1."));
+
+            List<String> secondWarns = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.WARN)
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .toList();
+            assertEquals(1, secondWarns.size());
+            assertFalse(secondWarns.get(0).contains("\n"));
+            assertFalse(secondWarns.get(0).contains("\r"));
+            assertTrue(secondWarns.get(0).contains("bad\\n2099-01-01 ERROR FORGED"));
+
+            long errors = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.ERROR)
+                    .count();
+            assertEquals(0, errors);
+        } finally {
+            handlerLogger.detachAppender(handlerAppender);
+            handlerAppender.stop();
+        }
+    }
+
+    @Test
+    public void shouldReturn500AndLogErrorWhenUploadFailsWithInternalIoException() throws Exception {
+        MockMvc realMvc = MockMvcBuilders
+                .standaloneSetup(new AnalyticsController(new AnalyticsService(), new MatchStore(new JsonFrameParser())))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> handlerAppender = new ListAppender<>();
+        handlerAppender.start();
+        handlerLogger.addAppender(handlerAppender);
+
+        try {
+            byte[] prefix = "{\"frames\":[".getBytes(StandardCharsets.UTF_8);
+            MockMultipartFile failingUpload = new MockMultipartFile("file", "broken_io.json", "application/json", prefix) {
+                @Override
+                public InputStream getInputStream() {
+                    return new InputStream() {
+                        private int offset = 0;
+
+                        @Override
+                        public int read() throws IOException {
+                            if (offset < prefix.length) {
+                                return prefix[offset++] & 0xFF;
+                            }
+                            throw new IOException("simulated temp storage read failure");
+                        }
+                    };
+                }
+            };
+
+            realMvc.perform(multipart("/api/v1/analytics/matches").file(failingUpload))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.status").value(500))
+                    .andExpect(jsonPath("$.error").value("Internal Server Error"))
+                    .andExpect(jsonPath("$.message")
+                            .value("An internal error occurred while processing the analytics request."));
+
+            long errors = handlerAppender.list.stream()
+                    .filter(event -> event.getLevel() == Level.ERROR)
+                    .count();
+            assertEquals(1, errors);
+        } finally {
+            handlerLogger.detachAppender(handlerAppender);
+            handlerAppender.stop();
+        }
     }
 }

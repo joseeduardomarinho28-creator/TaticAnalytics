@@ -13,12 +13,14 @@ import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 
+import java.io.CharConversionException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.charset.CharacterCodingException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -37,6 +39,7 @@ import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.model.Referee;
+import com.taticanalytics.util.LogSanitizer;
 import com.taticanalytics.validation.CoordinateSanitizer;
 import com.taticanalytics.validation.FrameIntegrityChecker;
 
@@ -70,6 +73,12 @@ import org.springframework.stereotype.Component;
 public class JsonFrameParser {
 
     private static final Logger logger = LoggerFactory.getLogger(JsonFrameParser.class);
+
+    // Bound detailed unknown-type warnings per parse to match CoordinateSanitizer and FrameIntegrityChecker.
+    private static final int MAX_DETAILED_UNKNOWN_TYPE_WARNINGS = 10;
+    private static final int MAX_LOGGED_TYPE_LENGTH = 64;
+    private static final int MAX_ERROR_FIELD_LENGTH = 64;
+    private static final int MAX_ERROR_PATH_LENGTH = 128;
 
     // CLASSPATH CONCEPT (TA-70): the name of the bundled sample, RELATIVE TO `src/main/resources`.
     // Maven copies that folder to the root of the classpath, so there is no "src/main/resources/" prefix.
@@ -146,14 +155,14 @@ public class JsonFrameParser {
     // A bare root-level array is intentionally rejected so there is one contract shape.
     public List<FrameData> parseJsonString(String jsonContent) throws IOException {
         if (jsonContent == null || jsonContent.isBlank()) {
-            throw new IOException("Tracking JSON content must not be null or blank");
+            throw new InvalidTrackingDataException("Tracking JSON content must not be null or blank");
         }
 
         TrackingFileDTO trackingFile;
         try {
             trackingFile = objectMapper.readValue(jsonContent, TrackingFileDTO.class);
         } catch (JsonProcessingException e) {
-            throw new IOException("Invalid tracking JSON: " + formatJacksonError(e), e);
+            throw new InvalidTrackingDataException("Invalid tracking JSON: " + formatJacksonError(e), e);
         }
         return convertToDomain(trackingFile);
     }
@@ -203,15 +212,17 @@ public class JsonFrameParser {
         try {
             trackingFile = reader.readValue(inputStream);
         } catch (JsonProcessingException e) {
-            throw new IOException(sourcePrefix + ": " + formatJacksonError(e), e);
+            throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
+        } catch (CharConversionException | CharacterCodingException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
         } catch (IOException e) {
             throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
         }
 
         try {
             return convertToDomain(trackingFile);
-        } catch (IOException e) {
-            throw new IOException(sourcePrefix + ": " + e.getMessage(), e);
+        } catch (InvalidTrackingDataException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
         }
     }
 
@@ -265,9 +276,9 @@ public class JsonFrameParser {
         String location = formatLocation(effectiveLocation);
 
         if (e instanceof UnrecognizedPropertyException upe) {
-            String field = upe.getPropertyName();
+            String field = LogSanitizer.sanitize(upe.getPropertyName(), MAX_ERROR_FIELD_LENGTH);
             String path = formatJsonPath(upe.getPath());
-            String parent = stripTrailingField(path, field);
+            String parent = LogSanitizer.sanitize(stripTrailingField(path, upe.getPropertyName()), MAX_ERROR_PATH_LENGTH);
             if (!parent.isEmpty()) {
                 return "unexpected field \"" + field + "\" at " + parent + location;
             }
@@ -275,7 +286,7 @@ public class JsonFrameParser {
         }
 
         if (e instanceof InvalidFormatException ife) {
-            String path = formatJsonPath(ife.getPath());
+            String path = LogSanitizer.sanitize(formatJsonPath(ife.getPath()), MAX_ERROR_PATH_LENGTH);
             String expected = friendlyTypeName(ife.getTargetType());
             if (!path.isEmpty() && expected != null) {
                 return "invalid value for field \"" + path + "\": expected " + expected + location;
@@ -297,7 +308,7 @@ public class JsonFrameParser {
             if (isTruncatedInputError(mie)) {
                 return "malformed JSON syntax" + location;
             }
-            String path = formatJsonPath(mie.getPath());
+            String path = LogSanitizer.sanitize(formatJsonPath(mie.getPath()), MAX_ERROR_PATH_LENGTH);
             if (path.isEmpty()) {
                 return "expected root JSON object with \"frames\" array" + location;
             }
@@ -309,7 +320,7 @@ public class JsonFrameParser {
         }
 
         if (e instanceof JsonMappingException jme) {
-            String path = formatJsonPath(jme.getPath());
+            String path = LogSanitizer.sanitize(formatJsonPath(jme.getPath()), MAX_ERROR_PATH_LENGTH);
             if (!path.isEmpty()) {
                 return "invalid tracking JSON at \"" + path + "\"" + location;
             }
@@ -409,9 +420,9 @@ public class JsonFrameParser {
     // OOP CONCEPT: Private Helper Method
     // Every input path (String, Path, classpath) converges here so validation, logging, and
     // domain mapping are guaranteed to behave identically across console and REST API.
-    private List<FrameData> convertToDomain(TrackingFileDTO trackingFile) throws IOException {
+    private List<FrameData> convertToDomain(TrackingFileDTO trackingFile) throws InvalidTrackingDataException {
         if (trackingFile == null || trackingFile.frames() == null) {
-            throw new IOException(
+            throw new InvalidTrackingDataException(
                 "Tracking file is missing the required \"frames\" array "
                     + "(expected root object: { \"match_info\": {...}, \"frames\": [ ... ] })"
             );
@@ -420,64 +431,68 @@ public class JsonFrameParser {
         List<FrameDataDTO> dtos = trackingFile.frames();
         List<FrameData> frames = new ArrayList<>();
 
-        // TA-76: one sanitizer and one integrity checker PER CALL. Both hold per-load state
-        // (counters and ids seen in the current frame), so they must be local variables, not fields
-        // on this Spring singleton.
+        // TA-76: one sanitizer, one integrity checker, and one unknown-type warning tracker PER CALL.
+        // All hold per-load state, so they must be local variables, not fields on this Spring singleton.
         CoordinateSanitizer sanitizer = new CoordinateSanitizer();
         FrameIntegrityChecker checker = new FrameIntegrityChecker();
+        UnknownTypeWarningTracker unknownTypes = new UnknownTypeWarningTracker();
 
-        int framePosition = 0;
-        for (FrameDataDTO dto : dtos) {
-            framePosition++;
+        try {
+            int framePosition = 0;
+            for (FrameDataDTO dto : dtos) {
+                framePosition++;
 
-            if (dto == null) {
-                throw new IOException("Frame entry at position " + framePosition + " must not be null");
-            }
-            if (dto.frameId() == null) {
-                throw new IOException(
-                    "Frame entry at position " + framePosition + " is missing the required field \"frame_id\""
-                );
-            }
-            int frameId = dto.frameId();
+                if (dto == null) {
+                    throw new InvalidTrackingDataException("Frame entry at position " + framePosition + " must not be null");
+                }
+                if (dto.frameId() == null) {
+                    throw new InvalidTrackingDataException(
+                        "Frame entry at position " + framePosition + " is missing the required field \"frame_id\""
+                    );
+                }
+                int frameId = dto.frameId();
 
-            if (dto.timestamp() == null) {
-                throw new IOException("Frame (frame_id=" + frameId + ") is missing the required field \"timestamp\"");
-            }
-            double timestamp = dto.timestamp();
-            if (!Double.isFinite(timestamp)) {
-                throw new IOException("Frame (frame_id=" + frameId + ") has a non-finite \"timestamp\"");
-            }
+                if (dto.timestamp() == null) {
+                    throw new InvalidTrackingDataException("Frame (frame_id=" + frameId + ") is missing the required field \"timestamp\"");
+                }
+                double timestamp = dto.timestamp();
+                if (!Double.isFinite(timestamp)) {
+                    throw new InvalidTrackingDataException("Frame (frame_id=" + frameId + ") has a non-finite \"timestamp\"");
+                }
 
-            logger.debug("Processing Frame ID {} | Time: {}s", frameId, timestamp);
+                logger.debug("Processing Frame ID {} | Time: {}s", frameId, timestamp);
 
-            FrameData frame = new FrameData(frameId, timestamp);
+                FrameData frame = new FrameData(frameId, timestamp);
 
-            // TA-76: the "ids seen" and "ball seen" memory of the checker is per frame.
-            checker.startFrame();
+                // TA-76: the "ids seen" and "ball seen" memory of the checker is per frame.
+                checker.startFrame();
 
-            // Preserve tolerance for omitted/null `entities` as an empty frame, matching both legacy loaders.
-            if (dto.entities() != null) {
-                int entityPosition = 0;
-                for (EntityDTO entityDTO : dto.entities()) {
-                    entityPosition++;
+                // Preserve tolerance for omitted/null `entities` as an empty frame, matching both legacy loaders.
+                if (dto.entities() != null) {
+                    int entityPosition = 0;
+                    for (EntityDTO entityDTO : dto.entities()) {
+                        entityPosition++;
 
-                    if (entityDTO == null) {
-                        throw new IOException(
-                            "Entity at position " + entityPosition + " of frame (frame_id=" + frameId
-                                + ") must not be null"
-                        );
-                    }
+                        if (entityDTO == null) {
+                            throw new InvalidTrackingDataException(
+                                "Entity at position " + entityPosition + " of frame (frame_id=" + frameId
+                                    + ") must not be null"
+                            );
+                        }
 
-                    Entity entity = mapEntity(entityDTO, sanitizer, frameId, entityPosition);
+                        Entity entity = mapEntity(entityDTO, sanitizer, unknownTypes, frameId, entityPosition);
 
-                    // Only add if mapped (unknown types and discarded positions give null)
-                    // AND frame integrity checks accept it (valid team_id, at most one ball, unique id).
-                    if (entity != null && checker.accept(frameId, entity)) {
-                        frame.addEntity(entity);
+                        // Only add if mapped (unknown types and discarded positions give null)
+                        // AND frame integrity checks accept it (valid team_id, at most one ball, unique id).
+                        if (entity != null && checker.accept(frameId, entity)) {
+                            frame.addEntity(entity);
+                        }
                     }
                 }
+                frames.add(frame);
             }
-            frames.add(frame);
+        } finally {
+            unknownTypes.logSummaryIfSuppressed();
         }
 
         // TA-76: one summary line per parse (and an ALERT when more than 5% of the readings needed fixing).
@@ -488,9 +503,9 @@ public class JsonFrameParser {
 
     // PURPOSE (TA-76):
     // Fails with a clear message when a REQUIRED entity field is `null` (missing or explicitly null).
-    private void requireField(Object value, String field, int frameId, int entityPosition) throws IOException {
+    private void requireField(Object value, String field, int frameId, int entityPosition) throws InvalidTrackingDataException {
         if (value == null) {
-            throw new IOException(
+            throw new InvalidTrackingDataException(
                 "Entity at position " + entityPosition + " of frame (frame_id=" + frameId
                     + ") is missing the required field \"" + field + "\""
             );
@@ -498,10 +513,10 @@ public class JsonFrameParser {
     }
 
     // OOP CONCEPT: Simple Factory Pattern
-    // Validates required entity fields, ignores unknown entity types with a WARN log,
+    // Validates required entity fields, ignores unknown entity types with a bounded, sanitized WARN log,
     // sanitizes coordinates (TA-76), and builds the corresponding domain subclass.
-    private Entity mapEntity(EntityDTO dto, CoordinateSanitizer sanitizer, int frameId, int entityPosition)
-            throws IOException {
+    private Entity mapEntity(EntityDTO dto, CoordinateSanitizer sanitizer, UnknownTypeWarningTracker unknownTypes,
+                             int frameId, int entityPosition) throws InvalidTrackingDataException {
 
         // TA-76: REQUIRED fields use wrapper types in EntityDTO so missing values arrive as null
         // rather than silently becoming 0 / 0.0.
@@ -514,8 +529,8 @@ public class JsonFrameParser {
         if ("player".equals(normalizedType)) {
             requireField(dto.teamId(), "team_id", frameId, entityPosition);
         } else if (!"ball".equals(normalizedType) && !"referee".equals(normalizedType)) {
-            // TA-80: log WARN and ignore unknown entity types without polluting coordinate sanitizer counters.
-            logger.warn("Frame {}: ignoring unknown entity type '{}' (id={})", frameId, dto.type(), dto.id());
+            // TA-80 / TA-81: log sanitized, bounded WARN and ignore unknown entity types without polluting sanitizer counters.
+            unknownTypes.record(frameId, dto.type(), dto.id());
             return null;
         }
 
@@ -534,5 +549,25 @@ public class JsonFrameParser {
             case "referee" -> new Referee(dto.id(), x, y);
             default -> null;
         };
+    }
+
+    private static final class UnknownTypeWarningTracker {
+        private int count = 0;
+
+        void record(int frameId, String rawType, int entityId) {
+            count++;
+            if (count <= MAX_DETAILED_UNKNOWN_TYPE_WARNINGS) {
+                String safeType = LogSanitizer.sanitize(rawType, MAX_LOGGED_TYPE_LENGTH);
+                logger.warn("Frame {}: ignoring unknown entity type '{}' (id={})", frameId, safeType, entityId);
+            }
+        }
+
+        void logSummaryIfSuppressed() {
+            if (count > MAX_DETAILED_UNKNOWN_TYPE_WARNINGS) {
+                int suppressed = count - MAX_DETAILED_UNKNOWN_TYPE_WARNINGS;
+                logger.warn("Ignored {} entities with unknown types in total ({} additional warnings suppressed)",
+                    count, suppressed);
+            }
+        }
     }
 }

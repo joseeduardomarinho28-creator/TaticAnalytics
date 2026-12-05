@@ -72,6 +72,7 @@ class MatchUploadIntegrationTest {
         assertError(upload("{\"frames\":[{\"frame_id\":1}]}"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload(fixture() + " {}"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload(""), HttpStatus.BAD_REQUEST, "JSON");
+        assertError(uploadBytes(new byte[] {'{', (byte) 0xFF, (byte) 0xFE, '}'}), HttpStatus.BAD_REQUEST, "JSON");
 
         MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
         parts.add("other", "value");
@@ -176,13 +177,21 @@ class MatchUploadIntegrationTest {
     }
 
     private ResponseEntity<JsonNode> upload(String json) {
+        return uploadBytes(json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private ResponseEntity<JsonNode> uploadBytes(byte[] bytes) {
         MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
-        parts.add("file", file(json));
+        parts.add("file", file(bytes));
         return postMultipart(parts);
     }
 
     private static ByteArrayResource file(String json) {
-        return new ByteArrayResource(json.getBytes(StandardCharsets.UTF_8)) {
+        return file(json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static ByteArrayResource file(byte[] bytes) {
+        return new ByteArrayResource(bytes) {
             @Override
             public String getFilename() {
                 return "tracking.json";

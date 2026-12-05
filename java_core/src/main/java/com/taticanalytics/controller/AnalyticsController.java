@@ -7,6 +7,7 @@ import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.TrackedEntitySummary;
 
 // Services & Utilities
+import com.taticanalytics.io.InvalidTrackingDataException;
 import com.taticanalytics.service.AnalyticsService;
 import com.taticanalytics.service.MatchStore;
 import com.taticanalytics.util.MatchConstants;
@@ -50,7 +51,7 @@ public class AnalyticsController {
         try (InputStream input = file.getInputStream()) {
             try {
                 return Map.of("matchId", matches.register(input));
-            } catch (IOException ex) {
+            } catch (InvalidTrackingDataException ex) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Arquivo de rastreamento inválido. Envie um documento JSON no formato v1.", ex);
             }
