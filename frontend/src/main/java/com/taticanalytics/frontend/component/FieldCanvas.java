@@ -31,13 +31,19 @@ public class FieldCanvas extends Region {
     private static final double MIN_LINE_WIDTH = 1.5;
     private static final double MARK_RADIUS_METRES = 0.2;
     private static final double MIN_MARK_RADIUS = 2;
-    private static final Color GRASS = Color.web("#2e7d32");
+    static final Color GRASS = Color.web("#2e7d32");
     private static final Color LINES = Color.WHITE;
 
     private final Canvas canvas = new Canvas();
+    private HeatmapLayer heatmap;
 
     public FieldCanvas() {
         getChildren().add(canvas);
+    }
+
+    void setHeatmap(HeatmapLayer heatmap) {
+        this.heatmap = heatmap;
+        requestLayout();
     }
 
     /**
@@ -93,7 +99,12 @@ public class FieldCanvas extends Region {
         graphics.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
         graphics.setFill(GRASS);
         graphics.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
-        fieldTransform().ifPresent(transform -> drawMarkings(graphics, transform));
+        fieldTransform().ifPresent(transform -> {
+            drawMarkings(graphics, transform);
+            if (heatmap != null) {
+                heatmap.draw(graphics, transform);
+            }
+        });
     }
 
     private static void drawMarkings(GraphicsContext graphics, FieldTransform transform) {
