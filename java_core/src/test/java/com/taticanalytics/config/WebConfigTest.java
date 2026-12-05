@@ -95,10 +95,41 @@ class WebConfigTest {
                 .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 
+    @Test
+    void preservesCorsHeadersOnUnsupportedMediaTypeForAllowedOriginAndBlocksUnlisted() throws Exception {
+        mvc.perform(post(MATCHES).contentType(MediaType.APPLICATION_JSON).content("{}").header(ORIGIN, LOCAL_ORIGIN))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, LOCAL_ORIGIN))
+                .andExpect(jsonPath("$.status").value(415));
+        mvc.perform(post(MATCHES).contentType(MediaType.APPLICATION_JSON).content("{}")
+                        .header(ORIGIN, "https://example.test"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
+    @Test
+    void doesNotApplyAnalyticsCorsOutsideAnalyticsRoutes() throws Exception {
+        mvc.perform(get("/api/other").header(ORIGIN, LOCAL_ORIGIN))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"PUT", "DELETE", "OPTIONS", "HEAD"})
     void rejectsPreflightForOtherMethods(String method) throws Exception {
         mvc.perform(uploadPreflight(LOCAL_ORIGIN, method))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
+    @Test
+    void rejectsActualDisallowedMethodsFromAllowedOrigin() throws Exception {
+        mvc.perform(put(PLAYERS).header(ORIGIN, LOCAL_ORIGIN))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+        mvc.perform(delete(PLAYERS).header(ORIGIN, LOCAL_ORIGIN))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+        mvc.perform(head(PLAYERS).header(ORIGIN, LOCAL_ORIGIN))
                 .andExpect(status().isForbidden())
                 .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
@@ -119,8 +150,10 @@ class WebConfigTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"*", "http://localhost:3000, *", "https://*.example.test", "null", "file://localhost",
-            "https://example.test/path", "https://example.test/", "https://example.test?query",
-            "https://example.test#fragment", "https://user@example.test", "https://example.test:65536", LOCAL_ORIGIN + ","})
+            "HTTP://localhost:3000", "https://example.test/path", "https://example.test/",
+            "https://example.test?query", "https://example.test#fragment", "https://user@example.test",
+            "https://example.test:", "https://example.test:0", "https://example.test:-1",
+            "https://example.test:65536", LOCAL_ORIGIN + ","})
     void rejectsInvalidConfiguredOrigins(String origins) {
         assertThatIllegalArgumentException().isThrownBy(() -> new WebConfig(origins))
                 .withMessageContaining("taticanalytics.cors.allowed-origins");
@@ -137,6 +170,27 @@ class WebConfigTest {
                     .andExpect(status().isOk())
                     .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin));
             mvc.perform(get(PLAYERS).header(ORIGIN, LOCAL_ORIGIN))
+                    .andExpect(status().isForbidden())
+                    .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+        }
+    }
+
+    @Nested
+    @TestPropertySource(properties = "taticanalytics.cors.allowed-origins="
+            + "http://a.test:80, https://b.test:443, http://a.test, http://c.test:443, https://d.test:80, http://[::1]:80")
+    class NormalizedDefaultPorts {
+        @ParameterizedTest
+        @ValueSource(strings = {"http://a.test", "https://b.test", "http://c.test:443", "https://d.test:80", "http://[::1]"})
+        void normalizesDefaultPortsAndPreservesNonDefaultPorts(String origin, @Autowired MockMvc mvc) throws Exception {
+            mvc.perform(get(PLAYERS).header(ORIGIN, origin))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"http://a.test:80", "https://b.test:443", "http://c.test", "https://d.test"})
+        void rejectsNonCanonicalOrMismatchedPorts(String origin, @Autowired MockMvc mvc) throws Exception {
+            mvc.perform(get(PLAYERS).header(ORIGIN, origin))
                     .andExpect(status().isForbidden())
                     .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
         }
