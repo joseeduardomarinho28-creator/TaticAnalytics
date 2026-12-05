@@ -171,4 +171,6 @@ O teste de janela usa portas de loopback escolhidas pelo sistema. Cobre configur
 
 ## Gerar o JAR
 
-Em `frontend`, execute `mvn package` para gerar `target/frontend-1.0-SNAPSHOT.jar`. Esse JAR fino contém as classes e os recursos FXML do projeto e é gerado sem as dependências JavaFX, os componentes nativos e a entrada `Main-Class` no manifesto. A execução direta com `java -jar` requer o empacotamento executável previsto na TA-105.
+Em `frontend`, execute `mvn package` para gerar `target/frontend-1.0-SNAPSHOT.jar`. Esse JAR fino contém as classes e os recursos FXML do projeto e é gerado sem as dependências JavaFX, os componentes nativos e a entrada `Main-Class` no manifesto.
+
+Para distribuir e executar o frontend no Windows x64 sem depender de JDK ou Maven instalados (decisão adotada na TA-105 para a apresentação), gere o `app-image` com runtime Java 17 e JavaFX incorporados seguindo [EMPACOTAMENTO-WINDOWS.md](EMPACOTAMENTO-WINDOWS.md).
