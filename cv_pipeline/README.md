@@ -8,6 +8,32 @@ seus metadados, oferece calibração do campo de pixels para metros, detecção
 de objetos em um quadro, exportação e validação do contrato JSON.
 Tracking e classificação de times serão acrescentados nas próximas issues.
 
+## Insumos de desenvolvimento: clipe e pesos (TA-118)
+
+O clipe canônico é `teste_partida.mp4` (41,6 s, 1.248 quadros, 1080p, 30 fps,
+câmera móvel, marca d'água do gravador) e o detector de desenvolvimento é o A,
+YOLO26n COCO. Vídeo e pesos ficam **fora do Git**; nomes, hashes, licenças e
+medições estão em [docs/inputs.md](docs/inputs.md) e [docs/inputs.json](docs/inputs.json).
+
+```bash
+# 1. conferir o clipe (hash SHA-256 e tamanho); ou defina TATIC_CLIP_PATH
+python scripts/verify_clip.py --path /caminho/teste_partida.mp4
+
+# 2. baixar os pesos para ~/.taticanalytics/models (ou --models-dir / TATIC_MODELS_DIR)
+python scripts/fetch_models.py
+python scripts/fetch_models.py --verify-only   # só conferir, sem rede
+
+# 3. rodar a detecção com os pesos conferidos
+python src/detect_frame.py --video /caminho/teste_partida.mp4 --seconds 0   --model ~/.taticanalytics/models/yolo26n.pt --output output/dev-frame0
+
+# 4. (opcional) medir o tempo por quadro do detector A em CPU
+python scripts/benchmark_detector.py --video /caminho/teste_partida.mp4   --model ~/.taticanalytics/models/yolo26n.pt --samples 50
+```
+
+Um hash divergente interrompe o download e não instala o arquivo. O detector C
+(futebol) fica para validações mais lentas, com pesos obtidos manualmente
+(links na seção da TA-54).
+
 ## Primeira detecção em um quadro (TA-53)
 
 Com a `.venv` ativa, execute a partir de `cv_pipeline`:
