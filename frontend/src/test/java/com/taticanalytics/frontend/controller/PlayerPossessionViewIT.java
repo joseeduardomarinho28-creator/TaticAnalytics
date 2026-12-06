@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -23,6 +24,8 @@ import java.util.concurrent.TimeUnit;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.client.ApiClientException;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
 
@@ -244,9 +247,14 @@ class PlayerPossessionViewIT {
                     assertFalse(view.refresh().isDisabled());
                 });
 
-                runOnFx(view.refresh()::fire);
-                awaitStatus(view, "O servidor de análises encontrou um erro (HTTP 503). "
-                        + "Tente novamente em instantes.", () -> {
+                runOnFx(() -> {
+                    view.retry().requestFocus();
+                    assertSame(view.retry(), view.stage().getScene().getFocusOwner());
+                    view.retry().fire();
+                    assertSame(view.state(), view.stage().getScene().getFocusOwner());
+                });
+                awaitStatus(view, ApiErrorTranslator.userMessage(ApiClientException.httpError(null, 503, null, "{}")),
+                        () -> {
                             try (Socket possession = server.accept()) {
                                 readRequest(possession, "possession/players");
                                 respond(possession, 200, POSSESSION);
@@ -270,7 +278,15 @@ class PlayerPossessionViewIT {
                 });
                 awaitStatus(view, "3 jogadores com raio de 4,5 m.",
                         () -> serve(server, "?radius=4.5", POSSESSION, PLAYERS));
-                runOnFx(() -> view.capture("possession-02-content", DataStateView.State.CONTENT));
+                runOnFx(() -> {
+                    assertSame(view.table(), view.stage().getScene().getFocusOwner());
+                    view.capture("possession-02-content", DataStateView.State.CONTENT);
+                    view.radius().requestFocus();
+                    view.refresh().fire();
+                });
+                awaitStatus(view, "3 jogadores com raio de 4,5 m.",
+                        () -> serve(server, "?radius=4.5", POSSESSION, PLAYERS));
+                runOnFx(() -> assertSame(view.radius(), view.stage().getScene().getFocusOwner()));
             } finally {
                 runOnFx(view.stage()::close);
             }
@@ -366,9 +382,11 @@ class PlayerPossessionViewIT {
         }
 
         String status() {
-            return state().getState() == DataStateView.State.CONTENT
-                    ? ((Label) root.lookup("#possessionStatus")).getText()
-                    : state().getAccessibleText();
+            String selector = state().getState() == DataStateView.State.CONTENT
+                    ? "#possessionStatus" : "#possessionState .data-state-message";
+            Label label = (Label) root.lookup(selector);
+            assertTrue(label.isVisible() && label.getParent().isVisible());
+            return label.getText();
         }
 
         Button retry() {

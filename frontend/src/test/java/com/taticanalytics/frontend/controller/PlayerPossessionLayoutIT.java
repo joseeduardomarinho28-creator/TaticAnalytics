@@ -22,11 +22,14 @@ import javafx.application.Platform;
 import javafx.collections.ObservableList;
 import javafx.event.Event;
 import javafx.fxml.FXMLLoader;
+import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.IndexedCell;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
@@ -36,6 +39,7 @@ import javafx.scene.control.skin.TableColumnHeader;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.input.PickResult;
+import javafx.scene.layout.Region;
 import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterAll;
@@ -131,6 +135,73 @@ class PlayerPossessionLayoutIT {
                 return null;
             });
         }
+    }
+
+    @Test
+    void statusAndRetryRemainReachableInAShortScrollableHost() throws Exception {
+        onFx(() -> {
+            var loader = new FXMLLoader(getClass().getResource("/fxml/player-possession.fxml"));
+            Region panel = load(loader::load);
+            panel.setMinHeight(Region.USE_PREF_SIZE);
+            var scroll = new ScrollPane(panel);
+            scroll.setFitToWidth(true);
+            var stage = new Stage();
+            stage.setScene(new Scene(scroll, 320, 240));
+            stage.show();
+            try {
+                DataStateView state = (DataStateView) panel.lookup("#possessionState");
+                Label message = (Label) state.lookup(".data-state-message");
+                Button retry = (Button) state.lookup(".data-state-retry");
+                for (DataStateView.State expected : List.of(DataStateView.State.LOADING,
+                        DataStateView.State.EMPTY, DataStateView.State.ERROR)) {
+                    switch (expected) {
+                        case LOADING -> state.showLoading();
+                        case EMPTY -> state.showEmpty();
+                        case ERROR -> state.showError("Falha na consulta de posse. Tente novamente.");
+                        default -> throw new AssertionError(expected);
+                    }
+                    assertEquals(expected, state.getState());
+                    assertTrue(state.isFocusTraversable());
+                    assertEquals(expected == DataStateView.State.ERROR, retry.isVisible());
+                    Node target = retry.isVisible() ? retry : state;
+                    target.requestFocus();
+                    assertSame(target, stage.getScene().getFocusOwner());
+
+                    scroll.setVvalue(0);
+                    scroll.applyCss();
+                    scroll.layout();
+                    Node viewport = scroll.lookup(".viewport");
+                    Bounds limits = sceneBounds(viewport);
+                    Bounds status = sceneBounds(message);
+                    double overflow = panel.getHeight() - scroll.getViewportBounds().getHeight();
+                    assertTrue(overflow > 0, expected.toString());
+                    double offset = status.getMinY() - limits.getMinY();
+                    scroll.setVvalue(Math.min(offset / overflow, 1));
+                    scroll.layout();
+                    assertTrue(scroll.getVvalue() > 0, expected.toString());
+                    assertInViewport(message, viewport);
+                    assertTrue(message.getHeight() >= message.prefHeight(message.getWidth()) - 1);
+                    if (retry.isVisible()) {
+                        assertInViewport(retry, viewport);
+                    }
+                }
+                return null;
+            } finally {
+                stage.close();
+            }
+        });
+    }
+
+    private static Bounds sceneBounds(Node node) {
+        return node.localToScene(node.getLayoutBounds());
+    }
+
+    private static void assertInViewport(Node node, Node viewport) {
+        Bounds limits = sceneBounds(viewport);
+        Bounds bounds = sceneBounds(node);
+        assertTrue(bounds.getMinX() >= limits.getMinX() - 1 && bounds.getMaxX() <= limits.getMaxX() + 1
+                        && bounds.getMinY() >= limits.getMinY() - 1 && bounds.getMaxY() <= limits.getMaxY() + 1,
+                () -> bounds + " outside " + limits);
     }
 
     @Test

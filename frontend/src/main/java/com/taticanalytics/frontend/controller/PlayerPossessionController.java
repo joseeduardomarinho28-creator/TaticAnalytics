@@ -195,6 +195,10 @@ public final class PlayerPossessionController {
                         loaded = true;
                         rows.setAll(result);
                         showResultSummary();
+                        Scene scene = root.getScene();
+                        if (!rows.isEmpty() && scene != null && possessionState == scene.getFocusOwner()) {
+                            table.requestFocus();
+                        }
                         revealSelectedPlayer();
                     }
                 }, error -> {

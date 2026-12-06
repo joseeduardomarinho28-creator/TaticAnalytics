@@ -21,6 +21,8 @@ import com.sun.net.httpserver.HttpServer;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.client.ApiClientException;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
@@ -45,6 +47,7 @@ class DashboardNavigationIT {
     private static final Duration WAIT = Duration.ofSeconds(10);
 
     private final AtomicBoolean expired = new AtomicBoolean();
+    private final AtomicBoolean unavailable = new AtomicBoolean();
     private Stage stage;
 
     @Test
@@ -55,7 +58,8 @@ class DashboardNavigationIT {
                 String query = exchange.getRequestURI().getRawQuery();
                 boolean scoped = query != null && List.of(query.split("&")).contains("matchId=" + MATCH_ID);
                 boolean players = exchange.getRequestURI().getPath().endsWith("/players");
-                int status = scoped && expired.get() ? 404 : players ? 200 : 500;
+                int status = scoped && expired.get() ? 404 : !players ? 500
+                        : scoped && unavailable.get() ? 503 : 200;
                 String id = scoped ? "81" : "17";
                 byte[] body = (status == 200
                         ? "[{\"id\":" + id + ",\"type\":\"player\",\"team_id\":2,\"frame_count\":2}]" : "{}")
@@ -141,11 +145,50 @@ class DashboardNavigationIT {
         });
         await(() -> "Partida de amostra".equals(label("#matchLabel").getText())
                 && playerIds().equals(List.of(17)));
+        if (width == 320 && height == 240) {
+            verifyRetryAtSmallestSize(scenes);
+        }
         fx(() -> {
             stage.close();
             return null;
         });
         System.out.printf("Home %dx%d: identificador, mensagem 404 e retorno à amostra acessíveis%n", width, height);
+    }
+
+    private void verifyRetryAtSmallestSize(SceneManager scenes) throws Exception {
+        String retrySelector = "#playersState .data-state-retry";
+        expired.set(false);
+        unavailable.set(true);
+        fx(() -> {
+            scenes.showDashboard(MATCH_ID);
+            return null;
+        });
+        String failure = ApiErrorTranslator.userMessage(ApiClientException.httpError(null, 503, null, "{}"));
+        await(() -> failure.equals(label(HOME_MESSAGE).getText()));
+        fx(() -> {
+            ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
+            assertEquals(320, stage.getScene().getWidth(), 1);
+            assertEquals(240, stage.getScene().getHeight(), 1);
+            scroll.setVvalue(0);
+            scroll.applyCss();
+            scroll.layout();
+            Button retry = button(retrySelector);
+            assertTrue(retry.isVisible() && !retry.isDisabled());
+            assertTrue(retry.localToScene(retry.getLayoutBounds()).getMaxY() > viewportBounds().getMaxY());
+            assertFullLabel(HOME_MESSAGE, 1);
+            assertInViewport(retrySelector);
+            retry.requestFocus();
+            assertSame(retry, stage.getScene().getFocusOwner());
+            QueryStateEvidence.capture(stage.getScene(), "home-06-retry-320x240");
+            unavailable.set(false);
+            retry.fire();
+            return null;
+        });
+        await(() -> playerIds().equals(List.of(81)));
+        fx(() -> {
+            assertSame(players(), stage.getScene().getFocusOwner());
+            return null;
+        });
     }
 
     private boolean expiredPanel(String selector) {
@@ -167,12 +210,17 @@ class DashboardNavigationIT {
 
     private void assertInViewport(String selector) {
         var root = stage.getScene().getRoot();
-        var viewport = root.lookup(".viewport");
         var node = root.lookup(selector);
-        Bounds limits = viewport.localToScene(viewport.getLayoutBounds());
+        Bounds limits = viewportBounds();
         Bounds bounds = node.localToScene(node.getLayoutBounds());
-        assertTrue(bounds.getMinY() >= limits.getMinY() - 1 && bounds.getMaxY() <= limits.getMaxY() + 1,
+        assertTrue(bounds.getMinY() >= limits.getMinY() - 1 && bounds.getMaxY() <= limits.getMaxY() + 1
+                        && bounds.getMinX() >= limits.getMinX() - 1 && bounds.getMaxX() <= limits.getMaxX() + 1,
                 () -> selector + ": " + bounds + " outside " + limits);
+    }
+
+    private Bounds viewportBounds() {
+        var viewport = stage.getScene().getRoot().lookup(".viewport");
+        return viewport.localToScene(viewport.getLayoutBounds());
     }
 
     @SuppressWarnings("unchecked")
