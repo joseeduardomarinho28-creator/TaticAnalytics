@@ -286,6 +286,17 @@ Essa verificação é mais lenta, mas deve ser feita ao receber um vídeo novo. 
 as contagens divergirem, o comando imprime um aviso e as etapas seguintes devem
 usar a contagem decodificada.
 
+### Leitura quadro a quadro e máscara de interface (TA-115)
+
+`src/video_io.py` oferece `iter_frames(caminho)`, que entrega
+`(índice, quadro_bgr)` com índice a partir de 1, igual ao `frame_id` do
+contrato. Ao fim da leitura, se a contagem decodificada diferir da dos
+metadados, levanta `FrameCountMismatchError`, para que um vídeo truncado não
+desloque os timestamps. `FrameMask` descreve a região útil (`roi`) e os
+retângulos ignorados (marca d'água, cronômetro, tarjas), todos em pixels
+`[esquerda, topo, direita, base)`; use `is_usable(x, y)` na detecção e
+`apply(quadro)` no acompanhamento da câmera.
+
 ## Calibração do campo (TA-58)
 
 A calibração converte pixels da imagem para o sistema de coordenadas de
