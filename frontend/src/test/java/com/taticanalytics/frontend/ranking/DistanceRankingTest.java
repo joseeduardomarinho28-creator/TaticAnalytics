@@ -17,6 +17,7 @@ import javafx.scene.layout.VBox;
 import org.junit.jupiter.api.Test;
 
 class DistanceRankingTest {
+    private static final String REPEAT = "Para repetir o carregamento, clique em \"Carregar ranking\".";
 
     @Test
     void ordersByDecreasingDistanceAndLeavesUnconfirmedZeroUnranked() {
@@ -102,9 +103,10 @@ class DistanceRankingTest {
                         + "Com 0,00 m sem trecho consecutivo confirmado: 1. Com dados insuficientes: 1.",
                 summary(List.of(zero, insufficient), 1, 0));
         assertEquals("Ranking parcial: as posições consideram apenas quem foi carregado. "
-                        + "Falhas: 1 de 3. Com 0,00 m sem trecho consecutivo confirmado: 1. Motivo.",
+                        + "Falhas: 1 de 3. Com 0,00 m sem trecho consecutivo confirmado: 1. Motivo. "
+                        + REPEAT,
                 summary(List.of(measured, zero, failed), 3, 1));
-        assertEquals("Não foi possível montar o ranking. Falhas: 1 de 1. Com dados insuficientes: 1. Motivo.",
+        assertEquals("Não foi possível montar o ranking. Falhas: 1 de 1. Com dados insuficientes: 1. Motivo. " + REPEAT,
                 summary(List.of(failed, insufficient), 1, 1));
     }
 

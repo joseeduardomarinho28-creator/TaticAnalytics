@@ -12,6 +12,7 @@ import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
+import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
@@ -22,10 +23,10 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
-import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 /**
@@ -45,6 +46,9 @@ import javafx.stage.Window;
  * once every request settles, the table is shown with the failed players marked and unranked, the
  * status describes the first failure, which alone is logged, and the load button repeats the whole
  * load. This also applies when every statistics request fails.
+ *
+ * <p>The component scrolls vertically when its host is too short for it. A failed list scrolls
+ * down as far as needed to show the retry button, and every load starts back at the top.
  */
 public final class DistanceRankingController {
     /** Matches the size of the {@link ApiTasks} pool, so other screens wait behind one request at most. */
@@ -58,7 +62,7 @@ public final class DistanceRankingController {
             PseudoClass.getPseudoClass("third"));
 
     @FXML
-    private VBox root;
+    private ScrollPane root;
     @FXML
     private Button loadButton;
     @FXML
@@ -157,6 +161,7 @@ public final class DistanceRankingController {
     /** Discards the current rows and loads the ranking again. */
     public void load() {
         table.getItems().clear();
+        root.setVvalue(root.getVmin());
         setLoading(true);
         showProgress(LISTING);
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -188,6 +193,7 @@ public final class DistanceRankingController {
                 statusLabel.setText(message);
                 rankingState.showError(message);
                 setLoading(false);
+                revealAfterLayout(rankingState);
             }
         });
     }
@@ -220,6 +226,31 @@ public final class DistanceRankingController {
     private void showProgress(String message) {
         statusLabel.setText(message);
         rankingState.showLoading(message, false);
+    }
+
+    /**
+     * Scrolls down just enough to show the bottom of a child of the scrolled column. It waits for the
+     * layout of the next pulse, because the scroll pane moves a value set while its content is resizing.
+     */
+    private void revealAfterLayout(Node node) {
+        Scene scene = root.getScene();
+        if (scene == null) {
+            return;
+        }
+        scene.addPostLayoutPulseListener(new Runnable() {
+            @Override
+            public void run() {
+                scene.removePostLayoutPulseListener(this);
+                double viewport = root.getViewportBounds().getHeight();
+                double hidden = root.getContent().getLayoutBounds().getHeight() - viewport;
+                double below = node.getBoundsInParent().getMaxY() - viewport;
+                // A retry pressed before this pulse already left the error state.
+                if (rankingState.getState() == DataStateView.State.ERROR && hidden > 0 && below > 0) {
+                    root.setVvalue(Math.min(1, below / hidden));
+                }
+            }
+        });
+        Platform.requestNextPulse();
     }
 
     private void setLoading(boolean loading) {

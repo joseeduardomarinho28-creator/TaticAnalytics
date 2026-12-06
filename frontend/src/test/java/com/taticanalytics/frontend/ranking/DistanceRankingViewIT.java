@@ -55,6 +55,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.image.PixelReader;
@@ -73,6 +74,7 @@ class DistanceRankingViewIT {
     private static final String SNAPSHOT_DIR = "ta99.snapshot-dir";
     private static final int WAIT_MS = 5000;
     private static final int QUIET_MS = 500;
+    private static final String REPEAT = "Para repetir o carregamento, clique em \"Carregar ranking\".";
     private static final String LIST_PATH = "/api/v1/analytics/players";
     private static final String PLAYERS = """
             [{"id":0,"type":"ball","team_id":null,"frame_count":30},
@@ -124,6 +126,8 @@ class DistanceRankingViewIT {
             verifyUnconfirmedZeroGetsNoPodiumOrPosition(stage, server);
             verifyEmptyAndListFailure(stage, server);
             verifyTotalStatisticsFailureKeepsTheRows(stage, server);
+            verifySmallScene(stage, server, 200);
+            verifySmallScene(stage, server, 300);
             LOGGED.clear();
             verifyCancellation(stage, server, "the cancel button",
                     view -> button(view, "#cancelButton").fire(), "Carregamento cancelado.");
@@ -208,7 +212,7 @@ class DistanceRankingViewIT {
             assertEquals("Ranking parcial: as posições consideram apenas quem foi carregado. Falhas: 1 de 5. "
                     + "Com 0,00 m sem trecho consecutivo confirmado: 1. "
                     + "Com dados insuficientes: 1. O servidor de análises encontrou um erro (HTTP 500). "
-                    + "Tente novamente em instantes.", status(view));
+                    + "Tente novamente em instantes. " + REPEAT, status(view));
             assertTrue(hasRowState(view, 2, "first"));
             assertTrue(hasRowState(view, 1, "second"));
             assertTrue(hasRowState(view, 3, "third"));
@@ -430,10 +434,93 @@ class DistanceRankingViewIT {
             assertContentState(view);
             assertEquals(2, table(view).getItems().size());
             assertTrue(status(view).startsWith("Não foi possível montar o ranking. Falhas: 2 de 2."));
+            assertTrue(status(view).endsWith(REPEAT));
+            assertEquals(List.of(0, 0), table(view).getItems().stream().map(RankingEntry::position).toList());
+            assertEquals(List.of(RankingEntry.Status.LOAD_FAILED, RankingEntry.Status.LOAD_FAILED),
+                    table(view).getItems().stream().map(RankingEntry::status).toList());
             assertEquals(1, LOGGED.size(), "Only the first failure is logged");
             return null;
         });
         snapshot(view, "all-statistics-failed.png");
+
+        // The button named by the status repeats the whole load, starting with the list.
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", "[{\"id\":7,\"type\":\"player\",\"team_id\":1,\"frame_count\":4}]");
+        }
+        answerAll(server, 1, Map.of("/api/v1/analytics/player/7/stats", 42.5));
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "repeated load finished");
+        onFx(() -> {
+            assertEquals("Ranking carregado. Jogadores classificados: 1.", status(view));
+            return null;
+        });
+    }
+
+    /** A failed list in a 300 px wide scene: the retry needs no manual scrolling and the note is reachable. */
+    private static void verifySmallScene(Stage stage, ServerSocket server, int height) throws Exception {
+        Parent view = onFx(() -> {
+            Parent loaded = FXMLLoader.load(
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+            // A visible stage keeps its size when the scene is replaced, so size it anew.
+            stage.hide();
+            stage.setScene(new Scene(loaded, 300, height));
+            stage.sizeToScene();
+            stage.show();
+            return loaded;
+        });
+        await(view, () -> Math.abs(stage.getScene().getWidth() - 300) <= 1
+                && Math.abs(stage.getScene().getHeight() - height) <= 1, "300x" + height + " window");
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("503 Service Unavailable", "{}");
+        }
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "list failure at 300x" + height);
+        // The reveal runs after a layout pulse.
+        await(view, () -> isInsideScene(retry(view)), "retry visible at 300x" + height);
+        assertNoRequest(server);
+        snapshot(view, "failure-300x" + height + ".png");
+        onFx(() -> {
+            view.applyCss();
+            view.layout();
+            assertState(view, State.ERROR,
+                    "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.");
+            assertInsideScene(retry(view));
+            assertInsideScene(view.lookup(".data-state-message"));
+            assertInsideScene(button(view, "#loadButton"));
+            ScrollPane scroll = (ScrollPane) view;
+            if (height >= 300) {
+                assertEquals(0, scroll.getVvalue(), 1e-9);
+                assertInsideScene(view.lookup(".ranking-note"));
+            } else {
+                scroll.setVvalue(scroll.getVmax());
+                view.layout();
+                assertInsideScene(view.lookup(".ranking-note"));
+            }
+            return null;
+        });
+        snapshot(view, "failure-300x" + height + "-end.png");
+
+        onFx(() -> {
+            retry(view).fire();
+            assertEquals(0, ((ScrollPane) view).getVvalue(), 1e-9, "A new load starts at the top");
+            return null;
+        });
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", "[]");
+        }
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "retry at 300x" + height);
+    }
+
+    private static void assertInsideScene(Node node) {
+        assertTrue(isInsideScene(node), node + " " + node.localToScene(node.getBoundsInLocal())
+                + " in " + node.getScene().getWidth() + "x" + node.getScene().getHeight());
+    }
+
+    private static boolean isInsideScene(Node node) {
+        Bounds bounds = node.localToScene(node.getBoundsInLocal());
+        Scene scene = node.getScene();
+        return bounds.getMinX() >= 0 && bounds.getMaxX() <= scene.getWidth() + 1
+                && bounds.getMinY() >= 0 && bounds.getMaxY() <= scene.getHeight() + 0.5;
     }
 
     private static void verifyCancellation(Stage stage, ServerSocket server, String action,
