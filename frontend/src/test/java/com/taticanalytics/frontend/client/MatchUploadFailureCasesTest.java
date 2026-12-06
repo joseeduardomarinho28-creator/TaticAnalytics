@@ -22,8 +22,10 @@ import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
@@ -165,7 +167,9 @@ class MatchUploadFailureCasesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "null", "{}", "{\"matchId\":null}", "{\"matchId\":19}",
-            "{\"matchId\":\" \"}", "{\"matchId\":\"some-id\"} {}"})
+            "{\"matchId\":\" \"}", "{\"matchId\":\"some-id\"} {}", "{\"matchId\":\"not-a-uuid\"}",
+            "{\"matchId\":\"1-1-1-1-1\"}", "{\"matchId\":\" d397f39a-cf9c-4f65-b376-96ce5d0bbfc8 \"}",
+            "{\"matchId\":\"d397f39acf9c4f65b37696ce5d0bbfc8\"}"})
     void rejectsUnusableCreatedResponse(String body) throws IOException {
         server.register(exchange -> {
             drain(exchange);
@@ -177,6 +181,58 @@ class MatchUploadFailureCasesTest {
                 () -> client.uploadMatch(file, (published, total) -> { }));
 
         assertEquals(DESERIALIZATION_ERROR, error.getKind());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {201, 500})
+    void appliesUploadDeadlineToResponseThatStallsAfterHeadersAndClosesTheConnection(int status) throws Exception {
+        Path file = write(directory, "stalled-body.json", "{\"frames\":[]}");
+        var opener = new SpyStreamOpener();
+
+        try (var peer = new StallingResponsePeer(status)) {
+            AnalyticsApiClient shortUploadClient = new AnalyticsApiClient(new AnalyticsApiConfig(
+                    peer.url(), Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofSeconds(1)));
+            var upload = new FutureTask<>(() -> assertThrows(ApiClientException.class,
+                    () -> shortUploadClient.uploadMatch(file, (sent, total) -> { }, opener)));
+            Thread worker = startUpload(upload);
+            try {
+                ApiClientException error = upload.get(5, TimeUnit.SECONDS);
+                assertEquals(TIMEOUT, error.getKind());
+                assertInstanceOf(HttpTimeoutException.class, error.getCause());
+                assertTrue(opener.allClosed());
+                assertTrue(peer.clientClosed.await(5, TimeUnit.SECONDS), "The abandoned exchange stayed open");
+                assertEquals(1, peer.accepted.get());
+            } finally {
+                worker.interrupt();
+                worker.join(5000);
+            }
+        }
+    }
+
+    @Test
+    void interruptsUploadWhileResponseBodyIsStalled() throws Exception {
+        Path file = write(directory, "interrupted-body.json", "{\"frames\":[]}");
+
+        try (var peer = new StallingResponsePeer(201)) {
+            AnalyticsApiClient rawClient = new AnalyticsApiClient(AnalyticsApiConfig.of(peer.url()));
+            var upload = new FutureTask<>(() -> {
+                var error = assertThrows(ApiClientException.class,
+                        () -> rawClient.uploadMatch(file, (sent, total) -> { }));
+                assertEquals(INTERRUPTED, error.getKind());
+                assertTrue(Thread.currentThread().isInterrupted());
+                return null;
+            });
+            Thread worker = startUpload(upload);
+            try {
+                assertTrue(peer.responseStarted.await(5, TimeUnit.SECONDS));
+                worker.interrupt();
+                upload.get(5, TimeUnit.SECONDS);
+                assertTrue(peer.clientClosed.await(5, TimeUnit.SECONDS), "The abandoned exchange stayed open");
+            } finally {
+                worker.interrupt();
+                worker.join(5000);
+            }
+        }
     }
 
     @Test
@@ -241,5 +297,67 @@ class MatchUploadFailureCasesTest {
 
         assertEquals(MATCH_ID, client.uploadMatch(file, (published, total) -> { }, opener));
         assertTrue(opener.allClosed());
+    }
+
+    /** Sends response headers and one body byte, then waits for the client to drop the connection. */
+    private static final class StallingResponsePeer implements AutoCloseable {
+        private final ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
+        private final AtomicInteger accepted = new AtomicInteger();
+        private final CountDownLatch responseStarted = new CountDownLatch(1);
+        private final CountDownLatch clientClosed = new CountDownLatch(1);
+        private final Thread thread;
+        private volatile Socket connection;
+
+        private StallingResponsePeer(int status) throws IOException {
+            thread = new Thread(() -> serve(status), "stalling-response-peer");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        private URI url() {
+            return URI.create("http://127.0.0.1:" + server.getLocalPort());
+        }
+
+        private void serve(int status) {
+            try (Socket socket = server.accept()) {
+                connection = socket;
+                accepted.incrementAndGet();
+                var input = socket.getInputStream();
+                var received = new StringBuilder();
+                // The multipart body of these small files ends with the closing boundary.
+                while (!received.toString().endsWith("--\r\n")) {
+                    int next = input.read();
+                    if (next == -1) {
+                        return;
+                    }
+                    received.append((char) next);
+                }
+                socket.getOutputStream().write(("HTTP/1.1 " + status
+                        + " Stalled\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+                        .getBytes(StandardCharsets.US_ASCII));
+                socket.getOutputStream().flush();
+                responseStarted.countDown();
+                try {
+                    while (input.read() != -1) {
+                        // Wait for end of stream.
+                    }
+                } catch (SocketException reset) {
+                    // A reset also means the client dropped the connection.
+                }
+                clientClosed.countDown();
+            } catch (IOException ignored) {
+                // Server socket closed on test teardown.
+            }
+        }
+
+        @Override
+        public void close() throws Exception {
+            server.close();
+            Socket socket = connection;
+            if (socket != null && clientClosed.getCount() > 0) {
+                socket.close();
+            }
+            thread.join(5000);
+        }
     }
 }
