@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -28,9 +29,11 @@ import java.util.logging.Logger;
 import javax.imageio.ImageIO;
 
 import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.component.DataStateView.State;
+import com.taticanalytics.frontend.model.HeatmapGrid;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
@@ -101,13 +104,26 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
     }
 
     private void verifyStatesAndRetry(ServerSocket server) throws Exception {
+        AtomicInteger heatmapCalls = new AtomicInteger();
+        AnalyticsApiClient client = new AnalyticsApiClient() {
+            @Override
+            public HeatmapGrid getPlayerHeatmap(int id, Integer rows, Integer cols, Double width, Double height) {
+                heatmapCalls.incrementAndGet();
+                return new HeatmapGrid(rows, cols, new double[rows][cols]);
+            }
+        };
         FutureTask<Void> firstWindow = new FutureTask<>(() -> {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/player-analysis.fxml"));
             root = loader.load();
             PlayerAnalysisController analysis = loader.getController();
             stage.setScene(new Scene(root, 520, 480));
             stage.show();
-            analysis.configure(new SceneManager(stage), 7, List.of(
+            analysis.configure(new SceneManager(stage) {
+                @Override
+                public AnalyticsApiClient apiClient() {
+                    return client;
+                }
+            }, 7, List.of(
                     new TrackedEntitySummary(7, "player", 0, 100),
                     new TrackedEntitySummary(3, "player", 1, 1),
                     new TrackedEntitySummary(21, "player", null, 50)));
@@ -150,6 +166,10 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         select(21);
         respond(server, ROUTE + "21/stats", UNAVAILABLE, "{}");
         await(State.ERROR);
+        Label heatmapMessage = onFx(() -> (Label) root.lookup("#heatmapDataState .data-state-message"));
+        assertTrue(observeText(heatmapMessage, "Sem tempo registrado no campo para o jogador 21.")
+                .await(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS));
+        int callsBeforeRetry = heatmapCalls.get();
         onFx(() -> {
             assertState(State.ERROR,
                     "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.");
@@ -188,6 +208,8 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         }
         await(State.CONTENT);
         onFx(() -> {
+            assertEquals(callsBeforeRetry, heatmapCalls.get(), "Statistics retry must not reload the heatmap");
+            assertEquals("Sem tempo registrado no campo para o jogador 21.", heatmapMessage.getText());
             assertValues("0,0 m", "0,0 km/h");
             assertTrue(label("#statsNote").getText().startsWith("A API retornou zero para as duas métricas."));
             assertTrue(label("#statsNote").isManaged());
