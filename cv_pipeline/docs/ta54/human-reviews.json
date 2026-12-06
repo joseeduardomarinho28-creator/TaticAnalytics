@@ -1,0 +1,402 @@
+[
+  {
+    "frame_index": 0,
+    "origin": "pilot",
+    "review": {
+      "frame_index": 0,
+      "reviewer": "user",
+      "source": "Conferência verbal do usuário no chat",
+      "A": {
+        "non_player_detection_ids": [
+          25,
+          28,
+          32,
+          22,
+          20,
+          19,
+          18,
+          29,
+          17,
+          30,
+          26,
+          31,
+          13
+        ],
+        "additional_non_player": "Caixa ao lado da 31; ID não confirmado",
+        "omitted_players": {
+          "Argentina": 1,
+          "Argélia": 2
+        },
+        "ball_status": "omitida"
+      },
+      "B": {
+        "player_coverage": "Usuário relata todos os jogadores reconhecidos",
+        "goalkeeper": "Reconhecido corretamente como goleiro",
+        "detection_21": "Classificada como árbitro; usuário ressalva essa classificação",
+        "field_referee": "Caixas sobrepostas, incluindo retângulo verde de jogador",
+        "ball_status": "omitida"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B",
+        "field_referee": "Retângulo verde de jogador sobre árbitro",
+        "ball_status": "omitida"
+      },
+      "technical_check": {
+        "B_and_C": "IDs 22 (referee) e 23 (player) têm a mesma caixa; confirmação técnica da duplicação relatada, não uma segunda conferência humana"
+      },
+      "remaining_uncertainties": [
+        "ID da caixa adicional ao lado da 31",
+        "Usuário não forneceu contagens exatas de acertos por classe; não inferidas"
+      ]
+    }
+  },
+  {
+    "frame_index": 80,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 80,
+      "seconds": 2.6666666666666665,
+      "reviewer": "user",
+      "source": "Conferência no chat",
+      "A": {
+        "irrelevant_detection_ids": [
+          11,
+          16,
+          14
+        ],
+        "merged_players": {
+          "detection_id": 15,
+          "players_in_box": 2
+        },
+        "omitted_players": 9,
+        "reference_player_count": 22,
+        "ball_status": "omitida"
+      },
+      "B": {
+        "player_coverage": "Todos os jogadores identificados segundo usuário",
+        "ball_status": "correta",
+        "referee_issue": "Faltou identificação distinta para o juiz"
+      },
+      "C": {
+        "player_coverage": "Todos os jogadores identificados segundo usuário",
+        "ball_status": "correta",
+        "referee_issue": "Mesma avaliação de B"
+      },
+      "note": "Não inferir contagem de detecções corretas a partir de 22 menos omissões: A contém agrupamento de dois jogadores."
+    }
+  },
+  {
+    "frame_index": 160,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 160,
+      "seconds": 5.333333333333333,
+      "reviewer": "user",
+      "A": {
+        "outside_field_ids_verbatim": "2218 2011 25 5132; caixa ao lado do 25 e do cinco, talvez 14; usuário descartou 4",
+        "id_list_status": "Transcrição ambígua; não consolidar IDs ou contagem sem confirmação",
+        "omitted_players": 3,
+        "ball_status": "omitida"
+      },
+      "B": {
+        "assistant_referee_ids": [
+          23,
+          15
+        ],
+        "assistant_referee_relevance": "Usuário considera pouco relevantes para análise; não declarou classificação errada",
+        "ball_status": "omitida",
+        "ball_location": "Atrás do jogador com detecção 11",
+        "player_coverage": "Não foi fornecida contagem de omissões nesta avaliação"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B",
+        "ball_status": "omitida"
+      }
+    }
+  },
+  {
+    "frame_index": 239,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 239,
+      "reviewer": "user",
+      "A": {
+        "outside_field_ids": [
+          29,
+          30,
+          28,
+          23,
+          20,
+          19,
+          26,
+          11,
+          27,
+          17,
+          32
+        ],
+        "omitted_players": "1 jogador da Argélia",
+        "role_distinction": "Goleiro e árbitro com mesma marcação dos jogadores",
+        "ball_status": "omitida"
+      },
+      "B": {
+        "overall": "Identificação correta segundo usuário, com ressalvas abaixo",
+        "goalkeeper": "Usuário em dúvida sobre caixa azul semelhante à dos árbitros; erro não confirmado",
+        "assistant_referees": "Identificados, irrelevantes para análise",
+        "ball_status": "omitida",
+        "ball_visibility": "Usuário acha que está atrás de jogador; localização incerta"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B",
+        "ball_status": "omitida"
+      }
+    }
+  },
+  {
+    "frame_index": 319,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 319,
+      "reviewer": "user",
+      "A": {
+        "non_player_ids": [
+          27,
+          31,
+          28,
+          21,
+          18,
+          26,
+          29,
+          24,
+          16,
+          8,
+          7
+        ],
+        "omitted_players": "1 jogador da Argélia",
+        "role_distinction": "Sem diferenciação de goleiro e juiz",
+        "ball_status": "omitida"
+      },
+      "B": {
+        "referee": "Sem diferenciação do juiz: caixa verde",
+        "goalkeeper": "Correto segundo usuário",
+        "assistant_referees": "Apenas 1 dos 2 identificado; ambos irrelevantes para análise",
+        "ball_status": "omitida"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B",
+        "ball_status": "omitida"
+      }
+    }
+  },
+  {
+    "frame_index": 399,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 399,
+      "reviewer": "user",
+      "A": {
+        "non_player_ids": [
+          22,
+          19,
+          21,
+          25,
+          17,
+          11,
+          26,
+          23
+        ],
+        "omitted_players": "1 jogador da Argentina",
+        "referee": "Usuário relata falta do juiz; não esclarece se omissão ou ausência de distinção",
+        "goalkeeper": "Sem marcação especializada",
+        "ball_status": "omitida"
+      },
+      "B": {
+        "overall": "Correto segundo usuário, com separação do goleiro e árbitro",
+        "assistant_referee_ids": [
+          17
+        ],
+        "assistant_referees_relevance": "Irrelevantes para análise",
+        "ball_status": "omitida"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B, mas detectou a bola",
+        "ball_status": "correta",
+        "candidate_ids": [
+          25,
+          26
+        ],
+        "correct_candidate_id": null,
+        "false_candidate_count": null,
+        "uncertainty": "Usuário confirmou detecção da bola, mas não especificou qual dos dois candidatos nem avaliou o outro"
+      }
+    }
+  },
+  {
+    "frame_index": 479,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 479,
+      "reviewer": "user",
+      "A": {
+        "irrelevant_detection_ids": [
+          24,
+          21,
+          17,
+          14
+        ],
+        "omitted_players": 1,
+        "referee": "Sem diferenciação",
+        "goalkeeper": "Sem diferenciação",
+        "ball_status": "omitida"
+      },
+      "B": {
+        "goalkeeper": "Diferenciado corretamente",
+        "merged_players": {
+          "detection_id": 10,
+          "players_in_box": 2
+        },
+        "referee": {
+          "detection_id": 18,
+          "assessment": "Sem diferenciação"
+        },
+        "omitted_players": "1 jogador da Argentina perto da detecção 16",
+        "assistant_referee_ids": [
+          23,
+          22
+        ],
+        "assistant_referees_relevance": "Irrelevantes para análise",
+        "ball_status": "omitida"
+      },
+      "C": {
+        "assessment": "Mesmos apontamentos de B",
+        "ball_status": "omitida"
+      }
+    }
+  },
+  {
+    "frame_index": 558,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 558,
+      "reviewer": "user",
+      "A": {
+        "irrelevant_ids": [
+          27,
+          24,
+          21,
+          25,
+          19,
+          9
+        ],
+        "omitted_players": "1 Argentina",
+        "role_distinction": "Sem distinção goleiro/árbitro",
+        "ball_status": "omitida"
+      },
+      "B": {
+        "player_coverage": "Todos marcados",
+        "goalkeeper": "Correto",
+        "referee": "Correto",
+        "assistant_referees": "Nenhum dos dois detectado; irrelevantes para análise",
+        "ball_status": "omitida"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B",
+        "ball_status": "omitida"
+      }
+    }
+  },
+  {
+    "frame_index": 638,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 638,
+      "reviewer": "user",
+      "A": {
+        "irrelevant_ids_confirmed": [
+          24,
+          28,
+          11,
+          23,
+          22,
+          3,
+          7
+        ],
+        "overlapping_ids_uncertain": [
+          26,
+          27
+        ],
+        "overlap_note": "Usuário relata caixas sobrepostas na parte superior; números incertos",
+        "omitted_players": "2: 1 Argentina e 1 Argélia",
+        "merged_entities": {
+          "detection_id": 5,
+          "entities": [
+            "jogador Argentina",
+            "árbitro"
+          ]
+        },
+        "goalkeeper": "Sem distinção",
+        "ball_status": "omitida"
+      },
+      "B": {
+        "irrelevant_assistant_referee_id": 21,
+        "wrong_class": {
+          "detection_id": 22,
+          "predicted": "referee",
+          "actual": "segurança"
+        },
+        "goalkeeper": "Correto",
+        "referee": "Correto",
+        "omitted_players": "1 Argélia perto das detecções 8,19,2",
+        "ball_status": "omitida"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B, com detecção correta de bola",
+        "omitted_players": "1 Argélia, conforme correção explícita ao final da avaliação",
+        "wrong_class": {
+          "detection_id": 22,
+          "predicted": "referee",
+          "actual": "segurança"
+        },
+        "irrelevant_assistant_referee_id": 21,
+        "ball_status": "correta"
+      }
+    }
+  },
+  {
+    "frame_index": 718,
+    "origin": "comparison",
+    "review": {
+      "frame_index": 718,
+      "reviewer": "user",
+      "A": {
+        "irrelevant_ids_confirmed": [
+          16,
+          25,
+          24,
+          19,
+          18,
+          2
+        ],
+        "irrelevant_id_uncertain": 21,
+        "omitted_players": "2 Argélia",
+        "goalkeeper": "Sem distinção",
+        "false_ball": {
+          "detection_id": 28,
+          "actual": "segurança fora do campo"
+        },
+        "ball_status": "omitida",
+        "false_ball_candidates": 1
+      },
+      "B": {
+        "player_coverage": "Todos marcados",
+        "referee": "Correto",
+        "goalkeeper": "Correto",
+        "assistant_referees": "Nenhum identificado; desejável segundo usuário",
+        "ball_status": "omitida"
+      },
+      "C": {
+        "assessment": "Mesma avaliação de B",
+        "ball_status": "omitida"
+      }
+    }
+  }
+]
