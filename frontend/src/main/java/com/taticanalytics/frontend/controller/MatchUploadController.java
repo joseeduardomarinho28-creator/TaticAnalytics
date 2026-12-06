@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -74,7 +76,7 @@ public class MatchUploadController {
         for (var node : new Node[] {cancelButton, progressBox, dashboardButton}) {
             node.managedProperty().bind(node.visibleProperty());
         }
-        fileLabel.setText("Nenhum arquivo selecionado.");
+        fileLabel.setText(text("upload.noFile"));
         showIdle();
 
         showing = root.sceneProperty()
@@ -115,8 +117,8 @@ public class MatchUploadController {
 
     static FileChooser createFileChooser() {
         FileChooser chooser = new FileChooser();
-        chooser.setTitle("Selecionar arquivo de rastreamento");
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Rastreamento JSON (*.json)", "*.json"));
+        chooser.setTitle(text("upload.chooser.title"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(text("upload.chooser.filter"), "*.json"));
         return chooser;
     }
 
@@ -151,7 +153,7 @@ public class MatchUploadController {
         cancelButton.setVisible(true);
         progressBox.setVisible(true);
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
-        progressLabel.setText("Validando o arquivo…");
+        progressLabel.setText(text("upload.validating"));
         statusLabel.setText("");
 
         // The client validates size and format before it sends any request.
@@ -176,7 +178,7 @@ public class MatchUploadController {
             sceneManager.showHome();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open home.", error);
-            statusLabel.setText("Não foi possível voltar à tela inicial. Tente novamente.");
+            statusLabel.setText(text("navigation.home.error"));
         }
     }
 
@@ -194,7 +196,7 @@ public class MatchUploadController {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the uploaded match dashboard.", error);
             confirmedMatchId = matchId;
             dashboardButton.setVisible(true);
-            statusLabel.setText("Partida registrada. Não foi possível abrir o dashboard. Identificador: " + matchId);
+            statusLabel.setText(text("upload.dashboard.error", matchId));
         }
     }
 
@@ -224,13 +226,13 @@ public class MatchUploadController {
         } else {
             // Handing every byte to the HTTP client does not confirm receipt or processing.
             progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
-            progressLabel.setText("Arquivo entregue para envio. Aguardando a confirmação do servidor…");
+            progressLabel.setText(text("upload.waiting"));
         }
     }
 
     static String formatProgress(long bytes, long total) {
-        return String.format(PT_BR, "Enviando: %d%% (%.1f de %.1f MiB)",
-                bytes * 100 / total, bytes / MIB, total / MIB);
+        return text("upload.progress", bytes * 100 / total,
+                String.format(PT_BR, "%.1f", bytes / MIB), String.format(PT_BR, "%.1f", total / MIB));
     }
 
     private void showSuccess(long version, String matchId) {
@@ -240,9 +242,9 @@ public class MatchUploadController {
         finishUpload();
         // Require a new selection so a second click cannot register the same match again.
         selectedFile = null;
-        fileLabel.setText("Nenhum arquivo selecionado.");
+        fileLabel.setText(text("upload.noFile"));
         showIdle();
-        statusLabel.setText("Partida registrada. Identificador: " + matchId);
+        statusLabel.setText(text("upload.success", matchId));
         onMatchUploaded.accept(matchId);
     }
 

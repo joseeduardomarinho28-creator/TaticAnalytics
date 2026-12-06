@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.ranking;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -74,7 +77,7 @@ class DistanceRankingViewIT {
     private static final String SNAPSHOT_DIR = "ta99.snapshot-dir";
     private static final int WAIT_MS = 5000;
     private static final int QUIET_MS = 500;
-    private static final String REPEAT = "Para repetir o carregamento, clique em \"Carregar ranking\".";
+    private static final String REPEAT = text("ranking.repeatHint", text("ranking.load"));
     private static final String LIST_PATH = "/api/v1/analytics/players";
     private static final String PLAYERS = """
             [{"id":0,"type":"ball","team_id":null,"frame_count":30},
@@ -130,16 +133,16 @@ class DistanceRankingViewIT {
             verifySmallScene(stage, server, 300);
             LOGGED.clear();
             verifyCancellation(stage, server, "the cancel button",
-                    view -> button(view, "#cancelButton").fire(), "Carregamento cancelado.");
+                    view -> button(view, "#cancelButton").fire(), text("ranking.cancelled"));
             verifyCancellation(stage, server, "closing the window",
-                    view -> stage.close(), "Aguardando o carregamento.");
+                    view -> stage.close(), text("ranking.idle"));
             verifyCancellation(stage, server, "removing the component",
-                    view -> stage.getScene().setRoot(new StackPane()), "Aguardando o carregamento.");
+                    view -> stage.getScene().setRoot(new StackPane()), text("ranking.idle"));
             verifyCancellation(stage, server, "hiding the attached component",
                     view -> {
                         view.setVisible(false);
                         view.setManaged(false);
-                    }, "Aguardando o carregamento.");
+                    }, text("ranking.idle"));
             verifyAncestorHideCancellation(stage, server);
             verifyHideDiscardsQueuedCallbacksAndReloadsPredictably(stage);
             verifyFxIncludeHideAndReloadOverHttp(stage, server);
@@ -166,17 +169,17 @@ class DistanceRankingViewIT {
 
         try (Request list = accept(server, LIST_PATH)) {
             onFx(() -> {
-                assertEquals("Buscando a lista de jogadores…", status(view));
-                assertState(view, State.LOADING, "Buscando a lista de jogadores…");
+                assertEquals(text("players.loading"), status(view));
+                assertState(view, State.LOADING, text("players.loading"));
                 assertFalse(view.lookup(".data-state-indicator").isVisible(), "The progress bar replaces the spinner");
                 assertTrue(button(view, "#loadButton").isDisabled());
                 return null;
             });
             list.respond("200 OK", PLAYERS);
         }
-        awaitStatus(view, "Carregando 0 de 5…");
+        awaitStatus(view, text("ranking.progress", 0, 5));
         onFx(() -> {
-            assertState(view, State.LOADING, "Carregando 0 de 5…");
+            assertState(view, State.LOADING, text("ranking.progress", 0, 5));
             return null;
         });
 
@@ -191,7 +194,7 @@ class DistanceRankingViewIT {
             }
             completed++;
             if (completed < 5) {
-                awaitStatus(view, "Carregando " + completed + " de 5…");
+                awaitStatus(view, text("ranking.progress", completed, 5));
                 double expected = completed / 5.0;
                 assertEquals(expected, onFx(() -> ((ProgressBar) view.lookup("#progressBar")).getProgress()), 1e-9);
             }
@@ -209,10 +212,8 @@ class DistanceRankingViewIT {
                     table.getItems().stream().map(RankingEntry::playerId).toList());
             assertEquals(List.of(1, 2, 3, 0, 0, 0),
                     table.getItems().stream().map(RankingEntry::position).toList());
-            assertEquals("Ranking parcial: as posições consideram apenas quem foi carregado. Falhas: 1 de 5. "
-                    + "Com 0,00 m sem trecho consecutivo confirmado: 1. "
-                    + "Com dados insuficientes: 1. O servidor de análises encontrou um erro (HTTP 500). "
-                    + "Tente novamente em instantes. " + REPEAT, status(view));
+            assertEquals(text("ranking.partial") + text("ranking.failureSummary", 1, 5, text("ranking.note.unconfirmed", 1), text("ranking.note.insufficient", 1),
+                        text("api.http.serverError", text("api.http.code", 500)), REPEAT), status(view));
             assertTrue(hasRowState(view, 2, "first"));
             assertTrue(hasRowState(view, 1, "second"));
             assertTrue(hasRowState(view, 3, "third"));
@@ -223,12 +224,12 @@ class DistanceRankingViewIT {
                 assertFalse(hasRowState(view, 5, state));
                 assertFalse(hasRowState(view, 6, state));
             }
-            assertEquals("—", table.getColumns().get(0).getCellData(3));
+            assertEquals(text("value.unavailable"), table.getColumns().get(0).getCellData(3));
             assertEquals("0,00 m", table.getColumns().get(3).getCellData(3));
-            assertEquals("Trecho consecutivo não confirmado", table.getColumns().get(5).getCellData(3));
-            assertEquals("Time indefinido", table.getColumns().get(2).getCellData(2));
-            assertEquals("Falha ao carregar", table.getColumns().get(5).getCellData(4));
-            assertEquals("Dados insuficientes", table.getColumns().get(5).getCellData(5));
+            assertEquals(text("ranking.status.unconfirmedZero"), table.getColumns().get(5).getCellData(3));
+            assertEquals(text("table.team.unknown"), table.getColumns().get(2).getCellData(2));
+            assertEquals(text("ranking.status.failed"), table.getColumns().get(5).getCellData(4));
+            assertEquals(text("ranking.status.insufficient"), table.getColumns().get(5).getCellData(5));
             return null;
         });
         snapshot(view, "ranking.png");
@@ -269,13 +270,12 @@ class DistanceRankingViewIT {
                 assertFalse(hasRowState(view, 3, state));
             }
             assertEquals("0,00 m", table.getColumns().get(3).getCellData(2));
-            assertEquals("Trecho consecutivo não confirmado", table.getColumns().get(5).getCellData(2));
+            assertEquals(text("ranking.status.unconfirmedZero"), table.getColumns().get(5).getCellData(2));
             assertEquals("0,00 m", table.getColumns().get(3).getCellData(3));
-            assertEquals("Trecho consecutivo não confirmado", table.getColumns().get(5).getCellData(3));
-            assertEquals("—", table.getColumns().get(3).getCellData(4));
-            assertEquals("Dados insuficientes", table.getColumns().get(5).getCellData(4));
-            assertEquals("Ranking carregado. Jogadores classificados: 2. "
-                    + "Com 0,00 m sem trecho consecutivo confirmado: 2. Com dados insuficientes: 1.", status(view));
+            assertEquals(text("ranking.status.unconfirmedZero"), table.getColumns().get(5).getCellData(3));
+            assertEquals(text("value.unavailable"), table.getColumns().get(3).getCellData(4));
+            assertEquals(text("ranking.status.insufficient"), table.getColumns().get(5).getCellData(4));
+            assertEquals(text("ranking.loaded", 2) + text("ranking.note.unconfirmed", 2) + text("ranking.note.insufficient", 1), status(view));
             return null;
         });
 
@@ -303,8 +303,7 @@ class DistanceRankingViewIT {
                     assertFalse(hasRowState(view, id, state));
                 }
             }
-            assertEquals("Nenhum jogador entrou no ranking: retornos de 0,00 m não confirmam trecho consecutivo. "
-                    + "Com 0,00 m sem trecho consecutivo confirmado: 2. Com dados insuficientes: 1.", status(view));
+            assertEquals(text("ranking.empty.unconfirmed") + text("ranking.note.unconfirmed", 2) + text("ranking.note.insufficient", 1), status(view));
             return null;
         });
     }
@@ -347,9 +346,9 @@ class DistanceRankingViewIT {
         try (Request list = accept(server, LIST_PATH)) {
             list.respond("200 OK", "[]");
         }
-        awaitStatus(view, "Nenhum jogador foi encontrado nos dados de rastreamento.");
+        awaitStatus(view, text("ranking.empty.players"));
         onFx(() -> {
-            assertState(view, State.EMPTY, "Nenhum jogador foi encontrado nos dados de rastreamento.");
+            assertState(view, State.EMPTY, text("ranking.empty.players"));
             assertFalse(retry(view).isVisible());
             return null;
         });
@@ -357,7 +356,7 @@ class DistanceRankingViewIT {
         assertTrue(onFx(() -> table(view).getItems().isEmpty()));
 
         LOGGED.clear();
-        String failure = "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
+        String failure = text("api.http.serverError", text("api.http.code", 503));
         fire(view, "#loadButton");
         try (Request list = accept(server, LIST_PATH)) {
             list.respond("503 Service Unavailable", "{}");
@@ -394,7 +393,7 @@ class DistanceRankingViewIT {
         onFx(() -> {
             retry(view).requestFocus();
             retry(view).fire();
-            assertState(view, State.LOADING, "Buscando a lista de jogadores…");
+            assertState(view, State.LOADING, text("players.loading"));
             assertSame(view.lookup("#rankingState"), view.getScene().getFocusOwner(), "Focus stays in the panel");
             return null;
         });
@@ -407,7 +406,7 @@ class DistanceRankingViewIT {
         assertNoRequest(server);
         onFx(() -> {
             assertContentState(view);
-            assertEquals("Ranking carregado. Jogadores classificados: 1.", status(view));
+            assertEquals(text("ranking.loaded", 1), status(view));
             assertEquals(1, LOGGED.size(), "A successful retry logs nothing");
             return null;
         });
@@ -433,7 +432,7 @@ class DistanceRankingViewIT {
         onFx(() -> {
             assertContentState(view);
             assertEquals(2, table(view).getItems().size());
-            assertTrue(status(view).startsWith("Não foi possível montar o ranking. Falhas: 2 de 2."));
+            assertTrue(status(view).startsWith((text("ranking.failed") + text("ranking.failureSummary", 2, 2, "", "", "", "")).stripTrailing()));
             assertTrue(status(view).endsWith(REPEAT));
             assertEquals(List.of(0, 0), table(view).getItems().stream().map(RankingEntry::position).toList());
             assertEquals(List.of(RankingEntry.Status.LOAD_FAILED, RankingEntry.Status.LOAD_FAILED),
@@ -451,7 +450,7 @@ class DistanceRankingViewIT {
         answerAll(server, 1, Map.of("/api/v1/analytics/player/7/stats", 42.5));
         await(view, () -> !button(view, "#loadButton").isDisabled(), "repeated load finished");
         onFx(() -> {
-            assertEquals("Ranking carregado. Jogadores classificados: 1.", status(view));
+            assertEquals(text("ranking.loaded", 1), status(view));
             return null;
         });
     }
@@ -460,7 +459,7 @@ class DistanceRankingViewIT {
     private static void verifySmallScene(Stage stage, ServerSocket server, int height) throws Exception {
         Parent view = onFx(() -> {
             Parent loaded = FXMLLoader.load(
-                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"), UiText.resources());
             // A visible stage keeps its size when the scene is replaced, so size it anew.
             stage.hide();
             stage.setScene(new Scene(loaded, 300, height));
@@ -483,7 +482,7 @@ class DistanceRankingViewIT {
             view.applyCss();
             view.layout();
             assertState(view, State.ERROR,
-                    "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.");
+                    text("api.http.serverError", text("api.http.code", 503)));
             assertInsideScene(retry(view));
             assertInsideScene(view.lookup(".data-state-message"));
             assertInsideScene(button(view, "#loadButton"));
@@ -552,7 +551,7 @@ class DistanceRankingViewIT {
     private static void verifyAncestorHideCancellation(Stage stage, ServerSocket server) throws Exception {
         StackPane container = onFx(() -> {
             Parent view = FXMLLoader.load(
-                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"), UiText.resources());
             StackPane wrapper = new StackPane(view);
             stage.setScene(new Scene(new StackPane(wrapper), 800, 600));
             stage.show();
@@ -574,7 +573,7 @@ class DistanceRankingViewIT {
         }
         assertNoRequest(server);
         onFx(() -> {
-            assertEquals("Aguardando o carregamento.", status(view));
+            assertEquals(text("ranking.idle"), status(view));
             assertFalse(button(view, "#loadButton").isDisabled());
             assertTrue(button(view, "#cancelButton").isDisabled());
             assertTrue(table(view).getItems().isEmpty());
@@ -593,7 +592,7 @@ class DistanceRankingViewIT {
 
         onFx(() -> {
             FXMLLoader loader = new FXMLLoader(
-                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"), UiText.resources());
             loader.setControllerFactory(type -> new DistanceRankingController(source, runner));
             Parent view = loader.load();
             DistanceRankingController controller = loader.getController();
@@ -614,7 +613,7 @@ class DistanceRankingViewIT {
 
             assertTrue(firstStats.cancelled);
             assertTrue(secondStats.cancelled);
-            assertEquals("Aguardando o carregamento.", status(view));
+            assertEquals(text("ranking.idle"), status(view));
             assertFalse(button(view, "#loadButton").isDisabled());
             assertTrue(button(view, "#cancelButton").isDisabled());
             assertFalse(view.lookup("#progressBar").isVisible());
@@ -625,13 +624,13 @@ class DistanceRankingViewIT {
             listCall.complete();
             assertEquals(3, runner.calls.size(), "Discarded callbacks must not queue new calls");
             assertTrue(table(view).getItems().isEmpty());
-            assertEquals("Aguardando o carregamento.", status(view));
+            assertEquals(text("ranking.idle"), status(view));
 
             // Show again: stays idle until explicitly loaded, then reloads cleanly.
             view.setVisible(true);
             view.setManaged(true);
             assertEquals(3, runner.calls.size());
-            assertEquals("Aguardando o carregamento.", status(view));
+            assertEquals(text("ranking.idle"), status(view));
 
             controller.load();
             runner.completePending();
@@ -646,7 +645,7 @@ class DistanceRankingViewIT {
             source.listFailure = new IllegalStateException("queued list failure");
             queuedList.complete();
             assertContentState(view);
-            assertEquals("Carregamento cancelado.", status(view));
+            assertEquals(text("ranking.cancelled"), status(view));
             source.listFailure = null;
             controller.load();
             runner.completePending();
@@ -670,7 +669,7 @@ class DistanceRankingViewIT {
                 </StackPane>
                 """;
         IncludeHost host = onFx(() -> {
-            FXMLLoader loader = new FXMLLoader();
+            FXMLLoader loader = new FXMLLoader(null, UiText.resources());
             Parent root = loader.load(new ByteArrayInputStream(hostFxml.getBytes(StandardCharsets.UTF_8)));
             IncludeHost controller = loader.getController();
             stage.setScene(new Scene(root, 800, 600));
@@ -698,7 +697,7 @@ class DistanceRankingViewIT {
         }
         assertNoRequest(server);
         onFx(() -> {
-            assertEquals("Aguardando o carregamento.", status(host.ranking));
+            assertEquals(text("ranking.idle"), status(host.ranking));
             assertFalse(button(host.ranking, "#loadButton").isDisabled());
             assertTrue(button(host.ranking, "#cancelButton").isDisabled());
             host.ranking.setVisible(true);
@@ -714,7 +713,7 @@ class DistanceRankingViewIT {
         onFx(() -> {
             assertEquals(List.of(7), table(host.ranking).getItems().stream().map(RankingEntry::playerId).toList());
             assertEquals(List.of(1), table(host.ranking).getItems().stream().map(RankingEntry::position).toList());
-            assertEquals("Ranking carregado. Jogadores classificados: 1.", status(host.ranking));
+            assertEquals(text("ranking.loaded", 1), status(host.ranking));
             return null;
         });
     }
@@ -790,7 +789,7 @@ class DistanceRankingViewIT {
     private static Parent show(Stage stage) throws Exception {
         return onFx(() -> {
             Parent view = FXMLLoader.load(
-                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"), UiText.resources());
             stage.setScene(new Scene(view, 800, 600));
             stage.show();
             return view;

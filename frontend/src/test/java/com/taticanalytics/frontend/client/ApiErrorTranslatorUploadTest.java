@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,32 +10,38 @@ import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.ResourceBundle;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
 import org.junit.jupiter.params.provider.EnumSource;
 
 class ApiErrorTranslatorUploadTest {
     private static final URI UPLOAD = URI.create("http://127.0.0.1:8080/api/v1/analytics/matches");
-    private static final String UNCONFIRMED = "pode ter registrado a partida ou ainda registrá-la";
+    private static final String UNCONFIRMED = text("upload.unconfirmedNote");
 
     @ParameterizedTest
-    @CsvSource({
-            "400, O servidor recusou o arquivo (HTTP 400), false",
-            "413, O arquivo é grande demais para o servidor (HTTP 413), false",
-            "415, O servidor não aceitou o formato do envio (HTTP 415), false",
-            "404, O recurso solicitado não foi encontrado (HTTP 404), false",
-            "408, O servidor encerrou o envio por tempo limite (HTTP 408), true",
-            "500, O servidor de análises encontrou um erro no envio (HTTP 500), true",
-            "200, O servidor devolveu uma resposta inesperada ao envio (HTTP 200), true"
-    })
-    void translatesUploadStatuses(int status, String start, boolean unconfirmed) {
+    @MethodSource("uploadStatuses")
+    void translatesUploadStatuses(int status, String expected, boolean unconfirmed) {
         String message = ApiErrorTranslator.userMessage(ApiClientException.httpError(UPLOAD, status, null, ""));
 
-        assertTrue(message.startsWith(start), message);
+        assertEquals(expected + (unconfirmed ? UNCONFIRMED : ""), message);
         assertEquals(unconfirmed, message.contains(UNCONFIRMED), message);
+    }
+
+    private static Stream<Arguments> uploadStatuses() {
+        return Stream.of(
+                Arguments.of(400, text("upload.http.invalid", text("api.http.code", 400)), false),
+                Arguments.of(413, text("upload.http.tooLarge", text("api.http.code", 413)), false),
+                Arguments.of(415, text("upload.http.mediaType", text("api.http.code", 415)), false),
+                Arguments.of(404, text("api.http.notFound") + text("api.http.code", 404) + ".", false),
+                Arguments.of(408, text("upload.http.timeout", text("api.http.code", 408)), true),
+                Arguments.of(500, text("upload.http.serverError", text("api.http.code", 500)), true),
+                Arguments.of(200, text("upload.http.unexpected", text("api.http.code", 200)), true));
     }
 
     @Test
@@ -54,13 +61,10 @@ class ApiErrorTranslatorUploadTest {
 
     @Test
     void keepsConnectionFailuresFreeOfTheRegistrationWarning() {
-        for (ApiClientException failure : List.of(
-                ApiClientException.timeout(UPLOAD, new HttpConnectTimeoutException("connect")),
-                ApiClientException.connectionError(UPLOAD, new IOException("refused")))) {
-            String message = ApiErrorTranslator.userMessage(failure);
-            assertTrue(message.contains("conectar"), message);
-            assertTrue(!message.contains(UNCONFIRMED), message);
-        }
+        assertEquals(text("api.timeout.connect"), ApiErrorTranslator.userMessage(
+                ApiClientException.timeout(UPLOAD, new HttpConnectTimeoutException("connect"))));
+        assertEquals(text("api.connection"), ApiErrorTranslator.userMessage(
+                ApiClientException.connectionError(UPLOAD, new IOException("refused"))));
     }
 
     @ParameterizedTest

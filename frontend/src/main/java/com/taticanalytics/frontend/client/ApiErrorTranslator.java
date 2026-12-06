@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.lang.System.Logger.Level;
 import java.net.URI;
 import java.net.http.HttpConnectTimeoutException;
@@ -20,11 +22,10 @@ public final class ApiErrorTranslator {
     private static final int MAX_FRAMES_PER_CAUSE = 8;
     private static final String UPLOAD_ROUTE = "/matches";
     // A request that got no usable answer may still be, or become, a registered match.
-    private static final String UNCONFIRMED_UPLOAD = " O servidor pode ter registrado a partida ou ainda registrá-la. "
-            + "Reenviar pode criar uma duplicata e remover uma partida mais antiga.";
+    private static final String UNCONFIRMED_UPLOAD = text("upload.unconfirmedNote");
 
     /** UI text for an upload cancelled by the user. */
-    public static final String UPLOAD_CANCELLED = "Envio cancelado." + UNCONFIRMED_UPLOAD;
+    public static final String UPLOAD_CANCELLED = text("upload.cancelled") + UNCONFIRMED_UPLOAD;
 
     // IllegalArgumentException messages from the backend can contain arbitrary text.
     // Only pass through the fixed validation messages for this API's parameters.
@@ -80,20 +81,20 @@ public final class ApiErrorTranslator {
 
     private static String formatUserMessage(Throwable failure) {
         if (failure instanceof CancellationException) {
-            return "A operação foi cancelada.";
+            return text("api.cancelled");
         }
         if (failure instanceof InterruptedException) {
-            return "A operação foi interrompida. Tente novamente.";
+            return text("api.interrupted");
         }
         if (failure instanceof AnalyticsApiConfig.InvalidConfiguration) {
-            return "A configuração da API de análises é inválida. Revise o endereço e os tempos limite.";
+            return text("api.configuration");
         }
         // Local upload validation messages are fixed texts written for the UI.
         if (failure instanceof UploadValidationException) {
             return failure.getMessage();
         }
         if (!(failure instanceof ApiClientException error)) {
-            return "Ocorreu um erro inesperado. Tente novamente.";
+            return text("api.unexpected");
         }
         if (isUpload(error)) {
             String message = uploadMessage(error);
@@ -104,15 +105,12 @@ public final class ApiErrorTranslator {
         return switch (error.getKind()) {
             case HTTP_ERROR -> httpMessage(error);
             case TIMEOUT -> isConnectionTimeout(error)
-                    ? "O tempo limite para conectar ao servidor de análises foi excedido. "
-                            + "Verifique o endereço configurado e se o servidor está acessível."
-                    : "O servidor demorou demais para responder. Tente novamente.";
-            case CONNECTION_ERROR -> "Não foi possível conectar ao servidor de análises. "
-                    + "Verifique se o servidor está em execução e se o endereço configurado está correto.";
-            case TRANSPORT_ERROR -> "A comunicação com o servidor falhou. "
-                    + "Verifique a conexão e tente novamente.";
-            case DESERIALIZATION_ERROR -> "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.";
-            case INTERRUPTED -> "A operação foi interrompida. Tente novamente.";
+                    ? text("api.timeout.connect")
+                    : text("api.timeout.response");
+            case CONNECTION_ERROR -> text("api.connection");
+            case TRANSPORT_ERROR -> text("api.transport");
+            case DESERIALIZATION_ERROR -> text("api.deserialization");
+            case INTERRUPTED -> text("api.interrupted");
         };
     }
 
@@ -126,33 +124,29 @@ public final class ApiErrorTranslator {
             case HTTP_ERROR -> uploadHttpMessage(error);
             // A connection timeout happens before anything is sent.
             case TIMEOUT -> isConnectionTimeout(error)
-                    ? null : "O prazo do envio terminou sem uma resposta completa do servidor." + UNCONFIRMED_UPLOAD;
+                    ? null : text("upload.timeout") + UNCONFIRMED_UPLOAD;
             case CONNECTION_ERROR -> null;
-            case TRANSPORT_ERROR -> "A comunicação falhou no meio do envio." + UNCONFIRMED_UPLOAD;
-            case DESERIALIZATION_ERROR -> "O servidor respondeu ao envio fora do contrato, "
-                    + "sem um identificador de partida válido." + UNCONFIRMED_UPLOAD;
-            case INTERRUPTED -> "O envio foi interrompido." + UNCONFIRMED_UPLOAD;
+            case TRANSPORT_ERROR -> text("upload.transport") + UNCONFIRMED_UPLOAD;
+            case DESERIALIZATION_ERROR -> text("upload.deserialization") + UNCONFIRMED_UPLOAD;
+            case INTERRUPTED -> text("upload.interrupted") + UNCONFIRMED_UPLOAD;
         };
     }
 
     private static String uploadHttpMessage(ApiClientException error) {
         int status = error.getStatusCode().orElseThrow();
-        String http = " (HTTP " + status + ")";
+        String http = text("api.http.code", status);
         return switch (status) {
             // An intermediary may answer 408 without knowing whether the Core processed the upload.
-            case 408 -> "O servidor encerrou o envio por tempo limite" + http + "." + UNCONFIRMED_UPLOAD;
-            case 400 -> "O servidor recusou o arquivo" + http
-                    + ". Confira se o JSON segue o contrato de rastreamento v1.";
-            case 413 -> "O arquivo é grande demais para o servidor" + http + ". Selecione um arquivo menor.";
-            case 415 -> "O servidor não aceitou o formato do envio" + http
-                    + ". Verifique o endereço configurado e a versão do servidor.";
+            case 408 -> text("upload.http.timeout", http) + UNCONFIRMED_UPLOAD;
+            case 400 -> text("upload.http.invalid", http);
+            case 413 -> text("upload.http.tooLarge", http);
+            case 415 -> text("upload.http.mediaType", http);
             default -> {
                 if (error.isClientError()) {
                     yield null;
                 }
-                yield (error.isServerError()
-                        ? "O servidor de análises encontrou um erro no envio"
-                        : "O servidor devolveu uma resposta inesperada ao envio") + http + "." + UNCONFIRMED_UPLOAD;
+                yield (error.isServerError() ? text("upload.http.serverError", http) : text("upload.http.unexpected", http))
+                        + UNCONFIRMED_UPLOAD;
             }
         };
     }
@@ -169,27 +163,26 @@ public final class ApiErrorTranslator {
 
     private static String httpMessage(ApiClientException error) {
         int status = error.getStatusCode().orElseThrow();
-        String http = " (HTTP " + status + ")";
+        String http = text("api.http.code", status);
         if (isUnavailableMatch(error)) {
-            return "A partida enviada não está mais disponível no servidor. "
-                    + "Envie o arquivo novamente ou volte para a partida de amostra.";
+            return text("match.unavailable");
         }
         if (error.isServerError()) {
-            return "O servidor de análises encontrou um erro" + http + ". Tente novamente em instantes.";
+            return text("api.http.serverError", http);
         }
         if (!error.isClientError()) {
-            return "O servidor devolveu uma resposta inesperada" + http + ". Verifique o endereço configurado.";
+            return text("api.http.unexpected", http);
         }
         String message = switch (status) {
-            case 400 -> "A solicitação é inválida";
-            case 401, 403 -> "Acesso não autorizado";
-            case 404 -> "O recurso solicitado não foi encontrado";
-            default -> "A solicitação não foi aceita";
+            case 400 -> text("api.http.invalid");
+            case 401, 403 -> text("api.http.unauthorized");
+            case 404 -> text("api.http.notFound");
+            default -> text("api.http.rejected");
         };
         String fallback = switch (status) {
-            case 400 -> ". Revise os valores informados.";
+            case 400 -> text("api.http.invalid.hint");
             case 401, 403, 404 -> ".";
-            default -> ". Revise os dados e tente novamente.";
+            default -> text("api.http.rejected.hint");
         };
         String detail = validationDetail(error);
         return message + http + (detail == null ? fallback : ": " + detail);

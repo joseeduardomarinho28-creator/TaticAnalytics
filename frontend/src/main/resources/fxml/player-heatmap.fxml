@@ -20,14 +20,14 @@
     </fx:define>
     <FlowPane alignment="CENTER_LEFT" hgap="12.0" vgap="6.0" minWidth="0">
         <HBox alignment="CENTER_LEFT" spacing="6.0">
-            <Label text="Linhas" labelFor="$rows"/>
+            <Label text="%heatmap.rows" labelFor="$rows"/>
             <fx:reference source="rows"/>
         </HBox>
         <HBox alignment="CENTER_LEFT" spacing="6.0">
-            <Label text="Colunas" labelFor="$cols"/>
+            <Label text="%heatmap.columns" labelFor="$cols"/>
             <fx:reference source="cols"/>
         </HBox>
-        <Button fx:id="refresh" id="heatmapRefresh" text="Atualizar" disable="true"/>
+        <Button fx:id="refresh" id="heatmapRefresh" text="%action.refresh" disable="true"/>
     </FlowPane>
     <StackPane minWidth="0" minHeight="0" VBox.vgrow="ALWAYS">
         <FieldCanvas fx:id="field" id="heatmapField"/>
@@ -38,9 +38,9 @@
         </DataStateView>
     </StackPane>
     <VBox fx:id="legend" id="heatmapLegend" spacing="4.0">
-        <Label text="Tempo acumulado por célula (sem cor: 0 s)" wrapText="true" minHeight="-Infinity"/>
+        <Label text="%heatmap.legend" wrapText="true" minHeight="-Infinity"/>
         <HBox alignment="CENTER_LEFT" spacing="8.0">
-            <Label text="&gt;0 s" minWidth="-Infinity"/>
+            <Label text="%heatmap.legend.minimum" minWidth="-Infinity"/>
             <Region fx:id="scale" minHeight="10.0" HBox.hgrow="ALWAYS"/>
             <Label fx:id="maximum" id="heatmapMaximum" minWidth="-Infinity"/>
         </HBox>

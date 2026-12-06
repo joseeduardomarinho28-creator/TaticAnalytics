@@ -16,10 +16,10 @@
       fx:controller="com.taticanalytics.frontend.controller.TeamPossessionController">
     <VBox spacing="4.0">
         <HBox alignment="CENTER_LEFT" spacing="8.0">
-            <Label fx:id="titleLabel" styleClass="panel-title" text="Posse por time"
+            <Label fx:id="titleLabel" styleClass="panel-title" text="%teamPossession.title"
                    wrapText="true" minHeight="-Infinity" maxWidth="Infinity" HBox.hgrow="ALWAYS"/>
-            <Button fx:id="refreshButton" styleClass="refresh-button" text="Atualizar"
-                    accessibleHelp="Consulta novamente a posse de bola por time." minWidth="-Infinity"
+            <Button fx:id="refreshButton" styleClass="refresh-button" text="%action.refresh"
+                    accessibleHelp="%teamPossession.refresh.accessibleHelp" minWidth="-Infinity"
                     onAction="#handleRefresh"/>
         </HBox>
         <Label fx:id="subtitleLabel" styleClass="panel-subtitle"
@@ -36,26 +36,26 @@
                 <VBox alignment="TOP_LEFT" spacing="2.0">
                     <HBox alignment="CENTER_LEFT" spacing="6.0">
                         <Region styleClass="team-swatch, team1-swatch"/>
-                        <Label styleClass="team-name" text="Time 1"/>
+                        <Label styleClass="team-name" text="%teamPossession.team1"/>
                     </HBox>
-                    <Label fx:id="team1PercentageLabel" styleClass="team-percentage, team1-percentage" text="0,0%"/>
-                    <Label fx:id="team1TimeLabel" styleClass="team-duration" text="00:00" wrapText="true"/>
+                    <Label fx:id="team1PercentageLabel" styleClass="team-percentage, team1-percentage" text="%value.zeroPercent"/>
+                    <Label fx:id="team1TimeLabel" styleClass="team-duration" text="%value.zeroDuration" wrapText="true"/>
                 </VBox>
 
                 <VBox alignment="TOP_RIGHT" spacing="2.0" GridPane.columnIndex="1">
                     <HBox alignment="CENTER_RIGHT" spacing="6.0">
-                        <Label styleClass="team-name" text="Time 2"/>
+                        <Label styleClass="team-name" text="%teamPossession.team2"/>
                         <Region styleClass="team-swatch, team2-swatch"/>
                     </HBox>
-                    <Label fx:id="team2PercentageLabel" styleClass="team-percentage, team2-percentage" text="0,0%"/>
-                    <Label fx:id="team2TimeLabel" styleClass="team-duration" text="00:00" wrapText="true"/>
+                    <Label fx:id="team2PercentageLabel" styleClass="team-percentage, team2-percentage" text="%value.zeroPercent"/>
+                    <Label fx:id="team2TimeLabel" styleClass="team-duration" text="%value.zeroDuration" wrapText="true"/>
                 </VBox>
             </GridPane>
 
             <GridPane fx:id="possessionBar" styleClass="possession-bar"
                       minHeight="24.0" prefHeight="24.0" maxHeight="24.0" maxWidth="Infinity"
                       focusTraversable="true" accessibleRole="TEXT"
-                      accessibleHelp="Comparação da posse atribuída. Tempos em minutos e segundos, com frações quando exibidas.">
+                      accessibleHelp="%teamPossession.bar.accessibleHelp">
                 <columnConstraints>
                     <ColumnConstraints fx:id="team1Column" hgrow="ALWAYS" minWidth="0.0" percentWidth="50.0"/>
                     <ColumnConstraints fx:id="team2Column" hgrow="ALWAYS" minWidth="0.0" percentWidth="50.0"/>
@@ -74,8 +74,8 @@
             </GridPane>
 
             <VBox spacing="2.0" alignment="CENTER">
-                <Label styleClass="total-caption" text="Posse atribuída"/>
-                <Label fx:id="totalAttributedTimeLabel" styleClass="total-duration" text="00:00" wrapText="true"/>
+                <Label styleClass="total-caption" text="%teamPossession.attributed"/>
+                <Label fx:id="totalAttributedTimeLabel" styleClass="total-duration" text="%value.zeroDuration" wrapText="true"/>
             </VBox>
         </VBox>
     </DataStateView>

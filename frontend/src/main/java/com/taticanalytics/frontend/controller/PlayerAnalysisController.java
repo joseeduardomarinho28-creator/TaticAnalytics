@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.io.IOException;
 import java.util.List;
 import java.util.function.Supplier;
@@ -64,7 +66,7 @@ public class PlayerAnalysisController {
                     return "";
                 }
                 TrackedEntitySummary summary = findPlayer(id, availablePlayers);
-                return summary == null ? "Jogador " + id : HomeController.formatPlayer(summary);
+                return summary == null ? text("player.id", id) : HomeController.formatPlayer(summary);
             }
 
             @Override
@@ -85,7 +87,7 @@ public class PlayerAnalysisController {
     }
 
     private void showPlayer(int playerId, List<TrackedEntitySummary> players) {
-        playerLabel.setText("Jogador " + playerId);
+        playerLabel.setText(text("player.id", playerId));
         TrackedEntitySummary summary = findPlayer(playerId, players);
         Integer frameCount = summary == null ? null : summary.frameCount();
         playerStatsController.setPlayer(playerId, frameCount);
@@ -105,7 +107,7 @@ public class PlayerAnalysisController {
             sceneManager.showDashboard(null);
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
-            statusLabel.setText("Não foi possível voltar para a partida de amostra. Tente novamente.");
+            statusLabel.setText(text("navigation.sample.error"));
         }
     }
 
@@ -115,7 +117,7 @@ public class PlayerAnalysisController {
             sceneManager.showHome();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to return to Home.", error);
-            statusLabel.setText("Não foi possível voltar à tela inicial. Tente novamente.");
+            statusLabel.setText(text("navigation.home.error"));
         }
     }
 }

@@ -17,25 +17,25 @@
             <padding>
                 <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
             </padding>
-            <Label text="Enviar partida" wrapText="true" textAlignment="CENTER"
+            <Label text="%action.upload" wrapText="true" textAlignment="CENTER"
                    style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
-            <Label text="Arquivo de rastreamento .json de até 20 MiB." wrapText="true" textAlignment="CENTER"/>
+            <Label text="%upload.help" wrapText="true" textAlignment="CENTER"/>
             <VBox alignment="CENTER" maxWidth="440.0" spacing="8.0">
-                <Button fx:id="chooseButton" text="Selecionar arquivo…" onAction="#handleChoose"/>
+                <Button fx:id="chooseButton" text="%upload.choose" onAction="#handleChoose"/>
                 <Label fx:id="fileLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
             </VBox>
             <FlowPane alignment="CENTER" hgap="12.0" vgap="8.0" prefWrapLength="440.0">
-                <Button fx:id="sendButton" text="Enviar partida" onAction="#handleSend"/>
-                <Button fx:id="cancelButton" text="Cancelar envio" onAction="#handleCancel"/>
+                <Button fx:id="sendButton" text="%action.upload" onAction="#handleSend"/>
+                <Button fx:id="cancelButton" text="%upload.cancel" onAction="#handleCancel"/>
             </FlowPane>
             <VBox fx:id="progressBox" alignment="CENTER" maxWidth="440.0" spacing="6.0">
-                <ProgressBar fx:id="progressBar" maxWidth="Infinity" accessibleText="Progresso do envio"/>
+                <ProgressBar fx:id="progressBar" maxWidth="Infinity" accessibleText="%upload.progress.accessible"/>
                 <Label fx:id="progressLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
             </VBox>
             <Label fx:id="statusLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
                    minHeight="-Infinity"/>
-            <Button fx:id="dashboardButton" text="Abrir dashboard" onAction="#handleOpenDashboard" visible="false"/>
-            <Button fx:id="backButton" text="Voltar" onAction="#handleBack"/>
+            <Button fx:id="dashboardButton" text="%upload.dashboard.open" onAction="#handleOpenDashboard" visible="false"/>
+            <Button fx:id="backButton" text="%action.back" onAction="#handleBack"/>
         </VBox>
     </content>
 </ScrollPane>

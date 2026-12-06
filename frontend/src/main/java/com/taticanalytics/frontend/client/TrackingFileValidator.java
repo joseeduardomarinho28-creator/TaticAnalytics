@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.FILE_CHANGED;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.FILE_TOO_LARGE;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.INVALID_FILE;
@@ -30,13 +31,13 @@ final class TrackingFileValidator {
         checkInterrupted();
         if (file == null || file.getFileName() == null
                 || !file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json")) {
-            throw invalidFile("Selecione um arquivo com extensão .json.", null);
+            throw invalidFile(text("upload.file.extension"), null);
         }
 
         try {
             BasicFileAttributes original = Files.readAttributes(file, BasicFileAttributes.class);
             if (!original.isRegularFile()) {
-                throw invalidFile("Selecione um arquivo JSON regular.", null);
+                throw invalidFile(text("upload.file.regular"), null);
             }
             checkSize(original.size());
             validateTrackingJson(file);
@@ -46,16 +47,16 @@ final class TrackingFileValidator {
             checkSize(size);
             if (!current.isRegularFile() || original.size() != size
                     || !original.lastModifiedTime().equals(current.lastModifiedTime())) {
-                throw fileChanged("O arquivo mudou durante a validação. Selecione-o novamente.", null);
+                throw fileChanged(text("upload.file.changedDuringValidation"), null);
             }
             checkInterrupted();
             return new ValidatedFile(file, size, current.lastModifiedTime());
         } catch (JsonProcessingException ex) {
             checkInterrupted();
-            throw invalidFile("O arquivo contém JSON inválido.", ex);
+            throw invalidFile(text("upload.file.invalidJson"), ex);
         } catch (IOException | SecurityException ex) {
             checkInterrupted();
-            throw invalidFile("Não foi possível ler o arquivo selecionado.", ex);
+            throw invalidFile(text("upload.file.readSelection"), ex);
         }
     }
 
@@ -64,12 +65,12 @@ final class TrackingFileValidator {
             BasicFileAttributes current = Files.readAttributes(expected.path(), BasicFileAttributes.class);
             if (!current.isRegularFile() || current.size() != expected.size()
                     || !current.lastModifiedTime().equals(expected.lastModifiedTime())) {
-                throw fileChanged("O arquivo foi alterado antes do envio. Selecione-o novamente.", null);
+                throw fileChanged(text("upload.file.changedBeforeSend"), null);
             }
         } catch (NoSuchFileException ex) {
-            throw fileChanged("O arquivo foi removido ou alterado antes do envio. Selecione-o novamente.", ex);
+            throw fileChanged(text("upload.file.removedOrChanged"), ex);
         } catch (IOException | SecurityException ex) {
-            throw invalidFile("Não foi possível ler o arquivo durante o envio.", ex);
+            throw invalidFile(text("upload.file.readDuringSend"), ex);
         }
     }
 
@@ -99,12 +100,12 @@ final class TrackingFileValidator {
                 }
             }
         }
-        throw invalidFile("Envie um objeto JSON de rastreamento com o campo frames como lista.", null);
+        throw invalidFile(text("upload.file.frames"), null);
     }
 
     private static void checkSize(long size) {
         if (size > MAX_FILE_BYTES) {
-            throw new UploadValidationException(FILE_TOO_LARGE, "O arquivo excede o limite de 20 MiB.", null);
+            throw new UploadValidationException(FILE_TOO_LARGE, text("upload.file.tooLarge"), null);
         }
     }
 

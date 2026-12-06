@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.component;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -64,9 +65,9 @@ class PlayerHeatmapViewIT {
             {"rows":2,"cols":3,"grid":[[0,0,0],[0,0,0]]}
             """;
     private static final String INVALID =
-            "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.";
+            text("api.deserialization");
     private static final String UNAVAILABLE =
-            "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
+            text("api.http.serverError", text("api.http.code", 503));
     private static final Color HOT = Color.web("#ffbc37");
 
     @BeforeAll
@@ -131,7 +132,7 @@ class PlayerHeatmapViewIT {
                 });
                 try (Socket current = server.accept()) {
                     readRequest(current, 7, 10, 15);
-                    awaitStatus(stage, "Mapa de calor do jogador 7.", () -> respond(current, 200, grid(10, 15, 4)));
+                    awaitStatus(stage, text("heatmap.loaded", 7), () -> respond(current, 200, grid(10, 15, 4)));
                 }
                 assertEquals("1,2 km", onFx(distance::getText));
                 runOnFx(() -> {
@@ -155,7 +156,7 @@ class PlayerHeatmapViewIT {
                 });
                 try (Socket current = server.accept()) {
                     readRequest(current, 8, 10, 15);
-                    awaitStatus(stage, "Mapa de calor do jogador 8.", () -> respond(current, 200, grid(10, 15, 2)));
+                    awaitStatus(stage, text("heatmap.loaded", 8), () -> respond(current, 200, grid(10, 15, 2)));
                 }
                 assertEquals("2 s", onFx(() -> ((Label) stage.getScene().lookup("#heatmapMaximum")).getText()));
                 runOnFx(() -> ((Button) stage.getScene().lookup("#heatmapRefresh")).fire());
@@ -197,7 +198,7 @@ class PlayerHeatmapViewIT {
                     var request = readRequest(previous, 7, 10, 15);
                     runOnFx(() -> {
                         assertEquals(State.LOADING, state(view(stage)).getState());
-                        assertTrue(message(view(stage)).startsWith("Carregando"));
+                        assertEquals(text("heatmap.loading", 7), message(view(stage)));
                         assertFalse(control(stage, "#heatmapRows").isDisabled());
                         assertFalse(control(stage, "#heatmapCols").isDisabled());
                         control(stage, "#heatmapRows").getSelectionModel().select(1);
@@ -212,7 +213,7 @@ class PlayerHeatmapViewIT {
                 try (Socket current = server.accept()) {
                     readRequest(current, 7, 2, 3);
                     saveEvidence(stage, "01-carregando");
-                    awaitStatus(stage, "Mapa de calor do jogador 7.", () -> respond(current, 200, ASYMMETRIC));
+                    awaitStatus(stage, text("heatmap.loaded", 7), () -> respond(current, 200, ASYMMETRIC));
                 }
                 saveEvidence(stage, "02-conteudo");
                 runOnFx(() -> {
@@ -238,7 +239,7 @@ class PlayerHeatmapViewIT {
                 runOnFx(() -> view(stage).setPlayerId(8));
                 try (Socket current = server.accept()) {
                     readRequest(current, 8, 2, 3);
-                    awaitStatus(stage, "Sem tempo registrado no campo para o jogador 8.",
+                    awaitStatus(stage, text("heatmap.empty", 8),
                             () -> respond(current, 200, ZERO));
                 }
                 runOnFx(() -> {
@@ -276,7 +277,7 @@ class PlayerHeatmapViewIT {
                         assertEquals(State.LOADING, state(view(stage)).getState());
                         assertFalse(retry(stage).isVisible());
                     });
-                    awaitStatus(stage, "Mapa de calor do jogador 8.", () -> respond(current, 200, ASYMMETRIC));
+                    awaitStatus(stage, text("heatmap.loaded", 8), () -> respond(current, 200, ASYMMETRIC));
                 }
                 saveEvidence(stage, "05-recuperado");
                 runOnFx(refresh::fire);
@@ -284,7 +285,7 @@ class PlayerHeatmapViewIT {
                     var request = readRequest(current, 8, 2, 3);
                     runOnFx(() -> view(stage).setPlayerId(null));
                     assertEquals(-1, request.read(), "Clearing the selection should disconnect the request");
-                    assertEquals("Selecione um jogador para ver o mapa de calor.", onFx(() -> message(view(stage))));
+                    assertEquals(text("heatmap.noPlayer"), onFx(() -> message(view(stage))));
                 }
             } finally {
                 runOnFx(() -> closeView(stage));
@@ -299,7 +300,7 @@ class PlayerHeatmapViewIT {
             server.setSoTimeout(WAIT_SECONDS * 1000);
             AnalyticsApiClient client = client("http://127.0.0.1:" + server.getLocalPort());
             PlayerHeatmapView view = onFx(() -> new PlayerHeatmapView(client));
-            String deferred = "O mapa de calor do jogador 7 será carregado quando a tela for exibida.";
+            String deferred = text("heatmap.pendingDisplay", 7);
 
             // Selecting before the view is attached defers the request.
             runOnFx(() -> {
@@ -337,7 +338,7 @@ class PlayerHeatmapViewIT {
                 runOnFx(stage::show);
                 try (Socket current = server.accept()) {
                     readRequest(current, 7, 10, 15);
-                    awaitStatus(stage, "Mapa de calor do jogador 7.", () -> respond(current, 200, grid(10, 15, 4)));
+                    awaitStatus(stage, text("heatmap.loaded", 7), () -> respond(current, 200, grid(10, 15, 4)));
                 }
 
                 // A finished load is reused.
@@ -347,7 +348,7 @@ class PlayerHeatmapViewIT {
                     stage.getScene().setRoot(new VBox());
                     stage.getScene().setRoot(view);
                     assertNull(pending(view), "A loaded heatmap should not be requested again");
-                    assertEquals("Mapa de calor do jogador 7.", message(view));
+                    assertEquals(text("heatmap.loaded", 7), message(view));
                     assertTrue(stage.getScene().lookup("#heatmapLegend").isVisible());
                 });
             } finally {
@@ -389,7 +390,7 @@ class PlayerHeatmapViewIT {
                 try (Socket current = server.accept()) {
                     readRequest(current, 9, 10, 15);
                     runOnFx(() -> {
-                        assertEquals("Carregando o mapa de calor do jogador 9…", message(view(stage)));
+                        assertEquals(text("heatmap.loading", 9), message(view(stage)));
                         assertFalse(stage.getScene().lookup("#heatmapLegend").isVisible());
                         assertNotNull(pending(view(stage)));
                         assertColor(FieldCanvas.GRASS, sample(stage).cell(10, 15, 0, 0));
@@ -425,7 +426,7 @@ class PlayerHeatmapViewIT {
                 try (Socket current = server.accept()) {
                     readRequest(current, 7, 10, 15);
                     assertEquals(initial, onFx(() -> laidOut(stage).getHeight()), 0.01);
-                    awaitStatus(stage, "Mapa de calor do jogador 7.", () -> respond(current, 200, grid(10, 15, 4)));
+                    awaitStatus(stage, text("heatmap.loaded", 7), () -> respond(current, 200, grid(10, 15, 4)));
                 }
                 assertEquals(initial, onFx(() -> laidOut(stage).getHeight()), 0.01);
 
@@ -471,9 +472,9 @@ class PlayerHeatmapViewIT {
         assumeTrue(backend != null, "Set heatmap.test.backend.url to a local instance of the sample API");
         Stage stage = openView(client(backend));
         try {
-            awaitStatus(stage, "Mapa de calor do jogador 2.", () -> runOnFx(() -> view(stage).setPlayerId(2)));
+            awaitStatus(stage, text("heatmap.loaded", 2), () -> runOnFx(() -> view(stage).setPlayerId(2)));
             CanvasSample playerTwo = onFx(() -> sample(stage));
-            awaitStatus(stage, "Mapa de calor do jogador 7.", () -> runOnFx(() -> view(stage).setPlayerId(7)));
+            awaitStatus(stage, text("heatmap.loaded", 7), () -> runOnFx(() -> view(stage).setPlayerId(7)));
             CanvasSample playerSeven = onFx(() -> sample(stage));
 
             // Sample players start near (38, 20) and (60, 48) metres, respectively.

@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.CONNECTION_ERROR;
 import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.DESERIALIZATION_ERROR;
 import static com.taticanalytics.frontend.client.ApiClientException.ErrorKind.HTTP_ERROR;
@@ -152,7 +153,7 @@ class AnalyticsApiClientTest {
         ApiClientException failure = assertThrows(ApiClientException.class, uploaded::listEntities);
 
         assertEquals(OptionalInt.of(404), failure.getStatusCode());
-        assertTrue(ApiErrorTranslator.userMessage(failure).contains("partida enviada não está mais disponível"));
+        assertEquals(text("match.unavailable"), ApiErrorTranslator.userMessage(failure));
         assertRequest("/players", "matchId=9a88bd82-86a1-472a-854a-931cbd92c2d7");
         assertTrue(requests.isEmpty());
     }
@@ -342,7 +343,7 @@ class AnalyticsApiClientTest {
 
             assertEquals(TIMEOUT, error.getKind());
             assertInstanceOf(HttpTimeoutException.class, error.getCause());
-            assertEquals("O servidor demorou demais para responder. Tente novamente.",
+            assertEquals(text("api.timeout.response"),
                     ApiErrorTranslator.userMessage(error));
             assertTrue(error.getStatusCode().isEmpty());
             assertEquals(baseUrl.resolve(API_PREFIX + "/players"), error.getRequestUri());

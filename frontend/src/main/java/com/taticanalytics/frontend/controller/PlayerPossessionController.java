@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -44,7 +46,7 @@ import javafx.stage.Window;
  * Thread, hands it the analytics client and, optionally, the player selected elsewhere:
  *
  * <pre>{@code
- * FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/player-possession.fxml"));
+ * FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/player-possession.fxml"), UiText.resources());
  * Parent table = loader.load();
  * PlayerPossessionController possession = loader.getController();
  * possession.setClient(client);
@@ -73,8 +75,8 @@ import javafx.stage.Window;
  */
 public final class PlayerPossessionController {
     static final String INVALID_RADIUS =
-            "Informe um raio maior que 0 e menor que 50 metros, ou deixe vazio para usar o padrão.";
-    static final String UNKNOWN_TEAM = "Não informado";
+            text("playerPossession.radius.invalid");
+    static final String UNKNOWN_TEAM = text("table.team.unknown");
     private static final Locale PORTUGUESE = Locale.forLanguageTag("pt-BR");
     private static final Pattern DECIMAL = Pattern.compile("\\d+(?:[.,]\\d*)?|[.,]\\d+");
     private static final PseudoClass HIGHLIGHTED = PseudoClass.getPseudoClass("dashboard-selected");
@@ -107,7 +109,7 @@ public final class PlayerPossessionController {
     private void initialize() {
         // A $radiusField reference in the FXML would resolve to null: the field is declared later.
         radiusLabel.setLabelFor(radiusField);
-        column(playerColumn, PlayerPossessionRow::playerId, id -> "Jogador " + id);
+        column(playerColumn, PlayerPossessionRow::playerId, id -> text("player.id", id));
         column(teamColumn, PlayerPossessionRow::teamId, PlayerPossessionController::formatTeam);
         teamColumn.setComparator(this::compareTeams);
         column(timeColumn, PlayerPossessionRow::seconds, PlayerPossessionController::formatTime);
@@ -177,17 +179,17 @@ public final class PlayerPossessionController {
         refreshButton.setDisable(true);
 
         if (client == null) {
-            possessionState.showLoading("Aguardando a configuração da tabela de posse.", false);
+            possessionState.showLoading(text("playerPossession.pendingConfiguration"), false);
             return;
         }
         if (!showing.getValue()) {
             deferred = true;
-            possessionState.showLoading("A posse por jogador será carregada quando a tela for exibida.", false);
+            possessionState.showLoading(text("playerPossession.pendingDisplay"), false);
             return;
         }
         AnalyticsApiClient requestClient = client;
         Double requestedRadius = radius;
-        possessionState.showLoading("Carregando a posse por jogador…", true);
+        possessionState.showLoading(text("playerPossession.loading"), true);
         pending = ApiTasks.submit(
                 () -> buildRows(requestClient.getPossessionPerPlayer(requestedRadius), requestClient.listEntities()),
                 result -> {
@@ -254,17 +256,19 @@ public final class PlayerPossessionController {
     }
 
     private String describeResult() {
-        String criterion = radius == null ? "raio padrão do servidor" : "raio de " + formatRadius(radius) + " m";
+        String criterion = radius == null ? text("playerPossession.radius.default") : text("playerPossession.radius.custom", formatRadius(radius));
         String text;
         if (rows.isEmpty()) {
-            text = "Nenhuma posse registrada com " + criterion + ".";
+            text = text("playerPossession.empty", criterion);
         } else if (rows.stream().allMatch(row -> row.seconds() == 0)) {
-            text = "Tempo total de posse igual a zero com " + criterion + ".";
+            text = text("playerPossession.zero", criterion);
         } else {
-            text = (rows.size() == 1 ? "1 jogador" : rows.size() + " jogadores") + " com " + criterion + ".";
+            text = rows.size() == 1
+                    ? text("playerPossession.total.one", criterion)
+                    : text("playerPossession.total.many", rows.size(), criterion);
         }
         if (selectedPlayerId != null && rows.stream().noneMatch(this::isSelectedPlayer)) {
-            text += " O jogador " + selectedPlayerId + " não aparece nesta tabela.";
+            text += text("playerPossession.playerAbsent", selectedPlayerId);
         }
         return text;
     }
@@ -348,7 +352,7 @@ public final class PlayerPossessionController {
     }
 
     static String formatTeam(Integer teamId) {
-        return teamId == null ? UNKNOWN_TEAM : "Time " + teamId;
+        return teamId == null ? UNKNOWN_TEAM : text("team.id", teamId);
     }
 
     private static String formatRadius(double radius) {

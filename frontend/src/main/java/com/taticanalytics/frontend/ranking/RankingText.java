@@ -1,14 +1,16 @@
 package com.taticanalytics.frontend.ranking;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.text.NumberFormat;
 import java.util.Locale;
 
 /** Portuguese UI text for ranking rows and summaries. */
 final class RankingText {
     private static final Locale LOCALE = Locale.forLanguageTag("pt-BR");
-    private static final String NONE = "—";
+    private static final String NONE = text("value.unavailable");
     /** Partial results keep the table, so the load button is the only way to repeat them. */
-    private static final String REPEAT_HINT = "Para repetir o carregamento, clique em \"Carregar ranking\".";
+    private static final String REPEAT_HINT = text("ranking.repeatHint", text("ranking.load"));
 
     private RankingText() {
     }
@@ -18,11 +20,11 @@ final class RankingText {
     }
 
     static String player(RankingEntry entry) {
-        return "Jogador " + entry.playerId();
+        return text("player.id", entry.playerId());
     }
 
     static String team(RankingEntry entry) {
-        return entry.teamId() == null ? "Time indefinido" : "Time " + entry.teamId();
+        return entry.teamId() == null ? text("table.team.unknown") : text("team.id", entry.teamId());
     }
 
     static String distance(RankingEntry entry) {
@@ -37,15 +39,15 @@ final class RankingText {
 
     static String status(RankingEntry entry) {
         return switch (entry.status()) {
-            case MEASURED -> "Medido";
-            case UNCONFIRMED_ZERO -> "Trecho consecutivo não confirmado";
-            case INSUFFICIENT_DATA -> "Dados insuficientes";
-            case LOAD_FAILED -> "Falha ao carregar";
+            case MEASURED -> text("ranking.status.measured");
+            case UNCONFIRMED_ZERO -> text("ranking.status.unconfirmedZero");
+            case INSUFFICIENT_DATA -> text("ranking.status.insufficient");
+            case LOAD_FAILED -> text("ranking.status.failed");
         };
     }
 
     static String progress(int completed, int total) {
-        return "Carregando " + completed + " de " + total + "…";
+        return text("ranking.progress", completed, total);
     }
 
     /**
@@ -55,7 +57,7 @@ final class RankingText {
      */
     static String summary(RankingLoader.Result result, String failureMessage) {
         if (result.entries().isEmpty()) {
-            return "Nenhum jogador foi encontrado nos dados de rastreamento.";
+            return text("ranking.empty.players");
         }
         long measured = result.entries().stream()
                 .filter(entry -> entry.status() == RankingEntry.Status.MEASURED)
@@ -68,22 +70,22 @@ final class RankingText {
                 .count();
         String unconfirmedNote = unconfirmedZero == 0
                 ? ""
-                : " Com 0,00 m sem trecho consecutivo confirmado: " + unconfirmedZero + ".";
-        String insufficientNote = insufficient == 0 ? "" : " Com dados insuficientes: " + insufficient + ".";
+                : text("ranking.note.unconfirmed", unconfirmedZero);
+        String insufficientNote = insufficient == 0 ? "" : text("ranking.note.insufficient", insufficient);
         if (result.failed() > 0) {
             String head = measured == 0
-                    ? "Não foi possível montar o ranking."
-                    : "Ranking parcial: as posições consideram apenas quem foi carregado.";
-            return head + " Falhas: " + result.failed() + " de " + result.requested() + "."
-                    + unconfirmedNote + insufficientNote + " " + failureMessage + " " + REPEAT_HINT;
+                    ? text("ranking.failed")
+                    : text("ranking.partial");
+            return head + text("ranking.failureSummary",
+                    result.failed(), result.requested(), unconfirmedNote, insufficientNote, failureMessage, REPEAT_HINT);
         }
         if (measured == 0) {
             if (unconfirmedZero > 0) {
-                return "Nenhum jogador entrou no ranking: retornos de 0,00 m não confirmam trecho consecutivo."
+                return text("ranking.empty.unconfirmed")
                         + unconfirmedNote + insufficientNote;
             }
-            return "Nenhum jogador tem dados suficientes para entrar no ranking.";
+            return text("ranking.empty.insufficient");
         }
-        return "Ranking carregado. Jogadores classificados: " + measured + "." + unconfirmedNote + insufficientNote;
+        return text("ranking.loaded", measured) + unconfirmedNote + insufficientNote;
     }
 }

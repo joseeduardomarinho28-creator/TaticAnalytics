@@ -16,24 +16,24 @@
       fx:controller="com.taticanalytics.frontend.controller.PlayerPossessionController">
     <FlowPane hgap="12.0" vgap="6.0" rowValignment="CENTER">
         <HBox spacing="6.0" alignment="CENTER_LEFT">
-            <Label fx:id="radiusLabel" id="possessionRadiusLabel" text="Raio de posse (m)"/>
-            <TextField fx:id="radiusField" id="possessionRadiusField" promptText="padrão: 2" prefColumnCount="7"
-                       accessibleText="Raio de posse em metros" onAction="#applyRadius"/>
-            <Button fx:id="applyButton" id="possessionApply" text="Aplicar" onAction="#applyRadius"/>
+            <Label fx:id="radiusLabel" id="possessionRadiusLabel" text="%playerPossession.radius.label"/>
+            <TextField fx:id="radiusField" id="possessionRadiusField" promptText="%playerPossession.radius.prompt" prefColumnCount="7"
+                       accessibleText="%playerPossession.radius.accessible" onAction="#applyRadius"/>
+            <Button fx:id="applyButton" id="possessionApply" text="%action.apply" onAction="#applyRadius"/>
         </HBox>
-        <Button fx:id="refreshButton" id="possessionRefresh" text="Atualizar" onAction="#reload"/>
+        <Button fx:id="refreshButton" id="possessionRefresh" text="%action.refresh" onAction="#reload"/>
     </FlowPane>
     <Label fx:id="radiusHelp" id="possessionRadiusHelp" wrapText="true" minHeight="-Infinity"
-           text="O raio é a distância máxima entre o jogador mais próximo e a bola para considerar que ele tem a posse. Use um valor maior que 0 e menor que 50 metros; vazio usa o padrão do servidor (2 m)."/>
+           text="%playerPossession.radius.help"/>
     <Label fx:id="radiusError" id="possessionRadiusError" styleClass="possession-error" wrapText="true" minHeight="-Infinity" visible="false"/>
     <DataStateView fx:id="possessionState" minWidth="0" VBox.vgrow="ALWAYS">
         <VBox spacing="8.0">
             <TableView fx:id="table" id="possessionTable" styleClass="possession-table" VBox.vgrow="ALWAYS">
                 <columns>
-                    <TableColumn fx:id="playerColumn" id="possessionPlayerColumn" text="Jogador" prefWidth="80.0" sortable="true"/>
-                    <TableColumn fx:id="teamColumn" id="possessionTeamColumn" text="Time" prefWidth="100.0" sortable="true"/>
-                    <TableColumn fx:id="timeColumn" id="possessionTimeColumn" text="Posse&#10;(mm:ss)" prefWidth="70.0" sortable="true"/>
-                    <TableColumn fx:id="percentageColumn" id="possessionPercentageColumn" text="\% do total" prefWidth="80.0" sortable="true"/>
+                    <TableColumn fx:id="playerColumn" id="possessionPlayerColumn" text="%label.player" prefWidth="80.0" sortable="true"/>
+                    <TableColumn fx:id="teamColumn" id="possessionTeamColumn" text="%label.team" prefWidth="100.0" sortable="true"/>
+                    <TableColumn fx:id="timeColumn" id="possessionTimeColumn" text="%playerPossession.time.column" prefWidth="70.0" sortable="true"/>
+                    <TableColumn fx:id="percentageColumn" id="possessionPercentageColumn" text="%playerPossession.percentage.column" prefWidth="80.0" sortable="true"/>
                 </columns>
                 <columnResizePolicy>
                     <TableView fx:constant="CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS"/>

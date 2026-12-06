@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.component;
 
+import com.taticanalytics.frontend.text.UiText;
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.text.DecimalFormat;
@@ -64,7 +67,7 @@ import javafx.stage.Window;
 public final class PlayerHeatmapView extends VBox {
     private static final int MAX_GRID_SIZE = 100;
     private static final Locale PORTUGUESE = Locale.forLanguageTag("pt-BR");
-    private static final String NO_PLAYER = "Selecione um jogador para ver o mapa de calor.";
+    private static final String NO_PLAYER = text("heatmap.noPlayer");
 
     @FXML
     private FieldCanvas field;
@@ -99,7 +102,8 @@ public final class PlayerHeatmapView extends VBox {
 
     /** Creates the view for FXML. Supply the client before selecting a player. */
     public PlayerHeatmapView() {
-        FXMLLoader loader = new FXMLLoader(PlayerHeatmapView.class.getResource("/fxml/player-heatmap.fxml"));
+        FXMLLoader loader = new FXMLLoader(PlayerHeatmapView.class.getResource("/fxml/player-heatmap.fxml"),
+                UiText.resources());
         loader.setRoot(this);
         loader.setController(this);
         try {
@@ -182,13 +186,13 @@ public final class PlayerHeatmapView extends VBox {
         if (!showing.getValue()) {
             deferred = true;
             dataState.showLoading(
-                    "O mapa de calor do jogador " + id + " será carregado quando a tela for exibida.", false);
+                    text("heatmap.pendingDisplay", id), false);
             refresh.setDisable(true);
             return;
         }
         int requestedRows = rows.getValue();
         int requestedCols = cols.getValue();
-        dataState.showLoading("Carregando o mapa de calor do jogador " + id + "…", true);
+        dataState.showLoading(text("heatmap.loading", id), true);
         refresh.setDisable(true);
         Supplier<AnalyticsApiClient> requestedClient = client;
         pending = ApiTasks.submit(() -> {
@@ -201,10 +205,10 @@ public final class PlayerHeatmapView extends VBox {
                     field.setHeatmap(layer);
                     maximum.setText(formatSeconds(layer.maxSeconds()));
                     hasScale.set(true);
-                    status.setText("Mapa de calor do jogador " + id + ".");
+                    status.setText(text("heatmap.loaded", id));
                     dataState.showContent();
                 } else {
-                    dataState.showEmpty("Sem tempo registrado no campo para o jogador " + id + ".");
+                    dataState.showEmpty(text("heatmap.empty", id));
                 }
             }
         }, error -> {

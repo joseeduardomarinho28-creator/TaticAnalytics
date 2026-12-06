@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,25 +75,24 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  * Pass {@code -Dta95.backend-url=http://127.0.0.1:<port>} to also verify against a live Java core.
  */
 class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
-    private static final String IDLE = "Aguardando dados de posse de bola.";
-    private static final String LOADING = "Carregando posse por time…";
+    private static final String IDLE = text("teamPossession.idle");
+    private static final String LOADING = text("teamPossession.loading");
     private static final String EMPTY =
-            "Nenhuma posse de bola atribuída foi registrada para os times.";
+            text("teamPossession.empty");
     private static final String ZERO =
-            "Os times registrados possuem 00:00 de posse atribuída; não há proporção comparativa para exibir.";
+            text("teamPossession.zero", text("value.zeroDuration"));
     private static final String NO_COMPARABLE =
-            "A resposta da API não contém posse atribuída para o Time 1 nem para o Time 2.";
+            text("teamPossession.noComparableTeams", text("teamPossession.team1"), text("teamPossession.team2"));
     private static final String INVALID_DATA =
-            "Os dados de posse recebidos da API são inválidos.";
+            text("teamPossession.invalid");
     private static final String INVALID_JSON =
-            "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.";
+            text("api.deserialization");
     private static final String INVALID_CONFIG =
-            "A configuração da API de análises é inválida. Revise o endereço e os tempos limite.";
-    private static final String CONNECTION_FAILURE = "Não foi possível conectar ao servidor de análises. "
-            + "Verifique se o servidor está em execução e se o endereço configurado está correto.";
+            text("api.configuration");
+    private static final String CONNECTION_FAILURE = text("api.connection");
     private static final String SERVER_FAILURE =
-            "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
-    private static final String INVALID_RADIUS = "A solicitação é inválida (HTTP 400): "
+            text("api.http.serverError", text("api.http.code", 503));
+    private static final String INVALID_RADIUS = text("api.http.invalid") + text("api.http.code", 400) + ": "
             + "Parameter 'radius' must be a finite number strictly between 0 and 50 meters";
     private static final String TEAMS_PATH = "/api/v1/analytics/possession/teams";
 
@@ -152,10 +152,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
 
                 String disclosure = loaded.unattributedNoteLabel().getText();
                 assertTrue(loaded.unattributedNoteLabel().isVisible());
-                assertTrue(disclosure.contains("apenas a posse atribuída"));
-                assertTrue(disclosure.contains("Bola ausente"));
-                assertTrue(disclosure.contains("falta de jogador no raio"));
-                assertTrue(disclosure.contains("lacunas entre quadros"));
+                assertEquals(text("teamPossession.help"), disclosure);
 
                 GridPane bar = loaded.possessionBar();
                 assertEquals(60.0, bar.getColumnConstraints().get(0).getPercentWidth(), 1e-6);
@@ -195,7 +192,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             }
             assertTrue(content.await(5, TimeUnit.SECONDS));
             assertNarrowState(loaded, State.CONTENT, "", "state-02-content");
-            assertSummaryFocus(loaded, "Time 1, 60,0%, 01:30");
+            assertSummaryFocus(loaded, text("teamPossession.team1") + ", 60,0%, 01:30");
 
             requestAndRespond(server, loaded, radius, "200 OK", "{}",
                     () -> observeText(loaded.statusLabel(), EMPTY));
@@ -210,7 +207,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             assertNarrowState(loaded, State.ERROR, SERVER_FAILURE, "state-04-error");
             CountDownLatch recovered = onFx(() -> {
                 Button retry = loaded.retryButton();
-                assertEquals("Tentar novamente", retry.getText());
+                assertEquals(text("action.retry"), retry.getText());
                 retry.requestFocus();
                 assertEquals(retry, stage.getScene().getFocusOwner());
                 CountDownLatch done = observeVisibility(loaded.comparisonContainer(), true);
@@ -226,7 +223,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             }
             assertTrue(recovered.await(5, TimeUnit.SECONDS));
             assertNarrowState(loaded, State.CONTENT, "", "state-06-recovered");
-            assertSummaryFocus(loaded, "Time 1, 20,0%, 00:20");
+            assertSummaryFocus(loaded, text("teamPossession.team1") + ", 20,0%, 00:20");
 
             onFx(() -> {
                 loaded.controller().displayPossession(Map.of(1, -1.0));
@@ -318,9 +315,9 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                     }
                     assertTrue(loaded.possessionBar().isFocusTraversable());
                     assertTrue(loaded.possessionBar().getAccessibleText().contains(
-                            "Time 1, " + loaded.team1PercentageLabel().getText()));
+                            text("teamPossession.team1") + ", " + loaded.team1PercentageLabel().getText()));
                     assertTrue(loaded.possessionBar().getAccessibleText().contains(
-                            "Time 2, " + loaded.team2PercentageLabel().getText()));
+                            text("teamPossession.team2") + ", " + loaded.team2PercentageLabel().getText()));
                     loaded.possessionBar().requestFocus();
                     assertEquals(loaded.possessionBar(), stage.getScene().getFocusOwner());
                     saveSnapshot(loaded.root(), "w" + width + "-" + data.get(1).intValue());
@@ -444,7 +441,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                 assertFalse(loaded.team2BarSegment().isVisible());
                 assertEquals(loaded.possessionBar().getWidth(), loaded.team1BarSegment().getWidth(), 1.5);
                 assertTrue(loaded.detailNoteLabel().isVisible());
-                assertTrue(loaded.detailNoteLabel().getText().contains("Time 1"));
+                assertTrue(loaded.detailNoteLabel().getText().contains(text("teamPossession.team1")));
                 return null;
             });
 
@@ -463,7 +460,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                 assertTrue(loaded.team2BarSegment().isVisible());
                 assertEquals(loaded.possessionBar().getWidth(), loaded.team2BarSegment().getWidth(), 1.5);
                 assertTrue(loaded.detailNoteLabel().isVisible());
-                assertTrue(loaded.detailNoteLabel().getText().contains("Time 2"));
+                assertTrue(loaded.detailNoteLabel().getText().contains(text("teamPossession.team2")));
                 return null;
             });
 

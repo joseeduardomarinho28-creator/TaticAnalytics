@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -67,8 +68,8 @@ class PlayerPossessionControllerTest {
         assertEquals("0,0%", PlayerPossessionController.formatPercentage(0));
         assertEquals("33,3%", PlayerPossessionController.formatPercentage(100.0 / 3));
         assertEquals("100,0%", PlayerPossessionController.formatPercentage(100));
-        assertEquals("Time 2", PlayerPossessionController.formatTeam(2));
-        assertEquals("Não informado", PlayerPossessionController.formatTeam(null));
+        assertEquals(text("teamPossession.team2"), PlayerPossessionController.formatTeam(2));
+        assertEquals(text("table.team.unknown"), PlayerPossessionController.formatTeam(null));
     }
 
     @Test

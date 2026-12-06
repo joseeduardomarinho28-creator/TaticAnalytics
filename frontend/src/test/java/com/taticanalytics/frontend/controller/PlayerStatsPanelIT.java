@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -113,7 +116,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
             }
         };
         FutureTask<Void> firstWindow = new FutureTask<>(() -> {
-            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/player-analysis.fxml"));
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/player-analysis.fxml"), UiText.resources());
             root = loader.load();
             PlayerAnalysisController analysis = loader.getController();
             stage.setScene(new Scene(root, 520, 480));
@@ -137,7 +140,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         try (Socket request = server.accept()) {
             readRequest(request, ROUTE + "7/stats");
             onFx(() -> {
-                assertState(State.LOADING, "Carregando estatísticas…");
+                assertState(State.LOADING, text("stats.loading"));
                 assertTrue(view().lookup(".data-state-indicator").isVisible());
                 assertFalse(view().getContent().isVisible());
                 return null;
@@ -156,7 +159,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
 
         select(3);
         onFx(() -> {
-            assertState(State.EMPTY, "Dados insuficientes. O jogador apareceu em menos de dois quadros.");
+            assertState(State.EMPTY, text("stats.insufficient"));
             assertFalse(retry().isVisible());
             assertSame(selector(), root.getScene().getFocusOwner(), "The selector should keep the focus");
             return null;
@@ -167,12 +170,12 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         respond(server, ROUTE + "21/stats", UNAVAILABLE, "{}");
         await(State.ERROR);
         Label heatmapMessage = onFx(() -> (Label) root.lookup("#heatmapDataState .data-state-message"));
-        assertTrue(observeText(heatmapMessage, "Sem tempo registrado no campo para o jogador 21.")
+        assertTrue(observeText(heatmapMessage, text("heatmap.empty", 21))
                 .await(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS));
         int callsBeforeRetry = heatmapCalls.get();
         onFx(() -> {
             assertState(State.ERROR,
-                    "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.");
+                    text("api.http.serverError", text("api.http.code", 503)));
             assertTrue(retry().isVisible());
             assertEquals(1, failures.size(), "The failure should be logged exactly once");
             return null;
@@ -197,7 +200,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
             stage.setWidth(chrome[1]);
             retry().requestFocus();
             retry().fire();
-            assertState(State.LOADING, "Carregando estatísticas…");
+            assertState(State.LOADING, text("stats.loading"));
             assertSame(view(), root.getScene().getFocusOwner(), "The panel should retain the retry focus");
             return null;
         });
@@ -209,9 +212,9 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         await(State.CONTENT);
         onFx(() -> {
             assertEquals(callsBeforeRetry, heatmapCalls.get(), "Statistics retry must not reload the heatmap");
-            assertEquals("Sem tempo registrado no campo para o jogador 21.", heatmapMessage.getText());
+            assertEquals(text("heatmap.empty", 21), heatmapMessage.getText());
             assertValues("0,0 m", "0,0 km/h");
-            assertTrue(label("#statsNote").getText().startsWith("A API retornou zero para as duas métricas."));
+            assertEquals(text("stats.zeroNote"), label("#statsNote").getText());
             assertTrue(label("#statsNote").isManaged());
             assertSame(view(), root.getScene().getFocusOwner(), "The panel keeps the focus over its content");
             // The isolated test desktop may not focus the window, so the style state is set by hand.
@@ -237,7 +240,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         }
         onFx(() -> {
             stage.show();
-            assertState(State.LOADING, "Carregando estatísticas…");
+            assertState(State.LOADING, text("stats.loading"));
             return null;
         });
         respond(server, ROUTE + "7/stats", "200 OK", NORMAL);
@@ -275,8 +278,8 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         }
         replace.get(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS);
         onFx(() -> {
-            assertState(State.EMPTY, "Dados insuficientes. O jogador apareceu em menos de dois quadros.");
-            assertValues("—", "—");
+            assertState(State.EMPTY, text("stats.insufficient"));
+            assertValues(text("value.unavailable"), text("value.unavailable"));
             return null;
         });
     }

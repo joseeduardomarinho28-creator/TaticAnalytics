@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -67,8 +70,8 @@ class PlayerPossessionViewIT {
              {"id":10,"type":"player","team_id":null,"frame_count":9}]
             """;
     private static final String POSSESSION = "{\"2\":15.0,\"7\":75.4,\"10\":9.6}";
-    private static final String LOADING = "Carregando a posse por jogador…";
-    private static final String LOADED = "3 jogadores com raio padrão do servidor.";
+    private static final String LOADING = text("playerPossession.loading");
+    private static final String LOADED = text("playerPossession.total.many", 3, text("playerPossession.radius.default"));
 
     @BeforeAll
     static void startJavaFx() throws Exception {
@@ -93,36 +96,36 @@ class PlayerPossessionViewIT {
                 awaitStatus(view, LOADED, () -> serve(server, "", POSSESSION, PLAYERS));
                 runOnFx(() -> {
                     assertEquals(List.of(
-                            List.of("Jogador 7", "Time 2", "01:15", "75,4%"),
-                            List.of("Jogador 2", "Time 1", "00:15", "15,0%"),
-                            List.of("Jogador 10", "Não informado", "00:10", "9,6%")), visibleRows(view));
+                            List.of(text("player.id", 7), text("teamPossession.team2"), "01:15", "75,4%"),
+                            List.of(text("player.id", 2), text("teamPossession.team1"), "00:15", "15,0%"),
+                            List.of(text("player.id", 10), text("table.team.unknown"), "00:10", "9,6%")), visibleRows(view));
                     assertTrue(highlighted(view).isEmpty());
                     assertTrue(view.table().getColumns().stream().allMatch(TableColumn::isSortable));
 
                     view.controller().setSelectedPlayerId(10);
-                    assertEquals(List.of("Jogador 10"), highlighted(view));
-                    assertEquals(Color.web("#ffe08a"), rowFill(view, "Jogador 10"));
+                    assertEquals(List.of(text("player.id", 10)), highlighted(view));
+                    assertEquals(Color.web("#ffe08a"), rowFill(view, text("player.id", 10)));
                     assertNull(view.table().getSelectionModel().getSelectedItem());
                     assertNull(pending(view), "Highlighting must not request data");
 
                     clickHeader(view, 0);
-                    assertEquals(List.of("Jogador 2", "Jogador 7", "Jogador 10"), players(view));
-                    assertEquals(List.of("Jogador 10"), highlighted(view), "The highlight follows the player");
+                    assertEquals(List.of(text("player.id", 2), text("player.id", 7), text("player.id", 10)), players(view));
+                    assertEquals(List.of(text("player.id", 10)), highlighted(view), "The highlight follows the player");
                     clickHeader(view, 1);
-                    assertEquals(List.of("Jogador 2", "Jogador 7", "Jogador 10"), players(view));
+                    assertEquals(List.of(text("player.id", 2), text("player.id", 7), text("player.id", 10)), players(view));
                     clickHeader(view, 2);
-                    assertEquals(List.of("Jogador 10", "Jogador 2", "Jogador 7"), players(view));
+                    assertEquals(List.of(text("player.id", 10), text("player.id", 2), text("player.id", 7)), players(view));
                     clickHeader(view, 2);
-                    assertEquals(List.of("Jogador 7", "Jogador 2", "Jogador 10"), players(view));
+                    assertEquals(List.of(text("player.id", 7), text("player.id", 2), text("player.id", 10)), players(view));
                     clickHeader(view, 2);
                     assertTrue(view.table().getSortOrder().isEmpty());
-                    assertEquals(List.of("Jogador 7", "Jogador 2", "Jogador 10"), players(view));
+                    assertEquals(List.of(text("player.id", 7), text("player.id", 2), text("player.id", 10)), players(view));
                     clickHeader(view, 3);
-                    assertEquals(List.of("Jogador 10", "Jogador 2", "Jogador 7"), players(view));
+                    assertEquals(List.of(text("player.id", 10), text("player.id", 2), text("player.id", 7)), players(view));
 
                     view.controller().setSelectedPlayerId(99);
                     assertTrue(highlighted(view).isEmpty());
-                    assertEquals(LOADED + " O jogador 99 não aparece nesta tabela.", view.status());
+                    assertEquals(LOADED + text("playerPossession.playerAbsent", 99), view.status());
                     view.controller().setSelectedPlayerId(null);
                     assertEquals(LOADED, view.status());
                 });
@@ -130,7 +133,7 @@ class PlayerPossessionViewIT {
                 // The user's ordering survives a new load.
                 runOnFx(view.refresh()::fire);
                 awaitStatus(view, LOADED, () -> serve(server, "", POSSESSION, PLAYERS));
-                runOnFx(() -> assertEquals(List.of("Jogador 10", "Jogador 2", "Jogador 7"), players(view)));
+                runOnFx(() -> assertEquals(List.of(text("player.id", 10), text("player.id", 2), text("player.id", 7)), players(view)));
             } finally {
                 runOnFx(view.stage()::close);
             }
@@ -168,7 +171,7 @@ class PlayerPossessionViewIT {
                     runOnFx(() -> apply(view, "4"));
                     assertEquals(-1, request.read(), "The superseded player list should be disconnected");
                 }
-                awaitStatus(view, "3 jogadores com raio de 4 m.",
+                awaitStatus(view, text("playerPossession.total.many", 3, text("playerPossession.radius.custom", "4")),
                         () -> serve(server, "?radius=4.0", POSSESSION, PLAYERS));
 
                 // The result completes, but its callback is still queued behind this FX event when
@@ -199,7 +202,7 @@ class PlayerPossessionViewIT {
                         assertNotNull(pending(view));
                     });
                     respond(current, 200, "{}");
-                    awaitStatus(view, "Nenhuma posse registrada com raio de 6 m.", () -> {
+                    awaitStatus(view, text("playerPossession.empty", text("playerPossession.radius.custom", "6")), () -> {
                         try (Socket players = server.accept()) {
                             readRequest(players, "players");
                             respond(players, 200, PLAYERS);
@@ -211,17 +214,17 @@ class PlayerPossessionViewIT {
                     view.capture("possession-03-empty", DataStateView.State.EMPTY);
                     assertFalse(view.retry().isVisible());
                     view.controller().setSelectedPlayerId(7);
-                    assertEquals("Nenhuma posse registrada com raio de 6 m. O jogador 7 não aparece nesta tabela.",
+                    assertEquals(text("playerPossession.empty", text("playerPossession.radius.custom", "6")) + text("playerPossession.playerAbsent", 7),
                             view.status());
                     view.controller().setSelectedPlayerId(null);
                     assertFalse(view.refresh().isDisabled());
                     apply(view, "");
                 });
-                awaitStatus(view, "Tempo total de posse igual a zero com raio padrão do servidor.",
+                awaitStatus(view, text("playerPossession.zero", text("playerPossession.radius.default")),
                         () -> serve(server, "", "{\"2\":0.0,\"99\":0.0}", PLAYERS));
                 runOnFx(() -> assertEquals(List.of(
-                        List.of("Jogador 2", "Time 1", "00:00", "0,0%"),
-                        List.of("Jogador 99", "Não informado", "00:00", "0,0%")), visibleRows(view)));
+                        List.of(text("player.id", 2), text("teamPossession.team1"), "00:00", "0,0%"),
+                        List.of(text("player.id", 99), text("table.team.unknown"), "00:00", "0,0%")), visibleRows(view)));
             } finally {
                 runOnFx(view.stage()::close);
             }
@@ -233,7 +236,7 @@ class PlayerPossessionViewIT {
         try (ServerSocket server = server()) {
             View view = open(url(server));
             try {
-                awaitStatus(view, "A solicitação é inválida (HTTP 400): "
+                awaitStatus(view, text("api.http.invalid") + text("api.http.code", 400) + ": "
                         + "Parameter 'radius' must be a finite number strictly between 0 and 50 meters", () -> {
                             try (Socket current = server.accept()) {
                                 readRequest(current, "possession/players");
@@ -267,7 +270,7 @@ class PlayerPossessionViewIT {
                 runOnFx(() -> assertTrue(view.table().getItems().isEmpty()));
 
                 runOnFx(() -> apply(view, "4,5"));
-                awaitStatus(view, "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.",
+                awaitStatus(view, text("api.deserialization"),
                         () -> serve(server, "?radius=4.5", "{\"2\":-1.0}", PLAYERS));
 
                 runOnFx(() -> {
@@ -276,7 +279,7 @@ class PlayerPossessionViewIT {
                     view.retry().fire();
                     view.capture("possession-05-retry", DataStateView.State.LOADING);
                 });
-                awaitStatus(view, "3 jogadores com raio de 4,5 m.",
+                awaitStatus(view, text("playerPossession.total.many", 3, text("playerPossession.radius.custom", "4,5")),
                         () -> serve(server, "?radius=4.5", POSSESSION, PLAYERS));
                 runOnFx(() -> {
                     assertSame(view.table(), view.stage().getScene().getFocusOwner());
@@ -284,7 +287,7 @@ class PlayerPossessionViewIT {
                     view.radius().requestFocus();
                     view.refresh().fire();
                 });
-                awaitStatus(view, "3 jogadores com raio de 4,5 m.",
+                awaitStatus(view, text("playerPossession.total.many", 3, text("playerPossession.radius.custom", "4,5")),
                         () -> serve(server, "?radius=4.5", POSSESSION, PLAYERS));
                 runOnFx(() -> assertSame(view.radius(), view.stage().getScene().getFocusOwner()));
             } finally {
@@ -299,7 +302,7 @@ class PlayerPossessionViewIT {
             AnalyticsApiClient client = client(url(server));
             View view = onFx(() -> {
                 View loaded = load();
-                assertEquals("Aguardando a configuração da tabela de posse.", loaded.status());
+                assertEquals(text("playerPossession.pendingConfiguration"), loaded.status());
                 assertTrue(loaded.refresh().isDisabled());
                 loaded.controller().setSelectedPlayerId(7);
                 loaded.controller().setClient(client);
@@ -309,7 +312,7 @@ class PlayerPossessionViewIT {
                 loaded.stage().show();
                 return loaded;
             });
-            String deferred = "A posse por jogador será carregada quando a tela for exibida.";
+            String deferred = text("playerPossession.pendingDisplay");
             try {
                 try (Socket held = server.accept()) {
                     var request = readRequest(held, "possession/players");
@@ -328,7 +331,7 @@ class PlayerPossessionViewIT {
                 awaitStatus(view, LOADED, () -> serve(server, "", POSSESSION, PLAYERS));
                 runOnFx(() -> {
                     // A selection made before the data arrived is highlighted.
-                    assertEquals(List.of("Jogador 7"), highlighted(view));
+                    assertEquals(List.of(text("player.id", 7)), highlighted(view));
                     view.stage().close();
                     view.stage().show();
                     assertNull(pending(view), "A loaded table should not be requested again");
@@ -364,7 +367,7 @@ class PlayerPossessionViewIT {
                 awaitSettled(view, () -> runOnFx(() -> apply(view, radius)));
                 runOnFx(() -> System.out.println(
                         "Radius " + radius + ": " + view.status() + " " + view.table().getItems()));
-                assertTrue(onFx(() -> view.status()).contains("raio de " + radius + " m"));
+                assertTrue(onFx(() -> view.status()).contains(text("playerPossession.radius.custom", radius)));
             }
         } finally {
             runOnFx(view.stage()::close);
@@ -416,7 +419,7 @@ class PlayerPossessionViewIT {
     private static View load() {
         try {
             FXMLLoader loader = new FXMLLoader(
-                    PlayerPossessionViewIT.class.getResource("/fxml/player-possession.fxml"));
+                    PlayerPossessionViewIT.class.getResource("/fxml/player-possession.fxml"), UiText.resources());
             Parent root = loader.load();
             return new View(loader.getController(), root, new Stage());
         } catch (IOException exception) {

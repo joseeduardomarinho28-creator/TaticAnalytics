@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.io.IOException;
 import java.lang.System.Logger.Level;
 import java.net.http.HttpClient;
@@ -65,19 +67,20 @@ public class TeamPossessionController {
     private static final String BAR_RIGHT_CLASS = "bar-segment-right";
     private static final String BAR_FULL_CLASS = "bar-segment-full";
 
-    private static final String IDLE_MESSAGE = "Aguardando dados de posse de bola.";
-    private static final String LOADING_MESSAGE = "Carregando posse por time…";
+    private static final String IDLE_MESSAGE = text("teamPossession.idle");
+    private static final String LOADING_MESSAGE = text("teamPossession.loading");
     private static final String EMPTY_MESSAGE =
-            "Nenhuma posse de bola atribuída foi registrada para os times.";
+            text("teamPossession.empty");
+    private static final String TEAM_1_NAME = text("teamPossession.team1");
+    private static final String TEAM_2_NAME = text("teamPossession.team2");
     private static final String ZERO_POSSESSION_MESSAGE =
-            "Os times registrados possuem 00:00 de posse atribuída; não há proporção comparativa para exibir.";
+            text("teamPossession.zero", text("value.zeroDuration"));
     private static final String NO_COMPARABLE_TEAMS_MESSAGE =
-            "A resposta da API não contém posse atribuída para o Time 1 nem para o Time 2.";
+            text("teamPossession.noComparableTeams", TEAM_1_NAME, TEAM_2_NAME);
     private static final String INVALID_DATA_MESSAGE =
-            "Os dados de posse recebidos da API são inválidos.";
+            text("teamPossession.invalid");
     private static final String DEFAULT_UNATTRIBUTED_NOTE =
-            "A API soma apenas a posse atribuída. Bola ausente, falta de jogador no raio "
-                    + "ou lacunas entre quadros podem deixar tempo sem atribuição.";
+            text("teamPossession.help");
 
     @FXML
     private VBox rootPane;
@@ -359,10 +362,10 @@ public class TeamPossessionController {
                 totalAttributedTimeLabel.setText(summary.totalAttributedDurationText());
 
                 updateComparisonBar(summary);
-                possessionBar.setAccessibleText("Posse atribuída. Time 1, "
-                        + team1PercentageLabel.getText() + ", " + team1TimeLabel.getText()
-                        + ". Time 2, " + team2PercentageLabel.getText() + ", " + team2TimeLabel.getText()
-                        + ". Total atribuído, " + totalAttributedTimeLabel.getText() + ".");
+                possessionBar.setAccessibleText(text("teamPossession.bar.accessible",
+                        TEAM_1_NAME, team1PercentageLabel.getText(), team1TimeLabel.getText(),
+                        TEAM_2_NAME, team2PercentageLabel.getText(), team2TimeLabel.getText(),
+                        totalAttributedTimeLabel.getText()));
                 possessionState.showContent();
                 Scene scene = possessionState.getScene();
                 if (scene != null && scene.getFocusOwner() == possessionState) {
@@ -402,17 +405,17 @@ public class TeamPossessionController {
     private void updateDetailNote(TeamPossessionSummary summary) {
         StringBuilder note = new StringBuilder();
         if (summary.isSingleTeamPossession()) {
-            String team = summary.team1Seconds() > 0.0 ? "Time 1" : "Time 2";
-            note.append("Só o ").append(team).append(" teve posse atribuída.");
+            String team = summary.team1Seconds() > 0.0 ? TEAM_1_NAME : TEAM_2_NAME;
+            note.append(text("teamPossession.singleTeam", team));
         } else if (summary.hasDurationRoundingDifference()) {
-            note.append("Os tempos são arredondados ao milissegundo. O total usa a soma antes do arredondamento.");
+            note.append(text("teamPossession.roundingNote"));
         }
 
         if (!summary.unexpectedTeamIds().isEmpty()) {
             if (!note.isEmpty()) {
                 note.append(' ');
             }
-            note.append("IDs de time fora de 1 e 2 foram desconsiderados na comparação.");
+            note.append(text("teamPossession.ignoredTeams"));
         }
 
         setDetailNote(note.toString());
@@ -425,9 +428,9 @@ public class TeamPossessionController {
     }
 
     private void updateSubtitle() {
-        String radius = controlRadius == null ? "raio padrão da API"
-                : "raio " + controlRadius.toString().replace('.', ',') + " m";
-        subtitleLabel.setText("Posse atribuída · " + radius);
+        String radius = controlRadius == null ? text("teamPossession.radius.default")
+                : text("teamPossession.radius.custom", controlRadius.toString().replace('.', ','));
+        subtitleLabel.setText(text("teamPossession.subtitle", radius));
     }
 
     private void showLoadingState() {

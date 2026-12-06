@@ -2,6 +2,35 @@
 
 Aplicação desktop JavaFX 21. A janela abre sem o backend, mas a lista de jogadores exige a API em execução.
 
+## Textos da interface
+
+Mensagens de carregamento, vazio, erro, validação e envio, bem como os rótulos e
+textos de acessibilidade dos layouts, ficam em
+[`ui_pt_BR.properties`](src/main/resources/com/taticanalytics/frontend/text/ui_pt_BR.properties).
+O Java lê esse catálogo como UTF-8, sempre em português do Brasil, independentemente
+do idioma e da codificação padrão do Windows.
+
+1. Procure uma chave que já expresse o mesmo conceito. Se precisar de uma nova,
+   adicione uma chave descritiva com o prefixo do painel ou do fluxo.
+2. No Java, use `UiText.text("chave")`. Para parâmetros, escreva o padrão com
+   `{0}`, `{1}` etc. e passe os argumentos na ordem do `MessageFormat`. Use
+   `{0,number,0}` para um identificador numérico sem separador de milhar e
+   escreva um apóstrofo literal como `''` em padrões parametrizados.
+3. No FXML, use referências `%chave` nas propriedades `text`, `promptText`,
+   `accessibleText`, `accessibleHelp` e `title`. Quando carregar um FXML diretamente, passe
+   `UiText.resources()` ao `FXMLLoader`. Os arquivos incluídos herdam o
+   catálogo do layout que os contém.
+4. Nos testes, monte o valor esperado com a chave e os argumentos esperados.
+   `mvn test` verifica referências, literais e argumentos de formatação.
+   Atualize `ui_pt_BR.snapshot.properties` junto com alterações intencionais de redação.
+
+Os formatos numéricos e símbolos de unidade ficam junto do código que os aplica.
+Isso inclui os tempos, percentuais e limites de arredondamento em
+`TeamPossessionSummary` (`< 00:00,001`, `< 0,1%`, `> 99,9%` e `s`), as medidas
+em `PlayerStatsController` (`m`, `km` e `km/h`) e o ordinal `º` e a unidade `m`
+em `RankingText`. O painel de posse reutiliza os rótulos dos times e a duração
+inicial do FXML nas mensagens.
+
 ## Pré-requisitos
 
 - JDK 17, versão recomendada e usada como base de compilação do projeto. Aponte `JAVA_HOME` para a instalação do JDK e confirme com `mvn -version` que o Maven está usando Java 17.

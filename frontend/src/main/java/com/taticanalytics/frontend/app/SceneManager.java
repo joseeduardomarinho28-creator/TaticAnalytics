@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.app;
 
+import com.taticanalytics.frontend.text.UiText;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.URL;
@@ -81,7 +82,7 @@ public class SceneManager {
             throw new FileNotFoundException("FXML não encontrado: " + resourcePath);
         }
 
-        FXMLLoader loader = new FXMLLoader(location);
+        FXMLLoader loader = new FXMLLoader(location, UiText.resources());
         Object loadedRoot = loader.load();
         if (!(loadedRoot instanceof Parent root)) {
             String rootType = loadedRoot == null ? "nula" : loadedRoot.getClass().getName();
