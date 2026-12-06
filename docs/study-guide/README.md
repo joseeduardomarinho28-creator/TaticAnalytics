@@ -9,7 +9,7 @@ A guide for people who want to learn from TaticAnalytics as a reference project.
 | Language | Guide |
 | --- | --- |
 | English | [Study guide (English)](study-guide.en.md) |
-| Português (Brasil) | Coming soon |
+| Português (Brasil) | [Guia de estudos (Português, Brasil)](study-guide.pt-BR.md) |
 | Español | Coming soon |
 | Italiano | Coming soon |
 

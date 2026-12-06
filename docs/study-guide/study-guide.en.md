@@ -1,6 +1,6 @@
 # TaticAnalytics Study Guide
 
-**Language:** English · Português (Brasil), coming soon · Español, coming soon · Italiano, coming soon · [All languages](README.md)
+**Language:** English · [Português (Brasil)](study-guide.pt-BR.md) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [All languages](README.md)
 
 [Documentation index](../README.md) · [Project README](../../README.md)
 
