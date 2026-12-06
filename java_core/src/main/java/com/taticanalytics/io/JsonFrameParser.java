@@ -27,9 +27,11 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -55,6 +57,8 @@ import org.slf4j.LoggerFactory;
 // LIBRARY: Spring Framework
 // `@Component` tells Spring: "Please create and manage a single instance of this class (a Singleton).
 // Whenever another class needs a JsonFrameParser, inject this instance automatically."
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
@@ -72,6 +76,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class JsonFrameParser {
 
+    public static final String INFERENCE_PROPERTY = "taticanalytics.game-status.inference-enabled";
+
     private static final Logger logger = LoggerFactory.getLogger(JsonFrameParser.class);
 
     // Bound detailed unknown-type warnings per parse to match CoordinateSanitizer and FrameIntegrityChecker.
@@ -88,8 +94,15 @@ public class JsonFrameParser {
     // ObjectMapper is thread-safe after configuration, so a single final instance is reused.
     private final ObjectMapper objectMapper;
     private final ObjectReader uploadReader;
+    private final boolean gameStatusInferenceEnabled;
 
     public JsonFrameParser() {
+        this(false);
+    }
+
+    @Autowired
+    public JsonFrameParser(@Value("${" + INFERENCE_PROPERTY + ":false}") boolean gameStatusInferenceEnabled) {
+        this.gameStatusInferenceEnabled = gameStatusInferenceEnabled;
         this.objectMapper = new ObjectMapper();
         // TA-50 / v1 contract: reject unexpected extra fields at root, frame, and entity levels.
         // (`match_info` stays as optional JsonNode metadata on the root DTO.)
@@ -430,6 +443,7 @@ public class JsonFrameParser {
 
         List<FrameDataDTO> dtos = trackingFile.frames();
         List<FrameData> frames = new ArrayList<>();
+        Set<FrameData> framesWithAdjustedBall = new HashSet<>();
 
         // TA-76: one sanitizer, one integrity checker, and one unknown-type warning tracker PER CALL.
         // All hold per-load state, so they must be local variables, not fields on this Spring singleton.
@@ -486,6 +500,10 @@ public class JsonFrameParser {
                         // AND frame integrity checks accept it (valid team_id, at most one ball, unique id).
                         if (entity != null && checker.accept(frameId, entity)) {
                             frame.addEntity(entity);
+                            if (gameStatusInferenceEnabled && entity instanceof Ball
+                                    && (entity.getX() != entityDTO.x() || entity.getY() != entityDTO.y())) {
+                                framesWithAdjustedBall.add(frame);
+                            }
                         }
                     }
                 }
@@ -498,6 +516,9 @@ public class JsonFrameParser {
         // TA-76: one summary line per parse (and an ALERT when more than 5% of the readings needed fixing).
         sanitizer.logSummary();
         checker.logSummary();
+        if (gameStatusInferenceEnabled) {
+            GameStatusClassifier.classify(frames, framesWithAdjustedBall);
+        }
         return frames;
     }
 

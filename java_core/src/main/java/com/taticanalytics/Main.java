@@ -73,7 +73,7 @@ public class Main {
         // We use the `new` keyword to call the constructors of our I/O and service classes.
         // This allocates memory for them and gives us references (`frameParser` and `analyticsService`)
         // to call their methods later.
-        JsonFrameParser frameParser = new JsonFrameParser();
+        JsonFrameParser frameParser = new JsonFrameParser(Boolean.getBoolean(JsonFrameParser.INFERENCE_PROPERTY));
         AnalyticsService analyticsService = new AnalyticsService();
 
         // 1. DATA INGESTION
@@ -107,6 +107,7 @@ public class Main {
         }
 
         System.out.println("Loaded Frames: " + frames.size());
+        System.out.printf("Ball in play: %.3f seconds%n", analyticsService.calculateBallInPlaySeconds(frames));
         System.out.println("--------------------------------------------------");
 
         // 2. INSPECTING RAW / PARSED DATA

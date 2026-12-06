@@ -42,9 +42,10 @@ curl.exe "$api/player/81/stats?matchId=$matchId"
 curl.exe "$api/possession/players?matchId=$matchId&radius=1"
 curl.exe "$api/possession/teams?matchId=$matchId"
 curl.exe "$api/player/81/heatmap?matchId=$matchId&rows=1&cols=1"
+curl.exe "$api/ball-in-play?matchId=$matchId"
 ```
 
-`POST /api/v1/analytics/matches` responde `201 Created` com um objeto `{"matchId":"<UUID>"}`. As cinco consultas aceitam `matchId` como parâmetro opcional, junto com os parâmetros que já aceitavam. Ao omitir o parâmetro, a consulta usa a amostra incluída no módulo. Na partida sintética, o jogador 81 percorre 1,5 m e mantém a posse por 0,5 s.
+`POST /api/v1/analytics/matches` responde `201 Created` com um objeto `{"matchId":"<UUID>"}`. As seis consultas aceitam `matchId` como parâmetro opcional. Ao omitir o parâmetro, a consulta usa a amostra incluída no módulo. Na partida sintética, o jogador 81 percorre 1,5 m, mantém a posse por 0,5 s e `/ball-in-play` retorna `{"ballInPlaySeconds":0.5}`.
 
 | HTTP | Quando ocorre |
 | --- | --- |
@@ -67,6 +68,16 @@ Clientes HTTP — especialmente clientes Java 17 — devem:
 1. **Validar o tamanho do arquivo antes do envio**, rejeitando localmente arquivos acima do limite configurado (20 MiB por padrão) com mensagem clara ao usuário.
 2. **Tratar `IOException` durante o upload** considerando que um encerramento antecipado da conexão pode representar rejeição por tamanho no servidor, evitando depender exclusivamente de receber o status `413` ou usar `expectContinue(true)` como contorno.
 
+### Inferência de paradas (TA-84)
+
+A inferência fica desligada por padrão. Para ativá-la na API, acrescente `--taticanalytics.game-status.inference-enabled=true` aos argumentos do Spring Boot. No console, use o mesmo nome como propriedade do JVM. Em código Java com acesso ao parser, use `new JsonFrameParser(true)`.
+
+```powershell
+mvn compile exec:java "-Dexec.mainClass=com.taticanalytics.Main" "-Dtaticanalytics.game-status.inference-enabled=true"
+```
+
+`ballInPlaySeconds` soma apenas intervalos positivos e finitos entre frames consecutivos em jogo. As transições de entrada e saída de uma parada também ficam fora da soma. A heurística pode marcar paradas falsas com uma detecção estática ou perder paradas com detecções intermitentes. O JSON v1 não recebe marcações de intervalo entre tempos (`HALF_TIME`) pela API. [Regras e limitações da inferência](../docs/README.md#game-status-inference-ta-84)
+
 ## Núcleo como biblioteca (TA-86)
 
 `mvn package` gera, além da API, um JAR comum (`plain JAR`) só com o núcleo de análise.
@@ -77,6 +88,8 @@ Clientes HTTP — especialmente clientes Java 17 — devem:
 | `java_core-1.0-SNAPSHOT-core.jar` | Somente os `.class` de `model.*`, `AnalyticsService` (e suas classes internas), `service.event.*`, `service.strategy.*` e `util.MatchConstants`, além dos metadados padrão do Maven em `META-INF/`. |
 
 Ficam fora do JAR do núcleo `Application`, `Main`, o controller, a configuração web, o tratamento de exceções, `MatchStore`, a leitura e exportação de arquivos (`io.*`), `validation.*`, `util.LogSanitizer`, os recursos de aplicação (`application.properties`, `tracking_sample.json`) e o empacotamento do Spring Boot (`BOOT-INF/`, dependências aninhadas, `Start-Class` e `Main-Class`). Quem consome a biblioteca monta a própria lista de `FrameData`; as validações que o parser aplica na leitura não são executadas.
+
+A inferência de paradas fica fora do JAR do núcleo. Os frames começam em `IN_PLAY`, e as métricas respeitam a marcação explícita via `FrameData.setGameStatus` antes do congelamento.
 
 ### Decisão
 

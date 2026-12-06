@@ -10,6 +10,7 @@ import java.util.function.Function;
 import com.taticanalytics.model.Ball;
 import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.GameStatus;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.service.event.PossessionChangeEvent;
 import com.taticanalytics.service.event.PossessionObserver;
@@ -111,7 +112,7 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
         int previousFrameId = -1;
             
         for (FrameData frame : frames) {
-            Ball ball = findBall(frame);
+            Ball ball = frame.getGameStatus() == GameStatus.IN_PLAY ? findBall(frame) : null;
 
             Player newPossessor = null;
 
@@ -146,7 +147,7 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
             currentPossessionKey = newPossessor == null ? null : keyExtractor.apply(newPossessor);
             Integer newPlayerId = newPossessor == null ? null : newPossessor.getId();
 
-            // A loose or missing ball has no possessor. Report entry to and exit from that state
+            // A loose, missing or out-of-play ball has no possessor. Report entry to and exit from that state
             // so the timeline captures when a player loses control and when play resumes with possession.
             if (!Objects.equals(previousPlayerId, newPlayerId) && (observer != null || !observers.isEmpty())) {
                 PossessionChangeEvent event = new PossessionChangeEvent(
