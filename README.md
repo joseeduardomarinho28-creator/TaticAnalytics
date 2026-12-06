@@ -102,7 +102,7 @@ The v1 agreement was proposed on September 24, 2026 and finalized in the Septemb
 
 **Coordinates and reference:** the pipeline converts pixels to meters on a 105 × 68 m pitch. The origin `(0, 0)` is the top-left corner of the pitch as seen from the main camera, placed on the sideline. `x` increases to the right along the length and `y` increases downward toward the sideline closest to the camera. The goal line `x = 0` is a geometric reference, independent of the team. For players, the feet point is used, at the bottom center of the detection box. The video resolution is only metadata. [Pitch calibration](cv_pipeline/README.md#calibração-do-campo-ta-58)
 
-**Frames, missing entities, and continuity:** process every frame of the clip, without sampling. If an entity is missing (because of occlusion, a detection failure, or leaving the frame), omit it from the frame and keep only the available observations, without repeating positions, estimating, or interpolating. In frames with no detections or no reliable calibration, keep `frame_id` and `timestamp` and write `"entities": []`. Distance, speed, and heatmap accumulate only across pairs of consecutive frames in which the same ID appears. A missing ball ends the possession in progress. [Continuity rule](docs/README.md#frame-continuity-rule)
+**Frames, missing entities, and continuity:** process every frame of the clip, without sampling. If an entity is missing (because of occlusion, a detection failure, or leaving the frame), omit it from the frame and keep only the available observations, without repeating positions, estimating, or interpolating. In frames with no detections or no reliable calibration, keep `frame_id` and `timestamp` and write `"entities": []`. Distance, speed, and heatmap accumulate only across pairs of consecutive frames, both `IN_PLAY`, in which the same ID appears (speed and heatmap also require positive elapsed time). A missing ball ends the possession in progress. [Continuity rule](docs/README.md#frame-continuity-rule)
 
 **ID stability:** under the invariant agreed in TA-50, the same `id` in consecutive frames represents the same physical object. For temporary occlusions, omit the entity in the missing frames; keep the `id` only if the tracker preserves the track when the entity reappears. Re-identification is outside v1: when the tracker loses the object (because of prolonged occlusion or leaving the frame), the object receives a new `id` on return and the metrics of the two tracks stay separate.
 
@@ -112,7 +112,7 @@ The v1 agreement was proposed on September 24, 2026 and finalized in the Septemb
 
 The points below **have no settled rule in TA-50**. This documentation only records the current state without prescribing a contract change; any definition or behavior change requires its own alignment between the teams:
 
-- **40 km/h limit (ball, players, and referees):** the TA-50 agreement sets no speed ceiling. However, the current Python validator rejects any displacement above 40 km/h between consecutive frames **for all entity types — including ball and referee** — and the Python exporter blocks writing the entire file when this happens. An ordinary pass or kick (for example, the ball travelling `0.67 m` in one frame at 30 fps = `72.36 km/h`) prevents export today. Omitting or altering positions to pass the validator has no support in the v1 agreement.
+- **40 km/h limit (ball, players, and referees):** the TA-50 agreement sets no speed ceiling. However, the current Python validator rejects any movement at speeds above 40 km/h between consecutive frames **for all entity types — including ball and referee** — and the Python exporter blocks writing the entire file when this happens. An ordinary pass or kick (for example, the ball travelling `0.67 m` in one frame at 30 fps = `72.36 km/h`) prevents export today. Omitting or altering positions to pass the validator has no support in the v1 agreement.
 - **ID collision between player and referee:** the agreement requires uniqueness per frame and defines `>= 1` (no ceiling) for players and `>= 1000` for referees, but does not define who renumbers or which policy applies if a player's tracker ID reaches the `>= 1000` range. In the current state, the exporter remaps referees to `1000 + tracker_id` without renumbering collisions and aborts the entire export if there is a duplicate in the same frame.
 - **Player with undetermined team:** the agreement requires `team_id` `1` or `2` for every `player`, but does not define what the producer must do when the classifier cannot decide the team of a detected player. Today, sending `null` or omitting the field makes the exporter and the validator fail and makes the Java reader reject the entire file.
 - **Recycling a retired ID after a gap:** the agreement defines the identity invariant across consecutive frames, but does not specify global uniqueness validation for an ID that has ended and reappears after a gap of frames. Today, neither the Python validator nor the Java reader blocks reusing an ID after a one-frame gap (even for another team or position), but the Java metrics aggregate each player by `id` across the whole file — summing tracks of distinct objects if the ID is recycled.
@@ -120,7 +120,7 @@ The points below **have no settled rule in TA-50**. This documentation only reco
 
 #### Valid example
 
-The first frame contains the ball, two players, and a referee. The second keeps the video instant even though it has no detections.
+The first frame contains the ball, two players, and a referee. The second preserves its timestamp even though it has no detections.
 
 ```json
 {
@@ -145,7 +145,7 @@ The first frame contains the ball, two players, and a referee. The second keeps 
 }
 ```
 
-#### Observed behavior: export, validation, and reading
+#### Observed behavior: export, validation, and loading
 
 The behavior implemented today in the components differs from the agreement above in some points (either because of extra producer restrictions or because of Java consumer tolerances that are **not** production rules):
 
@@ -155,7 +155,7 @@ The behavior implemented today in the components differs from the agreement abov
   - **Rejects the entire file (`IOException`):** unknown fields at the root, frame, or entity; malformed JSON; integers that exceed 32 bits (`Integer`, such as `id` or `frame_id` above `2147483647`); a missing or `null` value in `frames`, in a frame item, in `frame_id`, in `timestamp` (or a non-finite value), in an entity item, in `type`, `id`, `x`, `y`, or in a `player`'s `team_id`.
   - **Discards only the entity (keeping the frame, with `WARN`):** coordinates beyond the `2.0 m` margin outside the pitch (or non-finite; up to `2.0 m` are clamped to the edge), a player with a present integer `team_id` outside `{1, 2}` (e.g. `0` or `3`), an extra ball in the same frame (the first wins), or a duplicate `id` in the same frame (the first entity wins).
   - **Consumer tolerances (do not rely on them in production):** accepts UTF-8 with a BOM, a missing `match_info` or one with a free-form structure, `frames: []`, a missing or `null` `entities`, case variations in `type`, unknown types (ignored with `WARN`), a non-null `team_id` on a ball or referee (disregarded), multiple referees, timestamps with an absolute offset (e.g. `150.033`), and default Jackson coercions — such as numeric strings (`id: "7"`) and decimal truncation to integer (`team_id: 1.7` becomes `1`), plus `"NaN"`/`"Infinity"` in coordinates (discarded per entity). It does not apply `frame_id` sequence checks, ID ranges, the 22-player limit, or the 40 km/h ceiling.
-  - **Aggregation in the metrics:** distance, speed, heatmap, and per-player possession filter by the `Player` `id` across the whole file (accumulating only between consecutive frames); if the same `id` is reused after a gap for another player, the two tracks add up in the same result. [Validation on load](docs/README.md#validation-on-load-ta-76)
+  - **Aggregation in the metrics:** distance, speed, heatmap, and per-player possession filter by the `Player` `id` across the whole file (accumulating only between consecutive `IN_PLAY` frames, with positive elapsed time where applicable); if the same `id` is reused after a gap for another player, distance, heatmap, and possession add up across the two tracks, and maximum speed takes the higher of the two values. [Validation on load](docs/README.md#validation-on-load-ta-76)
 
 #### How to validate the example
 
