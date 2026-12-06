@@ -32,7 +32,9 @@
                 <ProgressBar fx:id="progressBar" maxWidth="Infinity" accessibleText="Progresso do envio"/>
                 <Label fx:id="progressLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
             </VBox>
-            <Label fx:id="statusLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
+            <Label fx:id="statusLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
+                   minHeight="-Infinity"/>
+            <Button fx:id="dashboardButton" text="Abrir dashboard" onAction="#handleOpenDashboard" visible="false"/>
             <Button fx:id="backButton" text="Voltar" onAction="#handleBack"/>
         </VBox>
     </content>
