@@ -7,6 +7,7 @@ import java.util.List;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.controller.HomeController;
+import com.taticanalytics.frontend.controller.MatchUploadController;
 import com.taticanalytics.frontend.controller.PlayerAnalysisController;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
@@ -49,6 +50,10 @@ public class SceneManager {
         show("/fxml/home.fxml");
     }
 
+    public void showMatchUpload() throws IOException {
+        show("/fxml/match-upload.fxml");
+    }
+
     public void showPlayerAnalysis(int playerId) throws IOException {
         showPlayerAnalysis(playerId, List.of());
     }
@@ -78,6 +83,8 @@ public class SceneManager {
 
         if (loader.getController() instanceof HomeController home) {
             home.setSceneManager(this);
+        } else if (loader.getController() instanceof MatchUploadController upload) {
+            upload.setSceneManager(this);
         } else if (loader.getController() instanceof PlayerAnalysisController analysis) {
             if (playerId == null) {
                 throw new IllegalArgumentException("Informe o ID do jogador para abrir a análise.");

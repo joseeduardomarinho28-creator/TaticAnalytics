@@ -30,7 +30,7 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | Pacote | Responsabilidade |
 | --- | --- |
 | `app` | Entrada JavaFX, troca da raiz FXML da `Scene` e compartilhamento sob demanda do cliente HTTP pelo `SceneManager`. |
-| `controller` | Tratamento dos eventos e atualização dos controles. O `HomeController` carrega e seleciona jogadores; o `PlayerAnalysisController` recebe o ID, permite trocar de jogador e voltar; o `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
+| `controller` | Tratamento dos eventos e atualização dos controles. O `HomeController` carrega e seleciona jogadores; o `MatchUploadController` seleciona e envia o arquivo de uma partida; o `PlayerAnalysisController` recebe o ID, permite trocar de jogador e voltar; o `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
 | `concurrent` | Execução das chamadas síncronas em tarefas JavaFX e entrega dos resultados na thread da interface. |
 | `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
@@ -138,6 +138,12 @@ As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081
 Não há retry automático. Timeout, cancelamento ou falha sem resposta **não garantem que o servidor deixou de registrar a partida**: ele pode já tê-la registrado ou ainda registrá-la. Repetir o envio pode criar uma duplicata e remover uma partida mais antiga do armazenamento do Core.
 
 Falhas locais lançam `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LARGE` ou `FILE_CHANGED`). Quando há evidência de alteração ou erro de leitura durante o envio, a causa original é preservada; exceções do callback de progresso são propagadas como vieram. A detecção de alteração compara tamanho e data de modificação antes do envio e o tamanho durante a leitura, portanto uma reescrita de mesmo tamanho durante o envio pode passar despercebida. As demais falhas de E/S continuam como `ApiClientException`; um `TRANSPORT_ERROR` sem status não indica, nem descarta, excesso de tamanho no servidor.
+
+### Tela de envio de partida
+
+**Enviar partida**, na tela inicial, abre `match-upload.fxml` (`MatchUploadController`, ou `SceneManager.showMatchUpload()`). O `FileChooser` filtra `*.json`; formato e tamanho são validados pelo cliente antes de qualquer requisição. O envio roda fora da JavaFX Application Thread, com progresso dos bytes entregues ao cliente HTTP e, depois disso, espera indeterminada pela confirmação. Durante o envio, a saída é por **Cancelar envio**, que avisa que a partida ainda pode ser registrada; fechar a janela ou trocar a raiz da cena também cancela. Não há retry automático. Em janelas baixas, a tela ganha rolagem vertical para manter os avisos e **Voltar** acessíveis.
+
+Ponto de integração com o dashboard: `MatchUploadController.setOnMatchUploaded(matchId -> …)` é chamado na JavaFX Application Thread somente após uma resposta 201 válida. A transição automática ainda não está ligada; por enquanto a tela mostra o identificador, que não é persistido nem usado pelas outras telas.
 
 ### Mensagens de erro e validação com o backend
 
