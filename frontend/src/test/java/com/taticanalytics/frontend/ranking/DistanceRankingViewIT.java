@@ -3,6 +3,7 @@ package com.taticanalytics.frontend.ranking;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -23,28 +24,38 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import javax.imageio.ImageIO;
 
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.component.DataStateView;
+import com.taticanalytics.frontend.component.DataStateView.State;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
+import javafx.geometry.Bounds;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.image.PixelReader;
@@ -63,6 +74,7 @@ class DistanceRankingViewIT {
     private static final String SNAPSHOT_DIR = "ta99.snapshot-dir";
     private static final int WAIT_MS = 5000;
     private static final int QUIET_MS = 500;
+    private static final String REPEAT = "Para repetir o carregamento, clique em \"Carregar ranking\".";
     private static final String LIST_PATH = "/api/v1/analytics/players";
     private static final String PLAYERS = """
             [{"id":0,"type":"ball","team_id":null,"frame_count":30},
@@ -73,6 +85,9 @@ class DistanceRankingViewIT {
              {"id":5,"type":"player","team_id":2,"frame_count":1},
              {"id":6,"type":"player","team_id":1,"frame_count":30}]
             """;
+
+    /** One record for each failure the application logs through {@link ApiErrorTranslator#report}. */
+    private static final List<LogRecord> LOGGED = new CopyOnWriteArrayList<>();
 
     @Test
     void loadsTheRankingWithoutBlockingAndCancelsPendingRequests() throws Exception {
@@ -85,6 +100,22 @@ class DistanceRankingViewIT {
         });
         assertTrue(started.await(WAIT_MS, TimeUnit.MILLISECONDS));
         Stage stage = onFx(Stage::new);
+        Logger logger = Logger.getLogger(ApiErrorTranslator.class.getName());
+        Handler recorder = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                LOGGED.add(record);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(recorder);
 
         try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             System.setProperty(BASE_URL,
@@ -94,6 +125,10 @@ class DistanceRankingViewIT {
             verifyRanking(stage, server);
             verifyUnconfirmedZeroGetsNoPodiumOrPosition(stage, server);
             verifyEmptyAndListFailure(stage, server);
+            verifyTotalStatisticsFailureKeepsTheRows(stage, server);
+            verifySmallScene(stage, server, 200);
+            verifySmallScene(stage, server, 300);
+            LOGGED.clear();
             verifyCancellation(stage, server, "the cancel button",
                     view -> button(view, "#cancelButton").fire(), "Carregamento cancelado.");
             verifyCancellation(stage, server, "closing the window",
@@ -108,7 +143,9 @@ class DistanceRankingViewIT {
             verifyAncestorHideCancellation(stage, server);
             verifyHideDiscardsQueuedCallbacksAndReloadsPredictably(stage);
             verifyFxIncludeHideAndReloadOverHttp(stage, server);
+            assertTrue(LOGGED.isEmpty(), "Cancelled and discarded calls must not be logged");
         } finally {
+            logger.removeHandler(recorder);
             try {
                 onFx(() -> {
                     stage.close();
@@ -130,12 +167,18 @@ class DistanceRankingViewIT {
         try (Request list = accept(server, LIST_PATH)) {
             onFx(() -> {
                 assertEquals("Buscando a lista de jogadores…", status(view));
+                assertState(view, State.LOADING, "Buscando a lista de jogadores…");
+                assertFalse(view.lookup(".data-state-indicator").isVisible(), "The progress bar replaces the spinner");
                 assertTrue(button(view, "#loadButton").isDisabled());
                 return null;
             });
             list.respond("200 OK", PLAYERS);
         }
         awaitStatus(view, "Carregando 0 de 5…");
+        onFx(() -> {
+            assertState(view, State.LOADING, "Carregando 0 de 5…");
+            return null;
+        });
 
         List<Request> window = new ArrayList<>(List.of(accept(server), accept(server)));
         assertNoRequest(server);
@@ -169,10 +212,12 @@ class DistanceRankingViewIT {
             assertEquals("Ranking parcial: as posições consideram apenas quem foi carregado. Falhas: 1 de 5. "
                     + "Com 0,00 m sem trecho consecutivo confirmado: 1. "
                     + "Com dados insuficientes: 1. O servidor de análises encontrou um erro (HTTP 500). "
-                    + "Tente novamente em instantes.", status(view));
+                    + "Tente novamente em instantes. " + REPEAT, status(view));
             assertTrue(hasRowState(view, 2, "first"));
             assertTrue(hasRowState(view, 1, "second"));
             assertTrue(hasRowState(view, 3, "third"));
+            assertContentState(view);
+            assertEquals(1, LOGGED.size(), "A partial failure is logged once");
             for (String state : List.of("first", "second", "third")) {
                 assertFalse(hasRowState(view, 4, state));
                 assertFalse(hasRowState(view, 5, state));
@@ -293,24 +338,189 @@ class DistanceRankingViewIT {
 
     private static void verifyEmptyAndListFailure(Stage stage, ServerSocket server) throws Exception {
         Parent view = show(stage);
+        onFx(() -> {
+            assertContentState(view);
+            return null;
+        });
+        snapshot(view, "idle.png");
         fire(view, "#loadButton");
         try (Request list = accept(server, LIST_PATH)) {
             list.respond("200 OK", "[]");
         }
         awaitStatus(view, "Nenhum jogador foi encontrado nos dados de rastreamento.");
+        onFx(() -> {
+            assertState(view, State.EMPTY, "Nenhum jogador foi encontrado nos dados de rastreamento.");
+            assertFalse(retry(view).isVisible());
+            return null;
+        });
+        snapshot(view, "empty.png");
         assertTrue(onFx(() -> table(view).getItems().isEmpty()));
 
+        LOGGED.clear();
+        String failure = "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
         fire(view, "#loadButton");
         try (Request list = accept(server, LIST_PATH)) {
             list.respond("503 Service Unavailable", "{}");
         }
-        awaitStatus(view, "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.");
+        awaitStatus(view, failure);
         onFx(() -> {
+            assertState(view, State.ERROR, failure);
+            assertTrue(retry(view).isVisible());
             assertTrue(!button(view, "#loadButton").isDisabled());
             assertTrue(button(view, "#cancelButton").isDisabled());
+            assertEquals(1, LOGGED.size(), "The list failure is logged once");
             return null;
         });
         snapshot(view, "failure.png");
+
+        double chrome = onFx(() -> stage.getWidth() - stage.getScene().getWidth());
+        onFx(() -> {
+            stage.setWidth(300 + chrome);
+            return null;
+        });
+        await(view, () -> Math.abs(stage.getScene().getWidth() - 300) <= 1, "narrow window");
+        onFx(() -> {
+            view.applyCss();
+            view.layout();
+            for (Node node : List.of(retry(view), view.lookup(".data-state-message"), button(view, "#loadButton"))) {
+                Bounds bounds = node.localToScene(node.getBoundsInLocal());
+                assertTrue(bounds.getMinX() >= 0 && bounds.getMaxX() <= 301
+                        && bounds.getMaxY() <= stage.getScene().getHeight(), node + " " + bounds);
+            }
+            return null;
+        });
+        snapshot(view, "failure-narrow.png");
+
+        onFx(() -> {
+            retry(view).requestFocus();
+            retry(view).fire();
+            assertState(view, State.LOADING, "Buscando a lista de jogadores…");
+            assertSame(view.lookup("#rankingState"), view.getScene().getFocusOwner(), "Focus stays in the panel");
+            return null;
+        });
+        try (Request list = accept(server, LIST_PATH)) {
+            assertNoRequest(server);
+            list.respond("200 OK", "[{\"id\":7,\"type\":\"player\",\"team_id\":1,\"frame_count\":4}]");
+        }
+        answerAll(server, 1, Map.of("/api/v1/analytics/player/7/stats", 42.5));
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "retry finished");
+        assertNoRequest(server);
+        onFx(() -> {
+            assertContentState(view);
+            assertEquals("Ranking carregado. Jogadores classificados: 1.", status(view));
+            assertEquals(1, LOGGED.size(), "A successful retry logs nothing");
+            return null;
+        });
+        snapshot(view, "retry.png");
+    }
+
+    private static void verifyTotalStatisticsFailureKeepsTheRows(Stage stage, ServerSocket server) throws Exception {
+        LOGGED.clear();
+        Parent view = show(stage);
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", """
+                    [{"id":1,"type":"player","team_id":1,"frame_count":2},
+                     {"id":2,"type":"player","team_id":2,"frame_count":2}]
+                    """);
+        }
+        for (int index = 0; index < 2; index++) {
+            try (Request request = accept(server)) {
+                request.respond("503 Service Unavailable", "{}");
+            }
+        }
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "failed statistics settled");
+        onFx(() -> {
+            assertContentState(view);
+            assertEquals(2, table(view).getItems().size());
+            assertTrue(status(view).startsWith("Não foi possível montar o ranking. Falhas: 2 de 2."));
+            assertTrue(status(view).endsWith(REPEAT));
+            assertEquals(List.of(0, 0), table(view).getItems().stream().map(RankingEntry::position).toList());
+            assertEquals(List.of(RankingEntry.Status.LOAD_FAILED, RankingEntry.Status.LOAD_FAILED),
+                    table(view).getItems().stream().map(RankingEntry::status).toList());
+            assertEquals(1, LOGGED.size(), "Only the first failure is logged");
+            return null;
+        });
+        snapshot(view, "all-statistics-failed.png");
+
+        // The button named by the status repeats the whole load, starting with the list.
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", "[{\"id\":7,\"type\":\"player\",\"team_id\":1,\"frame_count\":4}]");
+        }
+        answerAll(server, 1, Map.of("/api/v1/analytics/player/7/stats", 42.5));
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "repeated load finished");
+        onFx(() -> {
+            assertEquals("Ranking carregado. Jogadores classificados: 1.", status(view));
+            return null;
+        });
+    }
+
+    /** A failed list in a 300 px wide scene: the retry needs no manual scrolling and the note is reachable. */
+    private static void verifySmallScene(Stage stage, ServerSocket server, int height) throws Exception {
+        Parent view = onFx(() -> {
+            Parent loaded = FXMLLoader.load(
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"));
+            // A visible stage keeps its size when the scene is replaced, so size it anew.
+            stage.hide();
+            stage.setScene(new Scene(loaded, 300, height));
+            stage.sizeToScene();
+            stage.show();
+            return loaded;
+        });
+        await(view, () -> Math.abs(stage.getScene().getWidth() - 300) <= 1
+                && Math.abs(stage.getScene().getHeight() - height) <= 1, "300x" + height + " window");
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("503 Service Unavailable", "{}");
+        }
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "list failure at 300x" + height);
+        // The reveal runs after a layout pulse.
+        await(view, () -> isInsideScene(retry(view)), "retry visible at 300x" + height);
+        assertNoRequest(server);
+        snapshot(view, "failure-300x" + height + ".png");
+        onFx(() -> {
+            view.applyCss();
+            view.layout();
+            assertState(view, State.ERROR,
+                    "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.");
+            assertInsideScene(retry(view));
+            assertInsideScene(view.lookup(".data-state-message"));
+            assertInsideScene(button(view, "#loadButton"));
+            ScrollPane scroll = (ScrollPane) view;
+            if (height >= 300) {
+                assertEquals(0, scroll.getVvalue(), 1e-9);
+                assertInsideScene(view.lookup(".ranking-note"));
+            } else {
+                scroll.setVvalue(scroll.getVmax());
+                view.layout();
+                assertInsideScene(view.lookup(".ranking-note"));
+            }
+            return null;
+        });
+        snapshot(view, "failure-300x" + height + "-end.png");
+
+        onFx(() -> {
+            retry(view).fire();
+            assertEquals(0, ((ScrollPane) view).getVvalue(), 1e-9, "A new load starts at the top");
+            return null;
+        });
+        try (Request list = accept(server, LIST_PATH)) {
+            list.respond("200 OK", "[]");
+        }
+        await(view, () -> !button(view, "#loadButton").isDisabled(), "retry at 300x" + height);
+    }
+
+    private static void assertInsideScene(Node node) {
+        assertTrue(isInsideScene(node), node + " " + node.localToScene(node.getBoundsInLocal())
+                + " in " + node.getScene().getWidth() + "x" + node.getScene().getHeight());
+    }
+
+    private static boolean isInsideScene(Node node) {
+        Bounds bounds = node.localToScene(node.getBoundsInLocal());
+        Scene scene = node.getScene();
+        return bounds.getMinX() >= 0 && bounds.getMaxX() <= scene.getWidth() + 1
+                && bounds.getMinY() >= 0 && bounds.getMaxY() <= scene.getHeight() + 0.5;
     }
 
     private static void verifyCancellation(Stage stage, ServerSocket server, String action,
@@ -334,6 +544,7 @@ class DistanceRankingViewIT {
             assertTrue(!button(view, "#loadButton").isDisabled());
             assertTrue(button(view, "#cancelButton").isDisabled());
             assertTrue(table(view).getItems().isEmpty());
+            assertContentState(view);
             return null;
         });
     }
@@ -429,6 +640,17 @@ class DistanceRankingViewIT {
             assertEquals(List.of(1, 2, 0),
                     table(view).getItems().stream().map(RankingEntry::position).toList());
 
+            controller.load();
+            ManualCall queuedList = runner.calls.get(runner.calls.size() - 1);
+            controller.cancel();
+            source.listFailure = new IllegalStateException("queued list failure");
+            queuedList.complete();
+            assertContentState(view);
+            assertEquals("Carregamento cancelado.", status(view));
+            source.listFailure = null;
+            controller.load();
+            runner.completePending();
+
             // Hiding an idle component preserves already-loaded rows when shown again.
             container.setVisible(false);
             container.setVisible(true);
@@ -507,9 +729,13 @@ class DistanceRankingViewIT {
     private static final class FakeSource implements RankingLoader.PlayerSource {
         private List<TrackedEntitySummary> entities = List.of();
         private final Map<Integer, Double> distances = new HashMap<>();
+        private RuntimeException listFailure;
 
         @Override
         public List<TrackedEntitySummary> listEntities() {
+            if (listFailure != null) {
+                throw listFailure;
+            }
             return entities;
         }
 
@@ -674,6 +900,26 @@ class DistanceRankingViewIT {
                     "Timed out waiting for: " + description + "; status was: " + onFx(() -> status(view)));
             Thread.sleep(20);
         }
+    }
+
+    /** Outside the content state the view carries the text and the table and status label are hidden. */
+    private static void assertState(Parent view, State state, String message) {
+        DataStateView panel = (DataStateView) view.lookup("#rankingState");
+        assertEquals(state, panel.getState());
+        assertEquals(message, ((Label) panel.lookup(".data-state-message")).getText());
+        assertFalse(panel.getContent().isVisible());
+        assertFalse(view.lookup("#statusLabel").isVisible());
+    }
+
+    private static void assertContentState(Parent view) {
+        DataStateView panel = (DataStateView) view.lookup("#rankingState");
+        assertEquals(State.CONTENT, panel.getState());
+        assertTrue(panel.getContent().isVisible());
+        assertTrue(view.lookup("#statusLabel").isVisible());
+    }
+
+    private static Button retry(Parent view) {
+        return (Button) view.lookup(".data-state-retry");
     }
 
     private static String status(Parent view) {

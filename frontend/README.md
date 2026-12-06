@@ -39,6 +39,7 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | `app` | Entrada JavaFX, troca da raiz FXML da `Scene` e compartilhamento sob demanda do cliente HTTP pelo `SceneManager`. |
 | `controller` | O `HomeController` carrega e seleciona jogadores. O `MatchUploadController` seleciona e envia o arquivo de uma partida. O `PlayerAnalysisController` atualiza as estatísticas e o mapa de calor ao trocar de jogador e permite voltar. O `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
+| `ranking` | Componente do ranking de distância percorrida: carga (`RankingLoader`), ordenação (`DistanceRanking`), textos e controller. Veja [Ranking de distância](#ranking-de-distância). |
 | `concurrent` | Execução das chamadas síncronas em tarefas JavaFX e entrega dos resultados na thread da interface. |
 | `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
 | `component` | O `DataStateView` exibe os estados dos painéis e o `PlayerHeatmapView` carrega e desenha o mapa de calor sobre o `FieldCanvas`. `FieldGeometry` define as medidas e `FieldTransform` converte metros em pixels. |
@@ -177,6 +178,28 @@ mvn -f frontend/pom.xml clean test "-Dta91.backend-url=http://127.0.0.1:18091"
 ```
 
 A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não numérico, além de HTTP 200 com estatísticas zeradas para um ID inexistente na amostra. O caso HTTP 404 é exercitado por um stub local. Encerre a instância do Java core com Ctrl+C após os testes.
+
+## Ranking de distância
+
+`src/main/resources/fxml/ranking/distance-ranking.fxml` (controller `com.taticanalytics.frontend.ranking.DistanceRankingController`) é um painel reutilizável, carregado diretamente ou por `fx:include`. Ele **ainda não tem entrada na navegação** da aplicação. Nada é consultado até o usuário clicar em **Carregar ranking** ou o hospedeiro chamar `load()`. Cancelar, ocultar o painel ou fechar a janela descarta a carga pendente.
+
+A tabela fica dentro do `DataStateView` `rankingState`, e o controller define a ação de **Tentar novamente** em Java com `setOnRetry`:
+
+| Situação | Estado exibido |
+| --- | --- |
+| Antes da primeira carga ou após cancelar | Conteúdo, com a tabela vazia. |
+| Lista ou estatísticas em andamento | Carregamento, com a barra de progresso acima e sem o indicador giratório. |
+| Lista sem jogadores | Vazio. |
+| Falha na lista de jogadores | Falha, com **Tentar novamente**, que refaz a carga do ranking. |
+| Falha em parte ou em todas as estatísticas | Conteúdo: os jogadores afetados aparecem como `Falha ao carregar` e sem posição. O resumo informa a quantidade e a primeira causa (só ela é registrada no console), e **Carregar ranking** repete a carga inteira. |
+
+Quando a altura é insuficiente, o painel ganha rolagem vertical. Após uma falha na lista, ele rola o necessário para mostrar **Tentar novamente**.
+
+O teste de janela usa um servidor local de loopback. Rode-o a partir da raiz do clone, em uma sessão gráfica de teste e em uma invocação própria do Maven. Acrescente `"-Dta99.snapshot-dir=<pasta temporária>"` para salvar PNGs. A abertura desse FXML no Scene Builder não foi verificada.
+
+```sh
+mvn -f frontend/pom.xml "-Dtest=DistanceRankingViewIT" test
+```
 
 ## Abrir o FXML no Scene Builder
 
