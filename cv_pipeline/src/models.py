@@ -7,16 +7,27 @@ between units.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from math import isfinite
+from numbers import Integral
 
 import numpy as np
 
 from calibration import CalibrationResult, bbox_foot_to_metre, pixel_to_metre
+from config import PitchConfig
 from exporter import EntityObservation, FrameObservation
 
 PERSON_CLASS = "person"
 BALL_CLASS = "sports ball"
+_ENTITY_TYPES = {
+    PERSON_CLASS: "player",
+    BALL_CLASS: "ball",
+    "player": "player",
+    "goalkeeper": "player",
+    "referee": "referee",
+    "ball": "ball",
+}
 NO_CALIBRATION = "no_calibration"
 CALIBRATED = "calibrated"
 
@@ -31,11 +42,15 @@ class Detection:
     source: str
 
     def __post_init__(self) -> None:
-        left, top, right, bottom = self.xyxy_px
+        box = tuple(self.xyxy_px)
+        if len(box) != 4 or not all(isfinite(value) for value in box):
+            raise ValueError("Detection box must contain four finite coordinates")
+        left, top, right, bottom = box
         if right <= left or bottom <= top:
             raise ValueError(f"Detection box {self.xyxy_px} must have positive width and height")
         if not 0.0 <= self.confidence <= 1.0:
             raise ValueError(f"Detection confidence must be in [0, 1], got {self.confidence}")
+        object.__setattr__(self, "xyxy_px", box)
 
 
 class TrackState(Enum):
@@ -58,18 +73,22 @@ class Track:
         team_id: int | None = None,
         entity_type: str | None = None,
     ) -> EntityObservation:
-        """Convert to metres. ``entity_type`` is needed to tell a referee from a player."""
+        """Convert to metres. A COCO person can be refined to a referee by the caller."""
         if self.state is not TrackState.CONFIRMED:
             raise ValueError(f"Track {self.track_id} is {self.state.value}; only confirmed convert")
+        label = self.detection.class_name
+        kind = _ENTITY_TYPES.get(label)
+        if kind is None:
+            raise ValueError(f"Cannot convert class '{label}' to an entity")
+        if label == PERSON_CLASS and entity_type == "referee":
+            kind = entity_type
+        elif entity_type is not None and entity_type != kind:
+            raise ValueError(f"Cannot use entity type '{entity_type}' for class '{label}'")
         box = self.detection.xyxy_px
-        if self.detection.class_name == BALL_CLASS:
-            kind = entity_type or "ball"
+        if kind == "ball":
             position = pixel_to_metre(matrix, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
-        elif self.detection.class_name == PERSON_CLASS:
-            kind = entity_type or "player"
-            position = bbox_foot_to_metre(matrix, *box)
         else:
-            raise ValueError(f"Cannot convert class '{self.detection.class_name}' to an entity")
+            position = bbox_foot_to_metre(matrix, *box)
         return EntityObservation(self.track_id, kind, team_id, position[0], position[1])
 
 
@@ -89,11 +108,32 @@ class FrameResult:
     calibration: CalibrationResult | None
     entities: tuple[EntityObservation, ...] = ()
     discarded: tuple[Discard, ...] = ()
+    pitch_config: PitchConfig = field(default=PitchConfig(), kw_only=True)
+    calibration_reliable: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.frame_index, bool)
+            or not isinstance(self.frame_index, Integral)
+            or self.frame_index < 1
+        ):
+            raise ValueError("frame_index must be a positive integer")
+        object.__setattr__(self, "frame_index", int(self.frame_index))
+        object.__setattr__(self, "entities", tuple(self.entities))
+        object.__setattr__(self, "discarded", tuple(self.discarded))
+        reliable = self.calibration is not None and self.calibration.is_reliable(
+            max_rmse_metres=self.pitch_config.max_rmse_metres,
+            min_inliers=self.pitch_config.min_inliers,
+        )
+        object.__setattr__(self, "calibration_reliable", reliable)
 
     @property
     def status(self) -> str:
-        return CALIBRATED if self.calibration is not None else NO_CALIBRATION
+        return CALIBRATED if self.calibration_reliable else NO_CALIBRATION
 
     def to_frame_observation(self) -> FrameObservation:
-        calibrated = self.calibration is not None
-        return FrameObservation(self.entities if calibrated else (), calibrated)
+        return FrameObservation(
+            self.entities if self.calibration_reliable else (),
+            self.calibration_reliable,
+            frame_index=self.frame_index,
+        )
