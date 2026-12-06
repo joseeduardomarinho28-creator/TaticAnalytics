@@ -68,7 +68,7 @@ Você quer aprender lendo e executando um projeto real, pequeno e com várias li
 - O comando do Python nos exemplos é `python`. No Windows, `py -3.12` inicia o Python 3.12 se `python` não estiver disponível. No macOS e no Linux, use `python3`.
 - Algumas etapas usam dois terminais. O terminal A executa a API e fica aberto. O terminal B executa os demais comandos. Encerre a API com Ctrl+C quando uma etapa pedir.
 
-O guia descreve o repositório como ele é. Ele cita a documentação do projeto em vez de copiá-la, então mantenha o [`docs/README.md`](../README.md) aberto enquanto lê. Os links para o `docs/README.md` e para o README da raiz levam a seções em inglês, e o texto do link mantém o título original. Os termos Strategy, Observer, DTO, facade, heatmap, bean, CORS e CI ficam em inglês, como é corrente na área, e o [Glossário](#glossário) explica cada um.
+O guia descreve o repositório como ele é. Ele cita a documentação do projeto em vez de copiá-la, então mantenha o [`docs/README.md`](../README.md) aberto enquanto lê. Os links para o `docs/README.md` e para o README da raiz levam a seções em inglês, e o texto do link mantém o título original. Termos técnicos de uso corrente na área, como Strategy, Observer, DTO, facade, heatmap, bean, CORS, CI, parser, controller, stub, thread e timeout, ficam em inglês, e o [Glossário](#glossário) explica os principais.
 
 ---
 
@@ -124,13 +124,13 @@ Os testes espelham esses pacotes em [`java_core/src/test/java/com/taticanalytics
 
 ### Mapa do frontend
 
-Os pacotes ficam em [`frontend/src/main/java/com/taticanalytics/frontend/`](../../frontend/src/main/java/com/taticanalytics/frontend/). O [README do frontend](../../frontend/README.md) está em português; esta tabela é o resumo para este guia.
+Os pacotes ficam em [`frontend/src/main/java/com/taticanalytics/frontend/`](../../frontend/src/main/java/com/taticanalytics/frontend/). O [README do frontend](../../frontend/README.md) está em português e é mais detalhado; esta tabela só resume os pacotes.
 
 | Pacote | Comece por | Por quê |
 | --- | --- | --- |
 | `app` | [`TaticAnalyticsApplication`](../../frontend/src/main/java/com/taticanalytics/frontend/app/TaticAnalyticsApplication.java), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java) | O ponto de entrada do JavaFX, e o objeto que troca a tela FXML e é dono do cliente HTTP compartilhado. |
 | `client` | [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java), [`ApiClientException`](../../frontend/src/main/java/com/taticanalytics/frontend/client/ApiClientException.java), [`ApiErrorTranslator`](../../frontend/src/main/java/com/taticanalytics/frontend/client/ApiErrorTranslator.java) | O cliente HTTP, sua configuração e como as falhas viram mensagens para o usuário. |
-| `client` (envio) | [`MatchUploadBody`](../../frontend/src/main/java/com/taticanalytics/frontend/client/MatchUploadBody.java), [`TrackingFileValidator`](../../frontend/src/main/java/com/taticanalytics/frontend/client/TrackingFileValidator.java), [`UploadProgress`](../../frontend/src/main/java/com/taticanalytics/frontend/client/UploadProgress.java), [`UploadValidationException`](../../frontend/src/main/java/com/taticanalytics/frontend/client/UploadValidationException.java) | Enviar um arquivo em streaming com progresso, verificando-o antes, no próprio cliente. |
+| `client` (envio) | [`MatchUploadBody`](../../frontend/src/main/java/com/taticanalytics/frontend/client/MatchUploadBody.java), [`TrackingFileValidator`](../../frontend/src/main/java/com/taticanalytics/frontend/client/TrackingFileValidator.java), [`UploadProgress`](../../frontend/src/main/java/com/taticanalytics/frontend/client/UploadProgress.java), [`UploadValidationException`](../../frontend/src/main/java/com/taticanalytics/frontend/client/UploadValidationException.java) | Enviar um arquivo em streaming com progresso, verificando-o localmente antes. |
 | `concurrent` | [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java) | Executa as chamadas HTTP bloqueantes fora da thread do JavaFX e entrega os resultados de volta a ela. |
 | `controller` | [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java), [`PlayerAnalysisController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/PlayerAnalysisController.java), [`PlayerStatsController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/PlayerStatsController.java), [`MatchUploadController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/MatchUploadController.java) | Um controller por tela ou painel. |
 | `component` | [`DataStateView`](../../frontend/src/main/java/com/taticanalytics/frontend/component/DataStateView.java), [`FieldCanvas`](../../frontend/src/main/java/com/taticanalytics/frontend/component/FieldCanvas.java), [`FieldTransform`](../../frontend/src/main/java/com/taticanalytics/frontend/component/FieldTransform.java), [`PlayerHeatmapView`](../../frontend/src/main/java/com/taticanalytics/frontend/component/PlayerHeatmapView.java) | Os estados de carregamento, conteúdo, vazio e erro; o desenho do campo; e a conversão de metros para pixels. |
@@ -206,7 +206,7 @@ curl.exe http://127.0.0.1:18081/api/v1/analytics/player/7/stats
 
 Mantenha o terminal A aberto para as próximas etapas. Encerre-o com Ctrl+C no fim da [Etapa 8](#etapa-8-envios-concorrência-e-partidas-congeladas), ou antes, se uma etapa pedir que você o reinicie.
 
-**Ponto de verificação:** `mvn test` termina com `BUILD SUCCESS`, e a requisição devolve um objeto JSON com `totalDistance` (metros), `maxSpeed` (m/s) e `maxSpeedKmh`, os campos de [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Para o jogador 7 do exemplo, `totalDistance` é cerca de `2.118139`.
+**Ponto de verificação:** `mvn test` termina com `BUILD SUCCESS`, e a requisição devolve um objeto JSON com `totalDistance` (metros), `maxSpeed` (m/s) e `maxSpeedKmh`, as propriedades de [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Para o jogador 7 do exemplo, `totalDistance` é cerca de `2.118139`.
 
 ### Etapa 1: O contrato do Tracking JSON v1
 
@@ -352,7 +352,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 
 **Objetivo:** ler um algoritmo completo e aprender a regra que todas as métricas compartilham.
 
-**Leia:** [`DistanceSpeedStrategy`](../../java_core/src/main/java/com/taticanalytics/service/strategy/DistanceSpeedStrategy.java) e depois a [Frame continuity rule](../README.md#frame-continuity-rule), [Distance](../README.md#distance) e [Speed](../README.md#speed). Para a parte do jogo em andamento, leia [`GameStatusClassifier`](../../java_core/src/main/java/com/taticanalytics/io/GameStatusClassifier.java) e [Game status inference](../README.md#game-status-inference-ta-84). A inferência vem desligada por padrão.
+**Leia:** [`DistanceSpeedStrategy`](../../java_core/src/main/java/com/taticanalytics/service/strategy/DistanceSpeedStrategy.java) e depois a [Frame continuity rule](../README.md#frame-continuity-rule), [Distance](../README.md#distance) e [Speed](../README.md#speed). Para a parte de bola em jogo (`IN_PLAY`), leia [`GameStatusClassifier`](../../java_core/src/main/java/com/taticanalytics/io/GameStatusClassifier.java) e [Game status inference](../README.md#game-status-inference-ta-84). A inferência vem desligada por padrão.
 
 **Observe:**
 
@@ -529,13 +529,13 @@ mvn -f java_core/pom.xml "-Dtest=AnalyticsServicePossessionObserverTest,Possessi
 **Observe:**
 
 - O controller recebe `AnalyticsService` e `MatchStore` pelo construtor. Os testes podem passar as próprias instâncias ou trocar beans com `@MockBean`.
-- Uma classe `@ControllerAdvice` é dona do formato JSON dos erros (`timestamp`, `status`, `error`, `message`) e das regras de log.
+- Uma classe `@ControllerAdvice` define o formato JSON dos erros (`timestamp`, `status`, `error`, `message`) e das regras de log.
 - A validação dos parâmetros de consulta (`radius`, `rows`, `cols`, `fieldWidth`, `fieldHeight`) devolve `400` com uma mensagem que nomeia o parâmetro. Algumas das mensagens de erro da API estão em português.
 - Pedir um ID de jogador que não existe devolve `200` com zeros, e não `404` ([regra do ID do jogador](../README.md#rest-api)). O frontend precisa tratar esse caso.
 - `GET /players` lista os jogadores, a bola e os árbitros de uma partida. O frontend fica só com as entradas cujo `type` é `player`.
 - O CORS é restrito a origens explícitas, e a API não tem autenticação. Faça-a escutar apenas em `127.0.0.1` para uso local.
 
-**Exercício:** com a API em execução (terminal A, da [Etapa 0](#etapa-0-execute-o-projeto)), execute estas requisições no terminal B e relacione cada resposta com a linha dela na [tabela de erros](../README.md#rest-api). A tabela tem dez condições. As quatro primeiras requisições cobrem quatro delas (três `400` e um `404`). As linhas de envio são cobertas na Etapa 8 e pelos testes. A quinta requisição não está na tabela: é a regra do ID do jogador, descrita na seção REST API como a regra do ID do jogador.
+**Exercício:** com a API em execução (terminal A, da [Etapa 0](#etapa-0-execute-o-projeto)), execute estas requisições no terminal B e relacione cada resposta com a linha dela na [tabela de erros](../README.md#rest-api). A tabela tem dez condições. As quatro primeiras requisições cobrem quatro delas (três `400` e um `404`). As linhas de envio são cobertas na Etapa 8 e pelos testes. A quinta requisição não está na tabela: é a regra de validação do ID do jogador, descrita na seção REST API.
 
 ```powershell
 curl.exe -i "http://127.0.0.1:18081/api/v1/analytics/possession/teams?radius=50"
@@ -596,7 +596,7 @@ A primeira consulta devolve `totalDistance` `1.5` para o jogador 81. A última r
 mvn -f java_core/pom.xml "-Dtest=MatchStoreConcurrencyTest,AnalyticsServiceConcurrencyTest,MatchUploadIntegrationTest" test
 ```
 
-Os testes de concorrência pausam uma operação em um ponto conhecido em vez de depender de temporização. Leia como eles fazem isso, porque é a técnica que torna repetíveis os testes concorrentes.
+Os testes de concorrência pausam uma operação em um ponto conhecido em vez de depender de temporização. Leia como eles fazem isso, porque é a técnica que torna reproduzíveis os testes concorrentes.
 
 ### Etapa 9: Testes e integração contínua
 
@@ -611,7 +611,7 @@ Os testes de concorrência pausam uma operação em um ponto conhecido em vez de
 - Os testes do frontend com nome `*IT` abrem janelas JavaFX. Eles precisam de uma sessão gráfica, e o README do frontend manda executar cada um em sua própria invocação do Maven.
 - Os testes em Python criam vídeos e dados sintéticos, então não precisam de nenhum vídeo real.
 
-**Exercício:** encontre um teste para cada camada (modelo, parser, strategy, controller, integração) e escreva uma frase sobre o que cada um pegaria que os outros não pegariam.
+**Exercício:** encontre um teste para cada camada (modelo, parser, strategy, controller, integração) e escreva uma frase sobre o que cada um detectaria e os outros não detectariam.
 
 **Ponto de verificação:** execute as suítes que não precisam de janela. A partir da raiz do repositório:
 
@@ -767,7 +767,7 @@ sequenceDiagram
     S-->>C: 201 com matchId
     C-->>T: matchId
     T-->>U: sucesso na thread do JavaFX
-    U->>U: abrir o dashboard de matchId
+    U->>U: abrir o dashboard da partida (matchId)
 ```
 
 **Observe:**
@@ -828,7 +828,7 @@ Cada decisão tem a seção da documentação que registra os motivos e os custo
 - **Interprete em DTOs e depois converta para o modelo.** Um valor JSON ausente não pode virar zero. Veja [DTO](../README.md#data-transfer-object-dto).
 - **Descarte a entidade ruim, não o arquivo.** Uma leitura ruim não deve estragar uma partida, mas uma propriedade obrigatória ausente é um contrato quebrado e rejeita o arquivo. Veja [por que descartar](../README.md#validation-on-load-ta-76).
 - **Uma facade, muitas strategies.** Acrescentar uma métrica é acrescentar uma classe. Veja [Strategy](../README.md#design-pattern-strategy-ta-77).
-- **Credite a posse ao possuidor anterior.** Isso evita dar tempo a um jogador que só ganhou a bola depois. Veja [Temporal state](../README.md#temporal-state-avoiding-retroactive-attribution).
+- **Credite a posse ao jogador que a tinha antes.** Isso evita dar tempo a um jogador que só ganhou a bola depois. Veja [Temporal state](../README.md#temporal-state-avoiding-retroactive-attribution).
 - **Publique dados imutáveis para leitores concorrentes.** Monte, congele e depois compartilhe. Veja [`FrameData`](../README.md#framedata).
 - **Mantenha as constantes em uma única classe.** O tamanho do campo, o raio de posse e as tolerâncias estão em `MatchConstants`.
 - **Mantenha o cliente independente do código do servidor.** O frontend fala HTTP e mantém os próprios tipos de resposta, então o servidor pode mudar por dentro.
@@ -849,7 +849,7 @@ Cada decisão tem a seção da documentação que registra os motivos e os custo
 | Valores padrão de tipos primitivos | Um número ausente lido em um tipo primitivo vira zero em silêncio. Use tipos wrapper na entrada. | [DTO](../README.md#data-transfer-object-dto) |
 | Estado mutável compartilhado | Um observer inscrito em uma strategy compartilhada recebe os eventos de todos os cálculos, então a linha do tempo mistura cálculos. Passe um observer novo a uma única chamada. | [Observing possession](../README.md#observing-possession-ta-83) |
 | Direção do eixo | O `y` do tracking cresce para baixo. O `y` cartesiano cresce para cima. Misturá-los espelha a imagem na vertical. | `FieldTransform` no [README do frontend](../../frontend/README.md) (seção "Componente do campo") |
-| Envios grandes demais | O servidor pode fechar a conexão depois de escrever `413`, e o `HttpClient` do JDK 17 pode lançar uma `IOException` antes de lê-lo. Confira o tamanho localmente. | [REST API](../README.md#rest-api) |
+| Envios grandes demais | O servidor pode fechar a conexão depois de escrever `413`, e o `HttpClient` do JDK 17 pode lançar uma `IOException` antes de ler a resposta. Confira o tamanho localmente. | [REST API](../README.md#rest-api) |
 | Bloquear a thread da interface | As chamadas do cliente bloqueiam. Execute-as em tarefas em segundo plano e ignore resultados obsoletos. | [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java) |
 | Repetir um envio | Um timeout não prova que o servidor ignorou o arquivo, então uma nova tentativa automática poderia registrá-lo duas vezes. | README do frontend, "Upload de partida" |
 | BOM no JSON | O validador rejeita UTF-8 com BOM, e o `Set-Content -Encoding utf8` do Windows PowerShell 5.1 grava um. | [How to validate the example](../../README.md#how-to-validate-the-example) |
@@ -862,7 +862,7 @@ Este glossário também é a referência de termos para as traduções. A tercei
 
 | Termo | Significado aqui | Tradução |
 | --- | --- | --- |
-| Dados de rastreamento (tracking data) | Posições da bola, dos jogadores e dos árbitros, frame a frame. | Traduzir |
+| Dados de rastreamento (tracking data) | Posições da bola, dos jogadores e dos árbitros, frame a frame. `Tracking JSON` e `JSON de tracking` mantêm o termo em inglês como nome do formato. | Traduzir |
 | Frame | O estado do campo em um instante: um `frame_id`, um `timestamp` e as entidades vistas. | Traduzir |
 | Entidade (entity) | Qualquer coisa com um ID e uma posição: um `Player`, `Referee` ou `Ball`. | Traduzir no texto corrido. Manter `Entity` como nome de classe. |
 | ID | O número que identifica uma entidade ou um frame. Escrito `id` só dentro de código e JSON. | Traduzir |
@@ -876,7 +876,7 @@ Este glossário também é a referência de termos para as traduções. A tercei
 | Reidentificação (re-identification) | Reconhecer que uma nova trilha é um objeto que já foi visto antes. | Traduzir |
 | Observação (observation) | Um registro preparado de um objeto em um frame, em metros, entregue ao exportador. | Traduzir |
 | Produtor (producer) | Um programa que grava JSON de tracking, como o pipeline de CV. | Traduzir |
-| Posse (possession) | Crédito ao jogador mais próximo da bola, dentro de um raio, com o tempo creditado ao possuidor anterior. | Traduzir |
+| Posse (possession) | Crédito ao jogador mais próximo da bola, dentro de um raio, com o tempo creditado ao jogador que tinha a posse antes. | Traduzir |
 | Heatmap (mapa de calor) | Uma grade com o tempo acumulado em cada célula do campo. | Manter e explicar |
 | Regra de continuidade (continuity rule) | As métricas só somam entre frames consecutivos que estejam os dois em jogo. | Traduzir |
 | Métrica (metric) | Um valor calculado a partir dos frames, como distância, velocidade, posse ou um heatmap. | Traduzir |
@@ -895,7 +895,7 @@ Este glossário também é a referência de termos para as traduções. A tercei
 | Ponto de verificação (checkpoint) | O comando no fim de uma etapa que confere o seu entendimento. | Traduzir |
 | Marco (milestone) | Um estágio do roteiro de construção da Parte 3. | Traduzir |
 | Teste temporário (temporary test) | Um arquivo de teste que você cria para um exercício e apaga depois. | Traduzir |
-| Servidor stub (stub server) | Um pequeno servidor local que responde com respostas fixas, usado em testes do cliente. | Traduzir |
+| Servidor stub (stub server) | Um pequeno servidor local que responde com respostas fixas, usado em testes do cliente. | Manter e explicar |
 | JavaFX Application Thread | A única thread que pode alterar a interface visível. | Manter |
 | Bean | Um objeto criado e conectado pelo Spring. | Manter e explicar |
 | CORS | A regra do navegador que limita quais páginas podem chamar uma API de outra origem. | Manter e explicar |
