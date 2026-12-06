@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiClientException;
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
@@ -84,8 +84,8 @@ public final class PlayerPossessionController {
     @FXML private TextField radiusField;
     @FXML private Button refreshButton;
     @FXML private Label radiusError;
-    @FXML private Label statusLabel;
-    @FXML private Label placeholder;
+    @FXML private DataStateView possessionState;
+    @FXML private Label resultSummary;
     @FXML private TableView<PlayerPossessionRow> table;
     @FXML private TableColumn<PlayerPossessionRow, Integer> playerColumn;
     @FXML private TableColumn<PlayerPossessionRow, Integer> teamColumn;
@@ -127,6 +127,7 @@ public final class PlayerPossessionController {
         });
 
         radiusError.managedProperty().bind(radiusError.visibleProperty());
+        possessionState.setOnRetry(this::reload);
         showing = root.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
@@ -156,7 +157,7 @@ public final class PlayerPossessionController {
         selectedPlayerId = playerId;
         table.refresh();
         if (loaded) {
-            statusLabel.setText(describeResult());
+            showResultSummary();
             revealSelectedPlayer();
         }
     }
@@ -176,31 +177,29 @@ public final class PlayerPossessionController {
         refreshButton.setDisable(true);
 
         if (client == null) {
-            showState("Aguardando a configuração da tabela de posse.");
+            possessionState.showLoading("Aguardando a configuração da tabela de posse.", false);
             return;
         }
         if (!showing.getValue()) {
             deferred = true;
-            showState("A posse por jogador será carregada quando a tela for exibida.");
+            possessionState.showLoading("A posse por jogador será carregada quando a tela for exibida.", false);
             return;
         }
         AnalyticsApiClient requestClient = client;
         Double requestedRadius = radius;
-        showState("Carregando a posse por jogador…");
+        possessionState.showLoading("Carregando a posse por jogador…", true);
         pending = ApiTasks.submit(
                 () -> buildRows(requestClient.getPossessionPerPlayer(requestedRadius), requestClient.listEntities()),
                 result -> {
                     if (complete(version)) {
                         loaded = true;
                         rows.setAll(result);
-                        placeholder.setText("Nenhuma posse registrada com este raio.");
-                        statusLabel.setText(describeResult());
+                        showResultSummary();
                         revealSelectedPlayer();
                     }
                 }, error -> {
                     if (complete(version)) {
-                        placeholder.setText("Não foi possível carregar a posse.");
-                        statusLabel.setText(ApiErrorTranslator.report(error));
+                        possessionState.showFailure(error);
                     }
                 });
     }
@@ -240,9 +239,14 @@ public final class PlayerPossessionController {
         return true;
     }
 
-    private void showState(String message) {
-        placeholder.setText(message);
-        statusLabel.setText(message);
+    private void showResultSummary() {
+        String summary = describeResult();
+        if (rows.isEmpty()) {
+            possessionState.showEmpty(summary);
+        } else {
+            resultSummary.setText(summary);
+            possessionState.showContent();
+        }
     }
 
     private String describeResult() {

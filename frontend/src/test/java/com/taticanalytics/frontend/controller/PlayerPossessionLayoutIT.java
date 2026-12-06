@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
 
 import javafx.application.Platform;
@@ -87,7 +88,7 @@ class PlayerPossessionLayoutIT {
             assertInstanceOf(TextField.class, label.getLabelFor());
             assertSame(scene.lookup("#possessionRadiusField"), label.getLabelFor());
             assertEquals(1, root.lookupAll("#statusLabel").size());
-            for (String id : List.of("#possessionStatus", "#possessionTable", "#possessionRefresh",
+            for (String id : List.of("#possessionState", "#possessionStatus", "#possessionTable", "#possessionRefresh",
                     "#possessionApply", "#possessionRadiusError")) {
                 assertEquals(1, root.lookupAll(id).size(), id);
             }
@@ -214,6 +215,7 @@ class PlayerPossessionLayoutIT {
         } catch (ReflectiveOperationException exception) {
             throw new AssertionError(exception);
         }
+        ((DataStateView) loader.getNamespace().get("possessionState")).showContent();
         View view = new View(controller,
                 (TableView<PlayerPossessionRow>) loader.getNamespace().get("table"), stage);
         view.layout();

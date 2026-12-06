@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
 
 import javafx.application.Platform;
@@ -118,9 +119,9 @@ class PlayerPossessionViewIT {
 
                     view.controller().setSelectedPlayerId(99);
                     assertTrue(highlighted(view).isEmpty());
-                    assertEquals(LOADED + " O jogador 99 não aparece nesta tabela.", view.status().getText());
+                    assertEquals(LOADED + " O jogador 99 não aparece nesta tabela.", view.status());
                     view.controller().setSelectedPlayerId(null);
-                    assertEquals(LOADED, view.status().getText());
+                    assertEquals(LOADED, view.status());
                 });
 
                 // The user's ordering survives a new load.
@@ -141,13 +142,14 @@ class PlayerPossessionViewIT {
                 try (Socket held = server.accept()) {
                     var request = readRequest(held, "possession/players");
                     runOnFx(() -> {
-                        assertEquals(LOADING, view.status().getText());
+                        assertEquals(LOADING, view.status());
+                        view.capture("possession-01-loading", DataStateView.State.LOADING);
                         assertTrue(view.refresh().isDisabled());
                         assertFalse(view.radius().isDisabled());
                         apply(view, "50");
                         assertTrue(view.radiusError().isVisible());
                         assertEquals(PlayerPossessionController.INVALID_RADIUS, view.radiusError().getText());
-                        assertEquals(LOADING, view.status().getText(), "An invalid radius keeps the request");
+                        assertEquals(LOADING, view.status(), "An invalid radius keeps the request");
                         apply(view, "3,5");
                         assertFalse(view.radiusError().isVisible());
                     });
@@ -189,7 +191,7 @@ class PlayerPossessionViewIT {
                 try (Socket current = server.accept()) {
                     readRequest(current, "possession/players?radius=6.0");
                     runOnFx(() -> {
-                        assertEquals(LOADING, view.status().getText(), "The obsolete result must be discarded");
+                        assertEquals(LOADING, view.status(), "The obsolete result must be discarded");
                         assertTrue(view.table().getItems().isEmpty());
                         assertNotNull(pending(view));
                     });
@@ -203,7 +205,12 @@ class PlayerPossessionViewIT {
                 }
                 runOnFx(() -> {
                     assertTrue(view.table().getItems().isEmpty());
-                    assertEquals("Nenhuma posse registrada com este raio.", placeholder(view));
+                    view.capture("possession-03-empty", DataStateView.State.EMPTY);
+                    assertFalse(view.retry().isVisible());
+                    view.controller().setSelectedPlayerId(7);
+                    assertEquals("Nenhuma posse registrada com raio de 6 m. O jogador 7 não aparece nesta tabela.",
+                            view.status());
+                    view.controller().setSelectedPlayerId(null);
                     assertFalse(view.refresh().isDisabled());
                     apply(view, "");
                 });
@@ -232,7 +239,8 @@ class PlayerPossessionViewIT {
                             }
                         });
                 runOnFx(() -> {
-                    assertEquals("Não foi possível carregar a posse.", placeholder(view));
+                    assertEquals(DataStateView.State.ERROR, view.state().getState());
+                    assertTrue(view.retry().isVisible());
                     assertFalse(view.refresh().isDisabled());
                 });
 
@@ -250,12 +258,19 @@ class PlayerPossessionViewIT {
                         });
                 runOnFx(() -> assertTrue(view.table().getItems().isEmpty()));
 
-                runOnFx(view.refresh()::fire);
+                runOnFx(() -> apply(view, "4,5"));
                 awaitStatus(view, "O servidor enviou uma resposta que o aplicativo não conseguiu interpretar.",
-                        () -> serve(server, "", "{\"2\":-1.0}", PLAYERS));
+                        () -> serve(server, "?radius=4.5", "{\"2\":-1.0}", PLAYERS));
 
-                runOnFx(view.refresh()::fire);
-                awaitStatus(view, LOADED, () -> serve(server, "", POSSESSION, PLAYERS));
+                runOnFx(() -> {
+                    view.capture("possession-04-error", DataStateView.State.ERROR);
+                    assertTrue(view.retry().isVisible());
+                    view.retry().fire();
+                    view.capture("possession-05-retry", DataStateView.State.LOADING);
+                });
+                awaitStatus(view, "3 jogadores com raio de 4,5 m.",
+                        () -> serve(server, "?radius=4.5", POSSESSION, PLAYERS));
+                runOnFx(() -> view.capture("possession-02-content", DataStateView.State.CONTENT));
             } finally {
                 runOnFx(view.stage()::close);
             }
@@ -268,7 +283,7 @@ class PlayerPossessionViewIT {
             AnalyticsApiClient client = client(url(server));
             View view = onFx(() -> {
                 View loaded = load();
-                assertEquals("Aguardando a configuração da tabela de posse.", loaded.status().getText());
+                assertEquals("Aguardando a configuração da tabela de posse.", loaded.status());
                 assertTrue(loaded.refresh().isDisabled());
                 loaded.controller().setSelectedPlayerId(7);
                 loaded.controller().setClient(client);
@@ -284,7 +299,7 @@ class PlayerPossessionViewIT {
                     var request = readRequest(held, "possession/players");
                     runOnFx(() -> view.stage().getScene().setRoot(new VBox()));
                     assertEquals(-1, request.read(), "Replacing the root should disconnect the request");
-                    runOnFx(() -> assertEquals(deferred, view.status().getText()));
+                    runOnFx(() -> assertEquals(deferred, view.status()));
                 }
                 runOnFx(() -> view.stage().getScene().setRoot(view.root()));
                 try (Socket held = server.accept()) {
@@ -322,7 +337,7 @@ class PlayerPossessionViewIT {
         try {
             awaitSettled(view, () -> runOnFx(() -> view.controller().setClient(client(backend))));
             List<PlayerPossessionRow> byDefault = onFx(() -> List.copyOf(view.table().getItems()));
-            System.out.println("Default radius: " + onFx(() -> view.status().getText()) + " " + byDefault);
+            System.out.println("Default radius: " + onFx(() -> view.status()) + " " + byDefault);
             assertFalse(byDefault.isEmpty());
             assertTrue(byDefault.stream().allMatch(row -> row.teamId() != null));
             assertEquals(100, byDefault.stream().mapToDouble(PlayerPossessionRow::percentage).sum(), 1e-6);
@@ -332,8 +347,8 @@ class PlayerPossessionViewIT {
             for (String radius : List.of("0,1", "49")) {
                 awaitSettled(view, () -> runOnFx(() -> apply(view, radius)));
                 runOnFx(() -> System.out.println(
-                        "Radius " + radius + ": " + view.status().getText() + " " + view.table().getItems()));
-                assertTrue(onFx(() -> view.status().getText()).contains("raio de " + radius + " m"));
+                        "Radius " + radius + ": " + view.status() + " " + view.table().getItems()));
+                assertTrue(onFx(() -> view.status()).contains("raio de " + radius + " m"));
             }
         } finally {
             runOnFx(view.stage()::close);
@@ -346,8 +361,24 @@ class PlayerPossessionViewIT {
             return (TableView<PlayerPossessionRow>) root.lookup("#possessionTable");
         }
 
-        Label status() {
-            return (Label) root.lookup("#possessionStatus");
+        DataStateView state() {
+            return (DataStateView) root.lookup("#possessionState");
+        }
+
+        String status() {
+            return state().getState() == DataStateView.State.CONTENT
+                    ? ((Label) root.lookup("#possessionStatus")).getText()
+                    : state().getAccessibleText();
+        }
+
+        Button retry() {
+            return (Button) state().lookup(".data-state-retry");
+        }
+
+        void capture(String name, DataStateView.State expected) {
+            assertEquals(expected, state().getState());
+            assertEquals(expected == DataStateView.State.CONTENT, state().getContent().isVisible());
+            QueryStateEvidence.capture(stage.getScene(), name);
         }
 
         Label radiusError() {
@@ -450,10 +481,6 @@ class PlayerPossessionViewIT {
         }
     }
 
-    private static String placeholder(View view) {
-        return ((Label) view.table().getPlaceholder()).getText();
-    }
-
     private static Task<?> pending(View view) {
         try {
             var field = PlayerPossessionController.class.getDeclaredField("pending");
@@ -527,22 +554,18 @@ class PlayerPossessionViewIT {
     private static void await(View view, java.util.function.Predicate<String> expected, CheckedAction trigger,
             String failure) throws Exception {
         CountDownLatch changed = new CountDownLatch(1);
-        ChangeListener<String> listener = (observable, oldValue, newValue) -> {
-            if (expected.test(newValue)) {
+        ChangeListener<DataStateView.State> listener = (observable, oldValue, newValue) -> {
+            if (expected.test(view.status())) {
                 changed.countDown();
             }
         };
-        Label status = onFx(() -> {
-            layout(view);
-            view.status().textProperty().addListener(listener);
-            return view.status();
-        });
+        runOnFx(() -> view.state().stateProperty().addListener(listener));
         try {
             trigger.run();
             assertTrue(changed.await(WAIT_SECONDS, TimeUnit.SECONDS),
-                    () -> failure + " (current: " + status.getText() + ")");
+                    failure);
         } finally {
-            runOnFx(() -> status.textProperty().removeListener(listener));
+            runOnFx(() -> view.state().stateProperty().removeListener(listener));
         }
     }
 
