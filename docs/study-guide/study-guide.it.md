@@ -1,6 +1,6 @@
 # Guida allo studio di TaticAnalytics
 
-**Lingua** · [English](study-guide.en.md) · [Português (Brasil)](study-guide.pt-BR.md) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [Tutte le lingue](README.md)
+**Lingua:** [English](study-guide.en.md) · [Português (Brasil)](study-guide.pt-BR.md) · [Español](study-guide.es.md) · Italiano · [Tutte le lingue](README.md)
 
 [Indice della documentazione](../README.md) · [README del progetto](../../README.md)
 
@@ -19,12 +19,12 @@ TaticAnalytics usa i dati di tracciamento calcistico per calcolare la distanza p
 - [Parte 2 — Come studiare](#parte-2--come-studiare)
   - [Tappa 0 — Esegui il progetto](#tappa-0--esegui-il-progetto)
   - [Tappa 1 — Il contratto JSON di tracciamento v1](#tappa-1--il-contratto-json-di-tracciamento-v1)
-  - [Tappa 2 — Il modello di dominio e l’immutabilità](#tappa-2--il-modello-di-dominio-e-limmutabilità)
+  - [Tappa 2 — Il modello di dominio e l'immutabilità](#tappa-2--il-modello-di-dominio-e-limmutabilità)
   - [Tappa 3 — Lettura e convalida dei dati in ingresso](#tappa-3--lettura-e-convalida-dei-dati-in-ingresso)
   - [Tappa 4 — Una prima metrica e la regola di continuità](#tappa-4--una-prima-metrica-e-la-regola-di-continuità)
   - [Tappa 5 — Il pattern Strategy](#tappa-5--il-pattern-strategy)
   - [Tappa 6 — Il pattern Observer](#tappa-6--il-pattern-observer)
-  - [Tappa 7 — L’API REST, l’iniezione delle dipendenze e la gestione degli errori](#tappa-7--lapi-rest-liniezione-delle-dipendenze-e-la-gestione-degli-errori)
+  - [Tappa 7 — L'API REST, l'iniezione delle dipendenze e la gestione degli errori](#tappa-7--lapi-rest-liniezione-delle-dipendenze-e-la-gestione-degli-errori)
   - [Tappa 8 — Caricamenti, concorrenza e partite congelate](#tappa-8--caricamenti-concorrenza-e-partite-congelate)
   - [Tappa 9 — Test e integrazione continua](#tappa-9--test-e-integrazione-continua)
   - [Tappa 10 — Il core come JAR](#tappa-10--il-core-come-jar)
@@ -43,17 +43,17 @@ TaticAnalytics usa i dati di tracciamento calcistico per calcolare la distanza p
 
 Vuoi imparare leggendo ed eseguendo un piccolo progetto reale scritto in più linguaggi, per poi costruirne una tua versione.
 
-**Prerequisiti**
+**Cosa devi sapere:**
 
 - Nozioni di base di Java, tra cui classi, interfacce, generics, collezioni e record. Il progetto usa Java 17 come versione di riferimento.
 - Nozioni di base di Python, tra cui funzioni, moduli ed esecuzione di uno script.
 - Git, in particolare clonazione, branch (rami) e commit.
 - Nozioni di base di HTTP e JSON, tra cui richieste, codici di stato e oggetti JSON.
 
-**Conoscenze facoltative**
+**Cosa non serve sapere:**
 
 - Analisi calcistica o visione artificiale. Il core Java e il frontend lavorano con valori espressi in metri e la guida spiega ogni termine quando lo introduce.
-- Spring o JavaFX. La guida rimanda alle righe di codice pertinenti e alla documentazione ufficiale.
+- Spring o JavaFX in anticipo. La guida rimanda alle righe di codice pertinenti e alla documentazione ufficiale.
 - Apprendimento automatico. La guida presenta la pipeline di visione artificiale, cioè la sequenza di elaborazione, come produttore di JSON. Puoi studiare il resto senza eseguirla.
 
 **Strumenti.** Ti servono JDK 17, Maven 3.9, Git e Python 3.12. Installa Python prima di iniziare, perché lo userai nelle [tappe 1](#tappa-1--il-contratto-json-di-tracciamento-v1), [4](#tappa-4--una-prima-metrica-e-la-regola-di-continuità), [9](#tappa-9--test-e-integrazione-continua) e [11](#tappa-11--la-pipeline-di-visione-artificiale). Le tappe che aprono finestre JavaFX richiedono una sessione grafica.
@@ -68,7 +68,7 @@ Vuoi imparare leggendo ed eseguendo un piccolo progetto reale scritto in più li
 - Gli esempi usano il comando `python`. Su Windows, se `python` non è disponibile, avvia Python 3.12 con `py -3.12`. Su macOS e Linux, usa `python3`.
 - In alcune tappe servono due terminali. Nel terminale A avvia l'API e lascialo aperto. Nel terminale B esegui gli altri comandi. Ferma l'API con Ctrl+C quando la tappa lo indica.
 
-La guida descrive lo stato attuale del repository e rimanda alla documentazione del progetto, quindi tieni aperto [`docs/README.md`](../README.md) mentre leggi.
+La guida descrive lo stato attuale del repository. Rimanda alla documentazione del progetto senza copiarla, quindi tieni aperto [`docs/README.md`](../README.md) mentre leggi.
 
 ---
 
@@ -99,10 +99,10 @@ flowchart LR
         A --> C["AnalyticsController (REST)"]
     end
     C -->|HTTP e JSON| UI["frontend (JavaFX)"]
-    UI -->|"caricamento (multipart, formato del corpo HTTP per l'invio del file)"| C
+    UI -->|"caricamento (multipart)"| C
 ```
 
-Il passaggio dal video al JSON è automatizzato solo in parte. La freccia tratteggiata indica il passaggio manuale. La pipeline di visione artificiale può calibrare il campo di gioco e rilevare gli oggetti in un singolo fotogramma. Può anche esportare e convalidare il JSON a partire dalle osservazioni che prepari tu. Il tracciamento tra fotogrammi e la classificazione delle squadre sono ancora da implementare (vedi i [limiti](#cosa-manca-ancora-nel-progetto)). Il repository include una [partita di esempio](../../java_core/src/main/resources/tracking_sample.json), con cui puoi studiare tutti i passaggi successivi anche senza un video. Trovi il flusso dettagliato nelle sezioni in inglese [Data Flow](../README.md#data-flow) e [Architecture](../README.md#architecture).
+Oggi il flusso dal video al JSON è automatizzato solo in parte. La freccia tratteggiata indica la fase manuale. La pipeline di visione artificiale può calibrare il campo di gioco e rilevare gli oggetti in un singolo fotogramma. Può anche esportare e convalidare il JSON a partire dalle osservazioni che prepari tu. Il tracciamento tra fotogrammi e la classificazione delle squadre sono ancora da implementare (vedi i [limiti](#cosa-manca-ancora-nel-progetto)). Il repository include una [partita di esempio](../../java_core/src/main/resources/tracking_sample.json), con cui puoi studiare tutte le fasi successive anche senza un video. Trovi il flusso dettagliato nelle sezioni in inglese [Data Flow](../README.md#data-flow) e [Architecture](../README.md#architecture).
 
 ### Mappa del core Java
 
@@ -185,14 +185,14 @@ Segui le tappe in ordine e svolgi tutte le verifiche, perché ti dicono se hai c
 
 **Osserva.** L'output della console elenca i fotogrammi, le statistiche per giocatore, i totali del possesso e la cronologia del possesso. L'API espone lo stesso motore tramite HTTP.
 
-**Esercizio.** Esegui l'applicazione da console, poi avvia l'API e richiedi le statistiche di un giocatore. Esegui la console dalla radice del repository.
+**Esercizio.** Esegui l'applicazione da console, poi avvia l'API e richiedi le statistiche di un giocatore. Esegui la console dalla radice del repository:
 
 ```powershell
 mvn -f java_core/pom.xml test
 mvn -f java_core/pom.xml compile exec:java "-Dexec.mainClass=com.taticanalytics.Main"
 ```
 
-Poi avvia l'API nel terminale A e lasciala in esecuzione.
+Poi avvia l'API nel terminale A e lasciala in esecuzione:
 
 ```powershell
 mvn -f java_core/pom.xml spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081"
@@ -219,7 +219,7 @@ Lascia aperto il terminale A per le tappe successive. Ferma l'API con Ctrl+C all
 - Le coordinate sono in metri su un campo di gioco di 105 per 68 m, con l'origine nell'angolo in alto a sinistra e `y` crescente verso il basso.
 - `frame_id` parte da 1 e avanza senza salti. `timestamp` è `round(frame_id / frame_rate, 3)`, in secondi.
 - L'identificativo della palla è 0, quelli dei giocatori partono da 1 e quelli degli arbitri da 1000. `team_id` vale 1 o 2 per i giocatori e `null` per le altre entità.
-- Il formato prevede che un'entità non visibile sia omessa dal fotogramma. Il produttore deve evitare di ripeterne o interpolarne la posizione. Se un'entità ripete la posizione precedente in due fotogrammi consecutivi, il validatore Python lo segnala con un avviso, senza generare un errore.
+- Il formato prevede che un'entità non visibile sia omessa dal fotogramma. Il produttore non deve ripetere né interpolare la posizione dell'entità. Se un'entità ripete la posizione precedente in due fotogrammi consecutivi, il validatore Python lo segnala con un avviso, senza generare un errore.
 
 **Esercizio.** Crea una copia dell'esempio con una `x` espressa in pixel ed esegui il validatore Python su entrambi i file. Prima salva questo script come `edit_sample.py` in una cartella temporanea fuori dal repository. Ti servirà anche per la [Tappa 4](#tappa-4--una-prima-metrica-e-la-regola-di-continuità).
 
@@ -249,7 +249,7 @@ with open(target, "w", encoding="utf-8") as f:
     json.dump(data, f)
 ```
 
-Lo script scrive in UTF-8 senza marcatore dell'ordine dei byte (BOM), come richiesto dal validatore. Poi esegui questi comandi dalla radice del repository. Esegui i comandi in PowerShell.
+Lo script scrive in UTF-8 senza marcatore dell'ordine dei byte (BOM), come richiesto dal validatore. Poi esegui questi comandi dalla radice del repository. In PowerShell:
 
 ```powershell
 $work = Join-Path ([System.IO.Path]::GetTempPath()) "tatic-study"
@@ -260,7 +260,7 @@ python cv_pipeline/src/validate_output.py java_core/src/main/resources/tracking_
 python cv_pipeline/src/validate_output.py "$work/pixel.json"
 ```
 
-Su macOS e Linux, usa `python3`.
+Su macOS e Linux, usa `python3`:
 
 ```bash
 work="${TMPDIR:-/tmp}/tatic-study"
@@ -273,7 +273,7 @@ python3 cv_pipeline/src/validate_output.py "$work/pixel.json"
 
 **Verifica.** Con il file di esempio il validatore stampa `Tracking JSON validation: VALID`, con un avviso `quality.repeated_position`, e termina con codice `0`. Con la copia modificata stampa `Tracking JSON validation: INVALID`, segnala `entity.x_bounds` e termina con codice `1`. Leggi il codice di uscita con `$LASTEXITCODE` in PowerShell o con `$?` su macOS e Linux. Nella [Tappa 3](#tappa-3--lettura-e-convalida-dei-dati-in-ingresso) scoprirai perché il lettore Java tratta lo stesso file in modo diverso.
 
-### Tappa 2 — Il modello di dominio e l’immutabilità
+### Tappa 2 — Il modello di dominio e l'immutabilità
 
 **Obiettivo.** Comprendi le classi i cui oggetti vengono passati tra tutte le altre classi.
 
@@ -336,7 +336,7 @@ I test di entrambe le classi passano. Sai spiegare perché `getGrid()` copia ogn
 
 - I DTO usano tipi wrapper, cioè tipi involucro come `Integer` e `Double`. Un valore mancante rimane quindi `null`, senza trasformarsi silenziosamente in zero.
 - Una posizione può essere conservata, riportata entro i limiti (se dista al massimo 2 m dal campo di gioco) oppure comportare lo scarto dell'entità (se è più lontana). Se manca un campo richiesto dal lettore Java, viene rifiutato l'intero file.
-- Il lettore Java richiede meno del contratto per i produttori. Per esempio, `match_info` ed `entities` sono obbligatori per il contratto e per il validatore Python, ma il lettore Java accetta un file in cui mancano. Questa tolleranza serve per i file precedenti e va trattata come un'eccezione.
+- Il lettore Java richiede meno del contratto per i produttori. Per esempio, `match_info` ed `entities` sono obbligatori per il contratto e per il validatore Python, ma il lettore Java accetta un file in cui mancano. È una tolleranza mantenuta per i file più vecchi, non una regola da imitare.
 - `CoordinateSanitizer` e `FrameIntegrityChecker` mantengono contatori, quindi il parser ne crea nuove istanze per ogni lettura. Queste classi non sono bean di Spring, ossia oggetti creati e collegati da Spring.
 - Il lettore Java è volutamente più tollerante del validatore Python. Trovi l'elenco delle eccezioni in [Preserved legacy tolerances](../README.md#validation-on-load-ta-76).
 
@@ -360,7 +360,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 - La velocità è la lunghezza di un tratto divisa per il tempo trascorso e si calcola solo se il tempo trascorso è positivo.
 - L'abbinamento usa `instanceof Player`. Un arbitro o la palla con lo stesso identificativo non vengono mai conteggiati come giocatori ([abbinamento delle entità](../README.md#entity-matching-ta-107)).
 
-**Esercizio.** Rimuovi il giocatore 7 dal fotogramma 14 di una copia dell'esempio e prevedi la nuova distanza totale prima di eseguire i comandi. Il fotogramma resta nel file e scompare soltanto il giocatore. I tratti dal fotogramma 13 al 14 e dal 14 al 15 non contribuiscono più al totale. I fotogrammi 13 e 15 rimangono separati nel calcolo. Usa `edit_sample.py` della [Tappa 1](#tappa-1--il-contratto-json-di-tracciamento-v1) e l'API della [Tappa 0](#tappa-0--esegui-il-progetto) (terminale A). Nel terminale B, esegui questi comandi in PowerShell.
+**Esercizio.** Rimuovi il giocatore 7 dal fotogramma 14 di una copia dell'esempio e prevedi la nuova distanza totale prima di eseguire i comandi. Il fotogramma resta nel file e scompare soltanto il giocatore. I tratti dal fotogramma 13 al 14 e dal 14 al 15 non contribuiscono più al totale. I fotogrammi 13 e 15 rimangono separati nel calcolo. Usa `edit_sample.py` della [Tappa 1](#tappa-1--il-contratto-json-di-tracciamento-v1) e l'API della [Tappa 0](#tappa-0--esegui-il-progetto) (terminale A). Nel terminale B, esegui questi comandi in PowerShell:
 
 ```powershell
 $work = Join-Path ([System.IO.Path]::GetTempPath()) "tatic-study"
@@ -370,7 +370,7 @@ $gapMatch = (curl.exe --fail-with-body -sS -F "file=@$work/gap.json" "$api/match
 curl.exe "$api/player/7/stats?matchId=$gapMatch"
 ```
 
-Per macOS e Linux, usa questi comandi.
+Per macOS e Linux, usa questi comandi:
 
 ```bash
 work="${TMPDIR:-/tmp}/tatic-study"
@@ -520,9 +520,9 @@ Deve essere eseguito un test, con esito `BUILD SUCCESS`. Confronta i tre eventi 
 mvn -f java_core/pom.xml "-Dtest=AnalyticsServicePossessionObserverTest,PossessionTimelineObserverTest" test
 ```
 
-### Tappa 7 — L’API REST, l’iniezione delle dipendenze e la gestione degli errori
+### Tappa 7 — L'API REST, l'iniezione delle dipendenze e la gestione degli errori
 
-**Obiettivo.** Ritrova lo stesso motore dietro l'interfaccia HTTP e impara come Spring collega le classi.
+**Obiettivo.** Osserva lo stesso motore dietro l'interfaccia HTTP e impara come Spring collega le classi.
 
 **Letture.** Leggi [REST API](../README.md#rest-api), con gli endpoint, gli intervalli dei parametri e la tabella degli errori. Poi leggi [`AnalyticsController`](../../java_core/src/main/java/com/taticanalytics/controller/AnalyticsController.java), [`GlobalExceptionHandler`](../../java_core/src/main/java/com/taticanalytics/exception/GlobalExceptionHandler.java) e [`WebConfig`](../../java_core/src/main/java/com/taticanalytics/config/WebConfig.java). Trovi i pattern in [Dependency injection](../README.md#dependency-injection) e [Centralized error handling](../README.md#centralized-error-handling).
 
@@ -535,7 +535,7 @@ mvn -f java_core/pom.xml "-Dtest=AnalyticsServicePossessionObserverTest,Possessi
 - `GET /players` elenca i giocatori, la palla e gli arbitri di una partita. Il frontend conserva solo le voci il cui `type` è `player`.
 - CORS consente solo le origini specificate esplicitamente e l'API è priva di autenticazione. Per l'uso locale, falla ascoltare su `127.0.0.1`.
 
-**Esercizio.** Con l'API in esecuzione (terminale A della [Tappa 0](#tappa-0--esegui-il-progetto)), esegui queste richieste nel terminale B e associa ogni risposta alla riga corrispondente della [tabella degli errori](../README.md#rest-api). La tabella contiene dieci condizioni. Le prime quattro richieste ne coprono quattro, tre con `400` e una con `404`. La Tappa 8 e i test coprono le righe relative ai caricamenti. La quinta richiesta segue la regola sugli identificativi dei giocatori, descritta a parte nella sezione REST API.
+**Esercizio.** Con l'API in esecuzione (terminale A della [Tappa 0](#tappa-0--esegui-il-progetto)), esegui queste richieste nel terminale B e associa ogni risposta alla riga corrispondente della [tabella degli errori](../README.md#rest-api). La tabella contiene dieci condizioni. Le prime quattro richieste ne coprono quattro, tre con `400` e una con `404`. La Tappa 8 e i test coprono le righe relative ai caricamenti. La quinta richiesta non è nella tabella: segue la regola sugli identificativi dei giocatori, descritta nella sezione REST API.
 
 ```powershell
 curl.exe -i "http://127.0.0.1:18081/api/v1/analytics/possession/teams?radius=50"
@@ -567,7 +567,7 @@ mvn -f java_core/pom.xml "-Dtest=AnalyticsControllerTest,AnalyticsEntityListingT
 - Chi ha già ottenuto una partita poi rimossa dall'archivio può terminare il calcolo.
 - Il congelamento è sicuro perché a ogni caricamento il parser crea oggetti nuovi e nessun altro ne ha un riferimento. Il resto del codice non rischia quindi di ritrovarsi con oggetti diventati di sola lettura.
 
-**Esercizio.** Riavvia l'API nel terminale A (Ctrl+C, poi il comando della [Tappa 0](#tappa-0--esegui-il-progetto)) per ripartire senza i caricamenti delle tappe precedenti. Nel terminale B, carica il file di test e usa il `matchId` restituito. Poi carica lo stesso file altre quattro volte (cinque in tutto) e ripeti la richiesta per il primo `matchId`. Ottieni `404` perché il quinto caricamento ha causato la rimozione del primo. Esegui i comandi in PowerShell.
+**Esercizio.** Riavvia l'API nel terminale A (Ctrl+C, poi il comando della [Tappa 0](#tappa-0--esegui-il-progetto)) per ripartire senza i caricamenti delle tappe precedenti. Nel terminale B, carica il file di test e usa il `matchId` restituito. Poi carica lo stesso file altre quattro volte (cinque in tutto) e ripeti la richiesta per il primo `matchId`. Ottieni `404` perché il quinto caricamento ha causato la rimozione del primo. In PowerShell:
 
 ```powershell
 $api = "http://127.0.0.1:18081/api/v1/analytics"
@@ -578,7 +578,7 @@ curl.exe "$api/player/81/stats?matchId=$matchId"
 curl.exe -i "$api/player/81/stats?matchId=$matchId"
 ```
 
-Per macOS e Linux, usa questi comandi.
+Per macOS e Linux, usa questi comandi:
 
 ```bash
 api=http://127.0.0.1:18081/api/v1/analytics
@@ -600,7 +600,7 @@ Per verificare la concorrenza, i test sospendono un'operazione in un punto noto 
 
 ### Tappa 9 — Test e integrazione continua
 
-**Obiettivo.** Scopri come il progetto verifica il suo comportamento ed esegui tutti i controlli che esegue il progetto.
+**Obiettivo.** Scopri come il progetto verifica il suo comportamento ed esegui tutti i controlli che il progetto prevede.
 
 **Letture.** Consulta la sezione [Tests](../README.md#tests) e il workflow [`.github/workflows/test.yml`](../../.github/workflows/test.yml).
 
@@ -613,7 +613,7 @@ Per verificare la concorrenza, i test sospendono un'operazione in un punto noto 
 
 **Esercizio.** Trova un test per ogni livello (modello, parser, strategia, controller, integrazione) e scrivi una frase su che cosa può rilevare ciascuno che sfuggirebbe agli altri.
 
-**Verifica.** Esegui le suite che funzionano senza aprire una finestra. Parti dalla radice del repository.
+**Verifica.** Esegui le suite che funzionano senza aprire una finestra. Parti dalla radice del repository:
 
 ```powershell
 mvn -f java_core/pom.xml -B test
@@ -637,7 +637,7 @@ I due file Python qui sopra verificano l'esportatore e il validatore e richiedon
 - Il programma che usa la libreria costruisce il proprio elenco di `FrameData`, quindi la convalida del parser in quel caso non viene eseguita.
 - Il progetto ha valutato la suddivisione del modulo e per ora l'ha scartata. Il README ne spiega il motivo.
 
-**Esercizio.** Genera i JAR ed esegui il programma indipendente con il solo JAR del core nel classpath. Parti dalla radice del repository.
+**Esercizio.** Genera i JAR ed esegui il programma indipendente con il solo JAR del core nel classpath. Parti dalla radice del repository:
 
 ```powershell
 mvn -f java_core/pom.xml clean package
@@ -660,14 +660,14 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 - Il lato Python è più rigoroso del lato Java. Per esempio, una velocità oltre 40 km/h tra due fotogrammi è un errore anche per la palla. Le [questioni aperte](../../README.md#tracking-json-v1-contract) nel README della radice elencano le conseguenze.
 - Per convertire le classi delle squadre `0` e `1` negli identificativi di squadra `1` e `2`, devi indicare esplicitamente l'opzione `--team-ids-zero-based`. Il progetto è privo di un classificatore delle squadre. L'opzione si limita a convertire gli identificativi prodotti dal classificatore che fornisci tu.
 
-**Esercizio.** Esegui prima i test dell'esportatore e del validatore, che non richiedono installazione. Parti dalla radice del repository.
+**Esercizio.** Esegui prima i test dell'esportatore e del validatore, che non richiedono installazione. Parti dalla radice del repository:
 
 ```powershell
 python -m unittest discover -s cv_pipeline/tests -p "test_exporter.py" -v
 python -m unittest discover -s cv_pipeline/tests -p "test_validate_output.py" -v
 ```
 
-Poi configura l'ambiente completo, che scarica pacchetti di grandi dimensioni, tra cui PyTorch e Ultralytics. Questi comandi partono dalla radice del repository, entrano in `cv_pipeline` e alla fine tornano alla radice. Esegui i comandi in Windows PowerShell.
+Poi configura l'ambiente completo, che scarica pacchetti di grandi dimensioni, tra cui PyTorch e Ultralytics. Questi comandi partono dalla radice del repository, entrano in `cv_pipeline` e alla fine tornano alla radice. In Windows PowerShell:
 
 ```powershell
 cd cv_pipeline
@@ -680,13 +680,13 @@ python -m unittest discover -s tests -v
 cd ..
 ```
 
-Se PowerShell blocca lo script di attivazione, esegui questo comando una volta nella sessione corrente, come indicato nel README della pipeline di visione artificiale.
+Se PowerShell blocca lo script di attivazione, esegui questo comando una volta nella sessione corrente, come indicato nel README della pipeline di visione artificiale:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-Per macOS e Linux, usa questi comandi.
+Per macOS e Linux, usa questi comandi:
 
 ```bash
 cd cv_pipeline
@@ -718,20 +718,20 @@ Se `python3.12` non è disponibile, installa prima Python 3.12. Riattiva l'ambie
 - Il frontend riproduce le strutture delle risposte nel proprio package `model`, così può fare a meno di dipendere dal core.
 - In `home.fxml`, il pulsante per riprovare è inizialmente nascosto (`visible="false"`). `HomeController` lo mostra solo se la richiesta dell'elenco dei giocatori fallisce e lo nasconde di nuovo all'avvio di una nuova richiesta.
 
-**Esercizio.** Avvia l'API sulla porta 8080 (quella predefinita del client) nel terminale A, dalla radice del repository.
+**Esercizio.** Avvia l'API sulla porta 8080 (quella predefinita del client) nel terminale A, dalla radice del repository:
 
 ```powershell
 mvn -f java_core/pom.xml spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1"
 ```
 
-Nel terminale B, avvia la finestra dalla cartella `frontend`.
+Nel terminale B, avvia la finestra dalla cartella `frontend`:
 
 ```powershell
 cd frontend
 mvn clean javafx:run
 ```
 
-Poi riproduci l'errore seguendo questi passaggi in ordine.
+Poi riproduci l'errore seguendo queste istruzioni in ordine:
 
 1. Attendi che si carichi l'elenco dei giocatori. Seleziona un giocatore e fai clic su **Analisar jogador**. Si apre la schermata di analisi.
 2. Ferma l'API nel terminale A con Ctrl+C.
@@ -740,7 +740,7 @@ Poi riproduci l'errore seguendo questi passaggi in ordine.
 
 Le etichette riportate sopra sono quelle in portoghese mostrate dalla schermata. Per cambiare l'indirizzo dell'API, usa la variabile d'ambiente `TATICANALYTICS_API_BASE_URL`. Quando hai finito, chiudi la finestra e ferma l'API. Torna alla radice del repository con `cd ..`.
 
-**Verifica.** Parti dalla radice del repository.
+**Verifica.** Parti dalla radice del repository:
 
 ```powershell
 mvn -f frontend/pom.xml -B "-Dtest=AnalyticsApiClientTest,ApiErrorTranslatorTest,FieldTransformTest" test
@@ -774,7 +774,7 @@ sequenceDiagram
 
 - Prima di ogni richiesta, `TrackingFileValidator` verifica che il file abbia estensione `.json`, sia un file regolare e non superi 20 MiB. Controlla la sintassi JSON e la struttura al livello radice, che deve essere un oggetto con un array `frames`. Il controllo dei fotogrammi e delle entità spetta al server. Il validatore confronta anche la dimensione e la data di modifica del file prima e dopo il controllo.
 - Quando il client HTTP apre lo stream, `MatchUploadBody` controlla di nuovo che il file sia rimasto invariato. Verifica anche il numero di byte letti durante l'invio.
-- L'avanzamento misura i byte consegnati al client HTTP. Al 100% il server potrebbe dover ancora ricevere o elaborare il file.
+- L'avanzamento misura i byte consegnati al client HTTP. Raggiungere il 100% non significa che il server abbia ricevuto o elaborato il file.
 - Il client non riprova automaticamente. Dopo un timeout o un annullamento, il server potrebbe comunque registrare la partita. Un nuovo tentativo può creare un duplicato e causare la rimozione di una partita precedente.
 - `DataStateView` ha quattro stati (`LOADING`, `CONTENT`, `EMPTY`, `ERROR`) e un'azione per riprovare. I pannelli lo usano per mostrare gli errori in modo uniforme.
 - Il controllo della dimensione serve perché `HttpClient` di JDK 17 può lanciare `IOException` prima di leggere una risposta `413` ([REST API](../README.md#rest-api)).
@@ -805,7 +805,7 @@ Questo percorso ti guida nella costruzione di un progetto simile per piccoli pas
 | 1 | Il progetto Maven con la configurazione indicata sopra. Un modello con `Entity`, `Player`, `Ball` e `FrameData`. | Un test che costruisce a mano un fotogramma e poi lo rilegge. | [`FrameDataTest`](../../java_core/src/test/java/com/taticanalytics/model/FrameDataTest.java) |
 | 2 | Un parser che converte una stringa JSON di tracciamento in un elenco di fotogrammi, passando per i record DTO. Parti dall'[esempio valido](../../README.md#valid-example) del contratto v1. | Un test che legge l'esempio con il parser e controlla il conteggio delle entità. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java), [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
 | 3 | Convalida dei dati in ingresso. Rifiuta il file se manca un campo obbligatorio, scarta le entità che si trovano molto fuori dal campo di gioco e riporta entro i limiti le coordinate che li superano di poco. | Un test per ogni regola in [Validation on load](../README.md#validation-on-load-ta-76). | [`CoordinateSanitizerTest`](../../java_core/src/test/java/com/taticanalytics/validation/CoordinateSanitizerTest.java) |
-| 4 | Una prima metrica, la distanza totale di un giocatore, implementata direttamente in una classe di servizio. Applica da subito la regola di continuità. | Un test con una partita di due fotogrammi e una distanza nota e un secondo test con un salto negli identificativi dei fotogrammi. | [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) |
+| 4 | Una prima metrica, la distanza totale di un giocatore, implementata direttamente in una classe di servizio. Applica da subito la regola di continuità. | Un test con una partita di due fotogrammi e una distanza nota, e un secondo test con un salto negli identificativi dei fotogrammi. | [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) |
 | 5 | Strategy. Estrai il calcolo della metrica dietro un'interfaccia, poi aggiungi come strategie la velocità massima, la heatmap e il possesso. Il possesso per giocatore e per squadra dovrebbe usare la stessa classe. | Verifica che i vecchi test passino senza modifiche e che i nuovi chiamino direttamente ciascuna strategia. | [`service.strategy`](../../java_core/src/main/java/com/taticanalytics/service/strategy/) |
 | 6 | Observer. Pubblica i cambi di possesso senza modificare il tipo restituito dal calcolo. | Un test con un osservatore che registra gli eventi di una partita con un cambio di possesso noto. | [`AnalyticsServicePossessionObserverTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServicePossessionObserverTest.java) |
 | 7 | Un'API Spring Boot con endpoint `GET` per le metriche, parametri di query convalidati e un solo gestore degli errori. Includi un endpoint di elenco come `GET /players`, che restituisce i giocatori, la palla e gli arbitri di una partita. Il client può quindi tenere solo le voci di tipo `player`. | Test `@WebMvcTest` con `MockMvc`, inclusi un caso `400` e l'endpoint di elenco. | [`AnalyticsControllerTest`](../../java_core/src/test/java/com/taticanalytics/controller/AnalyticsControllerTest.java), [`AnalyticsEntityListingTest`](../../java_core/src/test/java/com/taticanalytics/controller/AnalyticsEntityListingTest.java) |
@@ -839,7 +839,7 @@ Per ogni decisione trovi la sezione della documentazione che ne descrive le ragi
 | Errore | Che cosa è successo | Letture |
 | --- | --- | --- |
 | Coordinate in pixel al posto dei metri | Una prima versione dell'esempio usava coordinate in pixel. La heatmap risultava vuota e le distanze erano errate, senza alcuna segnalazione di errore. | [Coordinate units](../README.md#coordinate-units-ta-43) |
-| Entità assenti | Un giocatore coperto da un ostacolo o uscito dall'inquadratura è assente dal fotogramma. Evita di ripetere o interpolare le posizioni e di interpretare un'interruzione come uno spostamento nullo. | [Contratto](../README.md#tracking-json-v1-contract), [continuità](../README.md#frame-continuity-rule) |
+| Entità assenti | Un giocatore coperto da un ostacolo o uscito dall'inquadratura è assente dal fotogramma. Non ripetere né interpolare le posizioni e non interpretare un'interruzione come uno spostamento nullo. | [Contratto](../README.md#tracking-json-v1-contract), [continuità](../README.md#frame-continuity-rule) |
 | Fotogrammi non consecutivi | I totali si accumulano solo tra fotogrammi con identificativi consecutivi in cui il gioco è in corso. Un salto riduce i totali. | [Regola di continuità](../README.md#frame-continuity-rule) |
 | Identificativi | Quello della palla è 0, quelli dei giocatori partono da 1 e quelli degli arbitri da 1000. Se l'identificativo di un giocatore arriva a 1000, può entrare in conflitto con quello di un arbitro e l'esportatore interrompe l'esecuzione. Il riutilizzo di un identificativo dopo un'interruzione fa confluire due traiettorie nelle metriche di un solo giocatore. | [Questioni aperte](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Assenza di reidentificazione | Il contratto non definisce una regola per riunire le traiettorie. Se un produttore che traccia gli oggetti ne perde uno, al suo ritorno gli assegna un nuovo identificativo e le metriche delle due traiettorie restano separate. In questo repository il tracciamento tra fotogrammi è ancora da implementare. | [Contratto](../README.md#tracking-json-v1-contract) |
@@ -947,7 +947,7 @@ La guida non promette funzionalità ulteriori rispetto a questo elenco. Per gli 
 - **La telecamera in movimento è ancora da gestire.** La calibrazione si ricava da un fotogramma chiave. È previsto il supporto per seguire il movimento della telecamera.
 - **L'API è priva di autenticazione e persistenza.** Le partite caricate restano in memoria (4 per istanza) e spariscono al riavvio. Esegui l'API su `127.0.0.1`.
 - **Il download tramite API è assente.** L'esportazione in CSV è disponibile solo nell'applicazione da console.
-- **L'intervallo non si può importare.** Lo schema v1 non può rappresentare `HALF_TIME`. L'inferenza del gioco fermo è approssimativa e disattivata per impostazione predefinita.
+- **L'intervallo non si può caricare.** Lo schema v1 non può rappresentare `HALF_TIME`. L'inferenza del gioco fermo è approssimativa e disattivata per impostazione predefinita.
 - **La libreria è disponibile solo in locale.** Il JAR del core è una `1.0-SNAPSHOT`, senza garanzie di compatibilità né un repository remoto.
 - **Il frontend è parziale.** I pannelli del possesso e la classifica delle distanze esistono come componenti ma sono ancora inaccessibili dalla navigazione. Le schermate mostrano testi in portoghese e i test delle finestre richiedono una sessione grafica.
 - **Il contratto v1 ha questioni aperte.** Alcuni esempi sono il limite di velocità della palla, le collisioni tra identificativi, i giocatori di squadra sconosciuta e il riutilizzo di un identificativo dopo un'interruzione.
