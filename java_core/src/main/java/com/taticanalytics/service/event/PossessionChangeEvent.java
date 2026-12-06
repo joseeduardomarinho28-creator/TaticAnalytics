@@ -19,7 +19,7 @@ package com.taticanalytics.service.event;
 //   frameId          - the frame where the change was detected
 //   timestamp        - the time (in seconds) of that frame
 //   previousPlayerId - who had the ball before (null = nobody)
-//   newPlayerId      - who has the ball now (null = nobody, the ball became loose or is missing)
+//   newPlayerId      - who has the ball now (null = nobody, the ball is loose, missing or out of play)
 //   teamId           - the team of the new possessor (null when newPlayerId is null)
 public record PossessionChangeEvent(
         int frameId,

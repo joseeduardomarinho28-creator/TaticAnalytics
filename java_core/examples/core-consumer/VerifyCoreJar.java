@@ -32,6 +32,7 @@ public class VerifyCoreJar {
             "com/taticanalytics/model/Ball.class",
             "com/taticanalytics/model/Entity.class",
             "com/taticanalytics/model/FrameData.class",
+            "com/taticanalytics/model/GameStatus.class",
             "com/taticanalytics/model/HeatmapGrid.class",
             "com/taticanalytics/model/Player.class",
             "com/taticanalytics/model/PlayerStats.class",

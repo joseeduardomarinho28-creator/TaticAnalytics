@@ -9,6 +9,7 @@ package com.taticanalytics.model;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Objects;
 
 // PURPOSE:
 // This class represents a single "snapshot" of the football match at a specific fraction 
@@ -38,6 +39,7 @@ public class FrameData {
     // to swap out the underlying implementation later without changing the rest of your code.
     private final List<Entity> entities;
     private final List<Entity> entityView;
+    private GameStatus gameStatus = GameStatus.IN_PLAY;
     private boolean frozen;
 
     // OOP CONCEPT: Constructor and Object Initialization
@@ -63,11 +65,19 @@ public class FrameData {
     // you can pass `player1`, `player2`, and `matchBall` into this exact same method, 
     // and they will all be safely stored in the list.
     public void addEntity(Entity entity) {
+        requireMutable();
+        this.entities.add(entity);
+    }
+
+    public void setGameStatus(GameStatus gameStatus) {
+        requireMutable();
+        this.gameStatus = Objects.requireNonNull(gameStatus, "gameStatus");
+    }
+
+    private void requireMutable() {
         if (frozen) {
             throw new UnsupportedOperationException("Published frames are read-only");
         }
-        // We delegate the action to the built-in `.add()` method of the ArrayList.
-        this.entities.add(entity);
     }
 
     /**
@@ -78,7 +88,7 @@ public class FrameData {
      * instance also placed in another frame becomes read-only there too, although that frame still accepts
      * new entities.
      *
-     * <p><b>Scope.</b> It covers the entity list and the state declared by {@code Entity} and {@code Player}.
+     * <p><b>Scope.</b> It covers the game status, the entity list and the state declared by {@code Entity} and {@code Player}.
      * Fields declared by other subclasses of {@code Entity} are not protected.
      *
      * <p><b>Threads.</b> This method does not synchronize. Finish building and freezing in one thread, then
@@ -103,6 +113,10 @@ public class FrameData {
 
     public double getTimestamp() {
         return timestamp;
+    }
+
+    public GameStatus getGameStatus() {
+        return gameStatus;
     }
 
     // ENCAPSULATION CONCEPT: Unmodifiable view (TA-73)

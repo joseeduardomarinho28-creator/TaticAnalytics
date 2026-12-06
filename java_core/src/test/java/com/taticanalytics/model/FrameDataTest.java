@@ -18,6 +18,19 @@ import org.junit.jupiter.api.Test;
 public class FrameDataTest {
 
     @Test
+    void defaultsToInPlayAndFreezesExplicitGameStatus() {
+        FrameData frame = new FrameData(1, 0.04);
+        assertEquals(GameStatus.IN_PLAY, frame.getGameStatus());
+        assertThrows(NullPointerException.class, () -> frame.setGameStatus(null));
+
+        frame.setGameStatus(GameStatus.HALF_TIME);
+        frame.freeze();
+
+        assertThrows(UnsupportedOperationException.class, () -> frame.setGameStatus(GameStatus.IN_PLAY));
+        assertEquals(GameStatus.HALF_TIME, frame.getGameStatus());
+    }
+
+    @Test
     public void shouldNotAllowChangingEntitiesThroughTheGetter() {
 
         // ARRANGE: a frame with exactly one entity (the ball).
