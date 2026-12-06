@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.List;
 
 import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.component.PlayerHeatmapView;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.fxml.FXML;
@@ -25,6 +26,8 @@ public class PlayerAnalysisController {
     private ChoiceBox<Integer> analysisPlayerSelector;
     @FXML
     private PlayerStatsController playerStatsController;
+    @FXML
+    private PlayerHeatmapView playerHeatmap;
 
     private SceneManager sceneManager;
 
@@ -38,6 +41,7 @@ public class PlayerAnalysisController {
         this.sceneManager = sceneManager;
         List<TrackedEntitySummary> availablePlayers = players == null ? List.of() : List.copyOf(players);
         playerStatsController.setApiClient(sceneManager::apiClient);
+        playerHeatmap.setApiClient(sceneManager::apiClient);
         analysisPlayerSelector.setConverter(new StringConverter<>() {
             @Override
             public String toString(Integer id) {
@@ -70,6 +74,7 @@ public class PlayerAnalysisController {
         TrackedEntitySummary summary = findPlayer(playerId, players);
         Integer frameCount = summary == null ? null : summary.frameCount();
         playerStatsController.setPlayer(playerId, frameCount);
+        playerHeatmap.setPlayerId(playerId);
     }
 
     private static TrackedEntitySummary findPlayer(int playerId, List<TrackedEntitySummary> players) {

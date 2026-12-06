@@ -2,6 +2,7 @@ package com.taticanalytics.service;
 
 import com.taticanalytics.io.JsonFrameParser;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.GameStatus;
 import com.taticanalytics.model.Player;
 import org.junit.jupiter.api.Test;
 
@@ -194,6 +195,7 @@ class MatchStoreConcurrencyTest {
         assertThrows(UnsupportedOperationException.class, frames::clear);
         assertThrows(UnsupportedOperationException.class, () -> frame.getEntities().clear());
         assertThrows(UnsupportedOperationException.class, () -> frame.addEntity(new Player(9, 20, 20, 1)));
+        assertThrows(UnsupportedOperationException.class, () -> frame.setGameStatus(GameStatus.OUT_OF_PLAY));
         assertThrows(UnsupportedOperationException.class, () -> player.setX(30));
         assertThrows(UnsupportedOperationException.class, () -> player.setY(30));
         assertThrows(UnsupportedOperationException.class, () -> player.setTeamId(2));
