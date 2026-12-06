@@ -112,6 +112,52 @@ class AnalyticsApiClientTest {
     }
 
     @Test
+    void queriesAnUploadedMatchWithoutChangingTheSampleClient() {
+        String matchId = "9a88bd82-86a1-472a-854a-931cbd92c2d7";
+        String query = "matchId=" + matchId;
+        AnalyticsApiClient uploaded = client.forMatch(matchId);
+
+        serve(exchange -> send(exchange, 200, "application/json", switch (exchange.getRequestURI().getPath()) {
+            case API_PREFIX + "/players" -> "[]";
+            case API_PREFIX + "/player/7/stats" -> """
+                    {"totalDistance":124.5,"maxSpeed":7.4}
+                    """;
+            case API_PREFIX + "/player/7/heatmap" -> HEATMAP_JSON;
+            default -> "{\"1\":2}";
+        }));
+        uploaded.listEntities();
+        assertRequest("/players", query);
+        client.listEntities();
+        assertRequest("/players");
+        uploaded.forMatch(null).listEntities();
+        assertRequest("/players");
+
+        uploaded.getPlayerStats(7);
+        assertRequest("/player/7/stats", query);
+
+        uploaded.getPlayerHeatmap(7, 2, 3, null, null);
+        assertRequest("/player/7/heatmap", "rows=2", "cols=3", query);
+
+        uploaded.getPossessionPerPlayer();
+        assertRequest("/possession/players", query);
+        uploaded.getPossessionPerTeam(3.25);
+        assertRequest("/possession/teams", "radius=3.25", query);
+    }
+
+    @Test
+    void reportsMissingUploadedMatchWithoutFallingBackToSample() {
+        respondWithJson(404, "{}");
+        AnalyticsApiClient uploaded = client.forMatch("9a88bd82-86a1-472a-854a-931cbd92c2d7");
+
+        ApiClientException failure = assertThrows(ApiClientException.class, uploaded::listEntities);
+
+        assertEquals(OptionalInt.of(404), failure.getStatusCode());
+        assertTrue(ApiErrorTranslator.userMessage(failure).contains("partida enviada não está mais disponível"));
+        assertRequest("/players", "matchId=9a88bd82-86a1-472a-854a-931cbd92c2d7");
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
     void listsTrackedEntitiesWithNullableTeamAndIgnoresUnknownFields() {
         respondWithJson(200, """
                 [
