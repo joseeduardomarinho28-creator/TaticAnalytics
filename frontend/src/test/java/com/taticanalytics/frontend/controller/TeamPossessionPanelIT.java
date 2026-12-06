@@ -29,18 +29,28 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import javax.imageio.ImageIO;
 
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView.State;
 import com.taticanalytics.frontend.model.TeamPossessionSummary;
 
+import javafx.application.Platform;
+import javafx.concurrent.Task;
 import javafx.geometry.Bounds;
+import javafx.scene.AccessibleRole;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
@@ -112,6 +122,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                     assertEquals(LOADING, loaded.statusLabel().getText());
                     assertTrue(loaded.loadingIndicator().isVisible());
                     assertTrue(loaded.refreshButton().isDisabled());
+                    hostButton.requestFocus();
                     hostButton.fire();
                     assertTrue(hostButtonClicked.get(), "Host UI must stay responsive while API request runs");
                     return null;
@@ -131,6 +142,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                 assertEquals(State.CONTENT, loaded.possessionState().getState());
                 assertFalse(loaded.retryButton().isVisible());
                 assertTrue(loaded.comparisonContainer().isVisible());
+                assertEquals(hostButton, stage.getScene().getFocusOwner());
                 assertFalse(loaded.detailNoteLabel().isVisible());
                 assertEquals("60,0%", loaded.team1PercentageLabel().getText());
                 assertEquals("40,0%", loaded.team2PercentageLabel().getText());
@@ -170,7 +182,9 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                 stage.show();
                 assertEquals(IDLE, loaded.statusLabel().getText());
                 assertFalse(loaded.retryButton().isVisible());
-                loaded.controller().loadPossession(radius);
+                loaded.refreshButton().requestFocus();
+                loaded.controller().setControlRadius(radius);
+                loaded.refreshButton().fire();
                 return null;
             });
             CountDownLatch content = onFx(() -> observeVisibility(loaded.comparisonContainer(), true));
@@ -181,10 +195,15 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             }
             assertTrue(content.await(5, TimeUnit.SECONDS));
             assertNarrowState(loaded, State.CONTENT, "", "state-02-content");
+            assertSummaryFocus(loaded, "Time 1, 60,0%, 01:30");
 
             requestAndRespond(server, loaded, radius, "200 OK", "{}",
                     () -> observeText(loaded.statusLabel(), EMPTY));
             assertNarrowState(loaded, State.EMPTY, EMPTY, "state-03-empty");
+
+            requestAndRespond(server, loaded, radius, "200 OK", "{\"3\":10}",
+                    () -> observeText(loaded.statusLabel(), NO_COMPARABLE));
+            assertNarrowState(loaded, State.EMPTY, NO_COMPARABLE, "state-03-empty-with-detail");
 
             requestAndRespond(server, loaded, radius, "503 Service Unavailable", "{}",
                     () -> observeText(loaded.statusLabel(), SERVER_FAILURE));
@@ -207,9 +226,26 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             }
             assertTrue(recovered.await(5, TimeUnit.SECONDS));
             assertNarrowState(loaded, State.CONTENT, "", "state-06-recovered");
-            assertEquals("20,0%", onFx(() -> loaded.team1PercentageLabel().getText()));
+            assertSummaryFocus(loaded, "Time 1, 20,0%, 00:20");
+
+            onFx(() -> {
+                loaded.controller().displayPossession(Map.of(1, -1.0));
+                assertEquals(State.ERROR, loaded.possessionState().getState());
+                assertFalse(loaded.retryButton().isVisible());
+                assertFalse(loaded.refreshButton().isDisabled());
+                return null;
+            });
             assertNoRequest(server);
         }
+    }
+
+    private void assertSummaryFocus(LoadedPanel loaded, String expectedText) throws Exception {
+        onFx(() -> {
+            assertEquals(loaded.possessionBar(), stage.getScene().getFocusOwner());
+            assertEquals(AccessibleRole.TEXT, loaded.possessionBar().getAccessibleRole());
+            assertTrue(loaded.possessionBar().getAccessibleText().contains(expectedText));
+            return null;
+        });
     }
 
     private void assertNarrowState(LoadedPanel loaded, State expected, String message, String snapshot)
@@ -221,6 +257,7 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             assertEquals(280.0, root.getLayoutBounds().getWidth(), 1.0);
             assertEquals(expected, loaded.possessionState().getState());
             assertEquals(expected == State.CONTENT, loaded.comparisonContainer().isVisible());
+            assertEquals(expected == State.CONTENT, loaded.comparisonContainer().isManaged());
             assertEquals(expected == State.LOADING, loaded.loadingIndicator().isVisible());
             assertEquals(expected == State.ERROR, loaded.retryButton().isVisible());
             assertEquals(message, loaded.statusLabel().getText());
@@ -231,6 +268,10 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             if (expected == State.ERROR) {
                 assertRenderedText(loaded.retryButton());
                 assertInsidePanel(root, loaded.retryButton());
+            }
+            if (loaded.detailNoteLabel().isVisible()) {
+                assertRenderedText(loaded.detailNoteLabel());
+                assertInsidePanel(root, loaded.detailNoteLabel());
             }
             assertInsidePanel(root, loaded.unattributedNoteLabel());
             saveSnapshot(root, snapshot);
@@ -287,6 +328,72 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                 return null;
             });
         }
+    }
+
+    @Test
+    void ignoresQueuedSuccessAndFailureAndLogsCurrentFailureOnce() throws Exception {
+        Logger logger = Logger.getLogger(ApiErrorTranslator.class.getName());
+        AtomicInteger diagnostics = new AtomicInteger();
+        Handler recorder = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                diagnostics.incrementAndGet();
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        logger.addHandler(recorder);
+        try (ServerSocket server = bindLoopbackServer()) {
+            usePort(server.getLocalPort());
+            LoadedPanel loaded = showPanel(false);
+            verifyQueuedResultDiscarded(server, loaded, "200 OK");
+            verifyQueuedResultDiscarded(server, loaded, "503 Service Unavailable");
+            assertEquals(0, diagnostics.get(), "Obsolete failures must not be logged");
+            requestAndRespond(server, loaded, 6.0, "503 Service Unavailable", "{}",
+                    () -> observeText(loaded.statusLabel(), SERVER_FAILURE));
+            assertEquals(1, diagnostics.get(), "The current failure must be logged once");
+        } finally {
+            logger.removeHandler(recorder);
+        }
+    }
+
+    private void verifyQueuedResultDiscarded(ServerSocket server, LoadedPanel loaded, String status)
+            throws Exception {
+        Task<Map<Integer, Double>> query = onFx(() -> {
+            loaded.controller().loadPossession(6.0);
+            return loaded.controller().pendingQuery();
+        });
+        CountDownLatch fxBlocked = new CountDownLatch(1);
+        CountDownLatch queryCompleted = new CountDownLatch(1);
+        FutureTask<Void> replace = new FutureTask<>(() -> {
+            fxBlocked.countDown();
+            assertTrue(queryCompleted.await(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS));
+            loaded.controller().displayPossession(Map.of(1, 3.0, 2, 2.0));
+            return null;
+        });
+        try (Socket request = server.accept()) {
+            readRequest(request, TEAMS_PATH + "?radius=6.0");
+            Platform.runLater(replace);
+            assertTrue(fxBlocked.await(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS));
+            writeJsonResponse(request, status, "{\"1\":10,\"2\":90}");
+            if (status.startsWith("200")) {
+                query.get(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS);
+            } else {
+                assertThrows(ExecutionException.class, () -> query.get(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS));
+            }
+        } finally {
+            queryCompleted.countDown();
+        }
+        replace.get(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS);
+        onFx(() -> {
+            assertEquals(State.CONTENT, loaded.possessionState().getState(), status);
+            assertEquals("60,0%", loaded.team1PercentageLabel().getText(), status);
+            return null;
+        });
     }
 
     @Test

@@ -125,7 +125,8 @@ public class TeamPossessionController {
 
     @FXML
     private void initialize() {
-        possessionState.setOnRetry(this::handleRefresh);
+        Node comparison = possessionState.getContent();
+        comparison.managedProperty().bind(comparison.visibleProperty());
         ObservableValue<Boolean> windowShowing = rootPane.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
@@ -216,6 +217,7 @@ public class TeamPossessionController {
                 () -> resolveApiClient().getPossessionPerTeam(requestedRadius),
                 response -> handleLoadSuccess(version, response),
                 error -> handleLoadFailure(version, error));
+        possessionState.setOnRetry(this::handleRefresh);
         showLoadingState();
     }
 
@@ -227,6 +229,7 @@ public class TeamPossessionController {
         invalidatePendingTask();
         loadRequested = false;
         refreshButton.setDisable(false);
+        possessionState.setOnRetry(null);
         renderRawPossession(rawPossession);
     }
 
@@ -242,6 +245,10 @@ public class TeamPossessionController {
         hasSettledState = true;
         invalidatePendingTask();
         showIdleState();
+    }
+
+    Task<Map<Integer, Double>> pendingQuery() {
+        return pendingTask;
     }
 
     @FXML
@@ -357,6 +364,10 @@ public class TeamPossessionController {
                         + ". Time 2, " + team2PercentageLabel.getText() + ", " + team2TimeLabel.getText()
                         + ". Total atribuído, " + totalAttributedTimeLabel.getText() + ".");
                 possessionState.showContent();
+                Scene scene = possessionState.getScene();
+                if (scene != null && scene.getFocusOwner() == possessionState) {
+                    possessionBar.requestFocus();
+                }
             }
         }
     }
@@ -427,7 +438,7 @@ public class TeamPossessionController {
     private void showIdleState() {
         refreshButton.setDisable(false);
         setDetailNote("");
-        // Reuse the loading layout while the panel is idle.
+        // The shared view has four display states. Use its text-only loading layout for idle.
         possessionState.showLoading(IDLE_MESSAGE, false);
         unattributedNoteLabel.setText(DEFAULT_UNATTRIBUTED_NOTE);
     }
