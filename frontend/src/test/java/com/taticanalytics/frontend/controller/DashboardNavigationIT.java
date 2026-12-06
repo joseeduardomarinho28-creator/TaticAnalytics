@@ -41,6 +41,7 @@ class DashboardNavigationIT {
     private static final String MATCH_ID = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
     private static final String MATCH_LABEL = "Partida enviada " + MATCH_ID;
     private static final String EXPIRED = "A partida enviada não está mais disponível no servidor.";
+    private static final String HOME_MESSAGE = "#playersState .data-state-message";
     private static final Duration WAIT = Duration.ofSeconds(10);
 
     private final AtomicBoolean expired = new AtomicBoolean();
@@ -126,14 +127,15 @@ class DashboardNavigationIT {
             scenes.showDashboard(MATCH_ID);
             return null;
         });
-        await(() -> label("#statusLabel").getText().startsWith(EXPIRED));
+        await(() -> label(HOME_MESSAGE).getText().startsWith(EXPIRED));
         fx(() -> {
             assertEquals(width, stage.getScene().getWidth(), 1);
             assertEquals(height, stage.getScene().getHeight(), 1);
-            assertFalse(button("#retryButton").isVisible());
+            assertFalse(button("#playersState .data-state-retry").isVisible());
             assertFullLabel("#matchLabel", 0);
-            assertFullLabel("#statusLabel", 1);
+            assertFullLabel(HOME_MESSAGE, 1);
             assertInViewport("#sampleButton");
+            QueryStateEvidence.capture(stage.getScene(), "home-05-unavailable-" + width + "x" + height);
             button("#sampleButton").fire();
             return null;
         });

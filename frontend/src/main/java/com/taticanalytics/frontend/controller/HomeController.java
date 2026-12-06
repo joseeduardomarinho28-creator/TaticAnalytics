@@ -6,6 +6,7 @@ import java.util.List;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
@@ -31,11 +32,11 @@ public class HomeController {
     @FXML
     private ComboBox<TrackedEntitySummary> playerSelector;
     @FXML
-    private Label statusLabel;
+    private DataStateView playersState;
     @FXML
     private Button analyzeButton;
     @FXML
-    private Button retryButton;
+    private Label navigationError;
     @FXML
     private Label matchLabel;
     @FXML
@@ -71,7 +72,9 @@ public class HomeController {
         });
         playerSelector.disableProperty().bind(Bindings.isEmpty(playerSelector.getItems()));
         analyzeButton.disableProperty().bind(playerSelector.valueProperty().isNull());
-        retryButton.managedProperty().bind(retryButton.visibleProperty());
+        navigationError.visibleProperty().bind(navigationError.textProperty().isNotEmpty());
+        navigationError.managedProperty().bind(navigationError.visibleProperty());
+        playersState.setEmptyMessage("Nenhum jogador encontrado nesta partida.");
         sampleButton.managedProperty().bind(sampleButton.visibleProperty());
 
         showing = root.sceneProperty()
@@ -110,17 +113,17 @@ public class HomeController {
         return pendingQuery;
     }
 
-    @FXML
     private void loadPlayers() {
         if (!showing.getValue() || pendingQuery != null) {
             return;
         }
 
+        navigationError.setText("");
+        playersState.showLoading("Carregando jogadores…", true);
+        playersState.setOnRetry(this::loadPlayers);
         playerSelector.getSelectionModel().clearSelection();
         playerSelector.setValue(null);
         playerSelector.getItems().clear();
-        retryButton.setVisible(false);
-        statusLabel.setText("Carregando jogadores…");
 
         String requestedMatchId = matchId;
         long version = ++queryVersion;
@@ -160,9 +163,9 @@ public class HomeController {
     private void showPlayers(long version, List<TrackedEntitySummary> players) {
         if (version == queryVersion) {
             pendingQuery = null;
-            playerSelector.getItems().setAll(players);
-            statusLabel.setText(players.isEmpty() ? "Nenhum jogador encontrado nesta partida." : "");
-            if (!players.isEmpty() && matchLabel == root.getScene().getFocusOwner()) {
+            playersState.showResult(players, List::isEmpty, playerSelector.getItems()::setAll);
+            var focusOwner = root.getScene().getFocusOwner();
+            if (!players.isEmpty() && (focusOwner == matchLabel || focusOwner == playersState)) {
                 playerSelector.requestFocus();
             }
         }
@@ -171,10 +174,12 @@ public class HomeController {
     private void showQueryFailure(long version, Throwable error) {
         if (version == queryVersion) {
             pendingQuery = null;
-            statusLabel.setText(ApiErrorTranslator.report(error));
-            retryButton.setVisible(!ApiErrorTranslator.isUnavailableMatch(error));
+            if (ApiErrorTranslator.isUnavailableMatch(error)) {
+                playersState.setOnRetry(null);
+            }
+            playersState.showFailure(error);
             if (matchLabel == root.getScene().getFocusOwner()) {
-                statusLabel.requestFocus();
+                playersState.requestFocus();
             }
         }
     }
@@ -185,7 +190,6 @@ public class HomeController {
             queryVersion++;
             Task<?> query = pendingQuery;
             pendingQuery = null;
-            statusLabel.setText("");
             query.cancel();
         }
     }
@@ -196,7 +200,7 @@ public class HomeController {
             sceneManager.showMatchUpload();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open match upload.", error);
-            statusLabel.setText("Não foi possível abrir o envio de partida. Tente novamente.");
+            navigationError.setText("Não foi possível abrir o envio de partida. Tente novamente.");
         }
     }
 
@@ -206,7 +210,7 @@ public class HomeController {
             sceneManager.showDashboard(null);
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
-            statusLabel.setText("Não foi possível voltar para a partida de amostra. Tente novamente.");
+            navigationError.setText("Não foi possível voltar para a partida de amostra. Tente novamente.");
         }
     }
 
@@ -221,7 +225,7 @@ public class HomeController {
             sceneManager.showPlayerAnalysis(player.id(), List.copyOf(playerSelector.getItems()));
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player analysis.", error);
-            statusLabel.setText("Não foi possível abrir a análise. Tente novamente.");
+            navigationError.setText("Não foi possível abrir a análise. Tente novamente.");
         }
     }
 }
