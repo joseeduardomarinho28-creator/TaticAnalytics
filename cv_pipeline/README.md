@@ -336,6 +336,25 @@ Os testes criam vídeos e dados sintéticos temporários; nenhum vídeo do proje
 python -m unittest discover -s tests -v
 ```
 
+### Reproduzir o CI no Windows PowerShell
+
+O job `python test (cv_pipeline)` roda nos PRs para `main` com a versão do
+Python definida em `.python-version`. A partir de `cv_pipeline`, crie um ambiente
+temporário com NumPy, OpenCV sem interface gráfica e Ruff. Essas dependências
+bastam para rodar os testes sintéticos e as verificações do Ruff, sem instalar
+PyTorch ou Ultralytics e sem baixar pesos.
+
+```powershell
+$version = (Get-Content .python-version).Trim()
+$venv = Join-Path ([System.IO.Path]::GetTempPath()) ('cv-pipeline-ci-' + [guid]::NewGuid())
+py "-$version" -m venv $venv
+$python = Join-Path $venv 'Scripts\python.exe'
+& $python -m pip install numpy==2.4.6 opencv-python-headless==4.14.0.94 ruff==0.16.9
+& $python -m unittest discover -s tests -v
+& $python -m ruff check src scripts tests
+& $python -m ruff format --check src scripts tests
+```
+
 Antes de abrir um PR, execute sempre:
 
 ```bash
