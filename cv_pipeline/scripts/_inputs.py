@@ -24,11 +24,14 @@ def sha256_file(path: Path, chunk_bytes: int = CHUNK_BYTES) -> str:
 
 def check_file(path: Path, sha256: str, size_bytes: int | None = None) -> str | None:
     """Return None when the file matches, otherwise a human-readable problem."""
-    if not path.is_file():
-        return f"file not found: {path}"
-    if size_bytes is not None and path.stat().st_size != size_bytes:
-        return f"size mismatch for {path}: expected {size_bytes}, found {path.stat().st_size}"
-    actual = sha256_file(path)
+    try:
+        if not path.is_file():
+            return f"file not found: {path}"
+        if size_bytes is not None and path.stat().st_size != size_bytes:
+            return f"size mismatch for {path}: expected {size_bytes}, found {path.stat().st_size}"
+        actual = sha256_file(path)
+    except OSError as error:
+        return f"cannot read {path}: {error}"
     if actual != sha256:
         return f"SHA-256 mismatch for {path}: expected {sha256}, found {actual}"
     return None
