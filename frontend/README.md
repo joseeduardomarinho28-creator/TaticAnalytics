@@ -98,7 +98,7 @@ Os valores padrão ficam em `frontend/src/main/resources/application.properties`
 | `taticanalytics.api.base-url` | `TATICANALYTICS_API_BASE_URL` | `http://localhost:8080` | URL base do servidor da API (sem `/api/v1/analytics`; barras finais são normalizadas). |
 | `taticanalytics.api.connect-timeout-ms` | `TATICANALYTICS_API_CONNECT_TIMEOUT_MS` | `5000` | Timeout de conexão HTTP em milissegundos (inteiro positivo). |
 | `taticanalytics.api.request-timeout-ms` | `TATICANALYTICS_API_REQUEST_TIMEOUT_MS` | `10000` | Timeout das consultas (GET) em milissegundos (inteiro positivo). |
-| `taticanalytics.api.upload-timeout-ms` | `TATICANALYTICS_API_UPLOAD_TIMEOUT_MS` | `60000` | Prazo total do upload de partida, incluindo envio e processamento no Core, em milissegundos (inteiro positivo). |
+| `taticanalytics.api.upload-timeout-ms` | `TATICANALYTICS_API_UPLOAD_TIMEOUT_MS` | `60000` | Prazo total do upload de partida, incluindo envio, processamento no Core e recebimento da resposta, em milissegundos (inteiro positivo). |
 
 ### Precedência de override
 
@@ -140,7 +140,7 @@ As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081
 
 ### Upload de partida
 
-`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 20 MiB em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
+`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 20 MiB em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201, que precisa ser um UUID no formato 8-4-4-4-12; outro valor gera `DESERIALIZATION_ERROR`. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
 
 Não há retry automático. Timeout, cancelamento ou falha sem resposta **não garantem que o servidor deixou de registrar a partida**: ele pode já tê-la registrado ou ainda registrá-la. Repetir o envio pode criar uma duplicata e remover uma partida mais antiga do armazenamento do Core.
 
