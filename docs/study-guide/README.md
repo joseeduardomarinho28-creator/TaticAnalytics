@@ -13,14 +13,14 @@ A guide for people who want to learn from TaticAnalytics as a reference project.
 | Español | Coming soon |
 | Italiano | Coming soon |
 
-The English version is the reference text. The other languages will be translations of it, published as `study-guide.pt-BR.md`, `study-guide.es.md`, and `study-guide.it.md` in this folder. Each version will start with the same language selector. This table gets a link when its file exists.
+The English version is the reference text. The other languages will be translations of it, published as `study-guide.pt-BR.md`, `study-guide.es.md`, and `study-guide.it.md` in this folder. Each version will start with the same language selector and keep the same headings, in the same order and numbering. This table gets a link when its file exists.
 
 ## What the guide covers
 
 1. **Where to study:** a map of the three parts (the Python CV pipeline, the Java core, and the JavaFX frontend) and how data moves between them.
-2. **How to study:** a trail of ordered steps. Each step lists what to read, what to observe, an exercise, and a command that checks your understanding.
+2. **How to study:** a study path of ordered steps. Each step lists what to read, what to observe, an exercise, and a command that checks your understanding.
 3. **How to start building:** a milestone roadmap for rebuilding a similar project from scratch, with design decisions and pitfalls from this repository.
-4. A glossary, official references, and the limits of what the project does today.
+4. A glossary, which is also the term reference for translations, official references, and the limits of what the project does today.
 
 ## Maintaining the guide
 
