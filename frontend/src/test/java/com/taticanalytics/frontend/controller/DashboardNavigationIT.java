@@ -1,0 +1,209 @@
+package com.taticanalytics.frontend.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.sun.net.httpserver.HttpServer;
+import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.component.DataStateView;
+import com.taticanalytics.frontend.concurrent.ApiTasks;
+import com.taticanalytics.frontend.model.TrackedEntitySummary;
+
+import javafx.application.Platform;
+import javafx.geometry.Bounds;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.Pane;
+import javafx.stage.Stage;
+import org.junit.jupiter.api.Test;
+
+/** Run alone on a graphical desktop. The Core API is stubbed on loopback. */
+class DashboardNavigationIT {
+    private static final String MATCH_ID = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
+    private static final String MATCH_LABEL = "Partida enviada " + MATCH_ID;
+    private static final String EXPIRED = "A partida enviada não está mais disponível no servidor.";
+    private static final Duration WAIT = Duration.ofSeconds(10);
+
+    private final AtomicBoolean expired = new AtomicBoolean();
+    private Stage stage;
+
+    @Test
+    void dashboardControlsRemainReachableAndRecoverFromMissingMatch() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String query = exchange.getRequestURI().getRawQuery();
+                boolean scoped = query != null && List.of(query.split("&")).contains("matchId=" + MATCH_ID);
+                boolean players = exchange.getRequestURI().getPath().endsWith("/players");
+                int status = scoped && expired.get() ? 404 : players ? 200 : 500;
+                String id = scoped ? "81" : "17";
+                byte[] body = (status == 200
+                        ? "[{\"id\":" + id + ",\"type\":\"player\",\"team_id\":2,\"frame_count\":2}]" : "{}")
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        CountDownLatch started = new CountDownLatch(1);
+        Platform.startup(() -> {
+            Platform.setImplicitExit(false);
+            started.countDown();
+        });
+        try {
+            assertTrue(started.await(WAIT.toSeconds(), TimeUnit.SECONDS));
+            URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+            var client = new AnalyticsApiClient(new AnalyticsApiConfig(base, WAIT, WAIT));
+            for (int[] size : List.of(new int[] {480, 360}, new int[] {400, 300},
+                    new int[] {320, 300}, new int[] {320, 240})) {
+                verifyHomeAtSize(client, size[0], size[1]);
+            }
+        } finally {
+            server.stop(0);
+            fx(() -> {
+                if (stage != null) {
+                    stage.close();
+                }
+                ApiTasks.shutdown();
+                Platform.exit();
+                return null;
+            });
+        }
+    }
+
+    private void verifyHomeAtSize(AnalyticsApiClient client, int width, int height) throws Exception {
+        expired.set(false);
+        SceneManager scenes = fx(() -> {
+            stage = new Stage();
+            stage.setScene(new Scene(new Pane(), width, height));
+            var manager = new SceneManager(stage) {
+                @Override
+                public AnalyticsApiClient apiClient() {
+                    return client;
+                }
+            };
+            manager.showDashboard(MATCH_ID);
+            return manager;
+        });
+        await(() -> playerIds().equals(List.of(81)));
+        fx(() -> {
+            assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertSame(players(), stage.getScene().getFocusOwner());
+            assertFullLabel("#matchLabel", 0);
+            expired.set(true);
+            players().getSelectionModel().selectFirst();
+            button("#analyzeButton").fire();
+            return null;
+        });
+        await(() -> expiredPanel("#statsState") && expiredPanel("#heatmapDataState"));
+        fx(() -> {
+            assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            button("#sampleButton").fire();
+            return null;
+        });
+        await(() -> "Partida de amostra".equals(label("#matchLabel").getText())
+                && playerIds().equals(List.of(17)));
+        fx(() -> {
+            scenes.showDashboard(MATCH_ID);
+            return null;
+        });
+        await(() -> label("#statusLabel").getText().startsWith(EXPIRED));
+        fx(() -> {
+            assertEquals(width, stage.getScene().getWidth(), 1);
+            assertEquals(height, stage.getScene().getHeight(), 1);
+            assertFalse(button("#retryButton").isVisible());
+            assertFullLabel("#matchLabel", 0);
+            assertFullLabel("#statusLabel", 1);
+            assertInViewport("#sampleButton");
+            button("#sampleButton").fire();
+            return null;
+        });
+        await(() -> "Partida de amostra".equals(label("#matchLabel").getText())
+                && playerIds().equals(List.of(17)));
+        fx(() -> {
+            stage.close();
+            return null;
+        });
+        System.out.printf("Home %dx%d: identificador, mensagem 404 e retorno à amostra acessíveis%n", width, height);
+    }
+
+    private boolean expiredPanel(String selector) {
+        var panel = (DataStateView) stage.getScene().lookup(selector);
+        return panel.getState() == DataStateView.State.ERROR
+                && ((Label) panel.lookup(".data-state-message")).getText().startsWith(EXPIRED)
+                && !panel.lookup(".data-state-retry").isVisible();
+    }
+
+    private void assertFullLabel(String selector, double scrollPosition) {
+        ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
+        scroll.setVvalue(scrollPosition);
+        scroll.applyCss();
+        scroll.layout();
+        Label label = label(selector);
+        assertTrue(label.getHeight() >= label.prefHeight(label.getWidth()) - 1, label.getText());
+        assertInViewport(selector);
+    }
+
+    private void assertInViewport(String selector) {
+        var root = stage.getScene().getRoot();
+        var viewport = root.lookup(".viewport");
+        var node = root.lookup(selector);
+        Bounds limits = viewport.localToScene(viewport.getLayoutBounds());
+        Bounds bounds = node.localToScene(node.getLayoutBounds());
+        assertTrue(bounds.getMinY() >= limits.getMinY() - 1 && bounds.getMaxY() <= limits.getMaxY() + 1,
+                () -> selector + ": " + bounds + " outside " + limits);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ComboBox<TrackedEntitySummary> players() {
+        return (ComboBox<TrackedEntitySummary>) stage.getScene().lookup("#playerSelector");
+    }
+
+    private List<Integer> playerIds() {
+        return players().getItems().stream().map(TrackedEntitySummary::id).toList();
+    }
+
+    private Button button(String selector) {
+        return (Button) stage.getScene().lookup(selector);
+    }
+
+    private Label label(String selector) {
+        return (Label) stage.getScene().lookup(selector);
+    }
+
+    private static void await(Callable<Boolean> condition) throws Exception {
+        long deadline = System.nanoTime() + WAIT.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (fx(condition)) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        fail("Timed out waiting for dashboard");
+    }
+
+    private static <T> T fx(Callable<T> action) throws Exception {
+        var task = new FutureTask<>(action);
+        Platform.runLater(task);
+        return task.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+    }
+}

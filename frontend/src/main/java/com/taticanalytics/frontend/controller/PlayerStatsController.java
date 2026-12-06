@@ -4,6 +4,7 @@ import java.util.Locale;
 import java.util.function.Supplier;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
@@ -43,7 +44,6 @@ public class PlayerStatsController {
     @FXML
     private void initialize() {
         statsNote.managedProperty().bind(statsNote.textProperty().isNotEmpty());
-        statsState.setOnRetry(this::loadStats);
         showing = statsState.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
@@ -109,6 +109,7 @@ public class PlayerStatsController {
     private void showFailure(long version, Throwable error) {
         if (version == queryVersion) {
             pendingQuery = null;
+            statsState.setOnRetry(ApiErrorTranslator.isUnavailableMatch(error) ? null : this::loadStats);
             statsState.showFailure(error);
         }
     }

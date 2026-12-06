@@ -20,13 +20,19 @@
             </padding>
             <Label text="Análise do jogador" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
                    style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
+            <Label fx:id="matchLabel" text="Partida de amostra" maxWidth="440.0" wrapText="true"
+                   textAlignment="CENTER" minHeight="-Infinity"/>
             <Label fx:id="playerLabel" minHeight="-Infinity"/>
             <FlowPane fx:id="analysisPlayerSelection" alignment="CENTER" hgap="8.0" vgap="6.0"
                       prefWrapLength="440.0" minHeight="-Infinity">
                 <Label text="Trocar jogador"/>
                 <ChoiceBox fx:id="analysisPlayerSelector" accessibleText="Trocar jogador"/>
             </FlowPane>
-            <Button fx:id="backButton" text="Voltar" onAction="#handleBack" minHeight="-Infinity"/>
+            <FlowPane alignment="CENTER" hgap="8.0" vgap="6.0" minHeight="-Infinity">
+                <Button fx:id="backButton" text="Voltar" onAction="#handleBack"/>
+                <Button fx:id="sampleButton" text="Voltar para a partida de amostra" onAction="#handleSample"
+                        visible="false" wrapText="true" minHeight="-Infinity"/>
+            </FlowPane>
             <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
             <fx:include fx:id="playerStats" source="player-stats.fxml"/>
             <PlayerHeatmapView fx:id="playerHeatmap"/>

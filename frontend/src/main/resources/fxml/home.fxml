@@ -4,22 +4,34 @@
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.layout.VBox?>
 
-<VBox alignment="CENTER" prefHeight="600.0" prefWidth="800.0" spacing="16.0"
-      xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
-      fx:controller="com.taticanalytics.frontend.controller.HomeController">
-    <padding>
-        <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
-    </padding>
-    <Label text="Análise de jogadores" style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
-    <VBox alignment="CENTER_LEFT" maxWidth="300.0" spacing="6.0">
-        <Label text="Jogador"/>
-        <ComboBox fx:id="playerSelector" promptText="Selecione um jogador" accessibleText="Jogador"
-                  maxWidth="Infinity"/>
-    </VBox>
-    <Button fx:id="analyzeButton" text="Analisar jogador" onAction="#handleAnalyze"/>
-    <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
-    <Button fx:id="retryButton" text="Tentar novamente" onAction="#loadPlayers" visible="false"/>
-    <Button fx:id="uploadButton" text="Enviar partida" onAction="#handleUpload"/>
-</VBox>
+<ScrollPane fx:id="root" fitToWidth="true" fitToHeight="true" prefHeight="600.0" prefWidth="800.0"
+            style="-fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0;"
+            xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+            fx:controller="com.taticanalytics.frontend.controller.HomeController">
+    <content>
+        <VBox alignment="CENTER" minHeight="-Infinity" spacing="16.0">
+            <padding>
+                <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
+            </padding>
+            <Label text="Análise de jogadores" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
+                   style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
+            <Label fx:id="matchLabel" text="Partida de amostra" maxWidth="440.0" wrapText="true"
+                   textAlignment="CENTER" minHeight="-Infinity"/>
+            <VBox alignment="CENTER_LEFT" maxWidth="300.0" spacing="6.0">
+                <Label text="Jogador"/>
+                <ComboBox fx:id="playerSelector" promptText="Selecione um jogador" accessibleText="Jogador"
+                          maxWidth="Infinity"/>
+            </VBox>
+            <Button fx:id="analyzeButton" text="Analisar jogador" onAction="#handleAnalyze"/>
+            <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
+                   minHeight="-Infinity"/>
+            <Button fx:id="retryButton" text="Tentar novamente" onAction="#loadPlayers" visible="false"/>
+            <Button fx:id="uploadButton" text="Enviar partida" onAction="#handleUpload"/>
+            <Button fx:id="sampleButton" text="Voltar para a partida de amostra" onAction="#handleSample"
+                    visible="false" wrapText="true" minHeight="-Infinity"/>
+        </VBox>
+    </content>
+</ScrollPane>

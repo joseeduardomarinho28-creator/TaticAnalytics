@@ -2,12 +2,15 @@ package com.taticanalytics.frontend.controller;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.function.Supplier;
 
 import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.component.PlayerHeatmapView;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.fxml.FXML;
+import javafx.scene.control.Button;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
 import javafx.scene.layout.FlowPane;
@@ -19,7 +22,11 @@ public class PlayerAnalysisController {
     @FXML
     private Label playerLabel;
     @FXML
+    private Label matchLabel;
+    @FXML
     private Label statusLabel;
+    @FXML
+    private Button sampleButton;
     @FXML
     private FlowPane analysisPlayerSelection;
     @FXML
@@ -35,13 +42,21 @@ public class PlayerAnalysisController {
     private void initialize() {
         statusLabel.visibleProperty().bind(statusLabel.textProperty().isNotEmpty());
         statusLabel.managedProperty().bind(statusLabel.visibleProperty());
+        sampleButton.managedProperty().bind(sampleButton.visibleProperty());
     }
 
     public void configure(SceneManager sceneManager, int playerId, List<TrackedEntitySummary> players) {
+        configure(sceneManager, playerId, players, null);
+    }
+
+    public void configure(SceneManager sceneManager, int playerId, List<TrackedEntitySummary> players, String matchId) {
         this.sceneManager = sceneManager;
+        matchLabel.setText(HomeController.formatMatch(matchId));
+        sampleButton.setVisible(matchId != null);
         List<TrackedEntitySummary> availablePlayers = players == null ? List.of() : List.copyOf(players);
-        playerStatsController.setApiClient(sceneManager::apiClient);
-        playerHeatmap.setApiClient(sceneManager::apiClient);
+        Supplier<AnalyticsApiClient> matchClient = () -> sceneManager.apiClient().forMatch(matchId);
+        playerStatsController.setApiClient(matchClient);
+        playerHeatmap.setApiClient(matchClient);
         analysisPlayerSelector.setConverter(new StringConverter<>() {
             @Override
             public String toString(Integer id) {
@@ -82,6 +97,16 @@ public class PlayerAnalysisController {
                 .filter(player -> player.id() == playerId)
                 .findFirst()
                 .orElse(null);
+    }
+
+    @FXML
+    private void handleSample() {
+        try {
+            sceneManager.showDashboard(null);
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
+            statusLabel.setText("Não foi possível voltar para a partida de amostra. Tente novamente.");
+        }
     }
 
     @FXML

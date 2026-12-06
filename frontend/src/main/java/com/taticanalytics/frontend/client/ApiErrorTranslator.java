@@ -157,12 +157,20 @@ public final class ApiErrorTranslator {
         };
     }
 
+    public static boolean isUnavailableMatch(Throwable failure) {
+        return findRelevantFailure(failure) instanceof ApiClientException error && isUnavailableMatch(error);
+    }
+
+    private static boolean isUnavailableMatch(ApiClientException error) {
+        URI uri = error.getRequestUri();
+        String query = uri == null ? null : uri.getRawQuery();
+        return error.getStatusCode().orElse(-1) == 404 && query != null && MATCH_QUERY.matcher(query).find();
+    }
+
     private static String httpMessage(ApiClientException error) {
         int status = error.getStatusCode().orElseThrow();
         String http = " (HTTP " + status + ")";
-        URI uri = error.getRequestUri();
-        String query = uri == null ? null : uri.getRawQuery();
-        if (status == 404 && query != null && MATCH_QUERY.matcher(query).find()) {
+        if (isUnavailableMatch(error)) {
             return "A partida enviada não está mais disponível no servidor. "
                     + "Envie o arquivo novamente ou volte para a partida de amostra.";
         }
