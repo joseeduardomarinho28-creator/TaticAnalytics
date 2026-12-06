@@ -16,21 +16,25 @@ YOLO26n COCO. Vídeo e pesos ficam **fora do Git**; nomes, hashes, licenças e
 medições estão em [docs/inputs.md](docs/inputs.md) e [docs/inputs.json](docs/inputs.json).
 
 ```bash
-# 1. conferir o clipe (hash SHA-256 e tamanho); ou defina TATIC_CLIP_PATH
-python scripts/verify_clip.py --path /caminho/teste_partida.mp4
-
-# 2. baixar os pesos para ~/.taticanalytics/models (ou --models-dir / TATIC_MODELS_DIR)
-python scripts/fetch_models.py
-python scripts/fetch_models.py --verify-only   # só conferir, sem rede
-
-# 3. rodar a detecção com os pesos conferidos
-python src/detect_frame.py --video /caminho/teste_partida.mp4 --seconds 0   --model ~/.taticanalytics/models/yolo26n.pt --output output/dev-frame0
-
-# 4. (opcional) medir o tempo por quadro do detector A em CPU
-python scripts/benchmark_detector.py --video /caminho/teste_partida.mp4   --model ~/.taticanalytics/models/yolo26n.pt --samples 50
+# Bash/Zsh. Cada etapa só roda se a anterior passar (&&): falha de hash encerra a receita.
+CLIP="$HOME/Downloads/teste_partida.mp4"   # ajuste; ou defina TATIC_CLIP_PATH
+MODELS="$HOME/.taticanalytics/models"      # ou TATIC_MODELS_DIR
+python scripts/verify_clip.py --path "$CLIP" \
+  && python scripts/fetch_models.py --models-dir "$MODELS" \
+  && python src/detect_frame.py --video "$CLIP" --seconds 0 \
+       --model "$MODELS/yolo26n.pt" --output output/dev-frame0 \
+  && python scripts/benchmark_detector.py --video "$CLIP" \
+       --model "$MODELS/yolo26n.pt" --samples 50   # opcional: tempo por quadro em CPU
 ```
 
-Um hash divergente interrompe o download e não instala o arquivo. O detector C
+No PowerShell, `~` não é expandido por programas nativos: use caminhos completos
+(`$env:USERPROFILE`) e pare no primeiro código de saída diferente de zero
+(`if ($LASTEXITCODE -ne 0) { throw }` após cada `python`). Aspas são necessárias
+se o caminho tiver espaços. `fetch_models.py --verify-only` só confere, sem rede.
+O benchmark também verifica o hash do clipe e do peso antes de carregar o modelo
+e recusa arquivos que não sejam os do manifesto.
+
+Um hash ou tamanho divergente interrompe o download e não instala o arquivo; o download exige HTTPS em todos os redirecionamentos e tem limite de bytes e de tempo. O detector C
 (futebol) fica para validações mais lentas, com pesos obtidos manualmente
 (links na seção da TA-54).
 
