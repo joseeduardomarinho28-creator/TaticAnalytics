@@ -305,6 +305,21 @@ Com `iter_frames` diretamente, chame `quadros.close()` em um `finally` ou use
 Sem ROI, confira também se o ponto está abaixo da largura e da altura do quadro
 antes de chamar `is_usable`.
 
+### Classes de dados e configuração (TA-116)
+
+`src/models.py` define as classes imutáveis trocadas entre as etapas: `Detection`
+(caixa `xyxy_px` em pixels, classe, confiança, origem), `Track` (id do tracker,
+detecção, estado) e `FrameResult` (índice a partir de 1, calibração, entidades em
+metros e descartes). `Track.to_observation(matriz, team_id, entity_type)` converte
+para `EntityObservation` do exportador: pessoas usam o ponto dos pés e a bola, o
+centro da caixa; árbitro só é escolhido por `entity_type="referee"`. Um quadro sem
+calibração tem status `no_calibration` e é exportado sem entidades.
+
+`src/config.py` valida a configuração única (`PipelineConfig`, `load_config`).
+Os valores padrão estão documentados no código e em `configs/pipeline.default.json`;
+um arquivo só precisa trazer as chaves que altera. Chaves desconhecidas, tipos
+errados e valores fora da faixa geram `ConfigError` com o nome da chave.
+
 ## Calibração do campo (TA-58)
 
 A calibração converte pixels da imagem para o sistema de coordenadas de
