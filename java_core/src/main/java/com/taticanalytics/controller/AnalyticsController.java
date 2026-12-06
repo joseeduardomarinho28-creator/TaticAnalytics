@@ -64,6 +64,12 @@ public class AnalyticsController {
         return analyticsService.listEntities(framesFor(matchId));
     }
 
+    @GetMapping("/ball-in-play")
+    public Map<String, Double> getBallInPlay(
+            @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
+        return Map.of("ballInPlaySeconds", analyticsService.calculateBallInPlaySeconds(framesFor(matchId)));
+    }
+
     @GetMapping("/player/{id}/stats")
     public PlayerStats getPlayerStats(
             // SPRING ANNOTATION: `@PathVariable`

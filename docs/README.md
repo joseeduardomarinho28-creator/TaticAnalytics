@@ -613,7 +613,7 @@ analytics.calculatePossessionTimePerPlayer(frames, MatchConstants.BALL_CONTROL_R
 
 ## REST API
 
-Base path: `/api/v1/analytics`. Clients can upload a v1 tracking JSON file with `POST /api/v1/analytics/matches` and pass the returned `matchId` to any of the five `GET` analytics endpoints (TA-81). When `matchId` is omitted, every `GET` endpoint continues to operate on the bundled sample dataset (`tracking_sample.json`).
+Clients can upload a v1 tracking JSON file with `POST /api/v1/analytics/matches` and pass the returned `matchId` to any analytics `GET` endpoint under `/api/v1/analytics`. When `matchId` is omitted, each endpoint uses the bundled sample dataset (`tracking_sample.json`).
 
 | Method | Path | Query Params / Body | Description |
 | --- | --- | --- | --- |
@@ -622,6 +622,7 @@ Base path: `/api/v1/analytics`. Clients can upload a v1 tracking JSON file with 
 | `GET` | `/player/{id}/stats` | `matchId` (optional) | Returns `PlayerStats` (distance, max speed) for the given player `id`. |
 | `GET` | `/possession/players` | `radius`, `matchId` (optional) | Returns possession time per player (`Map<Integer, Double>`). |
 | `GET` | `/possession/teams` | `radius`, `matchId` (optional) | Returns possession time per team (`Map<Integer, Double>`). |
+| `GET` | `/ball-in-play` | `matchId` (optional) | Returns the estimated time in play in seconds as `{"ballInPlaySeconds": 0.967}` for the bundled sample. |
 | `GET` | `/player/{id}/heatmap` | `rows`, `cols`, `fieldWidth`, `fieldHeight`, `matchId` (optional) | Returns a `HeatmapGrid` for the given player `id`. |
 
 **Match uploads and retention (TA-81).** `POST /api/v1/analytics/matches` parses the `file` multipart field through `JsonFrameParser.parseUpload(InputStream)` (rejecting trailing JSON tokens, extra properties, invalid UTF-8, and missing required v1 fields). Each API instance keeps the **4 most recently uploaded matches** in memory alongside the bundled sample. Once full, the next valid upload evicts the oldest uploaded match; a rejected upload never evicts existing matches. Uploaded `matchId` values remain valid until evicted or until the API restarts.
@@ -648,7 +649,7 @@ Each query parameter is optional and uses its own default when omitted. [TA-68 i
 
 | Query parameter | Accepted value | Default |
 | --- | --- | --- |
-| `matchId` (all five `GET` endpoints) | UUID returned by `POST /api/v1/analytics/matches` | Bundled sample (`tracking_sample.json`) |
+| `matchId` (all analytics `GET` endpoints) | UUID returned by `POST /api/v1/analytics/matches` | Bundled sample (`tracking_sample.json`) |
 | `radius` (both possession endpoints) | Finite number in meters, strictly between 0 and 50 | 2 m |
 | `rows` | Integer from 1 through 100, inclusive | 10 |
 | `cols` | Integer from 1 through 100, inclusive | 15 |
@@ -749,6 +750,14 @@ At the end of each load, one line summarizes how many readings were checked, cla
 
 ---
 
+### Game status inference (TA-84)
+
+`JsonFrameParser` defaults to leaving every parsed frame `IN_PLAY`, preserving the existing analytics results. To opt in, start the API with `--taticanalytics.game-status.inference-enabled=true`, pass `-Dtaticanalytics.game-status.inference-enabled=true` to the console JVM, or construct `new JsonFrameParser(true)` in Java. The parser infers status before `MatchStore` freezes the frames. The analytics core honors status assigned explicitly by Java callers, even with inference disabled.
+
+The classifier marks an entire run `OUT_OF_PLAY` once it observes at least 3 seconds of consecutive frame IDs with positive timestamp steps up to 0.25 seconds. Throughout that run, the same ball ID must stay within 0.5 m of a pitch boundary and within 0.3 m of its first position. A rounding tolerance of 10⁻⁹ applies to the 0.25 s step and 0.3 m motion limits. Each frame must show players from both teams, all more than 2 m from the ball (`BALL_CONTROL_RADIUS`). A missing, discarded, or clamped ball interrupts the run, as do a discontinuity, motion outside the tolerance, or a player approaching the ball. Ball coordinates clamped by the sanitizer still participate in regular analytics when the frame is in play.
+
+A live ball moving slowly near a line, a spare ball, or a static false detection can trigger a false stoppage. Occlusion or rejected player readings can hide a nearby player. Short stoppages, balls away from the lines, restarts with a nearby player, and runs interrupted by missing or corrected readings can be missed. Detections less frequent than 4 fps also break the required continuity. The tracking JSON v1 schema carries observations only, so `HALF_TIME` is unavailable via API uploads. Java callers can assign it before freezing when they have independent evidence of a break.
+
 ## Usage
 
 ### Java (embedding the core directly)
@@ -758,6 +767,7 @@ JsonFrameParser parser = new JsonFrameParser();
 List<FrameData> frames = parser.loadSampleData(); // or parser.loadFromFile(Path.of("tracking.json"))
 
 AnalyticsService analytics = new AnalyticsService();
+double ballInPlaySeconds = analytics.calculateBallInPlaySeconds(frames);
 
 // Kinematic statistics for a specific player
 PlayerStats stats = analytics.calculatePlayerStats(frames, /* entityId */ 7);
@@ -872,7 +882,7 @@ At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cas
 - `AnalyticsServiceHeatmapTest` — covers heatmap cell accumulation, frame-gap handling, non-existent players, and default-dimension fallbacks.
 - `AnalyticsControllerTest` covers the REST layer with `@WebMvcTest` and `MockMvc`. It tests stats, both possession endpoints, and heatmaps with default and custom parameters. It also checks boundary values, HTTP 400 responses for invalid types and out-of-range or non-finite parameters, sanitized `WARN` diagnostics for invalid uploaded JSON, and HTTP 500 on sample load or internal upload I/O failures.
 - `AnalyticsEntityListingTest` checks the JSON returned by the entity listing route for populated and empty matches.
-- `MatchUploadIntegrationTest` starts the embedded server on an ephemeral loopback port (`@SpringBootTest`) and covers multipart uploads, `matchId` selection across all five routes while preserving the bundled sample, `400`/`404`/`413`/`415` error handling (including invalid UTF-8 and both multipart limits), FIFO eviction of the 4-match cache, and concurrent uploads.
+- `MatchUploadIntegrationTest` starts the embedded server on an ephemeral loopback port (`@SpringBootTest`) and covers multipart uploads, `matchId` selection across all six routes while preserving the bundled sample, `400`/`404`/`413`/`415` error handling (including invalid UTF-8 and both multipart limits), FIFO eviction of the 4-match cache, and concurrent uploads.
 - `WebConfigTest` covers the TA-83 CORS policy on `/api/v1/analytics/**`: default and overridden `taticanalytics.cors.allowed-origins`, empty-value disabling, default-port (`:80`/`:443`) normalization, startup validation rejecting wildcards/paths/malformed values, `GET`/`POST` preflight and actual requests, `403` rejections for unlisted origins/methods/headers, native and same-origin bypass, and CORS header preservation on `415` responses (with `413` covered in `MatchUploadIntegrationTest`).
 - `JsonFrameParserTest` — covers the unified DTO-based tracking reader across JSON strings, disk files (`Path` with `@TempDir`), classpath resources (including packaged JARs), and upload streams (`parseUpload`): I/O vs invalid-data exception separation (`InvalidTrackingDataException` vs `IOException`), error-formatting paths (missing file/resource, null/empty/blank inputs, directories vs malformed JSON, concise messages with chained causes and no duplicate `ERROR` logs), v1 contract enforcement, sanitized and per-parse capped unknown-type `WARN` logs, preserved legacy tolerances, and TA-76 coordinate/frame integrity rules.
 - `LogSanitizerTest` — covers control-character escaping and length truncation for untrusted log inputs.
@@ -921,7 +931,9 @@ The pitch is divided into a `rows × cols` grid. For each pair of consecutive fr
 
 ### Frame continuity rule
 
-All three algorithms require `frame.getFrameId() - previousFrameId == 1` before accumulating a value across an interval. Distance and heatmaps also require the target player in both frames. Speed, possession, and heatmaps require a positive elapsed time. In `PossessionStrategy`, frame continuity and positive elapsed time restrict only the accumulated possession totals; `PossessionChangeEvent` notifications can still fire after a frame gap (or non-positive elapsed time) whenever the observed possessor ID changes. The [v1 contract](#tracking-json-v1-contract) keeps a frame entry even when it has no usable observations.
+Distance, speed, possession, and heatmaps accumulate only across consecutive frame IDs with both frames marked `IN_PLAY`. Distance and heatmaps also require the target player in both frames. Speed, possession, and heatmaps require positive elapsed time. The first frame of a stoppage closes an active possession with a change event. Changes in the observed possessor can still generate events after a frame gap or non-positive elapsed time.
+
+`ballInPlaySeconds` measures observed time classified as in play. It sums positive, finite elapsed time between consecutive frame IDs when both frames are `IN_PLAY`, including frames with missing detections. The metric excludes gaps, intervals within a stoppage, and the transition intervals both into and out of each stoppage. The console prints the same estimate. [Game status inference](#game-status-inference-ta-84)
 
 ---
 

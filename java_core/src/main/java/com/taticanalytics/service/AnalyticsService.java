@@ -12,6 +12,7 @@ import java.util.Set;
 import com.taticanalytics.model.Ball;
 import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.GameStatus;
 import com.taticanalytics.model.HeatmapGrid;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.model.PlayerStats;
@@ -227,6 +228,28 @@ public class AnalyticsService {
 
     public Map<Integer, Double> calculatePossessionTimePerTeam(List<FrameData> frames) {
         return calculatePossessionTimePerTeam(frames, MatchConstants.BALL_CONTROL_RADIUS);
+    }
+
+    /**
+     * Returns the seconds between consecutive frames that both have status IN_PLAY.
+     */
+    public double calculateBallInPlaySeconds(List<FrameData> frames) {
+        double total = 0.0;
+        FrameData previous = null;
+        for (FrameData frame : frames) {
+            if (frame.getGameStatus() != GameStatus.IN_PLAY) {
+                previous = null;
+                continue;
+            }
+            if (previous != null && (long) frame.getFrameId() - previous.getFrameId() == 1) {
+                double elapsed = frame.getTimestamp() - previous.getTimestamp();
+                if (elapsed > 0.0 && Double.isFinite(elapsed)) {
+                    total += elapsed;
+                }
+            }
+            previous = frame;
+        }
+        return total;
     }
 
     // =====================================================================

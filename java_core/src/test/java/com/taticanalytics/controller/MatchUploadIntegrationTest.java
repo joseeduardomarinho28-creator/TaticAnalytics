@@ -46,7 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MatchUploadIntegrationTest {
     private static final String BASE = "/api/v1/analytics";
     private static final List<String> ROUTES = List.of(
-            "/players", "/player/81/stats", "/possession/players", "/possession/teams", "/player/81/heatmap");
+            "/players", "/player/81/stats", "/possession/players", "/possession/teams", "/player/81/heatmap",
+            "/ball-in-play");
 
     @Autowired
     private TestRestTemplate http;
@@ -71,6 +72,8 @@ class MatchUploadIntegrationTest {
         assertEquals(0.5, getOk("/possession/teams" + selection).path("2").asDouble());
         JsonNode heatmap = getOk("/player/81/heatmap" + selection + "&rows=1&cols=1");
         assertEquals(0.5, heatmap.path("grid").path(0).path(0).asDouble());
+        assertEquals(0.5, getOk("/ball-in-play" + selection).path("ballInPlaySeconds").asDouble());
+        assertEquals(0.967, getOk("/ball-in-play").path("ballInPlaySeconds").asDouble(), 1e-9);
         assertEquals(sample, ROUTES.stream().map(this::getOk).toList());
     }
 

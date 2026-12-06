@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
+import com.taticanalytics.model.GameStatus;
 import com.taticanalytics.model.HeatmapGrid;
 import com.taticanalytics.model.Player;
 
@@ -35,6 +36,10 @@ public class HeatmapStrategy implements MetricCalculationStrategy<HeatmapGrid> {
         double previousTimestamp = 0.0;
 
         for (FrameData frame : frames) {
+            if (frame.getGameStatus() != GameStatus.IN_PLAY) {
+                previousEntity = null;
+                continue;
+            }
             for (Entity entity : frame.getEntities()) {
                 // Same rule as in `calculatePlayerStats`: only a `Player` can match (TA-107).
                 if (entity instanceof Player player && player.getId() == entityId) {
