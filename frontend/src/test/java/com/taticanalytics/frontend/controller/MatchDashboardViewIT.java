@@ -298,7 +298,7 @@ class MatchDashboardViewIT {
         await("evicted heatmap error", () -> heatmap().getState() == DataStateView.State.ERROR
                 && ((Label) heatmap().lookup(".data-state-message")).getText().startsWith(EXPIRED_MESSAGE));
         fire("#backButton");
-        await("evicted match error", () -> text("#statusLabel").startsWith(EXPIRED_MESSAGE));
+        await("evicted match error", () -> text("#playersState .data-state-message").startsWith(EXPIRED_MESSAGE));
         fx(() -> {
             assertEquals(matchLabel, text("#matchLabel"));
             assertTrue(playerIds().isEmpty());

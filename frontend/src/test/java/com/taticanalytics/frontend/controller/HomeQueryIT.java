@@ -59,6 +59,8 @@ class HomeQueryIT {
             "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
     private static final String RESPONSE_TIMEOUT =
             "O servidor demorou demais para responder. Tente novamente.";
+    private static final String HOME_MESSAGE = "#playersState .data-state-message";
+    private static final String HOME_RETRY = "#playersState .data-state-retry";
     private static final String STATS_MESSAGE = "#statsState .data-state-message";
     private static final String STATS_RETRY = "#statsState .data-state-retry";
     private static final String STATS_LOADING = "Carregando estatísticas…";
@@ -139,18 +141,18 @@ class HomeQueryIT {
             usePort(reserved.getLocalPort());
             onFx(() -> {
                 verifyUnavailable(stage);
-                assertTrue(button(stage, "#retryButton").isVisible());
-                button(stage, "#retryButton").fire();
+                assertTrue(button(stage, HOME_RETRY).isVisible());
+                button(stage, HOME_RETRY).fire();
                 return null;
             });
             awaitStatus(stage, CONNECTION_FAILURE);
             onFx(() -> {
                 verifyUnavailable(stage);
-                assertTrue(button(stage, "#retryButton").isVisible());
+                assertTrue(button(stage, HOME_RETRY).isVisible());
                 var root = stage.getScene().getRoot();
                 root.applyCss();
                 root.layout();
-                Label status = label(stage, "#statusLabel");
+                Label status = label(stage, HOME_MESSAGE);
                 assertTrue(status.prefHeight(status.getWidth()) > status.prefHeight(Double.MAX_VALUE),
                         "The connection error should wrap within the Home layout");
                 return null;
@@ -163,6 +165,10 @@ class HomeQueryIT {
         showHome(scenes);
         try (Socket connection = acceptRequest(server)) {
             verifyLoading(stage);
+            onFx(() -> {
+                QueryStateEvidence.capture(stage.getScene(), "home-01-loading");
+                return null;
+            });
             writeJsonResponse(connection, "503 Service Unavailable", """
                     {"message":"private backend detail"}
                     """);
@@ -170,8 +176,10 @@ class HomeQueryIT {
         awaitStatus(stage, SERVER_FAILURE);
         onFx(() -> {
             verifyUnavailable(stage);
-            assertTrue(button(stage, "#retryButton").isVisible());
-            button(stage, "#retryButton").fire();
+            assertEquals(DataStateView.State.ERROR, homeState(stage).getState());
+            QueryStateEvidence.capture(stage.getScene(), "home-02-error");
+            assertTrue(button(stage, HOME_RETRY).isVisible());
+            button(stage, HOME_RETRY).fire();
             return null;
         });
 
@@ -199,6 +207,7 @@ class HomeQueryIT {
         AnalyticsApiClient sharedClient = scenes.apiClient();
         var analysisScene = onFx(() -> {
             var scene = stage.getScene();
+            assertEquals(DataStateView.State.CONTENT, homeState(stage).getState());
             var home = scene.getRoot();
             home.applyCss();
             ComboBox<TrackedEntitySummary> selector = playerSelector(stage);
@@ -214,6 +223,7 @@ class HomeQueryIT {
             selector.getSelectionModel().select(1);
             home.applyCss();
             assertEquals("Jogador 7 (Time 1)", buttonCellText(selector));
+            QueryStateEvidence.capture(scene, "home-03-content");
             assertFalse(button(stage, "#analyzeButton").isDisabled());
             button(stage, "#analyzeButton").fire();
             assertSame(scene, stage.getScene());
@@ -495,7 +505,7 @@ class HomeQueryIT {
             onFx(() -> {
                 stage.close();
                 assertFalse(stage.isShowing());
-                assertEquals("", label(stage, "#statusLabel").getText());
+                assertEquals(DataStateView.State.LOADING, homeState(stage).getState());
                 return null;
             });
             assertEquals(-1, request.read(), "Closing the window should end the pending request");
@@ -517,7 +527,7 @@ class HomeQueryIT {
         try (Socket connection = server.accept()) {
             BufferedReader request = readRequest(connection);
             verifyLoading(stage);
-            Label oldStatus = onFx(() -> label(stage, "#statusLabel"));
+            DataStateView oldState = onFx(() -> homeState(stage));
             showHome(scenes);
             assertEquals(-1, request.read(), "Replacing the Home root should end its pending request");
 
@@ -527,7 +537,7 @@ class HomeQueryIT {
             }
             awaitStatus(stage, "");
             onFx(() -> {
-                assertEquals("", oldStatus.getText());
+                assertEquals(DataStateView.State.LOADING, oldState.getState());
                 assertEquals(3, playerSelector(stage).getItems().size());
                 return null;
             });
@@ -554,7 +564,7 @@ class HomeQueryIT {
             boolean replaceRoot) throws Exception {
         record LoadedHome(
                 ComboBox<TrackedEntitySummary> selector,
-                Label statusLabel,
+                DataStateView state,
                 Button retryButton,
                 Task<List<TrackedEntitySummary>> query) {
         }
@@ -573,8 +583,8 @@ class HomeQueryIT {
             root.applyCss();
             return new LoadedHome(
                     playerSelector(stage),
-                    label(stage, "#statusLabel"),
-                    button(stage, "#retryButton"),
+                    homeState(stage),
+                    button(stage, HOME_RETRY),
                     query);
         });
 
@@ -629,7 +639,7 @@ class HomeQueryIT {
                     "The already-queued completion callback should have run on the FX thread");
             assertTrue(loaded.selector().getItems().isEmpty(),
                     "Stale callback should not populate the cancelled Home selector");
-            assertEquals("", loaded.statusLabel().getText(),
+            assertEquals(DataStateView.State.LOADING, loaded.state().getState(),
                     "Stale callback should not update the cancelled Home status");
             assertFalse(loaded.retryButton().isVisible(),
                     "Stale callback should not show retry on the cancelled Home");
@@ -647,8 +657,8 @@ class HomeQueryIT {
             }
             onFx(() -> {
                 verifyUnavailable(stage);
-                assertTrue(button(stage, "#retryButton").isVisible());
-                button(stage, "#retryButton").fire();
+                assertTrue(button(stage, HOME_RETRY).isVisible());
+                button(stage, HOME_RETRY).fire();
                 return null;
             });
             try (Socket retry = acceptRequest(server)) {
@@ -657,7 +667,7 @@ class HomeQueryIT {
             awaitStatus(stage, "");
             onFx(() -> {
                 assertEquals(3, playerSelector(stage).getItems().size());
-                assertFalse(button(stage, "#retryButton").isVisible());
+                assertFalse(button(stage, HOME_RETRY).isVisible());
                 return null;
             });
         } finally {
@@ -765,9 +775,10 @@ class HomeQueryIT {
 
     private static void verifyLoading(Stage stage) throws Exception {
         onFx(() -> {
-            assertEquals(LOADING, label(stage, "#statusLabel").getText());
+            assertEquals(LOADING, label(stage, HOME_MESSAGE).getText());
+            assertEquals(DataStateView.State.LOADING, homeState(stage).getState());
             verifyUnavailable(stage);
-            assertFalse(button(stage, "#retryButton").isVisible());
+            assertFalse(button(stage, HOME_RETRY).isVisible());
             return null;
         });
     }
@@ -776,7 +787,9 @@ class HomeQueryIT {
         awaitStatus(stage, EMPTY);
         onFx(() -> {
             verifyUnavailable(stage);
-            assertFalse(button(stage, "#retryButton").isVisible());
+            assertEquals(DataStateView.State.EMPTY, homeState(stage).getState());
+            QueryStateEvidence.capture(stage.getScene(), "home-04-empty");
+            assertFalse(button(stage, HOME_RETRY).isVisible());
             return null;
         });
     }
@@ -784,11 +797,12 @@ class HomeQueryIT {
     private static void verifyUnavailable(Stage stage) {
         assertTrue(playerSelector(stage).getItems().isEmpty());
         assertTrue(playerSelector(stage).isDisabled());
+        assertFalse(homeState(stage).getContent().isVisible());
         assertTrue(button(stage, "#analyzeButton").isDisabled());
     }
 
     private static void awaitStatus(Stage stage, String expected) throws Exception {
-        awaitStatus(stage, "#statusLabel", expected);
+        awaitStatus(stage, HOME_MESSAGE, expected);
     }
 
     private static void awaitStatus(Stage stage, String selector, String expected) throws Exception {
@@ -807,6 +821,10 @@ class HomeQueryIT {
         });
         assertTrue(matched.await(WAIT_MS, TimeUnit.MILLISECONDS),
                 () -> "Expected " + selector + " to display: " + expected);
+    }
+
+    private static DataStateView homeState(Stage stage) {
+        return (DataStateView) stage.getScene().lookup("#playersState");
     }
 
     @SuppressWarnings("unchecked")

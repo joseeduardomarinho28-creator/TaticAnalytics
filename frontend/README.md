@@ -219,7 +219,7 @@ mvn -f frontend/pom.xml "-Dtest=DistanceRankingViewIT" test
 3. No painel **Document**, expanda **Controller** e confira a classe `com.taticanalytics.frontend.controller.HomeController`.
 4. Selecione o `ComboBox` e confira `playerSelector` no campo **fx:id** da seção **Code** do Inspector.
 5. Selecione o botão **Analisar jogador** e confira o vínculo de **On Action** com `handleAnalyze` na mesma seção. No FXML, esse vínculo aparece como `onAction="#handleAnalyze"`.
-6. Na tela inicial, confira também `statusLabel` e `retryButton` (`onAction="#loadPlayers"`). Em `player-analysis.fxml`, confira `PlayerAnalysisController`, `playerLabel`, `analysisPlayerSelector`, `statusLabel`, o botão **Voltar** (`onAction="#handleBack"`), o painel incluído `player-stats.fxml` e `playerHeatmap` (`PlayerHeatmapView`, definido em `player-heatmap.fxml`).
+6. Na tela inicial, confira o `DataStateView` `playersState`, que envolve o seletor e o botão **Analisar jogador**. O controller configura **Tentar novamente** para recarregar a lista de jogadores. Em `player-analysis.fxml`, confira `PlayerAnalysisController`, `playerLabel`, `analysisPlayerSelector`, `statusLabel`, o botão **Voltar** (`onAction="#handleBack"`), o painel incluído `player-stats.fxml` e `playerHeatmap` (`PlayerHeatmapView`, definido em `player-heatmap.fxml`).
 7. Confira `statsState`, `distanceValue`, `speedValue` e `statsNote` em `player-stats.fxml`. `statsState` e o estado do heatmap (`heatmapDataState` no CSS) são controles `DataStateView`. Os painéis vinculam **Tentar novamente** em Java com `setOnRetry`. A abertura dos controles próprios no Scene Builder não foi verificada. Se as classes não forem resolvidas, gere o JAR do frontend e tente importá-lo em **JAR/FXML Manager**.
 
 ## Verificar a consulta em segundo plano
@@ -237,6 +237,8 @@ mvn -f frontend/pom.xml "-Dtest=PlayerHeatmapViewIT" test
 Rode uma classe de teste de janela por invocação do Maven.
 
 O `HomeQueryIT` usa portas de loopback escolhidas pelo sistema. Cobre configuração inválida com nova tentativa após correção, servidor indisponível com quebra de linha da mensagem, HTTP 503 com nova tentativa, timeout de resposta com recuperação em nova tentativa, partida sem jogadores (lista vazia ou sem entidades `player`), filtragem e rótulos no `ComboBox`, preservação do prompt ao reexibir a Home após seleção, seleção, navegação para a análise e retorno reutilizando o cliente HTTP do `SceneManager`, painel de estatísticas na análise (formatação em `pt-BR` de `m`/`km` e `km/h`, troca de jogador com rótulo de time, dados insuficientes com `frame_count < 2`, aviso de zero ambíguo, nova tentativa após HTTP 503, cancelamento ao trocar de jogador ou voltar e legibilidade em janelas estreitas e baixas), cancelamento da consulta pendente ao fechar a janela ou trocar de tela, e descarte de callbacks já enfileirados (sucesso e erro) após cancelamento.
+
+Acrescente `"-DqueryState.test.evidence.dir=<pasta temporária>"` ao executar `HomeQueryIT` para capturar os quatro estados ou `DashboardNavigationIT` para capturar o erro de partida indisponível em janelas pequenas e a ação **Tentar novamente** após um HTTP 503 em 320 × 240.
 
 O `PlayerStatsPanelIT` cobre os estados de carregamento, dados, vazio e falha do painel de estatísticas, a nova tentativa que repete apenas a consulta de estatísticas, o foco do teclado, a falha em 300 px de largura, o cancelamento ao ocultar a janela e o descarte de respostas obsoletas. Acrescente `"-DplayerStats.test.evidence.dir=<pasta temporária>"` para salvar um PNG de cada estado.
 

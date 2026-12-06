@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
+<?import com.taticanalytics.frontend.component.DataStateView?>
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.ComboBox?>
@@ -20,15 +21,18 @@
                    style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
             <Label fx:id="matchLabel" text="Partida de amostra" maxWidth="440.0" wrapText="true"
                    textAlignment="CENTER" minHeight="-Infinity"/>
-            <VBox alignment="CENTER_LEFT" maxWidth="300.0" spacing="6.0">
-                <Label text="Jogador"/>
-                <ComboBox fx:id="playerSelector" promptText="Selecione um jogador" accessibleText="Jogador"
-                          maxWidth="Infinity"/>
-            </VBox>
-            <Button fx:id="analyzeButton" text="Analisar jogador" onAction="#handleAnalyze"/>
-            <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
-                   minHeight="-Infinity"/>
-            <Button fx:id="retryButton" text="Tentar novamente" onAction="#loadPlayers" visible="false"/>
+            <DataStateView fx:id="playersState" minWidth="0" maxWidth="440.0" minHeight="-Infinity">
+                <VBox alignment="CENTER" spacing="16.0">
+                    <VBox alignment="CENTER_LEFT" maxWidth="300.0" spacing="6.0">
+                        <Label text="Jogador"/>
+                        <ComboBox fx:id="playerSelector" promptText="Selecione um jogador" accessibleText="Jogador"
+                                  maxWidth="Infinity"/>
+                    </VBox>
+                    <Button fx:id="analyzeButton" text="Analisar jogador" onAction="#handleAnalyze"/>
+                </VBox>
+            </DataStateView>
+            <Label fx:id="navigationError" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
+                   minHeight="-Infinity" visible="false"/>
             <Button fx:id="uploadButton" text="Enviar partida" onAction="#handleUpload"/>
             <Button fx:id="sampleButton" text="Voltar para a partida de amostra" onAction="#handleSample"
                     visible="false" wrapText="true" minHeight="-Infinity"/>
