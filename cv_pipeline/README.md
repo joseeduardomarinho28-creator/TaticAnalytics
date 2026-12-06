@@ -297,6 +297,14 @@ retângulos ignorados (marca d'água, cronômetro, tarjas), todos em pixels
 `[esquerda, topo, direita, base)`; use `is_usable(x, y)` na detecção e
 `apply(quadro)` no acompanhamento da câmera.
 
+Para interromper a leitura antes do último quadro, use
+`with open_frames(caminho) as quadros:`. A captura é liberada ao sair do bloco,
+inclusive em caso de exceção ou se ainda houver uma referência ao iterador.
+Com `iter_frames` diretamente, chame `quadros.close()` em um `finally` ou use
+`contextlib.closing`. A contagem é conferida somente ao esgotar o iterador.
+Sem ROI, confira também se o ponto está abaixo da largura e da altura do quadro
+antes de chamar `is_usable`.
+
 ## Calibração do campo (TA-58)
 
 A calibração converte pixels da imagem para o sistema de coordenadas de

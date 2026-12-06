@@ -7,8 +7,11 @@ one place so every stage excludes the same pixels.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
+from contextlib import closing
 from dataclasses import dataclass
+from math import isfinite
+from numbers import Integral
 from pathlib import Path
 
 import cv2
@@ -31,6 +34,9 @@ class PixelRect:
     bottom: int
 
     def __post_init__(self) -> None:
+        bounds = (self.left, self.top, self.right, self.bottom)
+        if any(isinstance(bound, bool) or not isinstance(bound, Integral) for bound in bounds):
+            raise ValueError("Rectangle coordinates must be integers")
         if self.left < 0 or self.top < 0 or self.right <= self.left or self.bottom <= self.top:
             raise ValueError(
                 f"Invalid rectangle ({self.left}, {self.top}, {self.right}, {self.bottom}): "
@@ -48,6 +54,9 @@ class FrameMask:
     roi: PixelRect | None = None
     ignored: tuple[PixelRect, ...] = ()
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "ignored", tuple(self.ignored))
+
     @classmethod
     def from_rects(cls, roi: PixelRect | None, ignored: Sequence[PixelRect] = ()) -> FrameMask:
         return cls(roi=roi, ignored=tuple(ignored))
@@ -64,7 +73,9 @@ class FrameMask:
                 )
 
     def is_usable(self, x: float, y: float) -> bool:
-        """True when a pixel is inside the ROI and outside every ignored rectangle."""
+        """Test a point in the frame. Without an ROI, callers check the upper frame bounds."""
+        if x < 0 or y < 0 or not isfinite(x) or not isfinite(y):
+            return False
         if self.roi is not None and not self.roi.contains(x, y):
             return False
         return not any(rect.contains(x, y) for rect in self.ignored)
@@ -85,12 +96,19 @@ class FrameMask:
         return masked
 
 
-def iter_frames(video_path: str | Path) -> Iterator[tuple[int, np.ndarray]]:
+def open_frames(video_path: str | Path) -> closing[Generator[tuple[int, np.ndarray], None, None]]:
+    """Open a frame iterator scoped to a ``with`` block, including partial reads."""
+    return closing(iter_frames(video_path))
+
+
+def iter_frames(video_path: str | Path) -> Generator[tuple[int, np.ndarray], None, None]:
     """Yield ``(index, BGR frame)`` with 1-based indices, as the contract's ``frame_id``.
 
     After the last frame it raises ``FrameCountMismatchError`` if the number of
     decoded frames differs from the container metadata, so a silently dropped
     or truncated stream cannot shift the timestamps of the exported JSON.
+    For partial reads, use ``with open_frames(path) as frames`` or call
+    ``close()`` in a ``finally`` block. A bare ``break`` does not close the iterator.
     """
     metadata = inspect_video(video_path)
     capture = cv2.VideoCapture(str(metadata.path))
