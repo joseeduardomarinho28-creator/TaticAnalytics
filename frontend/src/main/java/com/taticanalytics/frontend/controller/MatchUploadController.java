@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
@@ -60,6 +61,7 @@ public class MatchUploadController {
     private ObservableValue<Boolean> showing;
     private Function<Window, File> fileDialog = window -> createFileChooser().showOpenDialog(window);
     private Consumer<String> onMatchUploaded = matchId -> { };
+    private UnaryOperator<UploadProgress> progressDecorator = UnaryOperator.identity();
     private Path selectedFile;
     private Task<String> pendingUpload;
     private long uploadVersion;
@@ -99,6 +101,11 @@ public class MatchUploadController {
         this.fileDialog = fileDialog;
     }
 
+    /** Lets window tests hold an upload at a chosen point of its publication. */
+    void setProgressDecorator(UnaryOperator<UploadProgress> progressDecorator) {
+        this.progressDecorator = progressDecorator;
+    }
+
     Task<String> pendingUpload() {
         return pendingUpload;
     }
@@ -123,14 +130,14 @@ public class MatchUploadController {
     }
 
     @FXML
-    private void handleSend() {
+    void handleSend() {
         if (!showing.getValue() || pendingUpload != null || selectedFile == null) {
             return;
         }
         Path file = selectedFile;
         SceneManager manager = sceneManager;
         long version = ++uploadVersion;
-        UploadProgress progress = progressFor(version);
+        UploadProgress progress = progressDecorator.apply(progressFor(version));
 
         chooseButton.setDisable(true);
         sendButton.setDisable(true);
