@@ -40,6 +40,7 @@ public final class ApiErrorTranslator {
     private static final Set<String> STATIC_ROUTES = Set.of(
             "/players", "/possession/players", "/possession/teams", UPLOAD_ROUTE);
     private static final Pattern PLAYER_ROUTE = Pattern.compile("/player/[^/]+/(stats|heatmap)");
+    private static final Pattern MATCH_QUERY = Pattern.compile("(?:^|&)matchId=");
 
     private ApiErrorTranslator() {
     }
@@ -159,6 +160,12 @@ public final class ApiErrorTranslator {
     private static String httpMessage(ApiClientException error) {
         int status = error.getStatusCode().orElseThrow();
         String http = " (HTTP " + status + ")";
+        URI uri = error.getRequestUri();
+        String query = uri == null ? null : uri.getRawQuery();
+        if (status == 404 && query != null && MATCH_QUERY.matcher(query).find()) {
+            return "A partida enviada não está mais disponível no servidor. "
+                    + "Envie o arquivo novamente ou volte para a partida de amostra.";
+        }
         if (error.isServerError()) {
             return "O servidor de análises encontrou um erro" + http + ". Tente novamente em instantes.";
         }

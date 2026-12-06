@@ -51,6 +51,7 @@ public class AnalyticsApiClient {
     private final ObjectMapper objectMapper;
     private final JavaType entityListType;
     private final JavaType possessionMapType;
+    private final String matchId;
 
     public AnalyticsApiClient() {
         this(AnalyticsApiConfig.load());
@@ -81,6 +82,21 @@ public class AnalyticsApiClient {
                 .constructCollectionType(List.class, TrackedEntitySummary.class);
         this.possessionMapType = objectMapper.getTypeFactory()
                 .constructMapType(LinkedHashMap.class, Integer.class, Double.class);
+        this.matchId = null;
+    }
+
+    private AnalyticsApiClient(AnalyticsApiClient source, String matchId) {
+        this.config = source.config;
+        this.httpClient = source.httpClient;
+        this.objectMapper = source.objectMapper;
+        this.entityListType = source.entityListType;
+        this.possessionMapType = source.possessionMapType;
+        this.matchId = matchId;
+    }
+
+    /** Returns a client whose analytics queries use this match ID, or the sample when null. */
+    public AnalyticsApiClient forMatch(String matchId) {
+        return Objects.equals(this.matchId, matchId) ? this : new AnalyticsApiClient(this, matchId);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -159,7 +175,7 @@ public class AnalyticsApiClient {
     }
 
     public List<TrackedEntitySummary> listEntities() {
-        URI uri = buildUri("/players", Map.of());
+        URI uri = buildQueryUri("/players", Map.of());
         String body = sendGet(uri);
         List<TrackedEntitySummary> entities = deserialize(uri, body, entityListType);
         for (TrackedEntitySummary entity : entities) {
@@ -175,7 +191,7 @@ public class AnalyticsApiClient {
     }
 
     public PlayerStats getPlayerStats(int playerId) {
-        URI uri = buildUri("/player/" + playerId + "/stats", Map.of());
+        URI uri = buildQueryUri("/player/" + playerId + "/stats", Map.of());
         String body = sendGet(uri);
         return deserialize(uri, body, PlayerStats.class);
     }
@@ -220,7 +236,7 @@ public class AnalyticsApiClient {
             queryParams.put("fieldHeight", Double.toString(fieldHeight));
         }
 
-        URI uri = buildUri("/player/" + playerId + "/heatmap", queryParams);
+        URI uri = buildQueryUri("/player/" + playerId + "/heatmap", queryParams);
         String body = sendGet(uri);
         return deserialize(uri, body, HeatmapGrid.class);
     }
@@ -230,7 +246,7 @@ public class AnalyticsApiClient {
         if (radius != null) {
             queryParams.put("radius", Double.toString(radius));
         }
-        URI uri = buildUri(endpointPath, queryParams);
+        URI uri = buildQueryUri(endpointPath, queryParams);
         String body = sendGet(uri);
         Map<Integer, Double> possession = deserialize(uri, body, possessionMapType);
         for (Map.Entry<Integer, Double> entry : possession.entrySet()) {
@@ -243,6 +259,15 @@ public class AnalyticsApiClient {
             }
         }
         return Collections.unmodifiableMap(possession);
+    }
+
+    private URI buildQueryUri(String endpointPath, Map<String, String> queryParams) {
+        if (matchId == null) {
+            return buildUri(endpointPath, queryParams);
+        }
+        Map<String, String> matchQuery = new LinkedHashMap<>(queryParams);
+        matchQuery.put("matchId", matchId);
+        return buildUri(endpointPath, matchQuery);
     }
 
     private URI buildUri(String endpointPath, Map<String, String> queryParams) {
