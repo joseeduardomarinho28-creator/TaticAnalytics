@@ -158,6 +158,8 @@ mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
 
 O teste abre uma janela JavaFX contra um stub em loopback; rode-o em uma sessão gráfica de teste, em uma invocação própria do Maven. Cobre navegação, rejeições locais, progresso, disparo repetido, falhas, cancelamento, resultados já enfileirados, fechamento da janela e prazo do envio. Com `"-Dta101.evidence-dir=<pasta>"`, ele grava capturas PNG da tela.
 
+`MatchUploadLayoutIT` (`"-Dtest=MatchUploadLayoutIT"`, nas mesmas condições) mede a tela com um nome de arquivo longo e o aviso de cancelamento em 320×240, 260×220, 320×300 e 800×600: textos e botões sem corte e **Voltar** alcançável.
+
 ### Mensagens de erro e validação com o backend
 
 Use `ApiErrorTranslator.report(erro)` uma vez no ponto em que a falha é tratada. O método devolve a mensagem para a interface e registra no console o status, a origem, a rota sem valores de parâmetros e os primeiros frames das exceções, quando disponíveis. `userMessage(erro)` devolve o mesmo texto sem registrar outra ocorrência. O tradutor preserva o detalhe das validações conhecidas do backend para HTTP 400 e usa mensagens padrão para os demais detalhes recebidos.
