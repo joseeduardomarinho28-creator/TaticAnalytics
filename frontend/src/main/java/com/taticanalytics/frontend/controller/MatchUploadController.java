@@ -56,19 +56,22 @@ public class MatchUploadController {
     private Label statusLabel;
     @FXML
     private Button backButton;
+    @FXML
+    private Button dashboardButton;
 
     private SceneManager sceneManager;
     private ObservableValue<Boolean> showing;
     private Function<Window, File> fileDialog = window -> createFileChooser().showOpenDialog(window);
-    private Consumer<String> onMatchUploaded = matchId -> { };
+    private Consumer<String> onMatchUploaded = this::openDashboard;
     private UnaryOperator<UploadProgress> progressDecorator = UnaryOperator.identity();
     private Path selectedFile;
+    private String confirmedMatchId;
     private Task<String> pendingUpload;
     private long uploadVersion;
 
     @FXML
     private void initialize() {
-        for (var node : new Node[] {cancelButton, progressBox}) {
+        for (var node : new Node[] {cancelButton, progressBox, dashboardButton}) {
             node.managedProperty().bind(node.visibleProperty());
         }
         fileLabel.setText("Nenhum arquivo selecionado.");
@@ -123,6 +126,8 @@ public class MatchUploadController {
         if (file == null) {
             return;
         }
+        confirmedMatchId = null;
+        dashboardButton.setVisible(false);
         selectedFile = file.toPath();
         fileLabel.setText(file.getName());
         statusLabel.setText("");
@@ -172,6 +177,24 @@ public class MatchUploadController {
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open home.", error);
             statusLabel.setText("Não foi possível voltar à tela inicial. Tente novamente.");
+        }
+    }
+
+    @FXML
+    private void handleOpenDashboard() {
+        if (confirmedMatchId != null) {
+            openDashboard(confirmedMatchId);
+        }
+    }
+
+    private void openDashboard(String matchId) {
+        try {
+            sceneManager.showDashboard(matchId);
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open the uploaded match dashboard.", error);
+            confirmedMatchId = matchId;
+            dashboardButton.setVisible(true);
+            statusLabel.setText("Partida registrada. Não foi possível abrir o dashboard. Identificador: " + matchId);
         }
     }
 

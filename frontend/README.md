@@ -151,7 +151,9 @@ Falhas locais lançam `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LAR
 
 **Enviar partida**, na tela inicial, abre `match-upload.fxml` (`MatchUploadController`, ou `SceneManager.showMatchUpload()`). O `FileChooser` filtra `*.json`; formato e tamanho são validados pelo cliente antes de qualquer requisição. O envio roda fora da JavaFX Application Thread, com progresso dos bytes entregues ao cliente HTTP e, depois disso, espera indeterminada pela confirmação. Durante o envio, a saída é por **Cancelar envio**, que avisa que a partida ainda pode ser registrada; fechar a janela ou trocar a raiz da cena também cancela. Não há retry automático. Em janelas baixas, a tela ganha rolagem vertical para manter os avisos e **Voltar** acessíveis.
 
-Ponto de integração com o dashboard: `MatchUploadController.setOnMatchUploaded(matchId -> …)` é chamado na JavaFX Application Thread somente após uma resposta 201 válida. A transição automática ainda não está ligada; por enquanto a tela mostra o identificador, que não é persistido nem usado pelas outras telas.
+Após uma resposta 201 válida, o dashboard abre automaticamente na partida enviada e o seletor recebe o foco quando os jogadores chegam. Se a abertura falhar, **Abrir dashboard** tenta abrir a partida confirmada e **Voltar** retorna à seleção anterior. A tela inicial e a análise do jogador exibem o identificador da partida. A lista de jogadores, as estatísticas e o mapa de calor usam esse mesmo `matchId`. Nas duas telas, **Voltar para a partida de amostra** troca a seleção e cancela as consultas anteriores. Em janelas baixas, a tela inicial ganha rolagem vertical.
+
+O Core mantém até quatro partidas enviadas em memória. Uma partida desconhecida, removida ou perdida após reiniciar o servidor retorna HTTP 404. A interface indica que é preciso enviar o arquivo novamente ou voltar para a amostra. Os painéis de posse por jogador, posse por time (TA-95) e ranking de distância aguardam integração com a navegação do dashboard.
 
 ```sh
 mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
@@ -160,6 +162,15 @@ mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
 O teste abre uma janela JavaFX contra um stub em loopback; rode-o em uma sessão gráfica de teste, em uma invocação própria do Maven. Cobre navegação, rejeições locais, progresso, disparo repetido, falhas, cancelamento, resultados já enfileirados, fechamento da janela e prazo do envio. Com `"-Dta101.evidence-dir=<pasta>"`, ele grava capturas PNG da tela.
 
 `MatchUploadLayoutIT` (`"-Dtest=MatchUploadLayoutIT"`, nas mesmas condições) mede a tela com um nome de arquivo longo e o aviso de cancelamento em 320×240, 260×220, 320×300 e 800×600: textos e botões sem corte e **Voltar** alcançável.
+
+Execute cada classe de janela em sua própria invocação Maven, em uma sessão gráfica de teste.
+
+```sh
+mvn -f frontend/pom.xml "-Dtest=DashboardNavigationIT" test
+mvn -f frontend/pom.xml "-Dtest=MatchDashboardViewIT" test
+```
+
+`DashboardNavigationIT` verifica o foco, a rolagem da Home e a recuperação do HTTP 404 na Home e na análise. `MatchDashboardViewIT` verifica a transição automática, o cancelamento, a saída com uma resposta enfileirada e a recuperação de falha de navegação contra um stub em loopback. Com `"-DmatchDashboard.test.backend.url=http://127.0.0.1:<porta>"`, ele também verifica os dados da partida enviada e a volta para a amostra após expulsão. Use uma instância descartável do Core, pois o cenário registra partidas adicionais.
 
 ### Mensagens de erro e validação com o backend
 
