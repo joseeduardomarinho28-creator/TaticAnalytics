@@ -13,7 +13,7 @@ A guide for people who want to learn from TaticAnalytics as a reference project.
 | Español | [Guía de estudio (Español)](study-guide.es.md) |
 | Italiano | [Guida allo studio (Italiano)](study-guide.it.md) |
 
-The English version is the reference text. The other languages will be translations of it, published as `study-guide.pt-BR.md`, `study-guide.es.md`, and `study-guide.it.md` in this folder. Each version will start with the same language selector and keep the same headings, in the same order and numbering. This table gets a link when its file exists.
+The English version is the reference text. The other languages are translations of it, published as `study-guide.pt-BR.md`, `study-guide.es.md`, and `study-guide.it.md` in this folder. Each version starts with the same language selector and keeps the same headings, in the same order and numbering. If a translation differs from the English text, the English text is the reference.
 
 ## What the guide covers
 

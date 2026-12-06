@@ -953,4 +953,4 @@ La guida non promette funzionalità ulteriori rispetto a questo elenco. Per gli 
 - **Il contratto v1 ha questioni aperte.** Alcuni esempi sono il limite di velocità della palla, le collisioni tra identificativi, i giocatori di squadra sconosciuta e il riutilizzo di un identificativo dopo un'interruzione.
 - **Tracciamento e reidentificazione sono ancora da implementare.** Gli oggetti non vengono seguiti tra fotogrammi. Se un produttore fornisce le traiettorie e perde un oggetto, al suo ritorno gli assegna un nuovo identificativo.
 - **Il rilevamento degli eventi della partita è assente.** Il progetto non rileva passaggi, tiri o altri eventi nei video. L'Observer segnala i cambi di possesso che il core calcola a partire dalle posizioni. L'inferenza del gioco fermo è facoltativa e approssimativa.
-- **Le traduzioni sono in preparazione.** Al momento esiste solo la versione inglese. Da questa verranno tradotte le versioni in portoghese brasiliano, spagnolo e italiano.
+- **Le traduzioni seguono il testo inglese.** Le versioni in portoghese brasiliano, spagnolo e italiano sono traduzioni della versione inglese. In caso di differenze, fa fede il testo inglese.
