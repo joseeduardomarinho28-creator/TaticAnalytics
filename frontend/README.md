@@ -37,8 +37,9 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | Pacote | Responsabilidade |
 | --- | --- |
 | `app` | Entrada JavaFX, troca da raiz FXML da `Scene` e compartilhamento sob demanda do cliente HTTP pelo `SceneManager`. |
-| `controller` | O `HomeController` carrega e seleciona jogadores. O `PlayerAnalysisController` atualiza as estatísticas e o mapa de calor ao trocar de jogador e permite voltar. O `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
+| `controller` | O `HomeController` carrega e seleciona jogadores. O `MatchUploadController` seleciona e envia o arquivo de uma partida. O `PlayerAnalysisController` atualiza as estatísticas e o mapa de calor ao trocar de jogador e permite voltar. O `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
+| `ranking` | Componente do ranking de distância percorrida: carga (`RankingLoader`), ordenação (`DistanceRanking`), textos e controller. Veja [Ranking de distância](#ranking-de-distância). |
 | `concurrent` | Execução das chamadas síncronas em tarefas JavaFX e entrega dos resultados na thread da interface. |
 | `model` | Tipos que representam os dados recebidos da API pelo frontend (`TrackedEntitySummary`, `PlayerStats` e `HeatmapGrid`). |
 | `component` | O `DataStateView` exibe os estados dos painéis e o `PlayerHeatmapView` carrega e desenha o mapa de calor sobre o `FieldCanvas`. `FieldGeometry` define as medidas e `FieldTransform` converte metros em pixels. |
@@ -98,7 +99,7 @@ Os valores padrão ficam em `frontend/src/main/resources/application.properties`
 | `taticanalytics.api.base-url` | `TATICANALYTICS_API_BASE_URL` | `http://localhost:8080` | URL base do servidor da API (sem `/api/v1/analytics`; barras finais são normalizadas). |
 | `taticanalytics.api.connect-timeout-ms` | `TATICANALYTICS_API_CONNECT_TIMEOUT_MS` | `5000` | Timeout de conexão HTTP em milissegundos (inteiro positivo). |
 | `taticanalytics.api.request-timeout-ms` | `TATICANALYTICS_API_REQUEST_TIMEOUT_MS` | `10000` | Timeout das consultas (GET) em milissegundos (inteiro positivo). |
-| `taticanalytics.api.upload-timeout-ms` | `TATICANALYTICS_API_UPLOAD_TIMEOUT_MS` | `60000` | Prazo total do upload de partida, incluindo envio e processamento no Core, em milissegundos (inteiro positivo). |
+| `taticanalytics.api.upload-timeout-ms` | `TATICANALYTICS_API_UPLOAD_TIMEOUT_MS` | `60000` | Prazo total do upload de partida, incluindo envio, processamento no Core e recebimento da resposta, em milissegundos (inteiro positivo). |
 
 ### Precedência de override
 
@@ -140,11 +141,25 @@ As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081
 
 ### Upload de partida
 
-`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 20 MiB em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
+`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 20 MiB em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201, que precisa ser um UUID no formato 8-4-4-4-12; outro valor gera `DESERIALIZATION_ERROR`. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
 
 Não há retry automático. Timeout, cancelamento ou falha sem resposta **não garantem que o servidor deixou de registrar a partida**: ele pode já tê-la registrado ou ainda registrá-la. Repetir o envio pode criar uma duplicata e remover uma partida mais antiga do armazenamento do Core.
 
 Falhas locais lançam `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LARGE` ou `FILE_CHANGED`). Quando há evidência de alteração ou erro de leitura durante o envio, a causa original é preservada; exceções do callback de progresso são propagadas como vieram. A detecção de alteração compara tamanho e data de modificação antes do envio e o tamanho durante a leitura, portanto uma reescrita de mesmo tamanho durante o envio pode passar despercebida. As demais falhas de E/S continuam como `ApiClientException`; um `TRANSPORT_ERROR` sem status não indica, nem descarta, excesso de tamanho no servidor.
+
+### Tela de envio de partida
+
+**Enviar partida**, na tela inicial, abre `match-upload.fxml` (`MatchUploadController`, ou `SceneManager.showMatchUpload()`). O `FileChooser` filtra `*.json`; formato e tamanho são validados pelo cliente antes de qualquer requisição. O envio roda fora da JavaFX Application Thread, com progresso dos bytes entregues ao cliente HTTP e, depois disso, espera indeterminada pela confirmação. Durante o envio, a saída é por **Cancelar envio**, que avisa que a partida ainda pode ser registrada; fechar a janela ou trocar a raiz da cena também cancela. Não há retry automático. Em janelas baixas, a tela ganha rolagem vertical para manter os avisos e **Voltar** acessíveis.
+
+Ponto de integração com o dashboard: `MatchUploadController.setOnMatchUploaded(matchId -> …)` é chamado na JavaFX Application Thread somente após uma resposta 201 válida. A transição automática ainda não está ligada; por enquanto a tela mostra o identificador, que não é persistido nem usado pelas outras telas.
+
+```sh
+mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
+```
+
+O teste abre uma janela JavaFX contra um stub em loopback; rode-o em uma sessão gráfica de teste, em uma invocação própria do Maven. Cobre navegação, rejeições locais, progresso, disparo repetido, falhas, cancelamento, resultados já enfileirados, fechamento da janela e prazo do envio. Com `"-Dta101.evidence-dir=<pasta>"`, ele grava capturas PNG da tela.
+
+`MatchUploadLayoutIT` (`"-Dtest=MatchUploadLayoutIT"`, nas mesmas condições) mede a tela com um nome de arquivo longo e o aviso de cancelamento em 320×240, 260×220, 320×300 e 800×600: textos e botões sem corte e **Voltar** alcançável.
 
 ### Mensagens de erro e validação com o backend
 
@@ -163,6 +178,28 @@ mvn -f frontend/pom.xml clean test "-Dta91.backend-url=http://127.0.0.1:18091"
 ```
 
 A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não numérico, além de HTTP 200 com estatísticas zeradas para um ID inexistente na amostra. O caso HTTP 404 é exercitado por um stub local. Encerre a instância do Java core com Ctrl+C após os testes.
+
+## Ranking de distância
+
+`src/main/resources/fxml/ranking/distance-ranking.fxml` (controller `com.taticanalytics.frontend.ranking.DistanceRankingController`) é um painel reutilizável, carregado diretamente ou por `fx:include`. Ele **ainda não tem entrada na navegação** da aplicação. Nada é consultado até o usuário clicar em **Carregar ranking** ou o hospedeiro chamar `load()`. Cancelar, ocultar o painel ou fechar a janela descarta a carga pendente.
+
+A tabela fica dentro do `DataStateView` `rankingState`, e o controller define a ação de **Tentar novamente** em Java com `setOnRetry`:
+
+| Situação | Estado exibido |
+| --- | --- |
+| Antes da primeira carga ou após cancelar | Conteúdo, com a tabela vazia. |
+| Lista ou estatísticas em andamento | Carregamento, com a barra de progresso acima e sem o indicador giratório. |
+| Lista sem jogadores | Vazio. |
+| Falha na lista de jogadores | Falha, com **Tentar novamente**, que refaz a carga do ranking. |
+| Falha em parte ou em todas as estatísticas | Conteúdo: os jogadores afetados aparecem como `Falha ao carregar` e sem posição. O resumo informa a quantidade e a primeira causa (só ela é registrada no console), e **Carregar ranking** repete a carga inteira. |
+
+Quando a altura é insuficiente, o painel ganha rolagem vertical. Após uma falha na lista, ele rola o necessário para mostrar **Tentar novamente**.
+
+O teste de janela usa um servidor local de loopback. Rode-o a partir da raiz do clone, em uma sessão gráfica de teste e em uma invocação própria do Maven. Acrescente `"-Dta99.snapshot-dir=<pasta temporária>"` para salvar PNGs. A abertura desse FXML no Scene Builder não foi verificada.
+
+```sh
+mvn -f frontend/pom.xml "-Dtest=DistanceRankingViewIT" test
+```
 
 ## Abrir o FXML no Scene Builder
 

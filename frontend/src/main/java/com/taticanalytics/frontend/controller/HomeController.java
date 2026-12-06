@@ -155,6 +155,16 @@ public class HomeController {
     }
 
     @FXML
+    private void handleUpload() {
+        try {
+            sceneManager.showMatchUpload();
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open match upload.", error);
+            statusLabel.setText("Não foi possível abrir o envio de partida. Tente novamente.");
+        }
+    }
+
+    @FXML
     private void handleAnalyze() {
         TrackedEntitySummary player = playerSelector.getValue();
         if (player == null) {

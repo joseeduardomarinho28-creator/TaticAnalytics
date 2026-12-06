@@ -7,6 +7,8 @@ import java.util.Locale;
 final class RankingText {
     private static final Locale LOCALE = Locale.forLanguageTag("pt-BR");
     private static final String NONE = "—";
+    /** Partial results keep the table, so the load button is the only way to repeat them. */
+    private static final String REPEAT_HINT = "Para repetir o carregamento, clique em \"Carregar ranking\".";
 
     private RankingText() {
     }
@@ -73,7 +75,7 @@ final class RankingText {
                     ? "Não foi possível montar o ranking."
                     : "Ranking parcial: as posições consideram apenas quem foi carregado.";
             return head + " Falhas: " + result.failed() + " de " + result.requested() + "."
-                    + unconfirmedNote + insufficientNote + " " + failureMessage;
+                    + unconfirmedNote + insufficientNote + " " + failureMessage + " " + REPEAT_HINT;
         }
         if (measured == 0) {
             if (unconfirmedZero > 0) {

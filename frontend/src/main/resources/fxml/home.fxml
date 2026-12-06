@@ -21,4 +21,5 @@
     <Button fx:id="analyzeButton" text="Analisar jogador" onAction="#handleAnalyze"/>
     <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
     <Button fx:id="retryButton" text="Tentar novamente" onAction="#loadPlayers" visible="false"/>
+    <Button fx:id="uploadButton" text="Enviar partida" onAction="#handleUpload"/>
 </VBox>
