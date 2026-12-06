@@ -17,6 +17,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 
 import javafx.application.Platform;
@@ -202,16 +203,20 @@ abstract class TeamPossessionPanelSupport {
             return (Label) root.lookup("#subtitleLabel");
         }
 
-        Parent stateContainer() {
-            return (Parent) root.lookup("#stateContainer");
+        DataStateView possessionState() {
+            return (DataStateView) root.lookup("#possessionState");
         }
 
         ProgressIndicator loadingIndicator() {
-            return (ProgressIndicator) root.lookup("#loadingIndicator");
+            return (ProgressIndicator) possessionState().lookup(".data-state-indicator");
         }
 
         Label statusLabel() {
-            return (Label) root.lookup("#statusMessageLabel");
+            return (Label) possessionState().lookup(".data-state-message");
+        }
+
+        Button retryButton() {
+            return (Button) possessionState().lookup(".data-state-retry");
         }
 
         Parent comparisonContainer() {

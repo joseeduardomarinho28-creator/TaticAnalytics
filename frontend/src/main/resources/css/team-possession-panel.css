@@ -38,46 +38,12 @@
 
 .refresh-button:focused,
 .possession-bar:focused,
-.state-message:focused,
 .unattributed-note:focused {
     -fx-effect: dropshadow(gaussian, #2563eb, 4, 0.6, 0, 0);
 }
 
 .refresh-button:disabled {
     -fx-opacity: 0.6;
-}
-
-.state-banner {
-    -fx-background-color: #f8fafc;
-    -fx-border-color: #e2e8f0;
-    -fx-border-width: 1;
-    -fx-border-radius: 8;
-    -fx-background-radius: 8;
-    -fx-padding: 12 14 12 14;
-}
-
-.state-banner.state-loading {
-    -fx-background-color: #eff6ff;
-    -fx-border-color: #bfdbfe;
-}
-
-.state-banner.state-empty {
-    -fx-background-color: #f8fafc;
-    -fx-border-color: #cbd5e1;
-}
-
-.state-banner.state-error {
-    -fx-background-color: #fef2f2;
-    -fx-border-color: #fecaca;
-}
-
-.state-message {
-    -fx-font-size: 13px;
-    -fx-text-fill: #334155;
-}
-
-.state-banner.state-error .state-message {
-    -fx-text-fill: #991b1b;
 }
 
 .team-swatch {

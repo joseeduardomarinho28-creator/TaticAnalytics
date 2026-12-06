@@ -12,7 +12,7 @@ import com.fasterxml.jackson.databind.KeyDeserializer;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TeamPossessionSummary;
 
@@ -21,15 +21,12 @@ import javafx.beans.binding.BooleanExpression;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
-import javafx.scene.AccessibleAttribute;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressIndicator;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
@@ -64,10 +61,6 @@ public class TeamPossessionController {
 
     private static final System.Logger LOGGER = System.getLogger(TeamPossessionController.class.getName());
 
-    private static final String STATE_LOADING_CLASS = "state-loading";
-    private static final String STATE_EMPTY_CLASS = "state-empty";
-    private static final String STATE_ERROR_CLASS = "state-error";
-
     private static final String BAR_LEFT_CLASS = "bar-segment-left";
     private static final String BAR_RIGHT_CLASS = "bar-segment-right";
     private static final String BAR_FULL_CLASS = "bar-segment-full";
@@ -93,13 +86,7 @@ public class TeamPossessionController {
     @FXML
     private Button refreshButton;
     @FXML
-    private HBox stateContainer;
-    @FXML
-    private ProgressIndicator loadingIndicator;
-    @FXML
-    private Label statusMessageLabel;
-    @FXML
-    private VBox comparisonContainer;
+    private DataStateView possessionState;
     @FXML
     private Label team1PercentageLabel;
     @FXML
@@ -138,6 +125,8 @@ public class TeamPossessionController {
 
     @FXML
     private void initialize() {
+        Node comparison = possessionState.getContent();
+        comparison.managedProperty().bind(comparison.visibleProperty());
         ObservableValue<Boolean> windowShowing = rootPane.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
@@ -228,6 +217,7 @@ public class TeamPossessionController {
                 () -> resolveApiClient().getPossessionPerTeam(requestedRadius),
                 response -> handleLoadSuccess(version, response),
                 error -> handleLoadFailure(version, error));
+        possessionState.setOnRetry(this::handleRefresh);
         showLoadingState();
     }
 
@@ -239,6 +229,7 @@ public class TeamPossessionController {
         invalidatePendingTask();
         loadRequested = false;
         refreshButton.setDisable(false);
+        possessionState.setOnRetry(null);
         renderRawPossession(rawPossession);
     }
 
@@ -254,6 +245,10 @@ public class TeamPossessionController {
         hasSettledState = true;
         invalidatePendingTask();
         showIdleState();
+    }
+
+    Task<Map<Integer, Double>> pendingQuery() {
+        return pendingTask;
     }
 
     @FXML
@@ -328,7 +323,7 @@ public class TeamPossessionController {
         refreshButton.setDisable(false);
         currentSummary = null;
         hasSettledState = true;
-        showBannerState(STATE_ERROR_CLASS, ApiErrorTranslator.report(error), false);
+        possessionState.showFailure(error);
     }
 
     private void renderRawPossession(Map<Integer, Double> rawPossession) {
@@ -341,7 +336,7 @@ public class TeamPossessionController {
             currentSummary = null;
             hasSettledState = true;
             setDetailNote("");
-            showBannerState(STATE_ERROR_CLASS, INVALID_DATA_MESSAGE, false);
+            possessionState.showError(INVALID_DATA_MESSAGE);
             return;
         }
         applySummary(summary);
@@ -353,17 +348,10 @@ public class TeamPossessionController {
         updateDetailNote(summary);
 
         switch (summary.state()) {
-            case EMPTY -> {
-                showBannerState(STATE_EMPTY_CLASS, EMPTY_MESSAGE, false);
-            }
-            case ZERO_TOTAL -> {
-                showBannerState(STATE_EMPTY_CLASS, ZERO_POSSESSION_MESSAGE, false);
-            }
-            case NO_COMPARABLE_TEAMS -> {
-                showBannerState(STATE_EMPTY_CLASS, NO_COMPARABLE_TEAMS_MESSAGE, false);
-            }
+            case EMPTY -> possessionState.showEmpty(EMPTY_MESSAGE);
+            case ZERO_TOTAL -> possessionState.showEmpty(ZERO_POSSESSION_MESSAGE);
+            case NO_COMPARABLE_TEAMS -> possessionState.showEmpty(NO_COMPARABLE_TEAMS_MESSAGE);
             case AVAILABLE -> {
-                hideBannerState();
                 team1PercentageLabel.setText(summary.team1PercentageText());
                 team2PercentageLabel.setText(summary.team2PercentageText());
                 team1TimeLabel.setText(summary.team1DurationText());
@@ -375,7 +363,11 @@ public class TeamPossessionController {
                         + team1PercentageLabel.getText() + ", " + team1TimeLabel.getText()
                         + ". Time 2, " + team2PercentageLabel.getText() + ", " + team2TimeLabel.getText()
                         + ". Total atribuído, " + totalAttributedTimeLabel.getText() + ".");
-                setComparisonVisible(true);
+                possessionState.showContent();
+                Scene scene = possessionState.getScene();
+                if (scene != null && scene.getFocusOwner() == possessionState) {
+                    possessionBar.requestFocus();
+                }
             }
         }
     }
@@ -440,39 +432,14 @@ public class TeamPossessionController {
 
     private void showLoadingState() {
         refreshButton.setDisable(true);
-        showBannerState(STATE_LOADING_CLASS, LOADING_MESSAGE, true);
+        possessionState.showLoading(LOADING_MESSAGE, true);
     }
 
     private void showIdleState() {
         refreshButton.setDisable(false);
         setDetailNote("");
-        showBannerState(null, IDLE_MESSAGE, false);
+        // The shared view has four display states. Use its text-only loading layout for idle.
+        possessionState.showLoading(IDLE_MESSAGE, false);
         unattributedNoteLabel.setText(DEFAULT_UNATTRIBUTED_NOTE);
-    }
-
-    private void showBannerState(String stateClass, String message, boolean loading) {
-        setComparisonVisible(false);
-        stateContainer.getStyleClass().removeAll(STATE_LOADING_CLASS, STATE_EMPTY_CLASS, STATE_ERROR_CLASS);
-        if (stateClass != null) {
-            stateContainer.getStyleClass().add(stateClass);
-        }
-        loadingIndicator.setVisible(loading);
-        loadingIndicator.setManaged(loading);
-        stateContainer.setVisible(true);
-        stateContainer.setManaged(true);
-        statusMessageLabel.setText(message);
-        statusMessageLabel.notifyAccessibleAttributeChanged(AccessibleAttribute.TEXT);
-    }
-
-    private void hideBannerState() {
-        loadingIndicator.setVisible(false);
-        loadingIndicator.setManaged(false);
-        stateContainer.setVisible(false);
-        stateContainer.setManaged(false);
-    }
-
-    private void setComparisonVisible(boolean visible) {
-        comparisonContainer.setVisible(visible);
-        comparisonContainer.setManaged(visible);
     }
 }
