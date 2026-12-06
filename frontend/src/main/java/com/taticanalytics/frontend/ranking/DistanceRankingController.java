@@ -7,6 +7,7 @@ import java.util.function.Function;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
+import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
@@ -36,6 +37,14 @@ import javafx.stage.Window;
  * cancelled and its queued callbacks are discarded when the component or any ancestor is
  * hidden, detached from the scene, or its window closes. Showing the component again leaves
  * it idle and ready to load. All methods must be called on the JavaFX Application Thread.
+ *
+ * <p>The table is wrapped in a {@link DataStateView}. An idle or cancelled component shows its
+ * empty table, a list without players shows the empty state, and a failed player list shows the
+ * error state, whose retry button starts this ranking's load again. A load makes one statistics
+ * request per eligible player, and their failures are partial results rather than the error state:
+ * once every request settles, the table is shown with the failed players marked and unranked, the
+ * status describes the first failure, which alone is logged, and the load button repeats the whole
+ * load. This also applies when every statistics request fails.
  */
 public final class DistanceRankingController {
     /** Matches the size of the {@link ApiTasks} pool, so other screens wait behind one request at most. */
@@ -58,6 +67,8 @@ public final class DistanceRankingController {
     private ProgressBar progressBar;
     @FXML
     private Label statusLabel;
+    @FXML
+    private DataStateView rankingState;
     @FXML
     private TableView<RankingEntry> table;
     @FXML
@@ -87,6 +98,11 @@ public final class DistanceRankingController {
 
     @FXML
     private void initialize() {
+        // Outside the content state the view carries the status text, so it is not shown twice.
+        statusLabel.visibleProperty().bind(rankingState.stateProperty().isEqualTo(DataStateView.State.CONTENT));
+        statusLabel.managedProperty().bind(statusLabel.visibleProperty());
+        rankingState.setOnRetry(this::load);
+        rankingState.showContent();
         bind(positionColumn, RankingText::position);
         bind(playerColumn, RankingText::player);
         bind(teamColumn, RankingText::team);
@@ -142,12 +158,12 @@ public final class DistanceRankingController {
     public void load() {
         table.getItems().clear();
         setLoading(true);
-        statusLabel.setText(LISTING);
+        showProgress(LISTING);
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         loader.load(new RankingLoader.Listener() {
             @Override
             public void onProgress(int completed, int total) {
-                statusLabel.setText(RankingText.progress(completed, total));
+                showProgress(RankingText.progress(completed, total));
                 progressBar.setProgress((double) completed / total);
             }
 
@@ -156,13 +172,21 @@ public final class DistanceRankingController {
                 // One log entry per load is enough; the rows already mark every failed player.
                 String failure = result.firstFailure() == null ? "" : ApiErrorTranslator.report(result.firstFailure());
                 table.getItems().setAll(result.entries());
-                statusLabel.setText(RankingText.summary(result, failure));
+                String summary = RankingText.summary(result, failure);
+                statusLabel.setText(summary);
+                if (result.entries().isEmpty()) {
+                    rankingState.showEmpty(summary);
+                } else {
+                    rankingState.showContent();
+                }
                 setLoading(false);
             }
 
             @Override
             public void onListFailure(Throwable error) {
-                statusLabel.setText(ApiErrorTranslator.report(error));
+                String message = ApiErrorTranslator.report(error);
+                statusLabel.setText(message);
+                rankingState.showError(message);
                 setLoading(false);
             }
         });
@@ -188,7 +212,14 @@ public final class DistanceRankingController {
     private void stop(String message) {
         loader.cancel();
         statusLabel.setText(message);
+        rankingState.showContent();
         setLoading(false);
+    }
+
+    /** The progress bar above the view replaces its spinner. */
+    private void showProgress(String message) {
+        statusLabel.setText(message);
+        rankingState.showLoading(message, false);
     }
 
     private void setLoading(boolean loading) {
