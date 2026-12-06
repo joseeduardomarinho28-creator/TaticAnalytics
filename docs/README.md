@@ -4,6 +4,8 @@
 
 This guide covers the Java analytics core and the tracking JSON it receives. The [CV pipeline guide](../cv_pipeline/README.md) covers Python setup, video inspection, pitch calibration, single-frame detection, export, and validation.
 
+To learn from the project, or to build a similar one, follow the [study guide](study-guide/README.md).
+
 ## Table of Contents
 
 - [Overview](#overview)
