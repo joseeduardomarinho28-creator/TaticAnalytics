@@ -9,6 +9,7 @@ import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
@@ -18,12 +19,15 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.ScrollPane;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 
 public class HomeController {
     private static final System.Logger LOGGER = System.getLogger(HomeController.class.getName());
 
+    @FXML
+    private ScrollPane root;
     @FXML
     private ComboBox<TrackedEntitySummary> playerSelector;
     @FXML
@@ -32,8 +36,13 @@ public class HomeController {
     private Button analyzeButton;
     @FXML
     private Button retryButton;
+    @FXML
+    private Label matchLabel;
+    @FXML
+    private Button sampleButton;
 
     private SceneManager sceneManager;
+    private String matchId;
     private AnalyticsApiClient apiClient;
     private ObservableValue<Boolean> showing;
     private Task<List<TrackedEntitySummary>> pendingQuery;
@@ -63,13 +72,22 @@ public class HomeController {
         playerSelector.disableProperty().bind(Bindings.isEmpty(playerSelector.getItems()));
         analyzeButton.disableProperty().bind(playerSelector.valueProperty().isNull());
         retryButton.managedProperty().bind(retryButton.visibleProperty());
+        sampleButton.managedProperty().bind(sampleButton.visibleProperty());
 
-        showing = statusLabel.sceneProperty()
+        showing = root.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
                 .orElse(false);
         showing.addListener((observable, wasShowing, isShowing) -> {
             if (isShowing) {
+                if (matchId != null) {
+                    // The ScrollPane skin attaches its content after the scene changes.
+                    Platform.runLater(() -> {
+                        if (showing.getValue()) {
+                            matchLabel.requestFocus();
+                        }
+                    });
+                }
                 loadPlayers();
             } else {
                 cancelQuery();
@@ -78,7 +96,14 @@ public class HomeController {
     }
 
     public void setSceneManager(SceneManager sceneManager) {
+        configure(sceneManager, null);
+    }
+
+    public void configure(SceneManager sceneManager, String matchId) {
         this.sceneManager = sceneManager;
+        this.matchId = matchId;
+        matchLabel.setText(formatMatch(matchId));
+        sampleButton.setVisible(matchId != null);
     }
 
     Task<List<TrackedEntitySummary>> pendingQuery() {
@@ -97,9 +122,10 @@ public class HomeController {
         retryButton.setVisible(false);
         statusLabel.setText("Carregando jogadores…");
 
+        String requestedMatchId = matchId;
         long version = ++queryVersion;
         pendingQuery = ApiTasks.submit(
-                () -> apiClient().listEntities().stream()
+                () -> apiClient().forMatch(requestedMatchId).listEntities().stream()
                         .filter(entity -> "player".equals(entity.type()))
                         .toList(),
                 players -> showPlayers(version, players),
@@ -127,11 +153,18 @@ public class HomeController {
         return "Jogador " + player.id() + " (" + team + ")";
     }
 
+    static String formatMatch(String matchId) {
+        return matchId == null ? "Partida de amostra" : "Partida enviada " + matchId;
+    }
+
     private void showPlayers(long version, List<TrackedEntitySummary> players) {
         if (version == queryVersion) {
             pendingQuery = null;
             playerSelector.getItems().setAll(players);
             statusLabel.setText(players.isEmpty() ? "Nenhum jogador encontrado nesta partida." : "");
+            if (!players.isEmpty() && matchLabel == root.getScene().getFocusOwner()) {
+                playerSelector.requestFocus();
+            }
         }
     }
 
@@ -139,7 +172,10 @@ public class HomeController {
         if (version == queryVersion) {
             pendingQuery = null;
             statusLabel.setText(ApiErrorTranslator.report(error));
-            retryButton.setVisible(true);
+            retryButton.setVisible(!ApiErrorTranslator.isUnavailableMatch(error));
+            if (matchLabel == root.getScene().getFocusOwner()) {
+                statusLabel.requestFocus();
+            }
         }
     }
 
@@ -161,6 +197,16 @@ public class HomeController {
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open match upload.", error);
             statusLabel.setText("Não foi possível abrir o envio de partida. Tente novamente.");
+        }
+    }
+
+    @FXML
+    private void handleSample() {
+        try {
+            sceneManager.showDashboard(null);
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
+            statusLabel.setText("Não foi possível voltar para a partida de amostra. Tente novamente.");
         }
     }
 

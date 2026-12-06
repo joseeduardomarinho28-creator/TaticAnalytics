@@ -20,6 +20,7 @@ public class SceneManager {
     private final Stage stage;
     private final Object apiClientLock = new Object();
     private volatile AnalyticsApiClient apiClient;
+    private String selectedMatchId;
 
     public SceneManager(Stage stage) {
         if (stage == null) {
@@ -43,11 +44,17 @@ public class SceneManager {
     }
 
     public void show(String fxmlPath) throws IOException {
-        show(fxmlPath, null, List.of());
+        show(fxmlPath, null, List.of(), selectedMatchId);
     }
 
     public void showHome() throws IOException {
         show("/fxml/home.fxml");
+    }
+
+    /** Opens the dashboard for an uploaded match, or for the sample when matchId is null. */
+    public void showDashboard(String matchId) throws IOException {
+        show("/fxml/home.fxml", null, List.of(), matchId);
+        selectedMatchId = matchId;
     }
 
     public void showMatchUpload() throws IOException {
@@ -59,10 +66,11 @@ public class SceneManager {
     }
 
     public void showPlayerAnalysis(int playerId, List<TrackedEntitySummary> players) throws IOException {
-        show("/fxml/player-analysis.fxml", playerId, players);
+        show("/fxml/player-analysis.fxml", playerId, players, selectedMatchId);
     }
 
-    private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players) throws IOException {
+    private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId)
+            throws IOException {
         if (fxmlPath == null || fxmlPath.isBlank()) {
             throw new IllegalArgumentException("O caminho do FXML não pode ser nulo ou vazio.");
         }
@@ -82,14 +90,14 @@ public class SceneManager {
         }
 
         if (loader.getController() instanceof HomeController home) {
-            home.setSceneManager(this);
+            home.configure(this, matchId);
         } else if (loader.getController() instanceof MatchUploadController upload) {
             upload.setSceneManager(this);
         } else if (loader.getController() instanceof PlayerAnalysisController analysis) {
             if (playerId == null) {
                 throw new IllegalArgumentException("Informe o ID do jogador para abrir a análise.");
             }
-            analysis.configure(this, playerId, players);
+            analysis.configure(this, playerId, players, matchId);
         }
 
         Scene scene = stage.getScene();

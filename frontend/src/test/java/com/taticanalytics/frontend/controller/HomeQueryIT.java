@@ -570,6 +570,7 @@ class HomeQueryIT {
             }
             Task<List<TrackedEntitySummary>> query = controller.pendingQuery();
             assertNotNull(query, "Showing Home should start a background query");
+            root.applyCss();
             return new LoadedHome(
                     playerSelector(stage),
                     label(stage, "#statusLabel"),

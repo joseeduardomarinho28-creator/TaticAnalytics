@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.client.ApiClientException;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.HeatmapGrid;
@@ -131,7 +132,6 @@ public final class PlayerHeatmapView extends VBox {
         rows.valueProperty().addListener((observable, previous, current) -> reload());
         cols.valueProperty().addListener((observable, previous, current) -> reload());
 
-        dataState.setOnRetry(this::reload);
         dataState.showEmpty(NO_PLAYER);
         status.visibleProperty().bind(dataState.stateProperty().isEqualTo(DataStateView.State.CONTENT));
 
@@ -209,6 +209,9 @@ public final class PlayerHeatmapView extends VBox {
             }
         }, error -> {
             if (complete(version)) {
+                boolean matchUnavailable = ApiErrorTranslator.isUnavailableMatch(error);
+                dataState.setOnRetry(matchUnavailable ? null : this::reload);
+                refresh.setDisable(matchUnavailable);
                 dataState.showFailure(error);
             }
         });
