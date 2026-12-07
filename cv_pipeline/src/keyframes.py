@@ -8,10 +8,12 @@ updated ``manifest.json`` so sessions can pause and resume without losing work.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
@@ -23,18 +25,21 @@ import cv2
 import numpy as np
 
 from calibrate_click import (
-    add_banner,
+    LiveSelectionViewer,
     ascii_text,
     collect_clicks,
-    destroy_window_safely,
     get_max_display_size,
-    resize_for_display,
+    show_zoomable_window_and_wait,
 )
 from calibration import (
     CalibrationPoint,
     CalibrationResult,
     calculate_homography,
+    draw_calibration_points,
     draw_field_overlay,
+    field_geometry_issues,
+    orientation_issues,
+    pixel_geometry_issues,
     save_calibration,
 )
 from config import PitchConfig
@@ -45,6 +50,7 @@ from video_io import open_frames
 MANIFEST_SCHEMA_VERSION = 1
 MANIFEST_FILENAME = "manifest.json"
 FIELD_MAP_FILENAME = "mapa_pontos_campo.png"
+BACKUPS_DIRNAME = "backups"
 DEFAULT_KEYFRAME_COUNT = 12
 VALID_STATES = ("pendente", "feito", "pulado", "rejeitado")
 _DEFAULT_PITCH = PitchConfig()
@@ -99,6 +105,7 @@ NAME_TO_INDEX: dict[str, int] = {name: idx for idx, name, _ in POINT_CATALOG}
 CLICK_LABELS: dict[str, str] = {
     name: f"#{idx} {desc} ({name})" for idx, name, desc in POINT_CATALOG
 }
+OVERLAY_LABELS: dict[str, str] = {name: f"#{idx} {name}" for idx, name, _ in POINT_CATALOG}
 
 ASCII_FIELD_MAP = """\
 Mapa dos pontos do campo (105 m x 68 m, vista da câmera principal)
@@ -258,9 +265,24 @@ def load_manifest(target: str | Path) -> tuple[Path, dict[str, Any]]:
     manifest_path = resolve_manifest_path(target)
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Manifesto não encontrado: {manifest_path}")
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        backups_dir = manifest_path.parent / BACKUPS_DIRNAME
+        hint = (
+            f" Verifique se há cópia anterior em {backups_dir}."
+            if backups_dir.is_dir()
+            else " Extraia novamente com --force se necessário."
+        )
+        raise ValueError(
+            f"Manifesto corrompido ou ilegível ({manifest_path}): {error}.{hint}"
+        ) from error
+    if not isinstance(data, dict):
+        raise ValueError(f"Manifesto corrompido ({manifest_path}): raiz JSON deve ser um objeto.")
     if data.get("schema_version") != MANIFEST_SCHEMA_VERSION:
         raise ValueError(f"Versão de manifesto não suportada: {data.get('schema_version')!r}")
+    if not isinstance(data.get("keyframes"), list):
+        raise ValueError(f"Manifesto corrompido ({manifest_path}): campo 'keyframes' inválido.")
     return manifest_path, data
 
 
@@ -271,10 +293,76 @@ def save_manifest(manifest_path: Path, data: dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp_name, manifest_path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
+
+
+def _write_image_atomic(destination: Path, image: np.ndarray) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    suffix = destination.suffix or ".png"
+    fd, tmp_name = tempfile.mkstemp(prefix=".img-", suffix=suffix, dir=destination.parent)
+    os.close(fd)
+    try:
+        if not cv2.imwrite(tmp_name, image):
+            raise OSError(f"Não foi possível gravar a imagem em {destination}")
+        os.replace(tmp_name, destination)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def _unique_backup_dir(base_dir: Path, label: str) -> Path:
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    root = base_dir / BACKUPS_DIRNAME
+    root.mkdir(parents=True, exist_ok=True)
+    candidate = root / f"{stamp}_{label}"
+    counter = 2
+    while candidate.exists():
+        candidate = root / f"{stamp}_{label}_{counter}"
+        counter += 1
+    candidate.mkdir(parents=True, exist_ok=False)
+    return candidate
+
+
+def _backup_for_extract(destination: Path) -> Path:
+    backup_dir = _unique_backup_dir(destination, "extract")
+    manifest_path = destination / MANIFEST_FILENAME
+    if manifest_path.is_file():
+        shutil.copy2(manifest_path, backup_dir / MANIFEST_FILENAME)
+    calibrations_dir = destination / "calibrations"
+    if calibrations_dir.is_dir():
+        shutil.move(str(calibrations_dir), str(backup_dir / "calibrations"))
+    frames_dir = destination / "frames"
+    if frames_dir.is_dir():
+        shutil.copytree(frames_dir, backup_dir / "frames")
+    return backup_dir
+
+
+def _backup_frame_calibration(base_dir: Path, entry: dict[str, Any], action: str) -> Path:
+    frame_index = entry["frame_index"]
+    backup_dir = _unique_backup_dir(base_dir, f"frame_{frame_index:06d}_{action}")
+    manifest_path = base_dir / MANIFEST_FILENAME
+    if manifest_path.is_file():
+        shutil.copy2(manifest_path, backup_dir / MANIFEST_FILENAME)
+    for key in ("calibration", "overlay"):
+        rel = entry.get(key)
+        if rel:
+            src = base_dir / rel
+            if src.is_file():
+                shutil.copy2(src, backup_dir / src.name)
+    return backup_dir
+
+
+def _confirm_sim(prompt_fn: Callable[[str], str], message: str) -> bool:
+    try:
+        answer = prompt_fn(message).strip().lower()
+    except (KeyboardInterrupt, EOFError):
+        return False
+    return answer == "sim"
 
 
 def extract_keyframes(
@@ -285,6 +373,7 @@ def extract_keyframes(
     interval: int | None = None,
     frames: Sequence[int] | None = None,
     force: bool = False,
+    prompt_fn: Callable[[str], str] = input,
 ) -> Path:
     """Extract selected keyframes as lossless PNGs and write ``manifest.json``."""
     metadata = inspect_video(video_path)
@@ -293,11 +382,28 @@ def extract_keyframes(
     )
     destination = Path(output_dir).expanduser() if output_dir else default_output_dir(metadata.path)
     manifest_path = destination / MANIFEST_FILENAME
-    if manifest_path.exists() and not force:
-        raise FileExistsError(
-            f"Já existe um manifesto em {manifest_path}. "
-            "Use --force para sobrescrever ou informe outra pasta em --output."
-        )
+    if manifest_path.exists():
+        if not force:
+            raise FileExistsError(
+                f"Já existe um manifesto em {manifest_path}. "
+                "Use --force para sobrescrever (com backup automático e confirmação) "
+                "ou informe outra pasta em --output."
+            )
+        try:
+            _, existing = load_manifest(manifest_path)
+            print(
+                f"AVISO: manifesto existente em {manifest_path}: {format_status_summary(existing)}"
+            )
+        except ValueError as err:
+            print(f"AVISO: manifesto existente parece corrompido ({err}).")
+        if not _confirm_sim(
+            prompt_fn,
+            "Sobrescrever este manifesto e mover calibrações antigas para backups/? "
+            "Digite 'sim' para confirmar: ",
+        ):
+            raise RuntimeError("Extração cancelada pelo usuário; nenhum arquivo foi alterado.")
+        backup_dir = _backup_for_extract(destination)
+        print(f"Backup automático salvo em: {backup_dir}")
 
     frames_dir = destination / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
@@ -311,8 +417,7 @@ def extract_keyframes(
                 continue
             rel_image = f"frames/frame_{frame_index:06d}.png"
             image_path = destination / rel_image
-            if not cv2.imwrite(str(image_path), frame):
-                raise OSError(f"Não foi possível salvar o quadro em {image_path}")
+            _write_image_atomic(image_path, frame)
             entries.append(
                 {
                     "frame_index": frame_index,
@@ -333,9 +438,7 @@ def extract_keyframes(
     if len(entries) != len(indices):
         raise RuntimeError(f"Esperados {len(indices)} quadros-chave, mas salvos {len(entries)}")
 
-    map_path = destination / FIELD_MAP_FILENAME
-    if not cv2.imwrite(str(map_path), render_field_map()):
-        raise OSError(f"Não foi possível salvar o mapa do campo em {map_path}")
+    _write_image_atomic(destination / FIELD_MAP_FILENAME, render_field_map())
 
     mode = "frames" if frames is not None else ("interval" if interval is not None else "count")
     mode_value: Any = (
@@ -424,9 +527,8 @@ def reliability_issues(
     *,
     max_rmse_metres: float = _DEFAULT_PITCH.max_rmse_metres,
     min_inliers: int = _DEFAULT_PITCH.min_inliers,
+    image_size: tuple[int, int] | None = None,
 ) -> list[str]:
-    if result.is_reliable(max_rmse_metres=max_rmse_metres, min_inliers=min_inliers):
-        return []
     issues: list[str] = []
     inlier_count = sum(result.inliers)
     if inlier_count < min_inliers:
@@ -435,7 +537,15 @@ def reliability_issues(
         issues.append(
             f"RMSE de {result.rmse_metres:.3f} m acima do limite de {max_rmse_metres:.3f} m"
         )
-    return issues or ["calibração reprovada pelo critério de confiabilidade"]
+    issues.extend(orientation_issues(result))
+
+    active = [point for point, inlier in zip(result.points, result.inliers, strict=True) if inlier]
+    if len(active) < 4:
+        active = list(result.points)
+    issues.extend(field_geometry_issues([pt.metre for pt in active]))
+    if image_size is not None:
+        issues.extend(pixel_geometry_issues([pt.pixel for pt in active], image_size))
+    return issues
 
 
 def evaluate_calibration(
@@ -452,49 +562,27 @@ def evaluate_calibration(
         for name, click in zip(names, clicks, strict=True)
     ]
     result = calculate_homography(points, ransac_threshold)
-    issues = reliability_issues(result, max_rmse_metres=max_rmse_metres, min_inliers=min_inliers)
+    height, width = image.shape[:2]
+    issues = reliability_issues(
+        result,
+        max_rmse_metres=max_rmse_metres,
+        min_inliers=min_inliers,
+        image_size=(width, height),
+    )
     overlay = draw_field_overlay(image, result.matrix)
+    overlay = draw_calibration_points(overlay, result, labels=OVERLAY_LABELS)
     return result, overlay, issues
-
-
-def _show_window_and_wait(
-    window_name: str,
-    image: np.ndarray,
-    banner: Sequence[str],
-    key_map: dict[int, str],
-    *,
-    max_display_size: tuple[int, int] | None = None,
-    bg_color: tuple[int, int, int] = (20, 20, 20),
-    text_color: tuple[int, int, int] = (0, 255, 255),
-    close_action: str = "quit",
-) -> str:
-    bar_height = 12 + 24 * len(banner) if banner else 0
-    max_w, max_h = max_display_size or get_max_display_size()
-    display_img, transform = resize_for_display(image, (max_w, max(200, max_h - bar_height)))
-    canvas, _ = add_banner(display_img, banner, bg_color=bg_color, text_color=text_color)
-    cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
-    cv2.resizeWindow(window_name, transform.display_width, transform.display_height + bar_height)
-    try:
-        while True:
-            cv2.imshow(window_name, canvas)
-            key = cv2.waitKey(30) & 0xFF
-            if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
-                return close_action
-            if key in key_map:
-                return key_map[key]
-    finally:
-        destroy_window_safely(window_name)
 
 
 def _default_preview_frame(
     image: np.ndarray, header: str, max_display_size: tuple[int, int] | None
 ) -> str:
-    return _show_window_and_wait(
+    return show_zoomable_window_and_wait(
         "TaticAnalytics - Quadro",
         image,
         [
             header,
-            "Veja as linhas | ENTER/ESPACO: escolher pontos | M: mapa | P: pular | ESC: sair",
+            "Veja as linhas | Roda/+/-: zoom | ENTER: pontos | M: mapa | P: pular | ESC: sair",
         ],
         {
             10: "continue",
@@ -513,7 +601,7 @@ def _default_preview_frame(
 
 
 def _default_show_field_map(max_display_size: tuple[int, int] | None) -> None:
-    _show_window_and_wait(
+    show_zoomable_window_and_wait(
         "TaticAnalytics - Mapa do campo",
         render_field_map(),
         ["Mapa dos 39 pontos | Pressione ENTER, ESPACO ou ESC para fechar"],
@@ -534,6 +622,8 @@ def _default_review_overlay(
         f"RMSE: {result.rmse_metres:.3f} m | Max: {result.max_error_metres:.3f} m | "
         f"Inliers: {sum(result.inliers)}/{len(result.inliers)}"
     )
+    if len(result.points) == 4:
+        metrics += " | AVISO: 4 pontos sempre dao RMSE 0 (prefira 6-8)"
     base_keys = {
         ord("r"): "redo",
         ord("R"): "redo",
@@ -547,9 +637,9 @@ def _default_review_overlay(
         banner = [
             f"{header} - REJEITADA (nao confiavel): {'; '.join(issues)}",
             metrics,
-            "R: repetir quadro | J: marcar rejeitado e avancar | P: pular | ESC: sair",
+            "Roda/+/-: zoom | R: repetir quadro | J: marcar rejeitado | P: pular | ESC: sair",
         ]
-        return _show_window_and_wait(
+        return show_zoomable_window_and_wait(
             "TaticAnalytics - Revisao",
             overlay,
             banner,
@@ -561,10 +651,10 @@ def _default_review_overlay(
 
     banner = [
         f"{header} - CONFIAVEL | {metrics}",
-        "Confira as linhas amarelas e o marcador (0,0) vermelho no canto superior esquerdo",
-        "ENTER: aceitar e salvar | R: repetir | J: rejeitar | P: pular | ESC: sair",
+        "Confira linhas amarelas, rotulos dos cliques e marcador (0,0) vermelho no topo esquerdo",
+        "ENTER: salvar | Roda/+/-: zoom | R: repetir | J: rejeitar | P: pular | ESC: sair",
     ]
-    return _show_window_and_wait(
+    return show_zoomable_window_and_wait(
         "TaticAnalytics - Revisao",
         overlay,
         banner,
@@ -600,6 +690,11 @@ def _print_errors(result: CalibrationResult, issues: Sequence[str]) -> None:
         f"RMSE: {result.rmse_metres:.3f} m | Máximo: {result.max_error_metres:.3f} m | "
         f"Inliers: {sum(result.inliers)}/{len(result.inliers)}"
     )
+    if len(result.points) == 4:
+        print(
+            "AVISO: com apenas 4 pontos o RMSE é matematicamente sempre 0 e NÃO detecta "
+            "erro de clique. Prefira 6 a 8 pontos e confira visualmente todas as linhas!"
+        )
     if issues:
         print(f"CALIBRAÇÃO NÃO CONFIÁVEL (rejeitada automaticamente): {'; '.join(issues)}")
 
@@ -621,6 +716,7 @@ def run_session(
     | None = None,
     review_fn: Callable[[np.ndarray, CalibrationResult, Sequence[str], str], str] | None = None,
     show_map_fn: Callable[[], None] | None = None,
+    selection_viewer_factory: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Run an interactive, resumable batch calibration session over a manifest."""
     manifest_path, manifest = load_manifest(target)
@@ -646,7 +742,26 @@ def run_session(
         print(format_status_summary(manifest))
         return manifest
 
-    preview = preview_fn or (lambda img, hdr: _default_preview_frame(img, hdr, max_display_size))
+    done_targets = [item for item in queue if item.get("status") == "feito"]
+    if done_targets:
+        summary_done = ", ".join(
+            f"frame {item['frame_index']} (RMSE={item['rmse_metres']:.3f}m)"
+            if item.get("rmse_metres") is not None
+            else f"frame {item['frame_index']}"
+            for item in done_targets
+        )
+        print(f"AVISO: os seguintes quadros já estão calibrados como 'feito': {summary_done}")
+        if not _confirm_sim(
+            prompt_fn,
+            "Um backup automático será criado antes de qualquer alteração. "
+            "Digite 'sim' para recalibrar estes quadros: ",
+        ):
+            print("Sessão cancelada; nenhuma calibração foi alterada.")
+            return manifest
+
+    use_live_viewer = preview_fn is None or selection_viewer_factory is not None
+    viewer_factory = selection_viewer_factory or LiveSelectionViewer
+    field_map_image = render_field_map() if use_live_viewer else None
     show_map = show_map_fn or (lambda: _default_show_field_map(max_display_size))
     click = click_fn or (
         lambda img, pts, hdr: collect_clicks(
@@ -665,6 +780,11 @@ def run_session(
     print(ASCII_FIELD_MAP)
     print(f"\nMapa visual também salvo em: {base_dir / FIELD_MAP_FILENAME}")
     print(f"Quadros nesta sessão: {len(queue)} | {format_status_summary(manifest)}")
+    if allow_four:
+        print(
+            "AVISO: --allow-four ativo. Com 4 pontos o RMSE é sempre 0 e não acusa clique errado; "
+            "prefira sempre 6 a 8 pontos."
+        )
 
     last_points: list[str] = [
         name for name in manifest.get("last_points", []) if name in FIELD_POINTS
@@ -676,9 +796,71 @@ def run_session(
         return manifest
 
     def _skip(item: dict[str, Any]) -> None:
+        if item.get("status") == "feito":
+            print(
+                f"Quadro {item['frame_index']} mantido como feito (calibração anterior preservada)."
+            )
+            return
         item["status"] = "pulado"
         save_manifest(manifest_path, manifest)
-        print(f"Quadro {item['frame_index']} marcado como pulado.")
+        print(
+            f"Quadro {item['frame_index']} marcado como pulado "
+            "(para retomar depois, use --include-skipped)."
+        )
+
+    def _prompt_points_loop(
+        entry: dict[str, Any], live_viewer: Any | None
+    ) -> tuple[str, list[str]]:
+        while True:
+            if last_points:
+                print(f"Seleção anterior: {format_selected_points(last_points)}")
+                print(
+                    "Confira no quadro se todos esses pontos ainda aparecem antes de apertar ENTER."
+                )
+                prompt_msg = (
+                    "Digite 6-8 números/nomes, ENTER para reutilizar "
+                    "(l=lista, m=mapa, v=ver quadro, p=pular, s=sair): "
+                )
+            else:
+                prompt_msg = (
+                    "Digite 6-8 números/nomes separados por vírgula "
+                    "(l=lista, m=mapa, v=ver quadro, p=pular, s=sair): "
+                )
+            raw = prompt_fn(prompt_msg).strip()
+            low = raw.lower()
+            if low in {"l", "lista"}:
+                print(ASCII_FIELD_MAP)
+                print(format_point_list())
+                continue
+            if low in {"m", "mapa"}:
+                if live_viewer is not None:
+                    live_viewer.reopen_map()
+                else:
+                    show_map()
+                continue
+            if low in {"v", "ver"}:
+                if live_viewer is not None:
+                    live_viewer.reopen_frame()
+                    continue
+                return "preview", []
+            if low in {"p", "pular"}:
+                _skip(entry)
+                return "skip", []
+            if low in {"s", "sair", "q"}:
+                return "quit", []
+            try:
+                chosen = parse_point_selection(
+                    raw, allow_four=allow_four, previous=last_points or None
+                )
+            except ValueError as error:
+                print(f"Entrada inválida: {error}")
+                continue
+            geom_issues = field_geometry_issues([FIELD_POINTS[name].metre for name in chosen])
+            if geom_issues:
+                print(f"Seleção inadequada: {'; '.join(geom_issues)}")
+                print("Escolha outros pontos antes de clicar.")
+                continue
+            return "ok", chosen
 
     try:
         for pos, entry in enumerate(queue, start=1):
@@ -699,61 +881,35 @@ def run_session(
             )
             print(f"\n=== {header} ===")
 
-            need_preview = True
+            need_preview = not use_live_viewer
             while True:
-                if need_preview:
-                    preview_action = preview(image, header)
-                    while preview_action == "map":
-                        show_map()
-                        preview_action = preview(image, header)
-                    if preview_action == "quit":
-                        return _pause()
-                    if preview_action == "skip":
-                        _skip(entry)
-                        break
-                    need_preview = False
+                if use_live_viewer:
+                    assert field_map_image is not None
+                    with viewer_factory(
+                        image, header, field_map_image, max_display_size=max_display_size
+                    ) as live_viewer:
+                        sel_action, chosen_names = _prompt_points_loop(entry, live_viewer)
+                else:
+                    assert preview_fn is not None
+                    if need_preview:
+                        preview_action = preview_fn(image, header)
+                        while preview_action == "map":
+                            show_map()
+                            preview_action = preview_fn(image, header)
+                        if preview_action == "quit":
+                            return _pause()
+                        if preview_action == "skip":
+                            _skip(entry)
+                            break
+                        need_preview = False
+                    sel_action, chosen_names = _prompt_points_loop(entry, None)
 
-                chosen_names: list[str] | None = None
-                while chosen_names is None:
-                    if last_points:
-                        print(f"Seleção anterior: {format_selected_points(last_points)}")
-                        prompt_msg = (
-                            "Digite 6-8 números/nomes, ENTER para reutilizar "
-                            "(l=lista, m=mapa, v=ver quadro, p=pular, s=sair): "
-                        )
-                    else:
-                        prompt_msg = (
-                            "Digite 6-8 números/nomes separados por vírgula "
-                            "(l=lista, m=mapa, v=ver quadro, p=pular, s=sair): "
-                        )
-                    raw = prompt_fn(prompt_msg).strip()
-                    low = raw.lower()
-                    if low in {"l", "lista"}:
-                        print(ASCII_FIELD_MAP)
-                        print(format_point_list())
-                        continue
-                    if low in {"m", "mapa"}:
-                        show_map()
-                        continue
-                    if low in {"v", "ver"}:
-                        need_preview = True
-                        break
-                    if low in {"p", "pular"}:
-                        _skip(entry)
-                        chosen_names = []
-                        break
-                    if low in {"s", "sair", "q"}:
-                        return _pause()
-                    try:
-                        chosen_names = parse_point_selection(
-                            raw, allow_four=allow_four, previous=last_points or None
-                        )
-                    except ValueError as error:
-                        print(f"Entrada inválida: {error}")
-
-                if chosen_names is None:
+                if sel_action == "preview":
+                    need_preview = True
                     continue
-                if not chosen_names:
+                if sel_action == "quit":
+                    return _pause()
+                if sel_action == "skip":
                     break
 
                 last_points = list(chosen_names)
@@ -787,6 +943,18 @@ def run_session(
                         .lower()
                     )
                     if choice in {"j", "rejeitar"}:
+                        if entry.get("status") == "feito":
+                            if not _confirm_sim(
+                                prompt_fn,
+                                f"O quadro {frame_index} já está salvo como 'feito'. "
+                                "Substituir por REJEITADO (com backup)? Digite 'sim': ",
+                            ):
+                                print("Calibração anterior preservada.")
+                                continue
+                            backup_dir = _backup_frame_calibration(base_dir, entry, "rejeitado")
+                            print(f"Backup automático salvo em: {backup_dir}")
+                            if entry.get("calibration"):
+                                (base_dir / entry["calibration"]).unlink(missing_ok=True)
                         entry.update(
                             {"status": "rejeitado", "calibration": None, "rejection_reason": reason}
                         )
@@ -800,9 +968,24 @@ def run_session(
                     continue
 
                 _print_errors(result, issues)
-                decision = review(overlay, result, issues, header)
-                if decision == "accept" and issues:
-                    decision = "redo"
+                while True:
+                    decision = review(overlay, result, issues, header)
+                    if decision == "accept" and issues:
+                        decision = "redo"
+                    if (
+                        decision == "reject"
+                        and entry.get("status") == "feito"
+                        and not _confirm_sim(
+                            prompt_fn,
+                            f"O quadro {frame_index} já tem calibração salva "
+                            f"(RMSE={entry.get('rmse_metres')} m). Deseja realmente substituir por "
+                            "REJEITADO (um backup será salvo antes)? Digite 'sim' para confirmar: ",
+                        )
+                    ):
+                        print("Rejeição cancelada; voltando à revisão do quadro.")
+                        continue
+                    break
+
                 if decision == "quit":
                     return _pause()
                 if decision == "redo":
@@ -814,10 +997,12 @@ def run_session(
                 calib_dir = base_dir / "calibrations"
                 calib_dir.mkdir(parents=True, exist_ok=True)
                 rel_overlay = f"calibrations/frame_{frame_index:06d}.overlay.jpg"
-                if not cv2.imwrite(str(base_dir / rel_overlay), overlay):
-                    raise OSError(f"Não foi possível salvar a sobreposição: {rel_overlay}")
 
                 if decision == "reject":
+                    if entry.get("status") == "feito" or entry.get("calibration"):
+                        backup_dir = _backup_frame_calibration(base_dir, entry, "rejeitado")
+                        print(f"Backup automático salvo em: {backup_dir}")
+                    _write_image_atomic(base_dir / rel_overlay, overlay)
                     if entry.get("calibration"):
                         (base_dir / entry["calibration"]).unlink(missing_ok=True)
                     reason = "; ".join(issues) if issues else "rejeitado na inspeção visual"
@@ -836,6 +1021,11 @@ def run_session(
                     print(f"Quadro {frame_index} marcado como rejeitado ({reason}).")
                     break
 
+                if entry.get("status") == "feito" or entry.get("calibration"):
+                    backup_dir = _backup_frame_calibration(base_dir, entry, "sobrescrito")
+                    print(f"Backup automático da calibração anterior salvo em: {backup_dir}")
+
+                _write_image_atomic(base_dir / rel_overlay, overlay)
                 rel_calib = f"calibrations/frame_{frame_index:06d}.json"
                 save_calibration(
                     base_dir / rel_calib,
@@ -858,7 +1048,7 @@ def run_session(
                 save_manifest(manifest_path, manifest)
                 print(f"Calibração salva em {base_dir / rel_calib}")
                 break
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         save_manifest(manifest_path, manifest)
         print(f"\nSessão interrompida com segurança. {format_status_summary(manifest)}")
         return manifest
@@ -903,14 +1093,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=_parse_frame_list,
         help="Lista de índices 1-based separados por vírgula (ex.: 1,120,450)",
     )
-    extract.add_argument("--force", action="store_true", help="Sobrescrever manifesto existente")
+    extract.add_argument(
+        "--force",
+        action="store_true",
+        help="Sobrescrever manifesto existente (faz backup automático e exige confirmação)",
+    )
 
     calib = sub.add_parser("calibrate", help="Inicia ou retoma sessão interativa de calibração")
     calib.add_argument("target", help="Pasta do clipe ou caminho para o manifest.json")
     calib.add_argument("--frames", type=_parse_frame_list, help="Calibrar apenas estes índices")
     calib.add_argument("--include-skipped", action="store_true", help="Incluir quadros pulados")
     calib.add_argument("--include-rejected", action="store_true", help="Incluir quadros rejeitados")
-    calib.add_argument("--allow-four", action="store_true", help="Permitir 4 ou 5 pontos")
+    calib.add_argument(
+        "--allow-four",
+        action="store_true",
+        help="Permitir 4 ou 5 pontos (NÃO recomendado: 4 pontos sempre dão RMSE 0)",
+    )
     calib.add_argument("--ransac-threshold", type=float, default=1.0)
     calib.add_argument("--max-rmse", type=float, default=_DEFAULT_PITCH.max_rmse_metres)
     calib.add_argument("--min-inliers", type=int, default=_DEFAULT_PITCH.min_inliers)
@@ -924,43 +1122,45 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command == "extract":
-        manifest_path = extract_keyframes(
-            args.video,
-            args.output,
-            count=args.count,
-            interval=args.interval,
-            frames=args.frames,
-            force=args.force,
-        )
-        _, manifest = load_manifest(manifest_path)
-        print(f"Manifesto criado em: {manifest_path}")
-        print(f"Pasta dos quadros: {manifest_path.parent}")
-        print(format_status_summary(manifest))
-        return 0
-
-    if args.command == "status":
-        manifest_path, manifest = load_manifest(args.target)
-        print(f"Manifesto: {manifest_path}")
-        print(format_status_summary(manifest))
-        for item in manifest["keyframes"]:
-            extra = f" | RMSE={item['rmse_metres']:.3f}m" if item["rmse_metres"] is not None else ""
-            if item.get("rejection_reason"):
-                extra += f" | motivo={item['rejection_reason']}"
-            print(
-                f"  frame {item['frame_index']:4d} ({item['timestamp_seconds']:6.2f}s): "
-                f"{item['status']}{extra}"
-            )
-        return 0
-
-    max_size: tuple[int, int] | None = None
-    if args.max_display_width or args.max_display_height:
-        default_w, default_h = get_max_display_size()
-        max_size = (
-            args.max_display_width or default_w,
-            args.max_display_height or default_h,
-        )
     try:
+        if args.command == "extract":
+            manifest_path = extract_keyframes(
+                args.video,
+                args.output,
+                count=args.count,
+                interval=args.interval,
+                frames=args.frames,
+                force=args.force,
+            )
+            _, manifest = load_manifest(manifest_path)
+            print(f"Manifesto criado em: {manifest_path}")
+            print(f"Pasta dos quadros: {manifest_path.parent}")
+            print(format_status_summary(manifest))
+            return 0
+
+        if args.command == "status":
+            manifest_path, manifest = load_manifest(args.target)
+            print(f"Manifesto: {manifest_path}")
+            print(format_status_summary(manifest))
+            for item in manifest["keyframes"]:
+                extra = (
+                    f" | RMSE={item['rmse_metres']:.3f}m" if item["rmse_metres"] is not None else ""
+                )
+                if item.get("rejection_reason"):
+                    extra += f" | motivo={item['rejection_reason']}"
+                print(
+                    f"  frame {item['frame_index']:4d} ({item['timestamp_seconds']:6.2f}s): "
+                    f"{item['status']}{extra}"
+                )
+            return 0
+
+        max_size: tuple[int, int] | None = None
+        if args.max_display_width or args.max_display_height:
+            default_w, default_h = get_max_display_size()
+            max_size = (
+                args.max_display_width or default_w,
+                args.max_display_height or default_h,
+            )
         run_session(
             args.target,
             frames=args.frames,
@@ -972,6 +1172,7 @@ def main(argv: list[str] | None = None) -> int:
             min_inliers=args.min_inliers,
             max_display_size=max_size,
         )
+        return 0
     except cv2.error as error:
         if "not implemented" in str(error).lower():
             print(
@@ -981,7 +1182,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         raise
-    return 0
+    except (FileNotFoundError, FileExistsError, ValueError, RuntimeError, OSError) as error:
+        print(f"ERRO: {error}", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("\nOperação interrompida pelo usuário.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

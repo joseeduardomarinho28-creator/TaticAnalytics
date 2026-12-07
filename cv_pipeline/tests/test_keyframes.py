@@ -11,14 +11,20 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
-from calibrate_click import compute_display_transform, resize_for_display
-from calibration import calculate_homography, load_calibration
+from calibrate_click import (
+    Viewport,
+    collect_clicks,
+    compute_display_transform,
+    resize_for_display,
+)
+from calibration import calculate_homography, draw_field_overlay, load_calibration
 from field_model import FIELD_POINTS
 from keyframes import (
     FIELD_MAP_FILENAME,
     POINT_CATALOG,
     POINT_DESCRIPTIONS,
     default_output_dir,
+    evaluate_calibration,
     extract_keyframes,
     load_manifest,
     parse_point_selection,
@@ -200,9 +206,30 @@ class ExtractAndSessionTest(unittest.TestCase):
 
         with self.assertRaises(FileExistsError):
             extract_keyframes(self.video_path, out_dir, count=4, force=False)
-        extract_keyframes(self.video_path, out_dir, frames=[1, 8], force=True)
+        # Declining confirmation keeps existing manifest intact.
+        with self.assertRaises(RuntimeError):
+            extract_keyframes(
+                self.video_path, out_dir, frames=[1, 8], force=True, prompt_fn=lambda _m: "nao"
+            )
+        _, preserved = load_manifest(manifest_path)
+        self.assertEqual([1, 3, 6, 8], [item["frame_index"] for item in preserved["keyframes"]])
+
+        # Confirming force creates a backup (including old calibrations) and removes orphans.
+        calib_dir = out_dir / "calibrations"
+        calib_dir.mkdir(exist_ok=True)
+        orphan = calib_dir / "frame_000003.json"
+        orphan.write_text('{"old": true}\n', encoding="utf-8")
+
+        extract_keyframes(
+            self.video_path, out_dir, frames=[1, 8], force=True, prompt_fn=lambda _m: "sim"
+        )
         _, updated = load_manifest(manifest_path)
         self.assertEqual([1, 8], [item["frame_index"] for item in updated["keyframes"]])
+        self.assertFalse(orphan.exists())
+        backups = list((out_dir / "backups").iterdir())
+        self.assertEqual(1, len(backups))
+        self.assertTrue((backups[0] / "manifest.json").is_file())
+        self.assertTrue((backups[0] / "calibrations" / "frame_000003.json").is_file())
 
     def test_extract_propagates_frame_count_mismatch(self):
         metadata = mock.Mock(
@@ -341,6 +368,415 @@ class ExtractAndSessionTest(unittest.TestCase):
         self.assertEqual(2, len(issues))
         self.assertTrue(any("inliers" in item for item in issues))
         self.assertTrue(any("RMSE" in item for item in issues))
+
+    def test_evaluate_calibration_rejects_mirrored_and_degenerate_and_draws_clicks(self):
+        image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        good_clicks = _synthetic_clicks(1920, 1080)
+        res, overlay, issues = evaluate_calibration(image, SAMPLE_POINT_NAMES, good_clicks)
+        self.assertEqual([], issues)
+        base_overlay = draw_field_overlay(image, res.matrix)
+        # Clicked points with labels must be drawn on top of the field overlay (A1 visual check).
+        self.assertGreater(int(np.abs(overlay.astype(int) - base_overlay.astype(int)).sum()), 0)
+
+        # A1: Top/bottom mirrored -> RMSE ~ 0, 6/6 inliers, must still be rejected.
+        tb_names = [
+            "bottom_left_corner",
+            "bottom_right_corner",
+            "top_right_corner",
+            "top_left_corner",
+            "halfway_bottom",
+            "halfway_top",
+        ]
+        tb_res, _tb_ov, tb_issues = evaluate_calibration(image, tb_names, good_clicks)
+        self.assertLess(tb_res.rmse_metres, 0.05)
+        self.assertTrue(any("topo/base" in msg.lower() for msg in tb_issues))
+
+        # A2: 5 on halfway line + 1 corner -> RMSE ~ 0, must still be rejected.
+        src_m = np.float32([[0, 0], [65, 0], [65, 68], [0, 68]])
+        dst_px = np.float32([[180, 140], [1820, 160], [1900, 980], [40, 960]])
+        h_m2p = cv2.getPerspectiveTransform(src_m, dst_px)
+        collinear_names = [
+            "halfway_top",
+            "halfway_bottom",
+            "center_mark",
+            "center_circle_top",
+            "center_circle_bottom",
+            "top_left_corner",
+        ]
+        collinear_m = np.float32([FIELD_POINTS[n].metre for n in collinear_names]).reshape(-1, 1, 2)
+        collinear_px = [
+            (float(x), float(y))
+            for x, y in cv2.perspectiveTransform(collinear_m, h_m2p).reshape(-1, 2)
+        ]
+        _c_res, _c_ov, c_issues = evaluate_calibration(image, collinear_names, collinear_px)
+        self.assertTrue(c_issues)
+
+        # A2: 6 points only in small goal area -> must be rejected.
+        goal_names = [
+            "left_goal_area_top_goal_line",
+            "left_goal_area_top_inner",
+            "left_goal_area_bottom_inner",
+            "left_goal_area_bottom_goal_line",
+            "left_goalpost_top",
+            "left_goalpost_bottom",
+        ]
+        goal_m = np.float32([FIELD_POINTS[n].metre for n in goal_names]).reshape(-1, 1, 2)
+        goal_px = [
+            (float(x), float(y)) for x, y in cv2.perspectiveTransform(goal_m, h_m2p).reshape(-1, 2)
+        ]
+        _g_res, _g_ov, g_issues = evaluate_calibration(image, goal_names, goal_px)
+        self.assertTrue(g_issues)
+
+    def test_corrupted_manifest_raises_clear_portuguese_error(self):
+        out_dir = self.root / "corrupt"
+        manifest_path = extract_keyframes(self.video_path, out_dir, count=2)
+        manifest_path.write_text('{"schema_version": 1, "keyframes": [', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "corrompido"):
+            load_manifest(manifest_path)
+
+    def test_live_viewer_stays_open_during_point_selection_and_closes_cleanly(self):
+        out_dir = self.root / "live_viewer"
+        manifest_path = extract_keyframes(self.video_path, out_dir, frames=[1])
+        good_clicks = _synthetic_clicks(self.WIDTH, self.HEIGHT)
+        events: list[str] = []
+
+        class FakeLiveViewer:
+            def __init__(self, _image, _header, _field_map, **_kwargs):
+                self.is_open = False
+
+            def __enter__(self):
+                self.is_open = True
+                events.append("open")
+                return self
+
+            def __exit__(self, *_exc):
+                self.is_open = False
+                events.append("close")
+
+            def reopen_frame(self):
+                events.append("reopen_frame")
+
+            def reopen_map(self):
+                events.append("reopen_map")
+
+        active_viewer: list[FakeLiveViewer] = []
+
+        def factory(image, header, field_map, **kwargs):
+            viewer = FakeLiveViewer(image, header, field_map, **kwargs)
+            active_viewer.append(viewer)
+            return viewer
+
+        prompts = iter(["m", "v", "1, 2, 4, 3, 5, 6"])
+
+        def fake_prompt(_msg):
+            self.assertTrue(active_viewer[-1].is_open)
+            events.append("prompt")
+            return next(prompts)
+
+        def fake_click(_img, _pts, _hdr):
+            self.assertFalse(active_viewer[-1].is_open)
+            events.append("click")
+            return "confirm", good_clicks
+
+        run_session(
+            manifest_path,
+            prompt_fn=fake_prompt,
+            click_fn=fake_click,
+            review_fn=lambda *_a: "accept",
+            selection_viewer_factory=factory,
+        )
+        self.assertEqual(
+            ["open", "prompt", "reopen_map", "prompt", "reopen_frame", "prompt", "close", "click"],
+            events,
+        )
+
+    def test_recalibrating_done_frame_protects_work_with_confirmation_and_backup(self):
+        out_dir = self.root / "protect_done"
+        manifest_path = extract_keyframes(self.video_path, out_dir, frames=[1])
+        good_clicks = _synthetic_clicks(self.WIDTH, self.HEIGHT)
+
+        # First pass: calibrate frame 1 as "feito".
+        run_session(
+            manifest_path,
+            prompt_fn=lambda _m: "1, 2, 4, 3, 5, 6",
+            preview_fn=lambda _i, _h: "continue",
+            click_fn=lambda _i, _p, _h: ("confirm", good_clicks),
+            review_fn=lambda *_a: "accept",
+            show_map_fn=lambda: None,
+        )
+        calib_path = out_dir / "calibrations" / "frame_000001.json"
+        original_calib = calib_path.read_text(encoding="utf-8")
+
+        # 1. Declining confirmation on --frames [1] leaves everything untouched.
+        run_session(
+            manifest_path,
+            frames=[1],
+            prompt_fn=lambda _m: "nao",
+            preview_fn=lambda _i, _h: "continue",
+            click_fn=lambda _i, _p, _h: ("confirm", good_clicks),
+            review_fn=lambda *_a: "accept",
+            show_map_fn=lambda: None,
+        )
+        _, m1 = load_manifest(manifest_path)
+        self.assertEqual("feito", m1["keyframes"][0]["status"])
+        self.assertEqual(original_calib, calib_path.read_text(encoding="utf-8"))
+
+        # 2. Confirming --frames [1] and pressing P keeps "feito" and calibration intact.
+        run_session(
+            manifest_path,
+            frames=[1],
+            prompt_fn=lambda _m: "sim",
+            preview_fn=lambda _i, _h: "skip",
+            click_fn=lambda _i, _p, _h: ("skip", []),
+            review_fn=lambda *_a: "skip",
+            show_map_fn=lambda: None,
+        )
+        _, m2 = load_manifest(manifest_path)
+        self.assertEqual("feito", m2["keyframes"][0]["status"])
+        self.assertEqual(original_calib, calib_path.read_text(encoding="utf-8"))
+
+        # 3. Confirming --frames [1] and accepting creates automatic backup before overwriting.
+        prompts_overwrite = iter(["sim", ""])
+        run_session(
+            manifest_path,
+            frames=[1],
+            prompt_fn=lambda _m: next(prompts_overwrite),
+            preview_fn=lambda _i, _h: "continue",
+            click_fn=lambda _i, _p, _h: ("confirm", good_clicks),
+            review_fn=lambda *_a: "accept",
+            show_map_fn=lambda: None,
+        )
+        backups = list((out_dir / "backups").iterdir())
+        self.assertGreaterEqual(len(backups), 1)
+        self.assertTrue((backups[0] / "frame_000001.json").is_file())
+
+        # 4. Rejecting a done frame requires confirmation; denying keeps calibration intact.
+        prompts_reject_deny = iter(["sim", "", "nao"])
+        decisions_deny = iter(["reject", "quit"])
+        run_session(
+            manifest_path,
+            frames=[1],
+            prompt_fn=lambda _m: next(prompts_reject_deny),
+            preview_fn=lambda _i, _h: "continue",
+            click_fn=lambda _i, _p, _h: ("confirm", good_clicks),
+            review_fn=lambda *_a: next(decisions_deny),
+            show_map_fn=lambda: None,
+        )
+        _, m3 = load_manifest(manifest_path)
+        self.assertEqual("feito", m3["keyframes"][0]["status"])
+        self.assertTrue(calib_path.is_file())
+
+        # 5. Confirming rejection backs up the old calibration before marking rejected.
+        prompts_reject_ok = iter(["sim", "", "sim"])
+        run_session(
+            manifest_path,
+            frames=[1],
+            prompt_fn=lambda _m: next(prompts_reject_ok),
+            preview_fn=lambda _i, _h: "continue",
+            click_fn=lambda _i, _p, _h: ("confirm", good_clicks),
+            review_fn=lambda *_a: "reject",
+            show_map_fn=lambda: None,
+        )
+        _, m4 = load_manifest(manifest_path)
+        self.assertEqual("rejeitado", m4["keyframes"][0]["status"])
+        self.assertIsNone(m4["keyframes"][0]["calibration"])
+        self.assertFalse(calib_path.exists())
+        reject_backups = [p for p in (out_dir / "backups").iterdir() if "rejeitado" in p.name]
+        self.assertEqual(1, len(reject_backups))
+        self.assertTrue((reject_backups[0] / "frame_000001.json").is_file())
+
+    def test_session_blocks_degenerate_selection_before_clicking_and_blocks_mirrored_accept(self):
+        out_dir = self.root / "guards"
+        manifest_path = extract_keyframes(self.video_path, out_dir, frames=[1])
+        good_clicks = _synthetic_clicks(self.WIDTH, self.HEIGHT)
+        # Swap top and bottom clicks -> mirrored homography with RMSE ~ 0.
+        mirrored_clicks = [
+            good_clicks[3],
+            good_clicks[2],
+            good_clicks[1],
+            good_clicks[0],
+            good_clicks[5],
+            good_clicks[4],
+        ]
+        # First prompt picks 5 on halfway line + 1 corner -> must be rejected BEFORE click_fn.
+        prompts = iter(["5, 6, 7, 8, 9, 1", "1, 2, 4, 3, 5, 6", ""])
+        click_calls = iter([("confirm", mirrored_clicks), ("confirm", good_clicks)])
+        seen_issues: list[list[str]] = []
+
+        def fake_review(_ov, _res, issues, _hdr):
+            seen_issues.append(list(issues))
+            # Always tries to accept; mirrored attempt MUST be blocked and forced to redo.
+            return "accept"
+
+        run_session(
+            manifest_path,
+            prompt_fn=lambda _m: next(prompts),
+            preview_fn=lambda _i, _h: "continue",
+            click_fn=lambda _i, _p, _h: next(click_calls),
+            review_fn=fake_review,
+            show_map_fn=lambda: None,
+        )
+        self.assertEqual(2, len(seen_issues))
+        self.assertTrue(any("topo/base" in msg.lower() for msg in seen_issues[0]))
+        self.assertEqual([], seen_issues[1])
+        _, manifest = load_manifest(manifest_path)
+        self.assertEqual("feito", manifest["keyframes"][0]["status"])
+
+    def test_handles_keyboard_interrupt_and_eof_safely(self):
+        for exc_type in (KeyboardInterrupt, EOFError):
+            with self.subTest(exc_type=exc_type.__name__):
+                out_dir = self.root / f"interrupt_{exc_type.__name__}"
+                manifest_path = extract_keyframes(self.video_path, out_dir, frames=[1, 2])
+                good_clicks = _synthetic_clicks(self.WIDTH, self.HEIGHT)
+                call_count = 0
+
+                def fake_prompt(_msg, err_cls=exc_type):
+                    nonlocal call_count
+                    call_count += 1
+                    if call_count == 1:
+                        return "1, 2, 4, 3, 5, 6"
+                    raise err_cls()
+
+                manifest = run_session(
+                    manifest_path,
+                    prompt_fn=fake_prompt,
+                    preview_fn=lambda _i, _h: "continue",
+                    click_fn=lambda _i, _p, _h, clicks=good_clicks: ("confirm", clicks),
+                    review_fn=lambda *_a: "accept",
+                    show_map_fn=lambda: None,
+                )
+                self.assertEqual("feito", manifest["keyframes"][0]["status"])
+                self.assertEqual("pendente", manifest["keyframes"][1]["status"])
+                _, reloaded = load_manifest(manifest_path)
+                self.assertEqual("feito", reloaded["keyframes"][0]["status"])
+
+
+class ViewportAndClickCallbackTest(unittest.TestCase):
+    def test_viewport_zoom_anchors_cursor_and_pan_clamps(self):
+        vp = Viewport.from_transform(compute_display_transform(1920, 1080, (960, 540)))
+        ox_before, oy_before = vp.to_original(300.0, 200.0)
+        zoomed = vp.zoom_at(2.5, 300.0, 200.0)
+        self.assertAlmostEqual(2.5, zoomed.zoom, places=6)
+        ox_after, oy_after = zoomed.to_original(300.0, 200.0)
+        self.assertAlmostEqual(ox_before, ox_after, delta=1e-4)
+        self.assertAlmostEqual(oy_before, oy_after, delta=1e-4)
+
+        dx, dy = zoomed.to_display(ox_after, oy_after)
+        self.assertAlmostEqual(300.0, dx, delta=1e-4)
+        self.assertAlmostEqual(200.0, dy, delta=1e-4)
+
+        panned = zoomed.pan_by_display(10000.0, 10000.0)
+        x0, y0, vw, vh = panned.view_rect()
+        self.assertGreaterEqual(x0, 0.0)
+        self.assertGreaterEqual(y0, 0.0)
+        self.assertLessEqual(x0 + vw, 1920.0 + 1e-6)
+        self.assertLessEqual(y0 + vh, 1080.0 + 1e-6)
+
+        img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        rendered = zoomed.render(img)
+        self.assertEqual((540, 960, 3), rendered.shape)
+
+    def test_collect_clicks_subtracts_banner_height_and_confirms_skip_or_esc(self):
+        image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        captured_cb = {}
+        rendered_heights: list[int] = []
+        keys = iter([0, 0, ord("p"), ord("x"), 27, ord("x"), 13])
+
+        def fake_set_mouse(_win, cb):
+            captured_cb["fn"] = cb
+
+        def fake_imshow(_win, canvas):
+            rendered_heights.append(canvas.shape[0])
+
+        step = 0
+
+        def fake_wait_key(_delay):
+            nonlocal step
+            step += 1
+            cb = captured_cb["fn"]
+            banner_h = rendered_heights[-1] - 540
+            if step == 1:
+                # Click inside banner must be ignored.
+                cb(cv2.EVENT_LBUTTONDOWN, 100, banner_h - 5, 0, None)
+                # Click at image display (200, 100) -> window y = banner_h + 100.
+                cb(cv2.EVENT_LBUTTONDOWN, 200, banner_h + 100, 0, None)
+            elif step == 2:
+                # Second point at display (400, 250).
+                cb(cv2.EVENT_LBUTTONDOWN, 400, banner_h + 250, 0, None)
+            return next(keys)
+
+        with (
+            mock.patch("calibrate_click.cv2.namedWindow"),
+            mock.patch("calibrate_click.cv2.resizeWindow"),
+            mock.patch("calibrate_click.cv2.setMouseCallback", side_effect=fake_set_mouse),
+            mock.patch("calibrate_click.cv2.imshow", side_effect=fake_imshow),
+            mock.patch("calibrate_click.cv2.waitKey", side_effect=fake_wait_key),
+            mock.patch("calibrate_click.cv2.getWindowProperty", return_value=1.0),
+            mock.patch("calibrate_click.cv2.destroyWindow"),
+        ):
+            action, clicks = collect_clicks(
+                image,
+                ["top_left_corner", "top_right_corner"],
+                max_display_size=(960, 700),
+                header="Quadro 1/1",
+                allow_actions=True,
+            )
+
+        self.assertEqual("confirm", action)
+        self.assertEqual(2, len(clicks))
+        # Scale is 0.5 -> display (200, 100) must map to original (400, 200), NOT +banner.
+        self.assertAlmostEqual(400.0, clicks[0][0], delta=1.0)
+        self.assertAlmostEqual(200.0, clicks[0][1], delta=1.0)
+        self.assertAlmostEqual(800.0, clicks[1][0], delta=1.0)
+        self.assertAlmostEqual(500.0, clicks[1][1], delta=1.0)
+
+    def test_collect_clicks_zoom_wheel_maps_click_to_original_pixels(self):
+        image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        captured_cb = {}
+        rendered_heights: list[int] = []
+        keys = iter([0, 13])
+
+        def fake_set_mouse(_win, cb):
+            captured_cb["fn"] = cb
+
+        def fake_imshow(_win, canvas):
+            rendered_heights.append(canvas.shape[0])
+
+        step = 0
+
+        def fake_wait_key(_delay):
+            nonlocal step
+            step += 1
+            if step == 1:
+                cb = captured_cb["fn"]
+                banner_h = rendered_heights[-1] - 540
+                # Zoom in twice anchored at display (300, 200) -> original (600, 400).
+                cb(cv2.EVENT_MOUSEWHEEL, 300, banner_h + 200, 120 << 16, None)
+                cb(cv2.EVENT_MOUSEWHEEL, 300, banner_h + 200, 120 << 16, None)
+                # Click at the exact anchored display position -> must still map to (600, 400).
+                cb(cv2.EVENT_LBUTTONDOWN, 300, banner_h + 200, 0, None)
+            return next(keys)
+
+        with (
+            mock.patch("calibrate_click.cv2.namedWindow"),
+            mock.patch("calibrate_click.cv2.resizeWindow"),
+            mock.patch("calibrate_click.cv2.setMouseCallback", side_effect=fake_set_mouse),
+            mock.patch("calibrate_click.cv2.imshow", side_effect=fake_imshow),
+            mock.patch("calibrate_click.cv2.waitKey", side_effect=fake_wait_key),
+            mock.patch("calibrate_click.cv2.getWindowProperty", return_value=1.0),
+            mock.patch("calibrate_click.cv2.destroyWindow"),
+        ):
+            action, clicks = collect_clicks(
+                image,
+                ["top_left_corner"],
+                max_display_size=(960, 700),
+                header="Quadro 1/1",
+                allow_actions=True,
+            )
+
+        self.assertEqual("confirm", action)
+        self.assertAlmostEqual(600.0, clicks[0][0], delta=1.0)
+        self.assertAlmostEqual(400.0, clicks[0][1], delta=1.0)
 
 
 if __name__ == "__main__":
