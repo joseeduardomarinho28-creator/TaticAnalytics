@@ -412,6 +412,75 @@ calibration = load_calibration("output/calibration-keyframe-001.json")
 x_m, y_m = bbox_foot_to_metre(calibration.matrix, x1, y1, x2, y2)
 ```
 
+### Extração de quadros-chave e calibração em lote (TA-121)
+
+Para calibrar um clipe com câmera em movimento sem instalar PyTorch, use um ambiente virtual mínimo **fora do repositório**, apenas com NumPy e o `opencv-python` completo (com suporte a janelas — **não** use `opencv-python-headless`, que não abre janelas interativas).
+
+#### 1. Criar o ambiente mínimo no Windows PowerShell
+
+```powershell
+$venv = "$env:USERPROFILE\.taticanalytics-venv-calib"
+py -3.12 -m venv $venv
+& "$venv\Scripts\python.exe" -m pip install --upgrade pip
+& "$venv\Scripts\python.exe" -m pip install numpy==2.4.6 opencv-python==4.14.0.94
+```
+
+#### 2. Extrair os quadros-chave (fora do Git)
+
+A partir da pasta `cv_pipeline`, extraia os quadros do clipe. Por padrão, o comando escolhe cerca de **12 quadros espaçados** do início ao fim e grava tudo em `C:\Users\<usuario>\.taticanalytics\calibration\<nome-do-clipe>\` (`frames/`, `mapa_pontos_campo.png` e `manifest.json`), sempre fora do Git:
+
+```powershell
+$python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
+$clip = "$env:USERPROFILE\Downloads\teste_partida.mp4"
+& $python src/keyframes.py extract --video $clip
+```
+
+Opções úteis de seleção (use apenas uma por vez):
+
+- `--count 12`: quantidade de quadros espaçados (padrão).
+- `--interval 100`: extrai 1 quadro a cada 100 quadros (a partir do quadro 1).
+- `--frames 1,120,450,1248`: índices 1-based escolhidos manualmente.
+- `--output "C:\caminho\personalizado"`: altera a pasta de saída padrão.
+- `--force`: recria um manifesto já existente (por padrão, o comando protege o trabalho salvo e recusa sobrescrever).
+
+#### 3. Calibrar os quadros pendentes por cliques
+
+Inicie (ou retome) a sessão apontando para a pasta do clipe ou para o `manifest.json`:
+
+```powershell
+$python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
+$pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
+& $python src/keyframes.py calibrate $pasta
+```
+
+Como a sessão funciona em cada quadro:
+
+1. **Prévia do quadro**: a imagem abre ajustada automaticamente ao tamanho da tela (os cliques são convertidos de volta para os pixels originais). Observe quais linhas aparecem e pressione `Enter` ou `Espaço` para seguir (`M` abre o mapa visual numerado do campo, `P` pula o quadro, `Esc` sai).
+2. **Escolha dos pontos no terminal**: digite de **6 a 8 números** (ex.: `5, 6, 8, 9, 13, 14`) ou nomes canônicos, separados por vírgula ou espaço.
+   - `Enter` (em branco) **reaproveita a seleção do quadro anterior** — útil quando a câmera moveu pouco.
+   - `l` mostra o desenho do campo e a lista numerada completa com descrições em português; `m` abre o mapa visual; `v` mostra o quadro novamente; `p` pula; `s` sai salvando tudo.
+3. **Cliques no quadro**: clique na ordem indicada no topo da janela.
+   - `U` desfaz o último clique; `R` limpa os cliques do quadro atual; `C` volta para trocar os pontos escolhidos; `P` pula o quadro; `Esc` sai sem perder quadros já salvos; `Enter` calcula a homografia quando todos os pontos estiverem marcados.
+4. **Conferência da sobreposição e erro**: o terminal imprime o erro de cada ponto em metros (RMSE, máximo e inliers) e a janela exibe as linhas amarelas projetadas sobre o campo.
+   - Se a calibração for reprovada por `is_reliable` (RMSE acima de 1,0 m ou menos de 4 inliers), a ferramenta explica o motivo, **bloqueia o aceite** e permite repetir (`R`), marcar como rejeitado (`J`), pular (`P`) ou sair (`Esc`).
+   - Se for confiável, confira visualmente se as linhas amarelas e o ponto vermelho `(0,0)` batem com o campo real e pressione `Enter` para salvar (`feito`), `R` para refazer ou `J` para rejeitar.
+
+O manifesto é salvo de forma atômica após cada quadro. Você pode sair a qualquer momento e retomar depois rodando o mesmo comando `calibrate`: ele percorre apenas os quadros ainda `pendente`. Para conferir o andamento ou revisar quadros específicos:
+
+```powershell
+& $python src/keyframes.py status $pasta
+& $python src/keyframes.py calibrate $pasta --include-skipped --include-rejected
+& $python src/keyframes.py calibrate $pasta --frames 1,114
+```
+
+#### 4. Dicas para escolher bons pontos
+
+- **Prefira qualidade A** (pontos em amarelo no `mapa_pontos_campo.png`): cantos de escanteio, quinas das áreas grande e pequena, encontro da linha do meio-campo com as laterais (`5`, `6`) e com o círculo central (`8`, `9`) e encontros da meia-lua com a grande área (`21`, `22`, `35`, `36`). Evite os pontos de qualidade C (`10`, `11`) sempre que houver alternativas.
+- **Distribua os pontos em X e em Y**: combine pontos próximos à lateral superior e à lateral inferior, espalhados da esquerda para a direita da imagem. Nunca escolha pontos quase em linha reta (por exemplo, todos sobre a linha do meio-campo) nem agrupados em uma única região pequena.
+- **Clique no centro exato da interseção no gramado**: para traves (`24`, `25`, `38`, `39`), clique na base do poste sobre a linha de gol, não no travessão.
+- **Pule quadros ruins**: se o quadro estiver muito borrado por movimento rápido ou sem referências claras (menos de 6 pontos nítidos, ou menos de 4 com `--allow-four`), pressione `P` para marcar como `pulado`.
+- **Sempre valide o visual**: um RMSE baixo não impede calibração invertida se dois pontos simétricos forem trocados; confirme o alinhamento das áreas e do marcador `(0,0)` antes de pressionar `Enter`.
+
 ## Testes
 
 Os testes criam vídeos e dados sintéticos temporários; nenhum vídeo do projeto
