@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
+import tempfile
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +18,12 @@ from config import PitchConfig
 from field_model import FIELD_LENGTH, FIELD_POLYLINES, FIELD_WIDTH, FieldPoint
 
 _DEFAULT_PITCH = PitchConfig()
+
+MIN_QUAD_TRIANGLE_AREA_M2 = 150.0
+MIN_SPAN_X_METRES = 12.0
+MIN_SPAN_Y_METRES = 20.0
+MIN_QUAD_TRIANGLE_AREA_PX_RATIO = 0.015
+_OVERLAY_COORD_LIMIT = 1e6
 
 
 @dataclass(frozen=True)
@@ -125,6 +135,208 @@ def is_inside_field(x_metre: float, y_metre: float, tolerance: float = 0.0) -> b
     )
 
 
+def homography_jacobian(
+    matrix: np.ndarray, x_pixel: float, y_pixel: float
+) -> tuple[np.ndarray, float]:
+    """Return the 2x2 Jacobian d(x_m, y_m)/d(x_px, y_px) and projective depth w."""
+    h = _valid_matrix(matrix)
+    u = float(x_pixel)
+    v = float(y_pixel)
+    w = float(h[2, 0] * u + h[2, 1] * v + h[2, 2])
+    if not np.isfinite(w) or abs(w) <= 1e-12:
+        return np.full((2, 2), np.nan, dtype=np.float64), w
+    xm = float((h[0, 0] * u + h[0, 1] * v + h[0, 2]) / w)
+    ym = float((h[1, 0] * u + h[1, 1] * v + h[1, 2]) / w)
+    jac = np.array(
+        [
+            [(h[0, 0] - xm * h[2, 0]) / w, (h[0, 1] - xm * h[2, 1]) / w],
+            [(h[1, 0] - ym * h[2, 0]) / w, (h[1, 1] - ym * h[2, 1]) / w],
+        ],
+        dtype=np.float64,
+    )
+    return jac, w
+
+
+def orientation_issues(result: CalibrationResult) -> list[str]:
+    """Detect mirrored or inverted homographies inconsistent with the v1 field contract."""
+    active = [point for point, inlier in zip(result.points, result.inliers, strict=True) if inlier]
+    if len(active) < 4:
+        active = list(result.points)
+    if not active:
+        return []
+
+    h = _valid_matrix(result.matrix)
+    ws = [float(h[2, 0] * pt.pixel[0] + h[2, 1] * pt.pixel[1] + h[2, 2]) for pt in active]
+    if any(not np.isfinite(w) or abs(w) <= 1e-9 for w in ws) or (min(ws) <= 0.0 < max(ws)):
+        return [
+            "orientação inconsistente (linha do horizonte atravessa os cliques; "
+            "confira se todos os pontos correspondem ao lado correto do campo)"
+        ]
+
+    mean_u = float(np.mean([pt.pixel[0] for pt in active]))
+    mean_v = float(np.mean([pt.pixel[1] for pt in active]))
+    jac, w_center = homography_jacobian(h, mean_u, mean_v)
+    if not np.isfinite(jac).all() or abs(w_center) <= 1e-9 or (w_center * ws[0] <= 0.0):
+        return [
+            "orientação inconsistente no centro dos cliques (projeção inválida; "
+            "confira os pontos escolhidos)"
+        ]
+
+    dx_du = float(jac[0, 0])
+    dy_dv = float(jac[1, 1])
+    det_j = float(jac[0, 0] * jac[1, 1] - jac[0, 1] * jac[1, 0])
+
+    issues: list[str] = []
+    if dx_du <= 0.0 and dy_dv <= 0.0:
+        issues.append(
+            "orientação invertida em 180° (x não cresce para a direita e y não cresce para baixo; "
+            "confira a origem (0,0) no canto superior esquerdo visto da câmera principal)"
+        )
+    elif dx_du <= 0.0:
+        issues.append(
+            "orientação espelhada na horizontal (esquerda/direita trocadas: x em metros não cresce "
+            "para a direita; confira se usou os pontos do lado esquerdo 12-25 ou direito 26-39)"
+        )
+    elif dy_dv <= 0.0:
+        issues.append(
+            "orientação espelhada na vertical (topo/base trocados: y em metros não cresce para "
+            "baixo; confira a origem (0,0) no canto superior esquerdo visto da câmera principal)"
+        )
+    elif det_j <= 0.0:
+        issues.append(
+            "orientação espelhada ou invertida no campo visível (determinante negativo; "
+            "confira a correspondência dos pontos e a origem (0,0) no canto superior esquerdo)"
+        )
+    else:
+        for pt in active:
+            pt_jac, _ = homography_jacobian(h, pt.pixel[0], pt.pixel[1])
+            pt_det = float(pt_jac[0, 0] * pt_jac[1, 1] - pt_jac[0, 1] * pt_jac[1, 0])
+            if not np.isfinite(pt_det) or pt_det <= 0.0:
+                issues.append(
+                    "orientação inconsistente em parte do campo visível; "
+                    "confira se nenhum ponto foi trocado ou clicado fora de ordem"
+                )
+                break
+    return issues
+
+
+def _triangle_area(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float]) -> float:
+    return 0.5 * abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+
+
+def _best_quad_min_triangle_area(coords: Sequence[tuple[float, float]]) -> float:
+    if len(coords) < 4:
+        return 0.0
+    best = 0.0
+    for quad in itertools.combinations(range(len(coords)), 4):
+        min_tri = min(
+            _triangle_area(coords[i], coords[j], coords[k])
+            for i, j, k in itertools.combinations(quad, 3)
+        )
+        if min_tri > best:
+            best = min_tri
+    return best
+
+
+def field_geometry_issues(metre_points: Sequence[tuple[float, float]]) -> list[str]:
+    """Reject collinear or tightly clustered pitch landmarks before or after clicking."""
+    if len(metre_points) < 4:
+        return ["selecione pelo menos 4 pontos distintos no campo"]
+    xs = [float(p[0]) for p in metre_points]
+    ys = [float(p[1]) for p in metre_points]
+    span_x = max(xs) - min(xs)
+    span_y = max(ys) - min(ys)
+    best_min_tri = _best_quad_min_triangle_area(metre_points)
+
+    issues: list[str] = []
+    if best_min_tri < MIN_QUAD_TRIANGLE_AREA_M2:
+        if best_min_tri < 1.0:
+            issues.append(
+                "pontos alinhados no campo (sem 4 pontos fora da mesma reta); "
+                "inclua pontos em linhas e regiões diferentes do campo"
+            )
+        else:
+            issues.append(
+                f"pontos muito concentrados ou quase alinhados no campo "
+                f"(triângulo útil mínimo de {best_min_tri:.0f} m²; exigido "
+                f"{MIN_QUAD_TRIANGLE_AREA_M2:.0f} m²): espalhe os pontos entre áreas diferentes"
+            )
+    if span_x < MIN_SPAN_X_METRES:
+        issues.append(
+            f"espalhamento horizontal insuficiente ({span_x:.1f} m; mínimo "
+            f"{MIN_SPAN_X_METRES:.0f} m): combine pontos mais à esquerda e mais à direita"
+        )
+    if span_y < MIN_SPAN_Y_METRES:
+        issues.append(
+            f"espalhamento vertical insuficiente ({span_y:.1f} m; mínimo "
+            f"{MIN_SPAN_Y_METRES:.0f} m): combine pontos próximos às laterais superior e inferior"
+        )
+    return issues
+
+
+def pixel_geometry_issues(
+    pixel_points: Sequence[tuple[float, float]], image_size: tuple[int, int]
+) -> list[str]:
+    """Reject clicks that are nearly collinear or cramped into a tiny part of the image."""
+    width, height = int(image_size[0]), int(image_size[1])
+    frame_area = float(width * height)
+    if frame_area <= 0 or len(pixel_points) < 4:
+        return []
+    best_min_tri = _best_quad_min_triangle_area(pixel_points)
+    ratio = best_min_tri / frame_area
+    if ratio < MIN_QUAD_TRIANGLE_AREA_PX_RATIO:
+        return [
+            f"cliques quase alinhados ou concentrados em uma região muito pequena da imagem "
+            f"({ratio * 100:.1f}% do quadro; mínimo "
+            f"{MIN_QUAD_TRIANGLE_AREA_PX_RATIO * 100:.1f}%): distribua os cliques pelo quadro"
+        ]
+    return []
+
+
+def _ascii_label(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
+def draw_calibration_points(
+    image: np.ndarray,
+    result: CalibrationResult,
+    *,
+    labels: dict[str, str] | None = None,
+) -> np.ndarray:
+    """Draw clicked calibration points with their number and name for visual verification."""
+    output = image.copy()
+    height, width = output.shape[:2]
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = 0.52
+    thickness = 1
+    for idx, (point, inlier) in enumerate(zip(result.points, result.inliers, strict=True), start=1):
+        px = round(point.pixel[0])
+        py = round(point.pixel[1])
+        if not (0 <= px < width and 0 <= py < height):
+            continue
+        color = (0, 255, 0) if inlier else (0, 80, 255)
+        cv2.circle(output, (px, py), 6, (0, 0, 0), -1, cv2.LINE_AA)
+        cv2.circle(output, (px, py), 4, color, -1, cv2.LINE_AA)
+        cv2.drawMarker(output, (px, py), (0, 0, 0), cv2.MARKER_CROSS, 12, 1)
+
+        raw_label = (
+            labels[point.name] if labels and point.name in labels else f"#{idx} {point.name}"
+        )
+        text = _ascii_label(raw_label)
+        (tw, th), baseline = cv2.getTextSize(text, font, scale, thickness)
+        tx = min(max(px + 9, 4), max(4, width - tw - 8))
+        ty = min(max(py - 8, th + 6), max(th + 6, height - baseline - 6))
+        cv2.rectangle(
+            output,
+            (tx - 3, ty - th - 3),
+            (tx + tw + 3, ty + baseline + 2),
+            (18, 18, 18),
+            -1,
+        )
+        cv2.putText(output, text, (tx, ty), font, scale, color, thickness, cv2.LINE_AA)
+    return output
+
+
 def draw_field_overlay(
     image: np.ndarray,
     matrix: np.ndarray,
@@ -136,11 +348,11 @@ def draw_field_overlay(
     for polyline in FIELD_POLYLINES:
         metres = np.asarray(polyline, dtype=np.float32).reshape(-1, 1, 2)
         pixels = cv2.perspectiveTransform(metres, inverse).reshape(-1, 2)
-        if np.isfinite(pixels).all():
+        if np.isfinite(pixels).all() and np.max(np.abs(pixels)) < _OVERLAY_COORD_LIMIT:
             cv2.polylines(output, [np.rint(pixels).astype(np.int32)], False, color, thickness)
 
     origin = metre_to_pixel(matrix, 0.0, 0.0)
-    if np.isfinite(origin).all():
+    if np.isfinite(origin).all() and max(abs(origin[0]), abs(origin[1])) < _OVERLAY_COORD_LIMIT:
         origin_int = tuple(np.rint(origin).astype(int))
         cv2.circle(output, origin_int, 7, (0, 0, 255), -1)
         cv2.putText(
@@ -200,29 +412,45 @@ def save_calibration(
     }
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".calib-", suffix=".tmp", dir=destination.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, destination)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def load_calibration(path: str | Path) -> CalibrationResult:
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if payload.get("schema_version") != 1:
+    source = Path(path)
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(
+            f"Arquivo de calibração inválido ou corrompido ({source}): {error}"
+        ) from error
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
         raise ValueError("Unsupported calibration schema version")
-    points = tuple(
-        CalibrationPoint(
-            item["name"], tuple(item["pixel"]), tuple(item["metre"]), item.get("quality", "A")
+    try:
+        points = tuple(
+            CalibrationPoint(
+                item["name"], tuple(item["pixel"]), tuple(item["metre"]), item.get("quality", "A")
+            )
+            for item in payload["points"]
         )
-        for item in payload["points"]
-    )
-    result = CalibrationResult(
-        matrix=_valid_matrix(np.asarray(payload["matrix_pixel_to_metre"], dtype=np.float64)),
-        points=points,
-        errors_metres=tuple(float(item["error_metres"]) for item in payload["points"]),
-        inliers=tuple(bool(item["inlier"]) for item in payload["points"]),
-        ransac_threshold_metres=float(payload["ransac_threshold_metres"]),
-    )
+        result = CalibrationResult(
+            matrix=_valid_matrix(np.asarray(payload["matrix_pixel_to_metre"], dtype=np.float64)),
+            points=points,
+            errors_metres=tuple(float(item["error_metres"]) for item in payload["points"]),
+            inliers=tuple(bool(item["inlier"]) for item in payload["points"]),
+            ransac_threshold_metres=float(payload["ransac_threshold_metres"]),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"Conteúdo de calibração inválido ({source}): {error}") from error
     return result
 
 
