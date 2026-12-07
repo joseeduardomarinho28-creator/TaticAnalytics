@@ -148,18 +148,202 @@ def _is_usable_anchor(
     )
 
 
-def _ensure_distinct_output(video_path: Path, output_path: Path) -> Path:
-    src, dst = video_path.expanduser().resolve(), output_path.expanduser().resolve()
-    same_path = os.path.normcase(str(src)) == os.path.normcase(str(dst))
-    same_file = False
-    if dst.exists():
+def _looks_like_url(value: str | Path) -> bool:
+    return isinstance(value, str) and "://" in value
+
+
+def _strip_win_extended_prefix(text: str) -> str:
+    if os.name != "nt":
+        return text
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
+def _normalize_component(part: str) -> str:
+    if os.name == "nt":
+        stripped = part.rstrip(". ")
+        return os.path.normcase(stripped if stripped else part)
+    return part
+
+
+def _normalize_path_key(path: Path) -> str:
+    resolved = Path(_strip_win_extended_prefix(str(path.expanduser().resolve())))
+    if os.name != "nt":
+        return str(resolved)
+    parts = list(resolved.parts)
+    if not parts:
+        return os.path.normcase(str(resolved))
+    normalized = [os.path.normcase(parts[0])] + [_normalize_component(p) for p in parts[1:]]
+    return os.path.normcase(str(Path(*normalized)))
+
+
+def _split_existing_ancestor(path: Path) -> tuple[Path, tuple[str, ...]]:
+    cur = path.expanduser().resolve()
+    tail: list[str] = []
+    while not cur.exists():
+        parent = cur.parent
+        if parent == cur:
+            break
+        tail.append(_normalize_component(cur.name))
+        cur = parent
+    tail.reverse()
+    return cur, tuple(tail)
+
+
+def _paths_refer_to_same_target(first: Path, second: Path) -> bool:
+    left, right = first.expanduser().resolve(), second.expanduser().resolve()
+    if _normalize_path_key(left) == _normalize_path_key(right):
+        return True
+    try:
+        if left.exists() and right.exists() and os.path.samefile(left, right):
+            return True
+    except OSError:
+        pass
+    left_anc, left_tail = _split_existing_ancestor(left)
+    right_anc, right_tail = _split_existing_ancestor(right)
+    if left_tail == right_tail and left_anc.exists() and right_anc.exists():
         try:
-            same_file = os.path.samefile(src, dst)
+            if os.path.samefile(left_anc, right_anc):
+                return True
         except OSError:
-            same_file = False
-    if same_path or same_file:
-        raise ValueError(f"Output path must differ from input video: {dst}")
+            pass
+    return False
+
+
+def _validate_output_target(raw: str | Path, label: str) -> Path:
+    if isinstance(raw, str) and not raw.strip():
+        raise ValueError(f"{label} path must not be empty")
+    dst = Path(raw).expanduser().resolve()
+    if dst.exists() and dst.is_dir():
+        raise ValueError(f"{label} path must be a file, not a directory: {dst}")
+    for parent in dst.parents:
+        if parent.exists() and not parent.is_dir():
+            raise ValueError(f"{label} parent path is not a directory: {parent}")
     return dst
+
+
+def _find_tracker_source(tracker: str) -> Path | None:
+    if _looks_like_url(tracker):
+        return None
+    candidate = Path(tracker)
+    if candidate.is_file():
+        return candidate
+    try:
+        from ultralytics.utils.checks import check_yaml
+
+        resolved = Path(check_yaml(tracker))
+    except (ImportError, OSError, ValueError, FileNotFoundError):
+        return None
+    return resolved if resolved.is_file() else None
+
+
+def _collect_input_paths(
+    *,
+    video_path: str | Path,
+    resolved_video_path: Path | None = None,
+    config_path: str | Path | None = None,
+    model_path: str | Path | None = None,
+    config: PipelineConfig | None = None,
+    tracker: str | None = None,
+    resolved_tracker_path: Path | None = None,
+) -> list[tuple[str, Path]]:
+    inputs: list[tuple[str, Path]] = [("input video", Path(video_path))]
+    if resolved_video_path is not None:
+        inputs.append(("input video", resolved_video_path))
+    if config_path is not None:
+        inputs.append(("configuration file", Path(config_path)))
+    if model_path is not None and not _looks_like_url(model_path):
+        inputs.append(("model weights", Path(model_path)))
+    if config is not None:
+        if not _looks_like_url(config.weights.person):
+            inputs.append(("model weights", Path(config.weights.person)))
+        if config.weights.ball is not None and not _looks_like_url(config.weights.ball):
+            inputs.append(("ball model weights", Path(config.weights.ball)))
+    if tracker is not None and not _looks_like_url(tracker):
+        inputs.append(("tracker config", Path(tracker)))
+    if resolved_tracker_path is not None:
+        inputs.append(("tracker config", resolved_tracker_path))
+    return inputs
+
+
+def _validate_io_paths(
+    *,
+    video_path: str | Path,
+    output_path: str | Path,
+    summary_json: str | Path | None = None,
+    resolved_video_path: Path | None = None,
+    config_path: str | Path | None = None,
+    model_path: str | Path | None = None,
+    config: PipelineConfig | None = None,
+    tracker: str | None = None,
+    resolved_tracker_path: Path | None = None,
+) -> tuple[Path, Path | None]:
+    out_dst = _validate_output_target(output_path, "Output video")
+    summary_dst = (
+        _validate_output_target(summary_json, "Summary JSON") if summary_json is not None else None
+    )
+    inputs = _collect_input_paths(
+        video_path=video_path,
+        resolved_video_path=resolved_video_path,
+        config_path=config_path,
+        model_path=model_path,
+        config=config,
+        tracker=tracker,
+        resolved_tracker_path=resolved_tracker_path,
+    )
+    outputs: list[tuple[str, str | Path, Path]] = [("Output video", output_path, out_dst)]
+    if summary_json is not None and summary_dst is not None:
+        outputs.append(("Summary JSON", summary_json, summary_dst))
+
+    for out_label, out_raw, dst in outputs:
+        for in_label, in_path in inputs:
+            if _paths_refer_to_same_target(in_path, Path(out_raw)):
+                raise ValueError(f"{out_label} path must differ from {in_label}: {dst}")
+
+    if (
+        summary_json is not None
+        and summary_dst is not None
+        and _paths_refer_to_same_target(Path(output_path), Path(summary_json))
+    ):
+        raise ValueError(f"Summary JSON path must differ from output video: {summary_dst}")
+
+    return out_dst, summary_dst
+
+
+def _apply_default_permissions(path: Path) -> None:
+    if os.name != "posix":
+        return
+    umask = os.umask(0o022)
+    os.umask(umask)
+    os.chmod(path, 0o666 & ~umask)
+
+
+def _write_json_atomic(destination: Path, payload: dict[str, Any]) -> None:
+    text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _apply_default_permissions(tmp_path)
+        os.replace(tmp_path, destination)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _reset_detector_tracker(detector: Any) -> None:
@@ -290,9 +474,21 @@ def _update_yaml_lines(text: str, overrides: dict[str, int | float]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _resolve_tracker_config(
-    tracker: str, config: PipelineConfig, effective_conf: float, workdir: Path
-) -> str:
+def _effective_conf(config: PipelineConfig, conf: float | None) -> float:
+    return (
+        min(
+            DEFAULT_TRACK_CONF,
+            config.detection.person_confidence,
+            config.detection.ball_confidence,
+        )
+        if conf is None
+        else conf
+    )
+
+
+def _prepare_tracker_config(
+    tracker: str, config: PipelineConfig, effective_conf: float
+) -> tuple[Path | None, str | None]:
     person_conf = config.detection.person_confidence
     low_thresh = min(DEFAULT_TRACK_CONF, effective_conf, person_conf)
     overrides: dict[str, int | float] = {
@@ -317,15 +513,11 @@ def _resolve_tracker_config(
                 and person_conf == 0.25
                 and low_thresh == DEFAULT_TRACK_CONF
             ):
-                return tracker
+                return None, None
             raise ImportError(
                 f"Cannot override bundled tracker '{tracker}' without ultralytics"
             ) from error
-    custom = workdir / f"ta55-{source_path.name}"
-    custom.write_text(
-        _update_yaml_lines(source_path.read_text(encoding="utf-8"), overrides), encoding="utf-8"
-    )
-    return str(custom)
+    return source_path, _update_yaml_lines(source_path.read_text(encoding="utf-8"), overrides)
 
 
 def track_video(
@@ -340,20 +532,43 @@ def track_video(
     device: str = "cpu",
     frame_mask: FrameMask | None = None,
     progress_every: int = 0,
+    summary_json: str | Path | None = None,
+    config_path: str | Path | None = None,
+    model_path: str | Path | None = None,
 ) -> TrackingSummary:
     """Run persistent multi-object tracking across every frame of a video."""
     cfg = config or PipelineConfig()
     mask = frame_mask or FrameMask()
     metadata = inspect_video(video_path)
     mask.validate(metadata.width, metadata.height)
-    out_path = _ensure_distinct_output(metadata.path, Path(output_path))
+    effective_conf = _effective_conf(cfg, conf)
+    resolved_tracker = _find_tracker_source(tracker)
+    out_path, summary_path = _validate_io_paths(
+        video_path=video_path,
+        output_path=output_path,
+        summary_json=summary_json,
+        resolved_video_path=metadata.path,
+        config_path=config_path,
+        model_path=model_path,
+        config=cfg,
+        tracker=tracker,
+        resolved_tracker_path=resolved_tracker,
+    )
+    tracker_source, tracker_yaml_text = _prepare_tracker_config(tracker, cfg, effective_conf)
+    if tracker_source is not None and tracker_source != resolved_tracker:
+        _validate_io_paths(
+            video_path=video_path,
+            output_path=output_path,
+            summary_json=summary_json,
+            resolved_video_path=metadata.path,
+            config_path=config_path,
+            model_path=model_path,
+            config=cfg,
+            tracker=tracker,
+            resolved_tracker_path=tracker_source,
+        )
     _reset_detector_tracker(detector)
 
-    effective_conf = (
-        min(DEFAULT_TRACK_CONF, cfg.detection.person_confidence, cfg.detection.ball_confidence)
-        if conf is None
-        else conf
-    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         dir=out_path.parent, prefix=f".{out_path.stem}-", suffix=out_path.suffix
@@ -376,7 +591,12 @@ def track_video(
 
     try:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            tracker_arg = _resolve_tracker_config(tracker, cfg, effective_conf, Path(tmp_dir))
+            if tracker_source is not None and tracker_yaml_text is not None:
+                custom = Path(tmp_dir) / f"ta55-{tracker_source.name}"
+                custom.write_text(tracker_yaml_text, encoding="utf-8")
+                tracker_arg = str(custom)
+            else:
+                tracker_arg = tracker
             with open_frames(metadata.path) as frames:
                 for frame_index, frame in frames:
                     total_frames = frame_index
@@ -419,7 +639,12 @@ def track_video(
     finally:
         writer.release()
         if succeeded:
-            os.replace(tmp_path, out_path)
+            try:
+                _apply_default_permissions(tmp_path)
+                os.replace(tmp_path, out_path)
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
         else:
             tmp_path.unlink(missing_ok=True)
 
@@ -434,7 +659,7 @@ def track_video(
         )
         for tid in sorted(state.seen_counts)
     )
-    return TrackingSummary(
+    summary = TrackingSummary(
         str(metadata.path),
         str(out_path),
         tracker,
@@ -449,6 +674,9 @@ def track_video(
         time.perf_counter() - start,
         track_stats,
     )
+    if summary_path is not None:
+        _write_json_atomic(summary_path, summary.to_dict())
+    return summary
 
 
 def _parse_ignore_rect(raw: str) -> PixelRect:
@@ -495,7 +723,20 @@ def main(
         frame_mask = FrameMask(ignored=tuple(_parse_ignore_rect(raw) for raw in args.ignore_rect))
         metadata = inspect_video(args.video)
         frame_mask.validate(metadata.width, metadata.height)
-        _ensure_distinct_output(metadata.path, args.output)
+        effective_conf = _effective_conf(config, args.conf)
+        resolved_tracker = _find_tracker_source(args.tracker)
+        _validate_io_paths(
+            video_path=args.video,
+            output_path=args.output,
+            summary_json=args.summary_json,
+            resolved_video_path=metadata.path,
+            config_path=args.config,
+            model_path=args.model,
+            config=config,
+            tracker=args.tracker,
+            resolved_tracker_path=resolved_tracker,
+        )
+        _prepare_tracker_config(args.tracker, config, effective_conf)
         summary = track_video(
             args.video,
             args.output,
@@ -507,13 +748,10 @@ def main(
             device=args.device,
             frame_mask=frame_mask,
             progress_every=args.progress_every,
+            summary_json=args.summary_json,
+            config_path=args.config,
+            model_path=args.model,
         )
-        if args.summary_json:
-            args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-            args.summary_json.write_text(
-                json.dumps(summary.to_dict(), indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
         print(summary.format())
     except (VideoInspectionError, ValueError, OSError, RuntimeError, ImportError) as error:
         print(f"ERROR: {error}", file=sys.stderr)

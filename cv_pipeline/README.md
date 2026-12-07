@@ -382,13 +382,16 @@ pelo Ultralytics. O diretório do JSON não altera a resolução dos caminhos.
 `FrameMask` (`src/video_io.py`), `Detection`/`Track`/`TrackState` (`src/models.py`)
 e `PipelineConfig` (`src/config.py`). O detector é injetado para que os testes
 rodem sem `torch`, sem pesos e sem rede. O módulo reinicia o estado interno do
-tracker entre chamadas com o mesmo detector, recusa `--output` igual ou
-equivalente a `--video` antes de abrir o arquivo, grava em arquivo temporário com
-substituição atômica no sucesso, aplica `--ignore-rect` antes da inferência,
-confirma trilhas apenas após `min_confirmed_frames` quadros consecutivos e
-desenha somente trilhas confirmadas no vídeo anotado. Não filtra pessoas fora do
-campo (TA-108), não interpola a bola (TA-56), não renumera IDs (TA-122) nem
-exporta o JSON do contrato v1.
+tracker entre chamadas com o mesmo detector, valida todos os caminhos de escrita
+(`--output` e `--summary-json`) contra todas as entradas (`--video`, `--config`,
+pesos e YAML do tracker) e entre si antes de carregar o detector ou abrir
+arquivos, grava o vídeo e o resumo JSON em arquivos temporários com substituição
+atômica no sucesso, aplica `--ignore-rect` antes da inferência, confirma trilhas
+apenas após `min_confirmed_frames` quadros consecutivos e desenha somente trilhas
+confirmadas no vídeo anotado (`total_observations` e as contagens de trilhas por
+quadro no resumo incluem também as observações tentativas não desenhadas). Não
+filtra pessoas fora do campo (TA-108), não interpola a bola (TA-56), não renumera
+IDs (TA-122) nem exporta o JSON do contrato v1.
 
 A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
 declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
