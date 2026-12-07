@@ -238,7 +238,14 @@ class TrackingJsonExporterTest(unittest.TestCase):
                             "team_id": 0,
                             "x": 10.0,
                             "y": 20.0,
-                        }
+                        },
+                        {
+                            "tracker_id": 5,
+                            "type": "player",
+                            "team_id": 0,
+                            "x": -0.5,
+                            "y": 20.0,
+                        },
                     ]
                 },
                 {"calibration_reliable": False, "entities": []},
@@ -247,26 +254,36 @@ class TrackingJsonExporterTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "observations.json"
             output = Path(directory) / "chosen-output.json"
+            config = Path(directory) / "pipeline.json"
             source.write_text(json.dumps(input_payload), encoding="utf-8")
-            process = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(__file__).parents[1] / "src" / "exporter.py"),
-                    "--input",
-                    str(source),
-                    "--output",
-                    str(output),
-                    "--team-ids-zero-based",
-                ],
+            config.write_text('{"pitch":{"margin_metres":0}}', encoding="utf-8")
+            command = [
+                sys.executable,
+                str(Path(__file__).parents[1] / "src" / "exporter.py"),
+                "--input",
+                str(source),
+                "--output",
+                str(output),
+                "--team-ids-zero-based",
+                "--config",
+                str(config),
+            ]
+            process = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertEqual(0, process.returncode, process.stderr)
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            overridden = subprocess.run(
+                [*command, "--clamp-tolerance-metres", "1"],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            payload = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(0, overridden.returncode, overridden.stderr)
+            with_override = json.loads(output.read_text(encoding="utf-8"))
 
-        self.assertEqual(0, process.returncode, process.stderr)
         self.assertIn("Total frames: 2", process.stdout)
+        self.assertEqual(1, len(payload["frames"][0]["entities"]))
         self.assertEqual(1, payload["frames"][0]["entities"][0]["team_id"])
+        self.assertEqual(2, len(with_override["frames"][0]["entities"]))
 
 
 if __name__ == "__main__":

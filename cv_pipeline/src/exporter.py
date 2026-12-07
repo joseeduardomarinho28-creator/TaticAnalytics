@@ -12,9 +12,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from config import ConfigError, PitchConfig, load_config
+
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
-DEFAULT_CLAMP_TOLERANCE_METRES = 2.0
+DEFAULT_CLAMP_TOLERANCE_METRES = PitchConfig().margin_metres
 ENTITY_TYPES = frozenset({"player", "ball", "referee"})
 
 LOGGER = logging.getLogger(__name__)
@@ -61,6 +63,7 @@ class FrameObservation:
 
     entities: Sequence[EntityObservation | Mapping[str, object]] = ()
     calibration_reliable: bool = True
+    frame_index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,12 +138,17 @@ class TrackingJsonExporter:
         entities: Iterable[EntityObservation | Mapping[str, object]] = (),
         *,
         calibration_reliable: bool = True,
+        frame_index: int | None = None,
     ) -> None:
         """Add exactly one decoded frame, using an empty list when calibration is unreliable."""
         if not isinstance(calibration_reliable, bool):
             raise ExportContractError("calibration_reliable must be a boolean")
 
         frame_id = len(self._frames) + 1
+        if frame_index is not None and (not _is_integer(frame_index) or frame_index != frame_id):
+            raise ExportContractError(
+                f"Sequence expected frame index {frame_id}, got {frame_index}"
+            )
         exported_entities: list[dict[str, object]] = []
         used_ids: set[int] = set()
         ball_count = 0
@@ -351,6 +359,7 @@ def export_tracking_json(
         exporter.add_frame(
             frame.entities,
             calibration_reliable=frame.calibration_reliable,
+            frame_index=frame.frame_index,
         )
     return exporter.write(output_path)
 
@@ -467,6 +476,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--input", required=True, help="Intermediate observation JSON")
     parser.add_argument("--output", required=True, help="Destination tracking JSON")
+    parser.add_argument("--config", type=Path, help="Pipeline configuration JSON")
     parser.add_argument(
         "--team-ids-zero-based",
         action="store_true",
@@ -475,7 +485,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--clamp-tolerance-metres",
         type=float,
-        default=DEFAULT_CLAMP_TOLERANCE_METRES,
+        help="Override the configured pitch margin in metres",
     )
     return parser.parse_args()
 
@@ -484,6 +494,12 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args()
     try:
+        pitch = load_config(args.config).pitch if args.config else PitchConfig()
+        margin = (
+            pitch.margin_metres
+            if args.clamp_tolerance_metres is None
+            else args.clamp_tolerance_metres
+        )
         metadata, frames = _parse_cli_input(args.input)
         summary = export_tracking_json(
             output_path=args.output,
@@ -491,10 +507,10 @@ def main() -> int:
             frame_rate=metadata["frame_rate"],
             resolution=metadata["resolution"],
             frames=frames,
-            clamp_tolerance_metres=args.clamp_tolerance_metres,
+            clamp_tolerance_metres=margin,
             team_ids_zero_based=args.team_ids_zero_based,
         )
-    except ExportContractError as error:
+    except (ConfigError, ExportContractError) as error:
         print(f"ERROR: {error}")
         return 2
     print(summary.format())

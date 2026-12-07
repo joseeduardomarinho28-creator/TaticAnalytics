@@ -8,6 +8,7 @@ import unittest
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -18,6 +19,7 @@ from detect_frame import (
     ball_classes,
     filter_field,
     load_field_region,
+    main,
     merge_overlapping,
     read_frame,
     serialize_boxes,
@@ -26,6 +28,42 @@ from detect_frame import (
 
 
 class DetectionTest(unittest.TestCase):
+    def test_cli_uses_configured_thresholds_and_weights_with_flag_overrides(self):
+        frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        detector = mock.Mock()
+        detector.return_value = [SimpleNamespace(boxes=[])]
+        detector.names = {0: "ball"}
+        yolo = mock.Mock(return_value=detector)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.dict(sys.modules, {"ultralytics": SimpleNamespace(YOLO=yolo)}),
+            mock.patch("detect_frame.read_frame", return_value=frame),
+            mock.patch("detect_frame.merge_overlapping", wraps=merge_overlapping) as merge,
+        ):
+            config = Path(folder) / "settings.json"
+            config.write_text(
+                json.dumps(
+                    {
+                        "detection": {
+                            "person_confidence": 0.3,
+                            "ball_confidence": 0.2,
+                            "nms_iou": 0.1,
+                        },
+                        "weights": {"person": "local-coco.pt", "ball": "local-ball.pt"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            args = ["--video", "fixture.avi", "--output", folder, "--config", str(config)]
+            self.assertEqual(0, main([*args, "--conf", "0.45"]))
+            report = json.loads((Path(folder) / "detections.json").read_text(encoding="utf-8"))
+            self.assertEqual(0.45, report["confidence_threshold"])
+            self.assertEqual(0.2, report["ball_confidence_threshold"])
+            self.assertEqual(
+                [mock.call("local-coco.pt"), mock.call("local-ball.pt")], yolo.call_args_list
+            )
+            self.assertEqual([mock.call([], 0.1), mock.call([], 0.1)], merge.call_args_list)
+
     def test_field_filter_uses_feet_and_does_not_cap_count(self):
         polygon = np.array([[0, 20], [100, 20], [100, 100], [0, 100]], dtype=np.float32)
         inside = {"class_name": "person", "xyxy_px": [10, 0, 20, 30], "confidence": 0.8}

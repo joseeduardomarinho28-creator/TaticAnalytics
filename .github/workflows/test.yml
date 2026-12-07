@@ -1,6 +1,6 @@
 name: Java Tests
 
-# Both checks run on pull requests targeting main, regardless of which files
+# All checks run on pull requests targeting main, regardless of which files
 # changed. If a path filter skips the workflow, required checks can stay pending
 # and block the merge.
 on:
@@ -64,3 +64,32 @@ jobs:
       - name: Run tests
         working-directory: frontend
         run: mvn -B test
+
+  test-cv-pipeline:
+    name: python test (cv_pipeline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cv_pipeline
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: cv_pipeline/.python-version
+
+      - name: Install test dependencies
+        run: python -m pip install numpy==2.4.6 opencv-python-headless==4.14.0.94 ruff==0.16.9
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run Ruff lint
+        run: python -m ruff check src scripts tests
+
+      - name: Check formatting with Ruff
+        run: python -m ruff format --check src scripts tests

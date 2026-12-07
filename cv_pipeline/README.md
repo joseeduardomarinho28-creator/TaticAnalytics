@@ -316,6 +316,61 @@ Essa verificação é mais lenta, mas deve ser feita ao receber um vídeo novo. 
 as contagens divergirem, o comando imprime um aviso e as etapas seguintes devem
 usar a contagem decodificada.
 
+### Leitura quadro a quadro e máscara de interface (TA-115)
+
+`src/video_io.py` oferece `iter_frames(caminho)`, que entrega
+`(índice, quadro_bgr)` com índice a partir de 1, igual ao `frame_id` do
+contrato. Ao fim da leitura, se a contagem decodificada diferir da dos
+metadados, levanta `FrameCountMismatchError`, para que um vídeo truncado não
+desloque os timestamps. `FrameMask` descreve a região útil (`roi`) e os
+retângulos ignorados (marca d'água, cronômetro, tarjas), todos em pixels
+`[esquerda, topo, direita, base)`; use `is_usable(x, y)` na detecção e
+`apply(quadro)` no acompanhamento da câmera.
+
+Para interromper a leitura antes do último quadro, use
+`with open_frames(caminho) as quadros:`. A captura é liberada ao sair do bloco,
+inclusive em caso de exceção ou se ainda houver uma referência ao iterador.
+Com `iter_frames` diretamente, chame `quadros.close()` em um `finally` ou use
+`contextlib.closing`. A contagem é conferida somente ao esgotar o iterador.
+Sem ROI, confira também se o ponto está abaixo da largura e da altura do quadro
+antes de chamar `is_usable`.
+
+### Classes de dados e configuração (TA-116)
+
+`src/models.py` define as classes imutáveis trocadas entre as etapas: `Detection`
+(caixa `xyxy_px` em pixels, classe, confiança, origem), `Track` (id do tracker,
+detecção, estado) e `FrameResult` (índice a partir de 1, calibração, entidades em
+metros e descartes). `Track.to_observation(matriz, team_id, entity_type)` converte
+para `EntityObservation` do exportador. Com COCO, `person` vira `player` e pode
+ser refinado para `referee`. Na alternativa C da TA-54, `player` e `goalkeeper`
+viram `player`, `referee` vira `referee` e `ball` vira `ball`, preservando a
+classe original na detecção. Jogadores e árbitros usam o ponto dos pés e bolas
+usam o centro da caixa. Passe `pitch_config=config.pitch` ao criar `FrameResult`
+para aplicar os limites de RMSE e inliers do arquivo. Calibração ausente ou
+reprovada gera status `no_calibration` e exporta o quadro sem entidades.
+O exportador confere o índice do quadro quando a observação o informa.
+
+`src/config.py` valida a configuração única (`PipelineConfig`, `load_config`).
+O código define os padrões e `configs/pipeline.default.json` é uma referência
+verificada pelos testes. Um arquivo só precisa trazer as chaves que altera.
+Chaves duplicadas ou desconhecidas, tipos errados e valores não finitos ou fora
+da faixa geram `ConfigError`.
+
+`detect_frame.py --config caminho.json` aplica os pesos, as confianças e o limiar
+de sobreposição. O padrão de confiança da bola é `0.15`. Os argumentos explícitos
+`--model`, `--ball-model`, `--conf` e `--ball-conf` têm precedência.
+`exporter.py --config caminho.json` aplica `pitch.margin_metres`, com precedência
+para `--clamp-tolerance-metres`. Ao usar a API, passe essa margem como
+`clamp_tolerance_metres` ao exportador. Os parâmetros de tracking aguardam a etapa
+de rastreamento.
+
+O detector de quadro único usa COCO para desenvolvimento, com `yolo26n.pt` por
+padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
+(futebol e bola) no baseline `src/compare_models.py`, por `--football` e `--ball`.
+Use caminhos absolutos ou relativos ao diretório de execução. As referências aos
+pesos são repassadas ao carregador do detector, inclusive nomes reconhecidos
+pelo Ultralytics. O diretório do JSON não altera a resolução dos caminhos.
+
 ## Calibração do campo (TA-58)
 
 A calibração converte pixels da imagem para o sistema de coordenadas de
@@ -364,6 +419,25 @@ Os testes criam vídeos e dados sintéticos temporários; nenhum vídeo do proje
 
 ```bash
 python -m unittest discover -s tests -v
+```
+
+### Reproduzir o CI no Windows PowerShell
+
+O job `python test (cv_pipeline)` roda nos PRs para `main` com a versão do
+Python definida em `.python-version`. A partir de `cv_pipeline`, crie um ambiente
+temporário com NumPy, OpenCV sem interface gráfica e Ruff. Essas dependências
+bastam para rodar os testes sintéticos e as verificações do Ruff, sem instalar
+PyTorch ou Ultralytics e sem baixar pesos.
+
+```powershell
+$version = (Get-Content .python-version).Trim()
+$venv = Join-Path ([System.IO.Path]::GetTempPath()) ('cv-pipeline-ci-' + [guid]::NewGuid())
+py "-$version" -m venv $venv
+$python = Join-Path $venv 'Scripts\python.exe'
+& $python -m pip install numpy==2.4.6 opencv-python-headless==4.14.0.94 ruff==0.16.9
+& $python -m unittest discover -s tests -v
+& $python -m ruff check src scripts tests
+& $python -m ruff format --check src scripts tests
 ```
 
 Antes de abrir um PR, execute sempre:
