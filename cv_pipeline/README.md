@@ -427,9 +427,10 @@ py -3.12 -m venv $venv
 
 #### 2. Extrair os quadros-chave (fora do Git)
 
-A partir da pasta `cv_pipeline`, extraia os quadros do clipe. Por padrão, o comando escolhe cerca de **12 quadros espaçados** do início ao fim e grava tudo em `C:\Users\<usuario>\.taticanalytics\calibration\<nome-do-clipe>\` (`frames/`, `mapa_pontos_campo.png` e `manifest.json`), sempre fora do Git:
+Abra o PowerShell na pasta `cv_pipeline` do repositório principal (após o merge e atualização da `main`) e extraia os quadros do clipe. Por padrão, o comando escolhe cerca de **12 quadros espaçados** do início ao fim e grava tudo em `C:\Users\<usuario>\.taticanalytics\calibration\<nome-do-clipe>\` (`frames/`, `mapa_pontos_campo.png` e `manifest.json`), sempre fora do Git:
 
 ```powershell
+cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
 $python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
 $clip = "$env:USERPROFILE\Downloads\teste_partida.mp4"
 & $python src/keyframes.py extract --video $clip
@@ -441,13 +442,14 @@ Opções úteis de seleção (use apenas uma por vez):
 - `--interval 100`: extrai 1 quadro a cada 100 quadros (a partir do quadro 1).
 - `--frames 1,120,450,1248`: índices 1-based escolhidos manualmente.
 - `--output "C:\caminho\personalizado"`: altera a pasta de saída padrão.
-- `--force`: recria um manifesto já existente (por padrão, o comando protege o trabalho salvo e recusa sobrescrever).
+- `--force`: recria um manifesto já existente **após confirmação explícita (`sim`) e backup automático** do manifesto e das calibrações anteriores em `backups/` (por padrão, o comando recusa sobrescrever).
 
 #### 3. Calibrar os quadros pendentes por cliques
 
-Inicie (ou retome) a sessão apontando para a pasta do clipe ou para o `manifest.json`:
+A partir da pasta `cv_pipeline` do repositório principal (nunca dependa de um worktree temporário), inicie ou retome a sessão apontando para a pasta do clipe ou para o `manifest.json`:
 
 ```powershell
+cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
 $python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
 $pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
 & $python src/keyframes.py calibrate $pasta
@@ -455,19 +457,23 @@ $pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
 
 Como a sessão funciona em cada quadro:
 
-1. **Prévia do quadro**: a imagem abre ajustada automaticamente ao tamanho da tela (os cliques são convertidos de volta para os pixels originais). Observe quais linhas aparecem e pressione `Enter` ou `Espaço` para seguir (`M` abre o mapa visual numerado do campo, `P` pula o quadro, `Esc` sai).
-2. **Escolha dos pontos no terminal**: digite de **6 a 8 números** (ex.: `5, 6, 8, 9, 13, 14`) ou nomes canônicos, separados por vírgula ou espaço.
-   - `Enter` (em branco) **reaproveita a seleção do quadro anterior** — útil quando a câmera moveu pouco.
-   - `l` mostra o desenho do campo e a lista numerada completa com descrições em português; `m` abre o mapa visual; `v` mostra o quadro novamente; `p` pula; `s` sai salvando tudo.
-3. **Cliques no quadro**: clique na ordem indicada no topo da janela.
-   - `U` desfaz o último clique; `R` limpa os cliques do quadro atual; `C` volta para trocar os pontos escolhidos; `P` pula o quadro; `Esc` sai sem perder quadros já salvos; `Enter` calcula a homografia quando todos os pontos estiverem marcados.
-4. **Conferência da sobreposição e erro**: o terminal imprime o erro de cada ponto em metros (RMSE, máximo e inliers) e a janela exibe as linhas amarelas projetadas sobre o campo.
-   - Se a calibração for reprovada por `is_reliable` (RMSE acima de 1,0 m ou menos de 4 inliers), a ferramenta explica o motivo, **bloqueia o aceite** e permite repetir (`R`), marcar como rejeitado (`J`), pular (`P`) ou sair (`Esc`).
-   - Se for confiável, confira visualmente se as linhas amarelas e o ponto vermelho `(0,0)` batem com o campo real e pressione `Enter` para salvar (`feito`), `R` para refazer ou `J` para rejeitar.
+1. **Escolha dos pontos com quadro e mapa abertos ao vivo**: ao iniciar o quadro, duas janelas DPI-aware abrem lado a lado — **o quadro atual** (com zoom pela roda do mouse ou `+`/`-`, arrastar com o botão direito e `0` para 100%) e **o mapa numerado dos 39 pontos** — e permanecem abertas enquanto você digita no terminal de **6 a 8 números** (ex.: `5, 6, 8, 9, 13, 21, 22`) ou nomes canônicos, separados por vírgula ou espaço.
+   - `Enter` (em branco) **reaproveita a seleção do quadro anterior** — confira no quadro aberto se todos esses pontos ainda aparecem antes de apertar `Enter`.
+   - `l` mostra o desenho ASCII e a lista numerada completa em português; `m` reabre o mapa; `v` reabre o quadro; `p` pula o quadro; `s` sai salvando tudo.
+   - Pontos alinhados ou concentrados demais no campo já são recusados antes mesmo de clicar.
+2. **Cliques no quadro com zoom**: clique na ordem indicada no topo da janela (as coordenadas são convertidas para os pixels originais em 1080p mesmo com zoom ou redimensionamento).
+   - **Zoom e enquadramento**: roda do mouse ou `+`/`-` dão zoom na posição do cursor; arraste com o botão direito (ou do meio) para mover a área ampliada; `0` volta para 100%.
+   - **Atalhos**: `U` desfaz o último clique; `R` limpa os cliques do quadro atual; `C` volta para trocar os pontos escolhidos (se não vê o ponto no quadro, aperte `C`); `P` pede confirmação para pular o quadro; `Esc` pede confirmação se já houver cliques no quadro atual e sai sem perder quadros já salvos; `Enter` calcula a homografia quando todos os pontos estiverem marcados.
+3. **Conferência da sobreposição, orientação e erro**: o terminal imprime o erro de cada ponto em metros (RMSE, máximo e inliers) e a janela de revisão (também com zoom) exibe as linhas amarelas projetadas sobre o campo, o marcador vermelho `(0,0)` e os rótulos (`#número nome`) de cada clique.
+   - A ferramenta **bloqueia o aceite automaticamente** se a calibração falhar em qualquer critério: RMSE acima de 1,0 m, menos de 4 inliers, **orientação espelhada ou invertida** (topo/base, esquerda/direita ou 180° inconsistente com a origem `(0,0)` no canto superior esquerdo), ou **pontos quase alinhados/agrupados** (no campo ou na imagem). Nesses casos, explica o motivo em português e permite repetir (`R`), marcar como rejeitado (`J`), pular (`P`) ou sair (`Esc`).
+   - Se for aprovada nos critérios automáticos, confira visualmente as linhas amarelas, os rótulos dos cliques e o marcador `(0,0)` e pressione `Enter` para confirmar e salvar (`feito`), `R` para refazer ou `J` para rejeitar.
 
-O manifesto é salvo de forma atômica após cada quadro. Você pode sair a qualquer momento e retomar depois rodando o mesmo comando `calibrate`: ele percorre apenas os quadros ainda `pendente`. Para conferir o andamento ou revisar quadros específicos:
+O manifesto e os JSONs de calibração são salvos de forma atômica após cada quadro (`Ctrl+C` ou `Esc` preservam todo o trabalho salvo). Ao usar `--frames` em quadros já marcados como `feito`, a ferramenta pede confirmação (`sim`), cria backup automático em `backups/` antes de sobrescrever ou rejeitar e preserva a calibração anterior se você apertar `P`. Para conferir o andamento ou revisar quadros específicos:
 
 ```powershell
+cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
+$python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
+$pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
 & $python src/keyframes.py status $pasta
 & $python src/keyframes.py calibrate $pasta --include-skipped --include-rejected
 & $python src/keyframes.py calibrate $pasta --frames 1,114
@@ -476,10 +482,11 @@ O manifesto é salvo de forma atômica após cada quadro. Você pode sair a qual
 #### 4. Dicas para escolher bons pontos
 
 - **Prefira qualidade A** (pontos em amarelo no `mapa_pontos_campo.png`): cantos de escanteio, quinas das áreas grande e pequena, encontro da linha do meio-campo com as laterais (`5`, `6`) e com o círculo central (`8`, `9`) e encontros da meia-lua com a grande área (`21`, `22`, `35`, `36`). Evite os pontos de qualidade C (`10`, `11`) sempre que houver alternativas.
-- **Distribua os pontos em X e em Y**: combine pontos próximos à lateral superior e à lateral inferior, espalhados da esquerda para a direita da imagem. Nunca escolha pontos quase em linha reta (por exemplo, todos sobre a linha do meio-campo) nem agrupados em uma única região pequena.
-- **Clique no centro exato da interseção no gramado**: para traves (`24`, `25`, `38`, `39`), clique na base do poste sobre a linha de gol, não no travessão.
-- **Pule quadros ruins**: se o quadro estiver muito borrado por movimento rápido ou sem referências claras (menos de 6 pontos nítidos, ou menos de 4 com `--allow-four`), pressione `P` para marcar como `pulado`.
-- **Sempre valide o visual**: um RMSE baixo não impede calibração invertida se dois pontos simétricos forem trocados; confirme o alinhamento das áreas e do marcador `(0,0)` antes de pressionar `Enter`.
+- **Evite `--allow-four`**: com apenas 4 pontos o RMSE é matematicamente sempre `0` e não detecta cliques errados. Use sempre de **6 a 8 pontos** (ou pule o quadro com `P`).
+- **Distribua os pontos em X e em Y**: combine pontos próximos à lateral superior e à lateral inferior, espalhados da esquerda para a direita da imagem. Nunca escolha pontos quase em linha reta (por exemplo, todos sobre a linha do meio-campo) nem agrupados apenas na pequena área.
+- **Use zoom para clicar no centro exato da interseção no gramado**: para traves (`24`, `25`, `38`, `39`), clique na base do poste sobre a linha de gol, não no travessão.
+- **Pule quadros ruins**: se o quadro estiver muito borrado por movimento rápido ou sem 6 referências nítidas, pressione `P` para marcar como `pulado` (retomável depois com `--include-skipped`).
+- **Sempre valide o visual**: confira o alinhamento das linhas amarelas, os rótulos `#número nome` sobre cada ponto clicado e a posição do marcador `(0,0)` antes de pressionar `Enter`.
 
 ## Testes
 
