@@ -2,7 +2,7 @@
 
 TaticAnalytics turns football tracking data into player distance and top speed, ball possession by player and team, and player heatmaps. The Java core runs these calculations from the console or as a REST API. The Python computer-vision tools inspect video, calibrate the pitch, detect objects in a single frame, and export and validate tracking JSON from prepared observations.
 
-**[Explore the documentation](docs/README.md)** · [Report a bug or request a feature](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues)
+**[Explore the documentation](docs/README.md)** · [Study guide](docs/study-guide/README.md) · [Report a bug or request a feature](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues)
 
 ## Table of Contents
 
