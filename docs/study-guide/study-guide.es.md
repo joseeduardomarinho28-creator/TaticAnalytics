@@ -1,6 +1,6 @@
 # Guía de estudio de TaticAnalytics
 
-**Idioma:** [English](study-guide.en.md) · [Português (Brasil)](study-guide.pt-BR.md) · Español · [Italiano](study-guide.it.md) · [Todos los idiomas](README.md)
+**Idioma:** [English](study-guide.en.md) · [Português (Brasil)](study-guide.pt-BR.md) · Español · [Italiano](study-guide.it.md) · [Deutsch](study-guide.de.md) · [Français](study-guide.fr.md) · [العربية](study-guide.ar.md) · [Todos los idiomas](README.md)
 
 [Índice de la documentación](../README.md) · [README del proyecto](../../README.md)
 
@@ -953,4 +953,4 @@ Esta guía no promete nada más allá de esta lista. Consulta las secciones [Cur
 - **El contrato v1 tiene carencias abiertas.** Algunos ejemplos son el límite de velocidad del balón, las colisiones de ID, los jugadores con equipo desconocido y la reutilización de un ID tras un hueco.
 - **Sin seguimiento ni reidentificación.** Los objetos no se siguen entre fotogramas. Si un productor aporta trayectorias y pierde una, el objeto vuelve con un ID nuevo.
 - **No se detectan eventos del partido.** El proyecto no detecta pases, tiros ni otros eventos a partir del video. El Observer informa de los cambios de posesión que el núcleo calcula a partir de las posiciones, y la inferencia de juego detenido es opcional y aproximada.
-- **Las traducciones siguen el texto en inglés.** Las versiones en portugués (Brasil), español e italiano son traducciones de la versión en inglés. Si hay diferencias, prevalece el texto en inglés.
+- **Las traducciones siguen el texto en inglés.** Las versiones en portugués (Brasil), español, italiano, alemán, francés y árabe son traducciones de la versión en inglés. Si hay diferencias, prevalece el texto en inglés.
