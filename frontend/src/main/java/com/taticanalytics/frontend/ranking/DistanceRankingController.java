@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.ranking;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
@@ -53,9 +55,9 @@ import javafx.stage.Window;
 public final class DistanceRankingController {
     /** Matches the size of the {@link ApiTasks} pool, so other screens wait behind one request at most. */
     private static final int MAX_IN_FLIGHT = 2;
-    private static final String IDLE = "Aguardando o carregamento.";
-    private static final String LISTING = "Buscando a lista de jogadores…";
-    private static final String CANCELLED = "Carregamento cancelado.";
+    private static final String IDLE = text("ranking.idle");
+    private static final String LISTING = text("players.loading");
+    private static final String CANCELLED = text("ranking.cancelled");
     private static final List<PseudoClass> PODIUM = List.of(
             PseudoClass.getPseudoClass("first"),
             PseudoClass.getPseudoClass("second"),

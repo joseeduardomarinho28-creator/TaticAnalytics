@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.ranking;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -17,7 +18,7 @@ import javafx.scene.layout.VBox;
 import org.junit.jupiter.api.Test;
 
 class DistanceRankingTest {
-    private static final String REPEAT = "Para repetir o carregamento, clique em \"Carregar ranking\".";
+    private static final String REPEAT = text("ranking.repeatHint", text("ranking.load"));
 
     @Test
     void ordersByDecreasingDistanceAndLeavesUnconfirmedZeroUnranked() {
@@ -66,18 +67,18 @@ class DistanceRankingTest {
 
         assertEquals("1º", RankingText.position(measured));
         assertEquals("1.234,57 m", RankingText.distance(measured));
-        assertEquals("Time 2", RankingText.team(measured));
-        assertEquals("Medido", RankingText.status(measured));
-        assertEquals("—", RankingText.position(zero));
+        assertEquals(text("teamPossession.team2"), RankingText.team(measured));
+        assertEquals(text("ranking.status.measured"), RankingText.status(measured));
+        assertEquals(text("value.unavailable"), RankingText.position(zero));
         assertEquals("0,00 m", RankingText.distance(zero));
-        assertEquals("Trecho consecutivo não confirmado", RankingText.status(zero));
-        assertEquals("—", RankingText.position(insufficient));
-        assertEquals("—", RankingText.distance(insufficient));
-        assertEquals("Time indefinido", RankingText.team(insufficient));
-        assertEquals("Dados insuficientes", RankingText.status(insufficient));
-        assertEquals("—", RankingText.position(failed));
-        assertEquals("—", RankingText.distance(failed));
-        assertEquals("Falha ao carregar", RankingText.status(failed));
+        assertEquals(text("ranking.status.unconfirmedZero"), RankingText.status(zero));
+        assertEquals(text("value.unavailable"), RankingText.position(insufficient));
+        assertEquals(text("value.unavailable"), RankingText.distance(insufficient));
+        assertEquals(text("table.team.unknown"), RankingText.team(insufficient));
+        assertEquals(text("ranking.status.insufficient"), RankingText.status(insufficient));
+        assertEquals(text("value.unavailable"), RankingText.position(failed));
+        assertEquals(text("value.unavailable"), RankingText.distance(failed));
+        assertEquals(text("ranking.status.failed"), RankingText.status(failed));
     }
 
     @Test
@@ -87,26 +88,23 @@ class DistanceRankingTest {
         RankingEntry failed = RankingEntry.loadFailed(player(2));
         RankingEntry insufficient = RankingEntry.insufficientData(player(3));
 
-        assertEquals("Nenhum jogador foi encontrado nos dados de rastreamento.",
+        assertEquals(text("ranking.empty.players"),
                 summary(List.of(), 0, 0));
-        assertEquals("Ranking carregado. Jogadores classificados: 1. Com dados insuficientes: 1.",
+        assertEquals(text("ranking.loaded", 1) + text("ranking.note.insufficient", 1),
                 summary(List.of(measured, insufficient), 1, 0));
-        assertEquals("Ranking carregado. Jogadores classificados: 1. "
-                        + "Com 0,00 m sem trecho consecutivo confirmado: 1. Com dados insuficientes: 1.",
+        assertEquals(text("ranking.loaded", 1) + text("ranking.note.unconfirmed", 1) + text("ranking.note.insufficient", 1),
                 summary(List.of(measured, zero, insufficient), 2, 0));
-        assertEquals("Nenhum jogador tem dados suficientes para entrar no ranking.",
+        assertEquals(text("ranking.empty.insufficient"),
                 summary(List.of(insufficient), 0, 0));
-        assertEquals("Nenhum jogador entrou no ranking: retornos de 0,00 m não confirmam trecho consecutivo. "
-                        + "Com 0,00 m sem trecho consecutivo confirmado: 1.",
+        assertEquals(text("ranking.empty.unconfirmed") + text("ranking.note.unconfirmed", 1),
                 summary(List.of(zero), 1, 0));
-        assertEquals("Nenhum jogador entrou no ranking: retornos de 0,00 m não confirmam trecho consecutivo. "
-                        + "Com 0,00 m sem trecho consecutivo confirmado: 1. Com dados insuficientes: 1.",
+        assertEquals(text("ranking.empty.unconfirmed") + text("ranking.note.unconfirmed", 1) + text("ranking.note.insufficient", 1),
                 summary(List.of(zero, insufficient), 1, 0));
-        assertEquals("Ranking parcial: as posições consideram apenas quem foi carregado. "
-                        + "Falhas: 1 de 3. Com 0,00 m sem trecho consecutivo confirmado: 1. Motivo. "
-                        + REPEAT,
+        assertEquals(text("ranking.partial") + text("ranking.failureSummary", 1, 3, text("ranking.note.unconfirmed", 1), "",
+                        "Motivo.", REPEAT),
                 summary(List.of(measured, zero, failed), 3, 1));
-        assertEquals("Não foi possível montar o ranking. Falhas: 1 de 1. Com dados insuficientes: 1. Motivo. " + REPEAT,
+        assertEquals(text("ranking.failed") + text("ranking.failureSummary", 1, 1, "", text("ranking.note.insufficient", 1),
+                        "Motivo.", REPEAT),
                 summary(List.of(failed, insufficient), 1, 1));
     }
 

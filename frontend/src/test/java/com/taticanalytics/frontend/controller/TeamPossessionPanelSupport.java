@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.controller;
 
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -100,7 +101,7 @@ abstract class TeamPossessionPanelSupport {
     LoadedPanel loadEmbeddedPanel(boolean autoLoadOnShow) throws Exception {
         return onFx(() -> {
             FXMLLoader loader = new FXMLLoader(
-                    TeamPossessionController.class.getResource(TeamPossessionController.FXML_PATH));
+                    TeamPossessionController.class.getResource(TeamPossessionController.FXML_PATH), UiText.resources());
             Parent root = loader.load();
             TeamPossessionController controller = loader.getController();
             controller.setAutoLoadOnShow(autoLoadOnShow);

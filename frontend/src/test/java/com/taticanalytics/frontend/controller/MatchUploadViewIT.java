@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -35,7 +38,6 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.client.UploadProgress;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 
@@ -163,7 +165,7 @@ class MatchUploadViewIT {
 
     private void openUpload() throws Exception {
         onFx(() -> {
-            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/match-upload.fxml"));
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/match-upload.fxml"), UiText.resources());
             Parent root = loader.load();
             controller = loader.getController();
             controller.setSceneManager(scenes);
@@ -177,17 +179,17 @@ class MatchUploadViewIT {
 
     private void verifyLocalRejections() throws Exception {
         send(Files.writeString(files.resolve("partida.txt"), "{}"));
-        awaitStatus("Selecione um arquivo com extensão .json.");
+        awaitStatus(text("upload.file.extension"));
         send(Files.writeString(files.resolve("quebrado.json"), "{\"frames\":["));
-        awaitStatus("O arquivo contém JSON inválido.");
+        awaitStatus(text("upload.file.invalidJson"));
         send(Files.writeString(files.resolve("outro.json"), "{\"a\":1}"));
-        awaitStatus("Envie um objeto JSON de rastreamento com o campo frames como lista.");
+        awaitStatus(text("upload.file.frames"));
         Path large = files.resolve("grande.json");
         try (RandomAccessFile file = new RandomAccessFile(large.toFile(), "rw")) {
             file.setLength(20L * 1024 * 1024 + 1);
         }
         send(large);
-        awaitStatus("O arquivo excede o limite de 20 MiB.");
+        awaitStatus(text("upload.file.tooLarge"));
         snapshot("02-arquivo-grande");
         assertEquals(0, requests.get(), "Rejected files must not reach the server");
     }
@@ -203,7 +205,7 @@ class MatchUploadViewIT {
         int before = requests.get();
         send(largeTracking("partida.json"));
         hold.awaitReached();
-        awaitFx(() -> label("#progressLabel").getText().startsWith("Enviando:"));
+        awaitFx(() -> label("#progressLabel").getText().startsWith(text("upload.progress").split("\\{", 2)[0]));
         onFx(() -> {
             double progress = progressBar().getProgress();
             assertTrue(progress > 0 && progress < 1, "Unexpected progress " + progress);
@@ -220,11 +222,11 @@ class MatchUploadViewIT {
         });
         snapshot("03-progresso");
         hold.release();
-        awaitFx(() -> label("#progressLabel").getText().contains("Aguardando a confirmação"));
+        awaitFx(() -> label("#progressLabel").getText().equals(text("upload.waiting")));
         snapshot("04-aguardando");
         assertTrue(uploaded.isEmpty());
         answer.countDown();
-        awaitStatus("Partida registrada. Identificador: d397f39a-cf9c-4f65-b376-96ce5d0bbfc8");
+        awaitStatus(text("upload.success", "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8"));
         onFx(() -> {
             assertTrue(button("#sendButton").isDisabled(), "A new selection is required after success");
             assertFalse(button("#cancelButton").isVisible());
@@ -243,13 +245,13 @@ class MatchUploadViewIT {
             reply(exchange, 400, "{\"status\":400,\"message\":\"detalhe interno\"}");
         });
         send(file);
-        awaitStatusContaining("O servidor recusou o arquivo (HTTP 400)");
+        awaitStatusContaining(text("upload.http.invalid", text("api.http.code", 400)));
         handler.set(exchange -> {
             drain(exchange);
             reply(exchange, 201, "{\"id\":1}");
         });
         retry();
-        awaitStatusContaining("fora do contrato");
+        awaitStatusContaining(text("upload.deserialization"));
         snapshot("06-resposta-fora-do-contrato");
         assertEquals(1, uploaded.size());
     }
@@ -266,7 +268,7 @@ class MatchUploadViewIT {
         hold.awaitReached();
         assertTrue(dropped.await(10, TimeUnit.SECONDS));
         hold.release();
-        awaitStatusContaining("falhou no meio do envio");
+        awaitStatusContaining(text("upload.transport"));
         assertTrue(hold.published.get() < hold.total.get(), "The whole file was published");
         snapshot("07-falha-no-meio");
         assertEquals(1, uploaded.size());
@@ -285,7 +287,7 @@ class MatchUploadViewIT {
             target.setLength(1);
         }
         hold.release();
-        awaitStatus("O arquivo foi alterado durante o envio. Selecione-o novamente.");
+        awaitStatus(text("upload.file.changedDuringSend"));
         snapshot("08-arquivo-alterado");
         assertEquals(1, uploaded.size());
     }
@@ -296,13 +298,13 @@ class MatchUploadViewIT {
         Hold hold = holdNextUpload();
         send(file);
         hold.awaitReached();
-        awaitFx(() -> label("#progressLabel").getText().startsWith("Enviando:"));
+        awaitFx(() -> label("#progressLabel").getText().startsWith(text("upload.progress").split("\\{", 2)[0]));
         Task<String> cancelled = onFx(() -> {
             Task<String> task = controller.pendingUpload();
             button("#cancelButton").fire();
             assertNull(controller.pendingUpload());
             assertFalse(button("#sendButton").isDisabled());
-            assertEquals(ApiErrorTranslator.UPLOAD_CANCELLED, label("#statusLabel").getText());
+            assertEquals(text("upload.cancelled") + text("upload.unconfirmedNote"), label("#statusLabel").getText());
             return task;
         });
         assertTrue(cancelled.isCancelled());
@@ -345,7 +347,7 @@ class MatchUploadViewIT {
             awaitFx(() -> queued.getState() == expected);
             onFx(() -> {
                 Label abandonedStatus = (Label) abandonedRoot.get().lookup("#statusLabel");
-                assertEquals(ApiErrorTranslator.UPLOAD_CANCELLED, abandonedStatus.getText());
+                assertEquals(text("upload.cancelled") + text("upload.unconfirmedNote"), abandonedStatus.getText());
                 return null;
             });
             assertEquals(1, uploaded.size(), "An abandoned screen must not report the match");
@@ -362,7 +364,7 @@ class MatchUploadViewIT {
             button("#cancelButton").fire();
             return null;
         });
-        awaitStatusContaining("Partida registrada.");
+        awaitStatus(text("upload.success", "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8"));
         assertEquals(2, uploaded.size());
     }
 
@@ -391,7 +393,7 @@ class MatchUploadViewIT {
             Task<String> task = controller.pendingUpload();
             stage.hide();
             assertNull(controller.pendingUpload());
-            assertEquals(ApiErrorTranslator.UPLOAD_CANCELLED, label("#statusLabel").getText());
+            assertEquals(text("upload.cancelled") + text("upload.unconfirmedNote"), label("#statusLabel").getText());
             stage.show();
             return task;
         });
@@ -412,7 +414,7 @@ class MatchUploadViewIT {
         scenes = new SceneManager(stage);
         openUpload();
         send(Files.writeString(files.resolve("lenta.json"), "{\"frames\":[]}"));
-        awaitStatusContaining("O prazo do envio terminou");
+        awaitStatusContaining(text("upload.timeout"));
         onFx(() -> {
             assertFalse(button("#backButton").isDisabled());
             return null;

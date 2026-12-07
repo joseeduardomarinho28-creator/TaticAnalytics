@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.component;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -68,10 +70,10 @@ public final class DataStateView extends StackPane {
     }
 
     // Texts shared by every panel. Failure texts come from ApiErrorTranslator.
-    static final String LOADING_MESSAGE = "Carregando dados…";
-    static final String EMPTY_MESSAGE = "Nenhum dado disponível.";
-    static final String ERROR_MESSAGE = "Não foi possível carregar os dados.";
-    static final String RETRY_TEXT = "Tentar novamente";
+    static final String LOADING_MESSAGE = text("state.loading");
+    static final String EMPTY_MESSAGE = text("state.empty");
+    static final String ERROR_MESSAGE = text("state.error");
+    static final String RETRY_TEXT = text("action.retry");
     private static final PseudoClass ERROR_STYLE = PseudoClass.getPseudoClass("error");
     private static final PseudoClass CONTENT_STYLE = PseudoClass.getPseudoClass("content");
 
@@ -255,8 +257,8 @@ public final class DataStateView extends StackPane {
         icon.setText(symbol);
         icon.setVisible(symbol != null);
         icon.setAccessibleText(switch (next) {
-            case EMPTY -> "Sem dados";
-            case ERROR -> "Erro";
+            case EMPTY -> text("state.empty.accessible");
+            case ERROR -> text("state.error.accessible");
             default -> null;
         });
         updateRetry(next == State.ERROR, text);

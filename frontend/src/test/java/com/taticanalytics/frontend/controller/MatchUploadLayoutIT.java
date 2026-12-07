@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,7 +17,6 @@ import java.util.concurrent.TimeUnit;
 
 import javax.imageio.ImageIO;
 
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 
 import javafx.application.Platform;
@@ -58,7 +60,7 @@ class MatchUploadLayoutIT {
     private void verifyLayout(int width, int height) throws Exception {
         String name = width + "x" + height;
         Stage stage = onFx(() -> {
-            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/match-upload.fxml"));
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/match-upload.fxml"), UiText.resources());
             Parent root = loader.load();
             MatchUploadController controller = loader.getController();
             Stage window = new Stage();
@@ -69,7 +71,7 @@ class MatchUploadLayoutIT {
             controller.setFileDialog(owner -> new File(LONG_NAME));
             ((Button) window.getScene().lookup("#chooseButton")).fire();
             // The longest status the screen shows.
-            ((Label) window.getScene().lookup("#statusLabel")).setText(ApiErrorTranslator.UPLOAD_CANCELLED);
+            ((Label) window.getScene().lookup("#statusLabel")).setText(text("upload.cancelled") + text("upload.unconfirmedNote"));
             return window;
         });
         try {

@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.io.IOException;
 import java.util.List;
 
@@ -74,7 +76,7 @@ public class HomeController {
         analyzeButton.disableProperty().bind(playerSelector.valueProperty().isNull());
         navigationError.visibleProperty().bind(navigationError.textProperty().isNotEmpty());
         navigationError.managedProperty().bind(navigationError.visibleProperty());
-        playersState.setEmptyMessage("Nenhum jogador encontrado nesta partida.");
+        playersState.setEmptyMessage(text("home.players.empty"));
         sampleButton.managedProperty().bind(sampleButton.visibleProperty());
 
         showing = root.sceneProperty()
@@ -119,7 +121,7 @@ public class HomeController {
         }
 
         navigationError.setText("");
-        playersState.showLoading("Carregando jogadores…", true);
+        playersState.showLoading(text("players.loading"), true);
         playersState.setOnRetry(this::loadPlayers);
         playerSelector.getSelectionModel().clearSelection();
         playerSelector.setValue(null);
@@ -152,12 +154,12 @@ public class HomeController {
         if (player == null) {
             return "";
         }
-        String team = player.teamId() == null ? "Time não informado" : "Time " + player.teamId();
-        return "Jogador " + player.id() + " (" + team + ")";
+        String team = player.teamId() == null ? text("team.unknown") : text("team.id", player.teamId());
+        return text("player.withTeam", text("player.id", player.id()), team);
     }
 
     static String formatMatch(String matchId) {
-        return matchId == null ? "Partida de amostra" : "Partida enviada " + matchId;
+        return matchId == null ? text("match.sample") : text("match.uploaded", matchId);
     }
 
     private void showPlayers(long version, List<TrackedEntitySummary> players) {
@@ -200,7 +202,7 @@ public class HomeController {
             sceneManager.showMatchUpload();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open match upload.", error);
-            navigationError.setText("Não foi possível abrir o envio de partida. Tente novamente.");
+            navigationError.setText(text("navigation.upload.error"));
         }
     }
 
@@ -210,7 +212,7 @@ public class HomeController {
             sceneManager.showDashboard(null);
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
-            navigationError.setText("Não foi possível voltar para a partida de amostra. Tente novamente.");
+            navigationError.setText(text("navigation.sample.error"));
         }
     }
 
@@ -225,7 +227,7 @@ public class HomeController {
             sceneManager.showPlayerAnalysis(player.id(), List.copyOf(playerSelector.getItems()));
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player analysis.", error);
-            navigationError.setText("Não foi possível abrir a análise. Tente novamente.");
+            navigationError.setText(text("navigation.analysis.error"));
         }
     }
 }

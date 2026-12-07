@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.model;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collections;
@@ -271,7 +273,7 @@ public final class TeamPossessionSummary {
 
     private String percentageText(double percentage, double seconds, double opponentSeconds) {
         if (state != State.AVAILABLE) {
-            return "—";
+            return text("value.unavailable");
         }
         if (percentage == 0.0 && seconds > 0.0) {
             return "< 0,1%";
