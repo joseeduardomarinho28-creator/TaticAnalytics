@@ -1,6 +1,6 @@
 # Guide d’étude de TaticAnalytics
 
-**Langue :** [English](study-guide.en.md) · [Português (Brasil)](study-guide.pt-BR.md) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [Deutsch](study-guide.de.md) · [Français](study-guide.fr.md) · [العربية](study-guide.ar.md)
+**Langue :** [English](study-guide.en.md) · [Português (Brasil)](study-guide.pt-BR.md) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [Deutsch](study-guide.de.md) · Français · [العربية](study-guide.ar.md) · [Toutes les langues](README.md)
 
 [Index de la documentation](../README.md) · [README du projet](../../README.md)
 
@@ -88,21 +88,21 @@ Chaque partie est un projet distinct, avec sa propre configuration de build. Seu
 
 ```mermaid
 flowchart LR
-    V[Video] --> CV["cv_pipeline (Python): calibration and detection in one frame"]
-    CV -. "observations prepared manually, in meters" .-> OBS["Observations"]
-    OBS --> EXP["exporter.py and validate_output.py"]
-    EXP --> J["Tracking JSON v1"]
+    V[Vidéo] --> CV["cv_pipeline (Python) : calibrage et détection sur une image"]
+    CV -. "observations préparées à la main, en mètres" .-> OBS["Observations"]
+    OBS --> EXP["exporter.py et validate_output.py"]
+    EXP --> J["JSON de suivi v1"]
     J --> P["JsonFrameParser"]
     subgraph core ["java_core"]
-        P --> F["List of FrameData"]
-        F --> A["AnalyticsService + strategies"]
+        P --> F["Liste de FrameData"]
+        F --> A["AnalyticsService + stratégies"]
         A --> C["AnalyticsController (REST)"]
     end
-    C -->|HTTP and JSON| UI["frontend (JavaFX)"]
-    UI -->|"upload (multipart)"| C
+    C -->|HTTP et JSON| UI["frontend (JavaFX)"]
+    UI -->|"envoi (multipart)"| C
 ```
 
-Le passage de la vidéo au JSON n’est aujourd’hui que partiellement automatisé. La flèche en pointillés du diagramme indique l’étape manuelle. Le pipeline de vision par ordinateur peut calibrer le terrain de jeu et détecter des objets dans une seule image. Il peut exporter et valider le JSON à partir d’observations que tu prépares toi-même. Le suivi d’une image à l’autre et la classification par équipe restent à implémenter (voir [les limites](#limites-actuelles-du-projet)). Le dépôt fournit un [match d’exemple](../../java_core/src/main/resources/tracking_sample.json) pour que tu puisses étudier tout ce qui suit sans vidéo. Le détail figure dans les sections [Circulation des données](../README.md#data-flow) et [Architecture](../README.md#architecture) (en anglais).
+Le passage de la vidéo au JSON n’est aujourd’hui que partiellement automatisé. La flèche en pointillés du diagramme indique l’étape manuelle. Le pipeline de vision par ordinateur peut calibrer le terrain de jeu et détecter des objets dans une seule image. Il peut exporter et valider le JSON, mais à partir d’observations que tu prépares toi-même. Le suivi d’une image à l’autre et la classification par équipe restent à implémenter (voir [les limites](#limites-actuelles-du-projet)). Le dépôt fournit un [match d’exemple](../../java_core/src/main/resources/tracking_sample.json) pour que tu puisses étudier tout ce qui se trouve en aval sans vidéo. Le détail figure dans les sections [Circulation des données](../README.md#data-flow) et [Architecture](../README.md#architecture) (en anglais).
 
 ### Structure du noyau Java
 
@@ -158,7 +158,7 @@ Les tests se trouvent dans [`cv_pipeline/tests/`](../../cv_pipeline/tests/).
 | Sujet | Section en anglais |
 | --- | --- |
 | Le format du fichier d’entrée | [Contrat JSON de suivi v1](../README.md#tracking-json-v1-contract) |
-| Des mètres dans tous les cas | [Unités des coordonnées](../README.md#coordinate-units-ta-43) |
+| Des mètres, jamais des pixels | [Unités des coordonnées](../README.md#coordinate-units-ta-43) |
 | Ce que le chargement accepte, ramène dans les limites ou écarte | [Validation au chargement](../README.md#validation-on-load-ta-76) |
 | Les paires d’images comptabilisées dans les totaux | [Règle de continuité des images](../README.md#frame-continuity-rule) |
 | Ballon en jeu et ballon hors du jeu | [Inférence de l’état du jeu](../README.md#game-status-inference-ta-84) |
@@ -282,9 +282,9 @@ python3 cv_pipeline/src/validate_output.py "$work/pixel.json"
 **À observer :**
 
 - `Entity` est abstraite. `Player`, `Ball` et `Referee` en héritent.
-- Une instance de `FrameData` est construite puis figée avec `freeze()`. Ensuite, les méthodes d’écriture de `FrameData`, `Entity` et `Player` lèvent `UnsupportedOperationException`. Figer une image ne synchronise pas les threads : il faut également la publier de manière sûre pour les autres threads, comme le fait `MatchStore` à l’[étape 8](#étape-8-envois-concurrence-et-matchs-figés).
+- Une instance de `FrameData` est construite puis figée avec `freeze()`. Ensuite, les mutateurs de `FrameData`, `Entity` et `Player` lèvent `UnsupportedOperationException`. Figer une image ne synchronise pas les threads : il faut également la publier de manière sûre pour les autres threads, comme le fait `MatchStore` à l’[étape 8](#étape-8-envois-concurrence-et-matchs-figés).
 - `getEntities()` renvoie une vue en lecture seule et `HeatmapGrid.getGrid()` renvoie une copie profonde.
-- L’immuabilité ne s’applique pas partout : le modèle dispose de méthodes d’écriture pendant la construction d’une image.
+- L’immuabilité ne s’applique pas partout : le modèle dispose de mutateurs pendant la construction d’une image.
 
 **Exercice :** écris un test temporaire. Enregistre-le sous `java_core/src/test/java/com/taticanalytics/Step2ExerciseTest.java`. Il construit une instance de `FrameData`, ajoute une instance de `Player`, appelle `freeze()` et vérifie que `setX` échoue.
 
@@ -340,7 +340,7 @@ Les deux classes de test passent, et tu peux expliquer pourquoi `getGrid()` copi
 - `CoordinateSanitizer` et `FrameIntegrityChecker` gèrent des compteurs. Le parser, ou analyseur syntaxique, crée donc de nouvelles instances à chaque analyse. Ces instances ne sont pas des beans Spring, des objets créés et reliés par Spring.
 - Le lecteur Java est volontairement plus tolérant que le validateur Python. La liste figure dans la section [Tolérances historiques conservées](../README.md#validation-on-load-ta-76).
 
-**Exercice :** repère `switch` dans `mapEntity`. Prévois ce qui arrive à une entité avec `"type": "coach"`, puis vérifie ta réponse dans [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java).
+**Exercice :** repère le `switch` dans `mapEntity`. Prévois ce qui arrive à une entité avec `"type": "coach"`, puis vérifie ta réponse dans [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java).
 
 **Point de vérification :**
 
@@ -399,7 +399,7 @@ mvn -f java_core/pom.xml "-Dtest=AnalyticsServiceTest,GameStatusClassifierTest" 
 - Une même interface générique renvoie trois types de résultats différents : `PlayerStats`, une table associative de durées en secondes et une instance de `HeatmapGrid`.
 - `PossessionStrategy.perPlayer()` et `perTeam()` partagent un même algorithme et diffèrent seulement par la fonction qui choisit la clé.
 - `MetricParams` est un record avec des méthodes de fabrique statiques (`forPlayer`, `forPossession`, `forHeatmap`) pour éviter de confondre les arguments positionnels au moment de l’appel.
-- La documentation indique les coûts : davantage de types à parcourir et `MetricParams` expose tous les champs à tous les algorithmes.
+- La documentation indique les coûts : davantage de types à parcourir, et un `MetricParams` qui expose tous les champs à tous les algorithmes.
 
 **Exercice :** écris une nouvelle stratégie qui compte les images où apparaît un joueur. Ne modifie pas `AnalyticsService`. Enregistre ce test temporaire sous `java_core/src/test/java/com/taticanalytics/Step5ExerciseTest.java`. Il contient une implémentation possible. Écris d’abord la tienne, puis compare.
 
@@ -529,7 +529,7 @@ mvn -f java_core/pom.xml "-Dtest=AnalyticsServicePossessionObserverTest,Possessi
 **À observer :**
 
 - Le contrôleur reçoit `AnalyticsService` et `MatchStore` via son constructeur. Les tests peuvent fournir leurs propres instances ou remplacer les beans avec `@MockBean`.
-- Une seule classe, `@ControllerAdvice`, définit la structure JSON des erreurs (`timestamp`, `status`, `error`, `message`) et les règles de journalisation.
+- Une seule classe annotée `@ControllerAdvice` définit la structure JSON des erreurs (`timestamp`, `status`, `error`, `message`) et les règles de journalisation.
 - Si un paramètre de requête (`radius`, `rows`, `cols`, `fieldWidth`, `fieldHeight`) échoue à la validation, l’API renvoie `400` avec un message qui nomme le paramètre. Certains messages d’erreur de l’API sont en portugais.
 - Une requête avec un identifiant de joueur inexistant renvoie `200` avec des zéros, et non `404` ([règle sur les identifiants de joueur](../README.md#rest-api)). Le frontend doit gérer ce cas.
 - `GET /players` liste les joueurs, le ballon et les arbitres d’un match. Le frontend conserve uniquement les entrées dont le champ `type` vaut `player`.
@@ -557,7 +557,7 @@ mvn -f java_core/pom.xml "-Dtest=AnalyticsControllerTest,AnalyticsEntityListingT
 
 **Objectif :** comprendre comment l’API conserve plusieurs matchs et les met à disposition de lecteurs concurrents en toute sécurité.
 
-**À lire :** [`MatchStore`](../README.md#matchstore-ta-81) dans le guide des classes et dans [`MatchStore.java`](../../java_core/src/main/java/com/taticanalytics/service/MatchStore.java), la méthode d’envoi de `AnalyticsController` et les [notes de `FrameData` sur le passage en lecture seule](../README.md#framedata).
+**À lire :** [`MatchStore`](../README.md#matchstore-ta-81) dans le guide des classes et dans [`MatchStore.java`](../../java_core/src/main/java/com/taticanalytics/service/MatchStore.java), la méthode d’envoi de `AnalyticsController` et les [notes de `FrameData` sur le figeage](../README.md#framedata).
 
 **À observer :**
 
@@ -565,7 +565,7 @@ mvn -f java_core/pom.xml "-Dtest=AnalyticsControllerTest,AnalyticsEntityListingT
 - Les images sont figées avant d’être accessibles à un lecteur. Les requêtes concurrentes partagent donc des données en lecture seule et n’ont pas besoin de verrous sur les images.
 - Les envois sont traités l’un après l’autre. La lecture des matchs déjà chargés continue pendant un envoi lent.
 - Un lecteur qui détient déjà un match évincé peut terminer son calcul.
-- Figer les objets est sans risque ici : le parser crée de nouveaux objets à chaque chargement et aucun autre code ne les détient. Aucun autre composant ne peut se retrouver avec des objets passés en lecture seule à son insu.
+- Figer les objets est sans risque ici : le parser crée de nouveaux objets à chaque chargement et aucun autre code ne les détient. Aucun autre composant ne peut se retrouver avec des objets figés à son insu.
 
 **Exercice :** redémarre l’API dans le terminal A (Ctrl+C, puis la commande de l’[étape 0](#étape-0-exécuter-le-projet)) pour repartir sans les envois précédents. Dans le terminal B, envoie le fichier de test et utilise le `matchId` renvoyé. Envoie ensuite le même fichier quatre fois de plus (cinq envois au total) et réinterroge l’API avec le premier `matchId`. Elle renvoie `404`, car le cinquième envoi a évincé le premier. Sous PowerShell :
 
@@ -596,7 +596,7 @@ La première requête renvoie `totalDistance` `1.5` pour le joueur 81. La derni�
 mvn -f java_core/pom.xml "-Dtest=MatchStoreConcurrencyTest,AnalyticsServiceConcurrencyTest,MatchUploadIntegrationTest" test
 ```
 
-Les tests de concurrence mettent une opération en pause à un point connu, sans dépendre de la durée d’exécution. Lis comment ils procèdent : cette technique rend les tests concurrents reproductibles.
+Les tests de concurrence mettent une opération en pause à un point connu au lieu de compter sur le minutage. Lis comment ils procèdent : cette technique rend les tests concurrents reproductibles.
 
 ### Étape 9 : Tests et intégration continue
 
@@ -645,20 +645,20 @@ java java_core/examples/core-consumer/VerifyCoreJar.java java_core/target/java_c
 java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/core-consumer/CoreConsumer.java
 ```
 
-**Point de vérification :** le programme consommateur se termine par `Core JAR consumer: OK`. Le compilateur peut signaler l’absence d’une classe d’annotation de Jackson, car le consommateur est compilé sans Jackson. Ces avertissements ne font pas échouer l’exécution.
+**Point de vérification :** le programme consommateur se termine par `Core JAR consumer: OK`. Le compilateur peut afficher des avertissements sur l’absence d’une classe d’annotation de Jackson, car le consommateur est compilé sans Jackson. Ces avertissements ne font pas échouer l’exécution.
 
 ### Étape 11 : Le pipeline de vision par ordinateur
 
 **Objectif :** comprendre comment les pixels deviennent des mètres et comment le JSON est écrit, même si tu n’exécutes jamais de détecteur.
 
-**À lire :** dans le [README du pipeline de vision par ordinateur](../../cv_pipeline/README.md) (en portugais), lis les sections sur l’installation à partir de zéro, le calibrage du terrain de jeu, les tests, puis l’exportation et la validation du JSON. Lis ensuite [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) et [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
+**À lire :** les sections du [README du pipeline de vision par ordinateur](../../cv_pipeline/README.md) (en portugais) sur l’installation à partir de zéro, le calibrage du terrain de jeu, les tests, puis l’exportation et la validation du JSON. Lis ensuite [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) et [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
 
 **À observer :**
 
 - Le calibrage calcule une transformation des points en pixels vers des points connus du terrain de jeu. Pour un joueur, la transformation porte sur le point d’appui au sol (le milieu du bord inférieur de la boîte de détection), jamais sur le centre de la boîte.
 - L’exportateur génère lui-même `frame_id` et `timestamp` et refuse d’écrire un fichier qui échoue à sa propre validation.
-- Python est plus strict que Java. Par exemple, une vitesse supérieure à 40 km/h entre deux images est une erreur, même pour le ballon. La section sur [les lacunes restantes](../../README.md#tracking-json-v1-contract) du README racine en liste les conséquences.
-- La conversion des classes d’équipe `0` et `1` en identifiants d’équipe `1` et `2` nécessite l’option explicite `--team-ids-zero-based`. Le projet ne fournit aucun classificateur d’équipes : l’option convertit seulement les identifiants produits par un classificateur que tu fournis.
+- La partie Python est plus stricte que la partie Java. Par exemple, une vitesse supérieure à 40 km/h entre deux images est une erreur, même pour le ballon. La section sur [les lacunes restantes](../../README.md#tracking-json-v1-contract) du README racine en liste les conséquences.
+- La conversion des classes d’équipe `0` et `1` en identifiants d’équipe `1` et `2` n’est pas automatique : elle nécessite l’option explicite `--team-ids-zero-based`. Le projet ne fournit aucun classificateur d’équipes : l’option convertit seulement les identifiants produits par un classificateur que tu fournis.
 
 **Exercice :** exécute d’abord les tests de l’exportateur et du validateur. Ils ne nécessitent aucune installation. Depuis la racine du dépôt :
 
@@ -716,7 +716,7 @@ Si `python3.12` n’existe pas, installe d’abord Python 3.12. Réactive l’en
 - Les appels du client sont bloquants. `ApiTasks` les exécute donc sur un petit pool de threads démons et transmet les résultats sur le JavaFX Application Thread. Les contrôleurs ignorent les résultats qui arrivent alors que l’écran ou la requête n’est plus d’actualité.
 - Les écrans sont décrits en FXML et ont chacun une classe de contrôleur. `SceneManager` remplace la racine d’une même `Scene`.
 - Le frontend reproduit la structure des réponses dans son propre package `model` et évite ainsi de dépendre du noyau.
-- Dans `home.fxml`, le bouton de nouvelle tentative est masqué au départ (`visible="false"`). `HomeController` ne l’affiche que si la requête de la liste des joueurs échoue et le masque de nouveau au départ d’une autre requête.
+- Dans `home.fxml`, le bouton de nouvelle tentative est masqué au départ (`visible="false"`). `HomeController` ne l’affiche que si la requête de la liste des joueurs échoue et le masque de nouveau au lancement d’une nouvelle requête.
 
 **Exercice :** démarre l’API sur le port 8080 (celui que le client utilise par défaut) dans le terminal A, depuis la racine du dépôt :
 
@@ -755,31 +755,31 @@ mvn -f frontend/pom.xml -B "-Dtest=AnalyticsApiClientTest,ApiErrorTranslatorTest
 ```mermaid
 sequenceDiagram
     participant U as MatchUploadController
-    participant T as ApiTasks (background thread)
+    participant T as ApiTasks (thread d’arrière-plan)
     participant C as AnalyticsApiClient
-    participant S as Core API
+    participant S as API du noyau
     U->>T: submit(uploadMatch(file, progress))
     T->>C: uploadMatch
-    C->>C: validate the file locally (extension, size, JSON syntax, top-level structure)
-    C->>S: POST /matches (multipart, streamed by MatchUploadBody)
-    C-->>U: progress callbacks (bytes handed to the client)
-    S->>S: parse and validate the v1 data
-    S-->>C: 201 with matchId
+    C->>C: valider le fichier localement (extension, taille, syntaxe JSON, structure de premier niveau)
+    C->>S: POST /matches (multipart, envoyé en flux par MatchUploadBody)
+    C-->>U: rappels de progression (octets transmis au client)
+    S->>S: analyser et valider les données v1
+    S-->>C: 201 avec matchId
     C-->>T: matchId
-    T-->>U: success on the JavaFX thread
-    U->>U: open the dashboard for matchId
+    T-->>U: succès sur le JavaFX Application Thread
+    U->>U: ouvrir le tableau de bord du match (matchId)
 ```
 
 **À observer :**
 
 - Avant toute requête, `TrackingFileValidator` vérifie que le fichier porte l’extension `.json`, qu’il s’agit d’un fichier ordinaire et qu’il fait au plus 20 MiB. Il vérifie la syntaxe du JSON et sa structure au premier niveau : un objet contenant un tableau `frames`. Le serveur se charge de vérifier les images et les entités. Le validateur compare également la taille et l’heure de modification avant et après cette vérification.
 - Quand le client HTTP ouvre le flux, `MatchUploadBody` vérifie de nouveau que le fichier n’a pas changé. Il vérifie également le nombre d’octets lus pendant l’envoi.
-- La progression compte les octets transmis au client HTTP. Atteindre 100 % ne garantit ni la réception ni le traitement du fichier par le serveur.
+- La progression compte les octets transmis au client HTTP. Atteindre 100 % ne garantit ni la réception ni le traitement du fichier par le serveur.
 - Il n’y a pas de nouvelle tentative automatique. Après l’expiration d’un délai d’attente ou une annulation, le serveur peut quand même enregistrer le match. Un nouvel envoi peut créer un doublon et évincer un match plus ancien.
 - `DataStateView` a quatre états (`LOADING`, `CONTENT`, `EMPTY`, `ERROR`) et une action pour réessayer. Les panneaux l’utilisent pour afficher tous leurs échecs de la même façon.
-- La vérification de la taille est nécessaire, car `HttpClient` du JDK 17 peut échouer avec `IOException` avant de lire une réponse `413` ([API REST](../README.md#rest-api)).
+- La vérification de la taille est nécessaire, car le `HttpClient` du JDK 17 peut échouer avec une `IOException` avant de lire une réponse `413` ([API REST](../README.md#rest-api)).
 
-**Exercice :** lis les tests du client qui utilisent un serveur local simulé (`MatchUploadClientTest`, `MatchUploadFailureCasesTest`, `MatchUploadLocalFailureTest`) et liste les cas d’échec. Ensuite, dans une session graphique, exécute le test de l’écran d’envoi.
+**Exercice :** lis les tests du client qui utilisent un serveur local simulé (`MatchUploadClientTest`, `MatchUploadFailureCasesTest`, `MatchUploadLocalFailureTest`) et liste les cas d’échec. Ensuite, dans une session graphique, exécute le test de fenêtre de l’écran d’envoi.
 
 **Point de vérification :**
 
@@ -818,7 +818,7 @@ Cette feuille de route te fait reconstruire un projet similaire par petits incr�
 | 14 (facultatif) | Un producteur Python. Définis le calibrage, exporte le JSON et valide-le avec un script, puis fournis-le à ton noyau. | Des tests unitaires avec des données synthétiques et une exécution du validateur sur le fichier exporté. | [`exporter.py`](../../cv_pipeline/src/exporter.py), [`validate_output.py`](../../cv_pipeline/src/validate_output.py) |
 | 15 (facultatif) | Assemble les classes d’analyse dans un deuxième JAR et vérifie la frontière en CI. | Un programme consommateur qui s’exécute avec ce seul JAR dans le classpath. | [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java) |
 
-Attends que l’API fonctionne pour construire le frontend, et que les métriques aient des tests pour construire l’API. Chaque couche est ainsi vérifiée avec celle du dessous. Écris le contrat (jalon 2) avant de créer la partie vision par ordinateur et utilise du JSON écrit à la main jusqu’à ce qu’un producteur existe. Les parties Java et Python peuvent ainsi être développées indépendamment.
+Attends que l’API fonctionne pour construire le frontend, et que les métriques aient des tests pour construire l’API. Chaque couche est ainsi vérifiée par rapport à celle du dessous. Écris le contrat (jalon 2) avant de créer la partie vision par ordinateur et utilise du JSON écrit à la main jusqu’à ce qu’un producteur existe. Les parties Java et Python peuvent ainsi être développées indépendamment.
 
 ### Décisions à reprendre
 
@@ -827,8 +827,8 @@ Pour chaque décision, une section de la documentation en explique les raisons e
 - **Écris d’abord le contrat de données.** L’accord sur le JSON v1 a permis aux parties Python et Java d’avancer indépendamment. Voir le [contrat](../README.md#tracking-json-v1-contract).
 - **Analyse le JSON dans des DTO, puis convertis-les en objets du modèle.** Une valeur JSON absente ne doit pas devenir zéro. Voir [DTO](../README.md#data-transfer-object-dto).
 - **Écarte l’entité invalide sans rejeter le fichier.** Une mesure isolée invalide ne doit pas gâcher un match. L’absence d’un champ obligatoire viole cependant le contrat et entraîne le rejet du fichier. Voir [pourquoi écarter une entité](../README.md#validation-on-load-ta-76).
-- **Un patron Facade et plusieurs stratégies.** Pour ajouter une métrique, ajoute une classe. Voir [Strategy](../README.md#design-pattern-strategy-ta-77).
-- **Attribue le temps de possession au joueur qui avait le ballon.** Tu évites ainsi de créditer du temps à un joueur qui n’a récupéré le ballon qu’ensuite. Voir [État temporel](../README.md#temporal-state-avoiding-retroactive-attribution).
+- **Une seule Facade, de nombreuses stratégies.** Pour ajouter une métrique, ajoute une classe. Voir [Strategy](../README.md#design-pattern-strategy-ta-77).
+- **Attribue le temps de possession au possesseur précédent.** Tu évites ainsi de créditer du temps à un joueur qui n’a récupéré le ballon qu’ensuite. Voir [État temporel](../README.md#temporal-state-avoiding-retroactive-attribution).
 - **Publie des données immuables pour les lecteurs concurrents.** Construis les données, fige-les, puis partage-les. Voir [`FrameData`](../README.md#framedata).
 - **Regroupe les constantes dans une seule classe.** Les dimensions du terrain de jeu, le rayon de possession et les tolérances se trouvent dans `MatchConstants`.
 - **Garde le client indépendant du code du serveur.** Le frontend communique via HTTP et conserve ses propres types de réponse, ce qui permet au serveur de changer en interne.
@@ -840,16 +840,16 @@ Pour chaque décision, une section de la documentation en explique les raisons e
 | --- | --- | --- |
 | Pixels au lieu de mètres | Un des premiers exemples utilisait des coordonnées en pixels. La heatmap était vide et les distances étaient erronées sans qu’aucune erreur soit signalée. | [Unités des coordonnées](../README.md#coordinate-units-ta-43) |
 | Entités absentes | Un joueur masqué ou sorti du champ de la caméra est absent de l’image. Ne répète ni n’interpole les positions et n’assimile pas une interruption à un déplacement nul. | [Contrat](../README.md#tracking-json-v1-contract), [continuité](../README.md#frame-continuity-rule) |
-| Images non consécutives | Les totaux s’accumulent seulement entre des images d’identifiants consécutifs où le ballon est en jeu dans les deux cas. Un saut réduit les totaux. | [Règle de continuité](../README.md#frame-continuity-rule) |
+| Images non consécutives | Les totaux s’accumulent seulement entre deux images aux identifiants consécutifs, toutes deux avec le ballon en jeu. Un saut réduit les totaux. | [Règle de continuité](../README.md#frame-continuity-rule) |
 | Identifiants | L’identifiant du ballon vaut 0, ceux des joueurs commencent à 1 et ceux des arbitres à 1000. Un identifiant de joueur qui atteint 1000 peut entrer en collision avec celui d’un arbitre et l’exportateur interrompt alors l’exportation. Un identifiant réutilisé après une interruption cumule deux trajectoires pour un seul joueur. | [Lacunes restantes](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Absence de réidentification | Le contrat ne définit aucune règle pour relier des trajectoires. Si un producteur qui suit les objets en perd un, l’objet reçoit un nouvel identifiant à sa réapparition et les métriques des deux trajectoires restent séparées. Ce dépôt ne suit pas encore les objets d’une image à l’autre. | [Contrat](../README.md#tracking-json-v1-contract) |
 | Mauvaise numérotation des équipes | Un classificateur d’équipes peut produire 0 et 1, alors que le contrat exige 1 et 2. La conversion est explicite (`--team-ids-zero-based`). | [Accord sur le format](../../README.md#format-agreement-ta-50) |
-| Limite de vitesse sur chaque type | Le validateur Python rejette une vitesse supérieure à 40 km/h pour toute entité, si bien qu’une passe ordinaire bloque l’exportation. | [Lacunes restantes](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| Limite de vitesse pour tous les types d’entités | Le validateur Python rejette une vitesse supérieure à 40 km/h pour toute entité, si bien qu’une passe ordinaire bloque l’exportation. | [Lacunes restantes](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Bords de la heatmap | Une position exactement sur le bord opposé était écartée et une petite valeur négative tombait dans la colonne 0, car la conversion en `int` tronque vers zéro. | [`HeatmapGrid`](../README.md#heatmapgrid) |
 | Valeurs par défaut des types primitifs | Un nombre absent lu dans un type primitif devient silencieusement zéro. Utilise des types enveloppes pour les entrées. | [DTO](../README.md#data-transfer-object-dto) |
 | État mutable partagé | Un observateur abonné à une stratégie partagée reçoit les événements de chaque calcul, ce qui mélange les calculs dans la chronologie. Passe plutôt un nouvel observateur à un seul appel. | [Observation de la possession](../README.md#observing-possession-ta-83) |
-| Sens de l’axe | Le `y` du suivi croît vers le bas. Un `y` cartésien croît vers le haut. Les confondre retourne l’image verticalement. | `FieldTransform` dans le [README du frontend](../../frontend/README.md) (section « Componente do campo ») |
-| Fichiers trop volumineux à l’envoi | Le serveur peut fermer la connexion après avoir écrit `413`, et `HttpClient` du JDK 17 peut lever `IOException` avant de lire cette réponse. Vérifie la taille localement. | [API REST](../README.md#rest-api) |
+| Sens de l’axe | Le `y` du suivi croît vers le bas. Un `y` cartésien croît vers le haut. Les confondre inverse le dessin verticalement. | `FieldTransform` dans le [README du frontend](../../frontend/README.md) (section « Componente do campo ») |
+| Fichiers trop volumineux à l’envoi | Le serveur peut fermer la connexion après avoir écrit `413`, et le `HttpClient` du JDK 17 peut lever une `IOException` avant de lire cette réponse. Vérifie la taille localement. | [API REST](../README.md#rest-api) |
 | Blocage du thread de l’interface | Les appels du client sont bloquants. Exécute-les en arrière-plan et ignore les résultats qui ne sont plus d’actualité. | [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java) |
 | Nouvelle tentative d’envoi | L’expiration du délai d’attente ne prouve pas que le serveur a ignoré le fichier. Une nouvelle tentative automatique pourrait donc l’enregistrer deux fois. | README du frontend, « Upload de partida » |
 | BOM dans le JSON | Le validateur rejette l’UTF-8 avec une BOM (marque d’ordre des octets), et `Set-Content -Encoding utf8` de Windows PowerShell 5.1 en écrit une. | [Comment valider l’exemple](../../README.md#how-to-validate-the-example) |
@@ -878,7 +878,7 @@ Ce glossaire sert aussi de référence terminologique pour les traductions. La t
 | Producteur | Programme qui écrit le JSON de suivi, comme le pipeline de vision par ordinateur. | Traduire |
 | Possession | Attribution de la possession au joueur le plus proche du ballon dans un rayon donné et du temps de possession au possesseur précédent. | Traduire |
 | Heatmap | Grille du temps cumulé passé dans chaque cellule du terrain de jeu. | Conserver et expliquer |
-| Règle de continuité | Les métriques s’accumulent uniquement entre des images consécutives où le ballon est en jeu dans les deux cas. | Traduire |
+| Règle de continuité | Les métriques s’accumulent uniquement entre deux images aux identifiants consécutifs, toutes deux avec le ballon en jeu. | Traduire |
 | Métrique | Valeur calculée à partir des images, comme la distance, la vitesse, la possession ou une heatmap. | Traduire |
 | `IN_PLAY`, `OUT_OF_PLAY`, `HALF_TIME` | Valeurs de `GameStatus` pour une image. | Conserver |
 | Strategy | Patron qui permet d’interchanger des algorithmes derrière une même interface. | Conserver et expliquer |
@@ -943,7 +943,7 @@ Seules des sources officielles sont indiquées. Pour les projets qui ont de nomb
 
 Ce guide ne promet rien au-delà de cette liste. Consulte les sections [Limites actuelles](../README.md#current-limitations) et [Feuille de route](../README.md#roadmap) (en anglais) pour les mises à jour.
 
-- **Le passage de la vidéo au JSON reste partiel.** Le pipeline de vision par ordinateur ne suit pas encore les entités d’une image à l’autre et ne classe pas encore les équipes. La détection fonctionne sur une seule image et l’exportateur utilise les observations que tu prépares. Les limites de la détection sur des vidéos réelles sont connues, notamment les joueurs manqués et les détections en dehors du terrain de jeu.
+- **Pas de chaîne complète de la vidéo au JSON.** Le pipeline de vision par ordinateur ne suit pas encore les entités d’une image à l’autre et ne classe pas encore les équipes. La détection fonctionne sur une seule image et l’exportateur utilise les observations que tu prépares. Les limites de la détection sur des vidéos réelles sont connues, notamment les joueurs manqués et les détections en dehors du terrain de jeu.
 - **Les mouvements de caméra restent à gérer.** Le calibrage se fait à partir d’une image clé. Le suivi du mouvement de la caméra est prévu.
 - **Ni authentification ni persistance.** Les matchs envoyés restent en mémoire (4 par instance) et disparaissent au redémarrage. Exécute l’API sur `127.0.0.1`.
 - **Aucun endpoint de téléchargement.** L’exportation en CSV existe uniquement dans l’application console.
