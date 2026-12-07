@@ -305,6 +305,42 @@ Com `iter_frames` diretamente, chame `quadros.close()` em um `finally` ou use
 Sem ROI, confira também se o ponto está abaixo da largura e da altura do quadro
 antes de chamar `is_usable`.
 
+### Classes de dados e configuração (TA-116)
+
+`src/models.py` define as classes imutáveis trocadas entre as etapas: `Detection`
+(caixa `xyxy_px` em pixels, classe, confiança, origem), `Track` (id do tracker,
+detecção, estado) e `FrameResult` (índice a partir de 1, calibração, entidades em
+metros e descartes). `Track.to_observation(matriz, team_id, entity_type)` converte
+para `EntityObservation` do exportador. Com COCO, `person` vira `player` e pode
+ser refinado para `referee`. Na alternativa C da TA-54, `player` e `goalkeeper`
+viram `player`, `referee` vira `referee` e `ball` vira `ball`, preservando a
+classe original na detecção. Jogadores e árbitros usam o ponto dos pés e bolas
+usam o centro da caixa. Passe `pitch_config=config.pitch` ao criar `FrameResult`
+para aplicar os limites de RMSE e inliers do arquivo. Calibração ausente ou
+reprovada gera status `no_calibration` e exporta o quadro sem entidades.
+O exportador confere o índice do quadro quando a observação o informa.
+
+`src/config.py` valida a configuração única (`PipelineConfig`, `load_config`).
+O código define os padrões e `configs/pipeline.default.json` é uma referência
+verificada pelos testes. Um arquivo só precisa trazer as chaves que altera.
+Chaves duplicadas ou desconhecidas, tipos errados e valores não finitos ou fora
+da faixa geram `ConfigError`.
+
+`detect_frame.py --config caminho.json` aplica os pesos, as confianças e o limiar
+de sobreposição. O padrão de confiança da bola é `0.15`. Os argumentos explícitos
+`--model`, `--ball-model`, `--conf` e `--ball-conf` têm precedência.
+`exporter.py --config caminho.json` aplica `pitch.margin_metres`, com precedência
+para `--clamp-tolerance-metres`. Ao usar a API, passe essa margem como
+`clamp_tolerance_metres` ao exportador. Os parâmetros de tracking aguardam a etapa
+de rastreamento.
+
+O detector de quadro único usa COCO para desenvolvimento, com `yolo26n.pt` por
+padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
+(futebol e bola) no baseline `src/compare_models.py`, por `--football` e `--ball`.
+Use caminhos absolutos ou relativos ao diretório de execução. As referências aos
+pesos são repassadas ao carregador do detector, inclusive nomes reconhecidos
+pelo Ultralytics. O diretório do JSON não altera a resolução dos caminhos.
+
 ## Calibração do campo (TA-58)
 
 A calibração converte pixels da imagem para o sistema de coordenadas de
