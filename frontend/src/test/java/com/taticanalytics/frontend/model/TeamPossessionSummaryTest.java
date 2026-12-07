@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.model;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -129,8 +130,8 @@ class TeamPossessionSummaryTest {
         assertFalse(summary.hasComparableData());
         assertEquals(0.0, summary.team1Ratio());
         assertEquals(0.0, summary.team2Ratio());
-        assertEquals("—", summary.team1PercentageText());
-        assertEquals("—", summary.team2PercentageText());
+        assertEquals(text("value.unavailable"), summary.team1PercentageText());
+        assertEquals(text("value.unavailable"), summary.team2PercentageText());
         assertEquals("00:00", summary.team1DurationText());
         assertEquals("00:00", summary.team2DurationText());
     }
@@ -148,8 +149,8 @@ class TeamPossessionSummaryTest {
             assertFalse(summary.hasComparableData());
             assertEquals(0.0, summary.team1Ratio());
             assertEquals(0.0, summary.team2Ratio());
-            assertEquals("—", summary.team1PercentageText());
-            assertEquals("—", summary.team2PercentageText());
+            assertEquals(text("value.unavailable"), summary.team1PercentageText());
+            assertEquals(text("value.unavailable"), summary.team2PercentageText());
             assertEquals("00:00", summary.totalAttributedDurationText());
         }
     }

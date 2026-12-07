@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -48,26 +51,25 @@ class HomeQueryIT {
     private static final String BASE_URL = AnalyticsApiConfig.BASE_URL_PROPERTY;
     private static final String REQUEST_TIMEOUT = AnalyticsApiConfig.REQUEST_TIMEOUT_PROPERTY;
     private static final int WAIT_MS = 5000;
-    private static final String PROMPT = "Selecione um jogador";
-    private static final String LOADING = "Carregando jogadores…";
-    private static final String EMPTY = "Nenhum jogador encontrado nesta partida.";
+    private static final String PROMPT = text("home.players.prompt");
+    private static final String LOADING = text("players.loading");
+    private static final String EMPTY = text("home.players.empty");
     private static final String INVALID_CONFIG =
-            "A configuração da API de análises é inválida. Revise o endereço e os tempos limite.";
-    private static final String CONNECTION_FAILURE = "Não foi possível conectar ao servidor de análises. "
-            + "Verifique se o servidor está em execução e se o endereço configurado está correto.";
+            text("api.configuration");
+    private static final String CONNECTION_FAILURE = text("api.connection");
     private static final String SERVER_FAILURE =
-            "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.";
+            text("api.http.serverError", text("api.http.code", 503));
     private static final String RESPONSE_TIMEOUT =
-            "O servidor demorou demais para responder. Tente novamente.";
+            text("api.timeout.response");
     private static final String HOME_MESSAGE = "#playersState .data-state-message";
     private static final String HOME_RETRY = "#playersState .data-state-retry";
     private static final String STATS_MESSAGE = "#statsState .data-state-message";
     private static final String STATS_RETRY = "#statsState .data-state-retry";
-    private static final String STATS_LOADING = "Carregando estatísticas…";
+    private static final String STATS_LOADING = text("stats.loading");
     private static final String STATS_INSUFFICIENT =
-            "Dados insuficientes. O jogador apareceu em menos de dois quadros.";
+            text("stats.insufficient");
     private static final String STATS_ZERO =
-            "A API retornou zero para as duas métricas. Não há evidência de trecho consecutivo para distinguir ausência de movimento de lacunas entre quadros.";
+            text("stats.zeroNote");
     private static final String NON_PLAYERS = """
             [
               {"id":0,"type":"ball","team_id":null,"frame_count":1},
@@ -216,19 +218,19 @@ class HomeQueryIT {
             assertEquals(PROMPT, buttonCellText(selector));
             assertTrue(button(stage, "#analyzeButton").isDisabled());
             assertEquals(List.of(3, 7, 21), selector.getItems().stream().map(TrackedEntitySummary::id).toList());
-            assertEquals("Jogador 7 (Time 1)", selector.getConverter().toString(selector.getItems().get(1)));
-            assertEquals("Jogador 21 (Time não informado)",
+            assertEquals(text("player.withTeam", text("player.id", 7), text("team.id", 1)), selector.getConverter().toString(selector.getItems().get(1)));
+            assertEquals(text("player.withTeam", text("player.id", 21), text("team.unknown")),
                     selector.getConverter().toString(selector.getItems().get(2)));
 
             selector.getSelectionModel().select(1);
             home.applyCss();
-            assertEquals("Jogador 7 (Time 1)", buttonCellText(selector));
+            assertEquals(text("player.withTeam", text("player.id", 7), text("team.id", 1)), buttonCellText(selector));
             QueryStateEvidence.capture(scene, "home-03-content");
             assertFalse(button(stage, "#analyzeButton").isDisabled());
             button(stage, "#analyzeButton").fire();
             assertSame(scene, stage.getScene());
             assertNotSame(home, scene.getRoot());
-            assertEquals("Jogador 7", label(stage, "#playerLabel").getText());
+            assertEquals(text("player.id", 7), label(stage, "#playerLabel").getText());
             return scene;
         });
 
@@ -265,7 +267,7 @@ class HomeQueryIT {
 
     private static void verifyPlayerStats(Stage stage, ServerSocket server) throws Exception {
         try (Socket request = acceptAnalysisStats(server, 7)) {
-            assertStats(stage, "—", "—", STATS_LOADING);
+            assertStats(stage, text("value.unavailable"), text("value.unavailable"), STATS_LOADING);
             writeJsonResponse(request, "200 OK", """
                     {"totalDistance":1234.5,"maxSpeed":5,"maxSpeedKmh":21.8}
                     """);
@@ -275,9 +277,9 @@ class HomeQueryIT {
         onFx(() -> {
             @SuppressWarnings("unchecked")
             var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
-            assertEquals("Jogador 3 (Time 0)", selector.getConverter().toString(3));
-            assertEquals("Jogador 7 (Time 1)", selector.getConverter().toString(7));
-            assertEquals("Jogador 21 (Time não informado)", selector.getConverter().toString(21));
+            assertEquals(text("player.withTeam", text("player.id", 3), text("team.id", 0)), selector.getConverter().toString(3));
+            assertEquals(text("player.withTeam", text("player.id", 7), text("team.id", 1)), selector.getConverter().toString(7));
+            assertEquals(text("player.withTeam", text("player.id", 21), text("team.unknown")), selector.getConverter().toString(21));
             Label analysisStatus = label(stage, "#statusLabel");
             assertFalse(analysisStatus.isVisible());
             assertFalse(analysisStatus.isManaged());
@@ -289,7 +291,7 @@ class HomeQueryIT {
         var analysis = onFx(() -> stage.getScene().getRoot());
         selectAnalysisPlayer(stage, 3);
         respondEmptyHeatmap(server, heatmapRoute(3));
-        assertStats(stage, "—", "—", STATS_INSUFFICIENT);
+        assertStats(stage, text("value.unavailable"), text("value.unavailable"), STATS_INSUFFICIENT);
         // The empty message is drawn over the hidden cards, which keep their space, so the page
         // only needs to scroll below 320 px.
         assertNotTruncatedAtSize(stage, 800, 280, STATS_MESSAGE);
@@ -299,7 +301,7 @@ class HomeQueryIT {
             writeJsonResponse(request, "503 Service Unavailable", "{}");
         }
         awaitStats(stage, SERVER_FAILURE);
-        assertStats(stage, "—", "—", SERVER_FAILURE);
+        assertStats(stage, text("value.unavailable"), text("value.unavailable"), SERVER_FAILURE);
         assertNotTruncatedAtSize(stage, 800, 320, STATS_MESSAGE);
         onFx(() -> {
             assertSame(analysis, stage.getScene().getRoot());
@@ -323,7 +325,7 @@ class HomeQueryIT {
             selectAnalysisPlayer(stage, 21);
             assertEquals(-1, outdated.getInputStream().read(), "Changing player should cancel the previous request");
             try (Socket current = acceptAnalysisStats(server, 21)) {
-                assertStats(stage, "—", "—", STATS_LOADING);
+                assertStats(stage, text("value.unavailable"), text("value.unavailable"), STATS_LOADING);
                 writeJsonResponse(current, "200 OK", """
                         {"totalDistance":1000,"maxSpeed":0,"maxSpeedKmh":0}
                         """);
@@ -417,7 +419,7 @@ class HomeQueryIT {
         onFx(() -> {
             var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
             selector.setValue(id);
-            assertEquals("Jogador " + id, label(stage, "#playerLabel").getText());
+            assertEquals(text("player.id", id), label(stage, "#playerLabel").getText());
             return null;
         });
     }
@@ -463,7 +465,7 @@ class HomeQueryIT {
             ComboBox<TrackedEntitySummary> selector = playerSelector(stage);
             selector.getSelectionModel().select(1);
             root.applyCss();
-            assertEquals("Jogador 7 (Time 1)", buttonCellText(selector));
+            assertEquals(text("player.withTeam", text("player.id", 7), text("team.id", 1)), buttonCellText(selector));
             assertFalse(button(stage, "#analyzeButton").isDisabled());
             stage.hide();
             stage.show();
@@ -570,7 +572,7 @@ class HomeQueryIT {
         }
 
         LoadedHome loaded = onFx(() -> {
-            FXMLLoader loader = new FXMLLoader(HomeController.class.getResource("/fxml/home.fxml"));
+            FXMLLoader loader = new FXMLLoader(HomeController.class.getResource("/fxml/home.fxml"), UiText.resources());
             Parent root = loader.load();
             HomeController controller = loader.getController();
             controller.setSceneManager(scenes);

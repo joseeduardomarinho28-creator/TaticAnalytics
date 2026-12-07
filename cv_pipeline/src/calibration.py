@@ -10,7 +10,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from config import PitchConfig
 from field_model import FIELD_LENGTH, FIELD_POLYLINES, FIELD_WIDTH, FieldPoint
+
+_DEFAULT_PITCH = PitchConfig()
 
 
 @dataclass(frozen=True)
@@ -19,6 +22,10 @@ class CalibrationPoint:
     pixel: tuple[float, float]
     metre: tuple[float, float]
     quality: str = "A"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "pixel", tuple(self.pixel))
+        object.__setattr__(self, "metre", tuple(self.metre))
 
     @classmethod
     def from_field_point(cls, point: FieldPoint, pixel: Sequence[float]) -> CalibrationPoint:
@@ -33,6 +40,15 @@ class CalibrationResult:
     inliers: tuple[bool, ...]
     ransac_threshold_metres: float
 
+    def __post_init__(self) -> None:
+        # Immutable bytes keep the snapshot read-only even if callers try to set WRITEABLE.
+        matrix = np.asarray(self.matrix, dtype=np.float64)
+        snapshot = np.frombuffer(matrix.tobytes(), dtype=matrix.dtype).reshape(matrix.shape)
+        object.__setattr__(self, "matrix", snapshot)
+        object.__setattr__(self, "points", tuple(self.points))
+        object.__setattr__(self, "errors_metres", tuple(self.errors_metres))
+        object.__setattr__(self, "inliers", tuple(self.inliers))
+
     @property
     def rmse_metres(self) -> float:
         errors = np.asarray(self.errors_metres, dtype=np.float64)
@@ -42,8 +58,12 @@ class CalibrationResult:
     def max_error_metres(self) -> float:
         return max(self.errors_metres, default=0.0)
 
-    def is_reliable(self, max_rmse_metres: float = 1.0, min_inliers: int = 4) -> bool:
-        return sum(self.inliers) >= min_inliers and self.rmse_metres <= max_rmse_metres
+    def is_reliable(
+        self,
+        max_rmse_metres: float = _DEFAULT_PITCH.max_rmse_metres,
+        min_inliers: int = _DEFAULT_PITCH.min_inliers,
+    ) -> bool:
+        return bool(sum(self.inliers) >= min_inliers and self.rmse_metres <= max_rmse_metres)
 
 
 def calculate_homography(

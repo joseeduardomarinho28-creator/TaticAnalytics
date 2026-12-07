@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -41,8 +42,8 @@ import org.junit.jupiter.api.Test;
 /** Run alone on a graphical desktop. The Core API is stubbed on loopback. */
 class DashboardNavigationIT {
     private static final String MATCH_ID = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
-    private static final String MATCH_LABEL = "Partida enviada " + MATCH_ID;
-    private static final String EXPIRED = "A partida enviada não está mais disponível no servidor.";
+    private static final String MATCH_LABEL = text("match.uploaded", MATCH_ID);
+    private static final String EXPIRED = text("match.unavailable");
     private static final String HOME_MESSAGE = "#playersState .data-state-message";
     private static final Duration WAIT = Duration.ofSeconds(10);
 
@@ -125,7 +126,7 @@ class DashboardNavigationIT {
             button("#sampleButton").fire();
             return null;
         });
-        await(() -> "Partida de amostra".equals(label("#matchLabel").getText())
+        await(() -> text("match.sample").equals(label("#matchLabel").getText())
                 && playerIds().equals(List.of(17)));
         fx(() -> {
             scenes.showDashboard(MATCH_ID);
@@ -143,7 +144,7 @@ class DashboardNavigationIT {
             button("#sampleButton").fire();
             return null;
         });
-        await(() -> "Partida de amostra".equals(label("#matchLabel").getText())
+        await(() -> text("match.sample").equals(label("#matchLabel").getText())
                 && playerIds().equals(List.of(17)));
         if (width == 320 && height == 240) {
             verifyRetryAtSmallestSize(scenes);

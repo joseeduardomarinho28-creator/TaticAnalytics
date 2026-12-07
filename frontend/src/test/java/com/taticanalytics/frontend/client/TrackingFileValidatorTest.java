@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.FILE_CHANGED;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.FILE_TOO_LARGE;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.INVALID_FILE;
@@ -7,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -115,7 +115,7 @@ class TrackingFileValidatorTest {
                 () -> TrackingFileValidator.verifyUnchanged(validated));
         assertEquals(FILE_CHANGED, deletedError.getKind());
         assertInstanceOf(NoSuchFileException.class, deletedError.getCause());
-        assertTrue(deletedError.getMessage().contains("alterado"));
+        assertEquals(text("upload.file.removedOrChanged"), deletedError.getMessage());
     }
 
     @Test

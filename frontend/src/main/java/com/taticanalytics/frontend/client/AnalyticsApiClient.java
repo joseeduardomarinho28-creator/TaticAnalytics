@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ConnectException;
@@ -382,7 +384,7 @@ public class AnalyticsApiClient {
         }
         throw new UploadValidationException(
                 UploadValidationException.Kind.INVALID_FILE,
-                "Não foi possível ler o arquivo durante o envio.",
+                text("upload.file.readDuringSend"),
                 localFailure);
     }
 

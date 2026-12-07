@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.FILE_CHANGED;
 import static com.taticanalytics.frontend.client.UploadValidationException.Kind.INVALID_FILE;
 import static java.net.http.HttpRequest.BodyPublishers.concat;
@@ -87,18 +88,18 @@ final class MatchUploadBody implements AutoCloseable {
         } catch (NoSuchFileException ex) {
             if (!closed) {
                 recordLocalFailure(new UploadValidationException(
-                        FILE_CHANGED, "O arquivo foi removido ou alterado antes do envio. Selecione-o novamente.", ex));
+                        FILE_CHANGED, text("upload.file.removedOrChanged"), ex));
             }
             throw new UncheckedIOException(ex);
         } catch (IOException ex) {
             if (!closed) {
                 recordLocalFailure(new UploadValidationException(
-                        INVALID_FILE, "Não foi possível ler o arquivo durante o envio.", ex));
+                        INVALID_FILE, text("upload.file.readDuringSend"), ex));
             }
             throw new UncheckedIOException(ex);
         } catch (SecurityException ex) {
             recordLocalFailure(new UploadValidationException(
-                    INVALID_FILE, "Não foi possível ler o arquivo durante o envio.", ex));
+                    INVALID_FILE, text("upload.file.readDuringSend"), ex));
             throw ex;
         }
     }
@@ -143,7 +144,7 @@ final class MatchUploadBody implements AutoCloseable {
             } catch (IOException ex) {
                 if (!closed) {
                     recordLocalFailure(new UploadValidationException(
-                            INVALID_FILE, "Não foi possível ler o arquivo durante o envio.", ex));
+                            INVALID_FILE, text("upload.file.readDuringSend"), ex));
                 }
                 throw ex;
             }
@@ -170,7 +171,7 @@ final class MatchUploadBody implements AutoCloseable {
         private void failFileChanged(String detail) throws IOException {
             IOException cause = new IOException(detail);
             recordLocalFailure(new UploadValidationException(
-                    FILE_CHANGED, "O arquivo foi alterado durante o envio. Selecione-o novamente.", cause));
+                    FILE_CHANGED, text("upload.file.changedDuringSend"), cause));
             close();
             throw cause;
         }

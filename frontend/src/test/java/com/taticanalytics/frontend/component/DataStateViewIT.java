@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.component;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -84,28 +85,28 @@ class DataStateViewIT {
             DataStateView view = new FXMLLoader()
                     .load(new ByteArrayInputStream(fxml.getBytes(StandardCharsets.UTF_8)));
             new Scene(view, 400, 300);
-            assertState(view, DataStateView.State.LOADING, DataStateView.LOADING_MESSAGE);
+            assertState(view, DataStateView.State.LOADING, text("state.loading"));
             view.showError("Falhou.");
             assertFalse(find(view, "retry").isVisible(), "Without an action there is nothing to retry");
             assertNull(find(view, "retry").getAccessibleHelp());
             int[] retries = {0};
             view.setOnRetry(() -> retries[0]++);
             assertState(view, DataStateView.State.ERROR, "Falhou.");
-            assertEquals("Erro", find(view, "icon").getAccessibleText());
+            assertEquals(text("state.error.accessible"), find(view, "icon").getAccessibleText());
             assertEquals("Falhou.", find(view, "retry").getAccessibleHelp());
             ((Button) find(view, "retry")).fire();
             assertEquals(1, retries[0]);
 
             view.showError(" \t");
-            assertState(view, DataStateView.State.ERROR, DataStateView.ERROR_MESSAGE);
+            assertState(view, DataStateView.State.ERROR, text("state.error"));
             view.showError(null);
-            assertState(view, DataStateView.State.ERROR, DataStateView.ERROR_MESSAGE);
-            view.showLoading("Buscando jogadores…", true);
-            assertState(view, DataStateView.State.LOADING, "Buscando jogadores…");
-            view.showLoading("Carregando 2 de 5…", false);
-            assertState(view, DataStateView.State.LOADING, "Carregando 2 de 5…", false);
+            assertState(view, DataStateView.State.ERROR, text("state.error"));
+            view.showLoading(text("players.loading"), true);
+            assertState(view, DataStateView.State.LOADING, text("players.loading"));
+            view.showLoading(text("ranking.progress", 2, 5), false);
+            assertState(view, DataStateView.State.LOADING, text("ranking.progress", 2, 5), false);
             view.showLoading(" ", true);
-            assertState(view, DataStateView.State.LOADING, DataStateView.LOADING_MESSAGE);
+            assertState(view, DataStateView.State.LOADING, text("state.loading"));
 
             List<String> rendered = new ArrayList<>();
             view.showResult(List.of("a"), List::isEmpty, rendered::addAll);
@@ -114,12 +115,12 @@ class DataStateViewIT {
             view.setEmptyMessage("Nada nesta partida.");
             view.showResult(List.<String>of(), List::isEmpty, rendered::addAll);
             assertState(view, DataStateView.State.EMPTY, "Nada nesta partida.");
-            assertEquals("Sem dados", find(view, "icon").getAccessibleText());
+            assertEquals(text("state.empty.accessible"), find(view, "icon").getAccessibleText());
             view.showEmpty("Selecione um jogador.");
             assertState(view, DataStateView.State.EMPTY, "Selecione um jogador.");
             view.setEmptyMessage(" ");
             view.showEmpty();
-            assertState(view, DataStateView.State.EMPTY, DataStateView.EMPTY_MESSAGE);
+            assertState(view, DataStateView.State.EMPTY, text("state.empty"));
 
             Node previous = view.getContent();
             Label next = new Label("outros");
@@ -207,13 +208,13 @@ class DataStateViewIT {
         try {
             // Each response is held until offered, so loading can be observed.
             onFx(panel::load);
-            assertState(panel, DataStateView.State.LOADING, DataStateView.LOADING_MESSAGE);
+            assertState(panel, DataStateView.State.LOADING, text("state.loading"));
             capture(stage, "1-carregando");
             panel.respond(() -> {
                 throw ApiClientException.httpError(null, 503, null, null);
             }, DataStateView.State.ERROR);
             assertState(panel, DataStateView.State.ERROR,
-                    "O servidor de análises encontrou um erro (HTTP 503). Tente novamente em instantes.");
+                    text("api.http.serverError", text("api.http.code", 503)));
             assertEquals(1, logs.size(), "A failure is logged exactly once");
             capture(stage, "2-erro");
 
@@ -227,7 +228,7 @@ class DataStateViewIT {
                 assertSame(panel.view, stage.getScene().getFocusOwner());
                 return null;
             });
-            assertState(panel, DataStateView.State.LOADING, DataStateView.LOADING_MESSAGE);
+            assertState(panel, DataStateView.State.LOADING, text("state.loading"));
             panel.respond(() -> List.of("7"), DataStateView.State.CONTENT);
             assertState(panel, DataStateView.State.CONTENT, "");
             assertEquals("Jogadores: 7", onFx(panel.data::getText));
@@ -281,7 +282,7 @@ class DataStateViewIT {
                 stage.getScene().getRoot().applyCss();
                 stage.getScene().getRoot().layout();
                 Label text = (Label) find(panel.view, "message");
-                assertTrue(text.getText().startsWith("Não foi possível conectar"));
+                assertEquals(text("api.connection"), text.getText());
                 assertTrue(text.getHeight() + 0.5 >= text.prefHeight(text.getWidth()), "Text is not cut");
                 assertTrue(text.getWidth() <= panel.view.getWidth() + 0.5, "Text fits the panel");
                 Button retry = (Button) find(panel.view, "retry");
@@ -303,7 +304,7 @@ class DataStateViewIT {
 
     /** The smallest host: it owns the call, the lifecycle guard and the rendering. */
     private static final class Panel {
-        static final String EMPTY = "Nenhum jogador encontrado nesta partida.";
+        static final String EMPTY = text("home.players.empty");
         final Label data = new Label();
         final DataStateView view = new DataStateView(data, this::load);
         final BlockingQueue<Callable<List<String>>> responses = new LinkedBlockingQueue<>();
@@ -384,7 +385,7 @@ class DataStateViewIT {
         assertEquals(spinner ? text : null, indicator.getAccessibleText());
         Node icon = find(view, "icon");
         assertEquals(error || state == DataStateView.State.EMPTY, icon.isVisible());
-        assertEquals(error ? "Erro" : state == DataStateView.State.EMPTY ? "Sem dados" : null,
+        assertEquals(error ? text("state.error.accessible") : state == DataStateView.State.EMPTY ? text("state.empty.accessible") : null,
                 icon.getAccessibleText());
         Node retry = find(view, "retry");
         assertEquals(error, retry.isVisible());

@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -28,7 +31,6 @@ import com.sun.net.httpserver.HttpServer;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
@@ -47,7 +49,7 @@ import org.junit.jupiter.api.io.TempDir;
 class MatchDashboardViewIT {
     private static final String BACKEND_PROPERTY = "matchDashboard.test.backend.url";
     private static final String MATCH_ID = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
-    private static final String EXPIRED_MESSAGE = "A partida enviada não está mais disponível no servidor.";
+    private static final String EXPIRED_MESSAGE = text("match.unavailable");
     private static final Duration WAIT = Duration.ofSeconds(10);
 
     @TempDir
@@ -131,7 +133,7 @@ class MatchDashboardViewIT {
             fx(() -> {
                 assertTrue(previousSelector.getItems().isEmpty());
                 assertFalse(button("#sampleButton").isVisible());
-                assertEquals("Partida de amostra", text("#matchLabel"));
+                assertEquals(text("match.sample"), labelText("#matchLabel"));
                 return null;
             });
         } finally {
@@ -200,7 +202,7 @@ class MatchDashboardViewIT {
             assertTrue(firstPost.await(WAIT.toSeconds(), TimeUnit.SECONDS));
             fire("#cancelButton");
             releaseFirstPost.countDown();
-            assertEquals(ApiErrorTranslator.UPLOAD_CANCELLED, fx(() -> text("#statusLabel")));
+            assertEquals(text("upload.cancelled") + text("upload.unconfirmedNote"), fx(() -> labelText("#statusLabel")));
             assertEquals(0, attempts.get());
 
             fx(() -> {
@@ -216,7 +218,7 @@ class MatchDashboardViewIT {
             fx(() -> openUpload(scenes, file));
             await("automatic dashboard against stub", () -> playerIds().equals(List.of(81)));
             fx(() -> {
-                assertEquals("Partida enviada " + MATCH_ID, text("#matchLabel"));
+                assertEquals(text("match.uploaded", MATCH_ID), labelText("#matchLabel"));
                 assertSame(players(), stage.getScene().getFocusOwner());
                 return null;
             });
@@ -227,11 +229,11 @@ class MatchDashboardViewIT {
             failedOpen.set(true);
             fx(() -> openUpload(scenes, file));
             await("dashboard retry button", () -> button("#dashboardButton").isVisible());
-            assertTrue(fx(() -> text("#statusLabel").endsWith(MATCH_ID)));
+            assertTrue(fx(() -> labelText("#statusLabel").endsWith(MATCH_ID)));
             fire("#dashboardButton");
             assertEquals(3, attempts.get());
             assertEquals(4, posts.get(), "Opening the dashboard again must not repeat the POST");
-            assertEquals("Voltar", fx(() -> button("#backButton").getText()));
+            assertEquals(text("action.back"), fx(() -> button("#backButton").getText()));
             fire("#backButton");
             await("previous dashboard after persistent failure", () -> playerIds().equals(List.of(17)));
             assertEquals(3, attempts.get());
@@ -269,21 +271,21 @@ class MatchDashboardViewIT {
         fx(() -> openUpload(scenes, file));
         await("automatic transition to the uploaded players", () ->
                 stage.getScene().lookup("#matchLabel") instanceof Label label
-                        && label.getText().startsWith("Partida enviada ") && playerIds().equals(List.of(81)));
-        String matchLabel = fx(() -> text("#matchLabel"));
+                        && label.getText().startsWith(text("match.uploaded", "")) && playerIds().equals(List.of(81)));
+        String matchLabel = fx(() -> labelText("#matchLabel"));
         fx(() -> {
             players().getSelectionModel().selectFirst();
             button("#analyzeButton").fire();
-            assertEquals(matchLabel, text("#matchLabel"));
+            assertEquals(matchLabel, labelText("#matchLabel"));
             return null;
         });
         await("uploaded stats and heatmap", () ->
-                "1,5 m".equals(text("#distanceValue")) && "0,5 s".equals(text("#heatmapMaximum"))
+                "1,5 m".equals(labelText("#distanceValue")) && "0,5 s".equals(labelText("#heatmapMaximum"))
                         && heatmap().getState() == DataStateView.State.CONTENT);
 
         fire("#backButton");
         await("Home still showing the uploaded match", () ->
-                matchLabel.equals(text("#matchLabel")) && playerIds().equals(List.of(81)));
+                matchLabel.equals(labelText("#matchLabel")) && playerIds().equals(List.of(81)));
         fx(() -> {
             players().getSelectionModel().selectFirst();
             button("#analyzeButton").fire();
@@ -298,21 +300,21 @@ class MatchDashboardViewIT {
         await("evicted heatmap error", () -> heatmap().getState() == DataStateView.State.ERROR
                 && ((Label) heatmap().lookup(".data-state-message")).getText().startsWith(EXPIRED_MESSAGE));
         fire("#backButton");
-        await("evicted match error", () -> text("#playersState .data-state-message").startsWith(EXPIRED_MESSAGE));
+        await("evicted match error", () -> labelText("#playersState .data-state-message").startsWith(EXPIRED_MESSAGE));
         fx(() -> {
-            assertEquals(matchLabel, text("#matchLabel"));
+            assertEquals(matchLabel, labelText("#matchLabel"));
             assertTrue(playerIds().isEmpty());
             assertTrue(button("#analyzeButton").isDisabled());
             return null;
         });
         fire("#sampleButton");
         await("return to sample players", () -> samplePlayers.equals(playerIds()));
-        assertEquals("Partida de amostra", fx(() -> text("#matchLabel")));
+        assertEquals(text("match.sample"), fx(() -> labelText("#matchLabel")));
         System.out.println(matchLabel + " | jogador 81 | 1,5 m | mapa 0,5 s | HTTP 404 após expulsão | amostra restaurada");
     }
 
     private MatchUploadController openUpload(SceneManager scenes, Path file) throws IOException {
-        FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/match-upload.fxml"));
+        FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/match-upload.fxml"), UiText.resources());
         Parent root = loader.load();
         MatchUploadController upload = loader.getController();
         upload.setSceneManager(scenes);
@@ -341,7 +343,7 @@ class MatchDashboardViewIT {
         return (Button) stage.getScene().lookup(selector);
     }
 
-    private String text(String selector) {
+    private String labelText(String selector) {
         return ((Label) stage.getScene().lookup(selector)).getText();
     }
 

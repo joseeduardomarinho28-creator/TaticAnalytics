@@ -1,5 +1,6 @@
 package com.taticanalytics.frontend.client;
 
+import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -26,7 +27,7 @@ class ApiErrorTranslatorBackendTest {
         ApiClientException error = assertThrows(ApiClientException.class, () -> client.getPossessionPerPlayer(0.0));
 
         assertEquals(400, error.getStatusCode().orElseThrow());
-        assertEquals("A solicitação é inválida (HTTP 400): "
+        assertEquals(text("api.http.invalid") + text("api.http.code", 400) + ": "
                         + "Parameter 'radius' must be a finite number strictly between 0 and 50 meters",
                 ApiErrorTranslator.report(error));
     }
@@ -37,7 +38,7 @@ class ApiErrorTranslatorBackendTest {
                 () -> client.getPlayerHeatmap(1, 0, null, null, null));
 
         assertEquals(400, error.getStatusCode().orElseThrow());
-        assertEquals("A solicitação é inválida (HTTP 400): "
+        assertEquals(text("api.http.invalid") + text("api.http.code", 400) + ": "
                         + "Parameter 'rows' must be an integer between 1 and 100 inclusive",
                 ApiErrorTranslator.report(error));
     }
@@ -53,7 +54,7 @@ class ApiErrorTranslatorBackendTest {
         ApiErrorResponse detail = AnalyticsApiClient.createDefaultObjectMapper()
                 .readValue(response.body(), ApiErrorResponse.class);
         ApiClientException error = ApiClientException.httpError(uri, response.statusCode(), detail, response.body());
-        assertEquals("A solicitação é inválida (HTTP 400): Parameter 'id' should be of type int",
+        assertEquals(text("api.http.invalid") + text("api.http.code", 400) + ": Parameter 'id' should be of type int",
                 ApiErrorTranslator.report(error));
     }
 

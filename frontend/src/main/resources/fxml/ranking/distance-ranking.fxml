@@ -19,32 +19,32 @@
         <padding>
             <Insets top="12.0" right="16.0" bottom="12.0" left="16.0"/>
         </padding>
-        <Label styleClass="ranking-title" text="Ranking de distância percorrida"/>
+        <Label styleClass="ranking-title" text="%ranking.title"/>
         <HBox spacing="8.0">
-            <Button fx:id="loadButton" text="Carregar ranking" onAction="#handleLoad"/>
-            <Button fx:id="cancelButton" text="Cancelar" disable="true" onAction="#handleCancel"/>
+            <Button fx:id="loadButton" text="%ranking.load" onAction="#handleLoad"/>
+            <Button fx:id="cancelButton" text="%action.cancel" disable="true" onAction="#handleCancel"/>
         </HBox>
         <ProgressBar fx:id="progressBar" maxWidth="1.7976931348623157E308" visible="false" managed="false"/>
-        <Label fx:id="statusLabel" text="Aguardando o carregamento." wrapText="true" minHeight="-Infinity"/>
+        <Label fx:id="statusLabel" text="%ranking.idle" wrapText="true" minHeight="-Infinity"/>
         <DataStateView fx:id="rankingState" VBox.vgrow="ALWAYS">
             <TableView fx:id="table">
                 <columnResizePolicy>
                     <TableView fx:constant="CONSTRAINED_RESIZE_POLICY"/>
                 </columnResizePolicy>
                 <placeholder>
-                    <Label text="Nenhum jogador para exibir."/>
+                    <Label text="%ranking.table.empty"/>
                 </placeholder>
                 <columns>
-                    <TableColumn fx:id="positionColumn" text="Posição" prefWidth="65.0" sortable="false" reorderable="false"/>
-                    <TableColumn fx:id="playerColumn" text="Jogador" prefWidth="100.0" sortable="false" reorderable="false"/>
-                    <TableColumn fx:id="teamColumn" text="Time" prefWidth="115.0" sortable="false" reorderable="false"/>
-                    <TableColumn fx:id="distanceColumn" text="Distância" prefWidth="95.0" sortable="false" reorderable="false"/>
-                    <TableColumn fx:id="framesColumn" text="Quadros" prefWidth="65.0" sortable="false" reorderable="false"/>
-                    <TableColumn fx:id="statusColumn" text="Situação" prefWidth="230.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="positionColumn" text="%ranking.column.position" prefWidth="65.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="playerColumn" text="%label.player" prefWidth="100.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="teamColumn" text="%label.team" prefWidth="115.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="distanceColumn" text="%ranking.column.distance" prefWidth="95.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="framesColumn" text="%ranking.column.frames" prefWidth="65.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="statusColumn" text="%ranking.column.status" prefWidth="230.0" sortable="false" reorderable="false"/>
                 </columns>
             </TableView>
         </DataStateView>
         <Label styleClass="ranking-note" wrapText="true" minHeight="-Infinity"
-               text="A distância soma só deslocamentos entre quadros consecutivos. Ficam sem posição jogadores com menos de dois quadros ou com 0,00 m, que a API não confirma como trecho medido."/>
+               text="%ranking.help"/>
     </VBox>
 </ScrollPane>

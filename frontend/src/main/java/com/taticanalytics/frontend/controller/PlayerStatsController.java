@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
 import java.util.Locale;
 import java.util.function.Supplier;
 
@@ -18,11 +20,11 @@ import javafx.stage.Window;
 
 public class PlayerStatsController {
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
-    private static final String LOADING_MESSAGE = "Carregando estatísticas…";
+    private static final String LOADING_MESSAGE = text("stats.loading");
     private static final String INSUFFICIENT_MESSAGE =
-            "Dados insuficientes. O jogador apareceu em menos de dois quadros.";
+            text("stats.insufficient");
     private static final String AMBIGUOUS_ZERO_MESSAGE =
-            "A API retornou zero para as duas métricas. Não há evidência de trecho consecutivo para distinguir ausência de movimento de lacunas entre quadros.";
+            text("stats.zeroNote");
 
     @FXML
     private DataStateView statsState;
@@ -73,8 +75,8 @@ public class PlayerStatsController {
             return;
         }
 
-        distanceValue.setText("—");
-        speedValue.setText("—");
+        distanceValue.setText(text("value.unavailable"));
+        speedValue.setText(text("value.unavailable"));
         statsNote.setText("");
         if (frameCount != null && frameCount < 2) {
             statsState.showEmpty(INSUFFICIENT_MESSAGE);

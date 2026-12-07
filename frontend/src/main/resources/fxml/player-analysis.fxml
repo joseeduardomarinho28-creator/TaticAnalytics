@@ -18,19 +18,19 @@
             <padding>
                 <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
             </padding>
-            <Label text="Análise do jogador" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
+            <Label text="%analysis.title" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
                    style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
-            <Label fx:id="matchLabel" text="Partida de amostra" maxWidth="440.0" wrapText="true"
+            <Label fx:id="matchLabel" text="%match.sample" maxWidth="440.0" wrapText="true"
                    textAlignment="CENTER" minHeight="-Infinity"/>
             <Label fx:id="playerLabel" minHeight="-Infinity"/>
             <FlowPane fx:id="analysisPlayerSelection" alignment="CENTER" hgap="8.0" vgap="6.0"
                       prefWrapLength="440.0" minHeight="-Infinity">
-                <Label text="Trocar jogador"/>
-                <ChoiceBox fx:id="analysisPlayerSelector" accessibleText="Trocar jogador"/>
+                <Label text="%analysis.changePlayer"/>
+                <ChoiceBox fx:id="analysisPlayerSelector" accessibleText="%analysis.changePlayer"/>
             </FlowPane>
             <FlowPane alignment="CENTER" hgap="8.0" vgap="6.0" minHeight="-Infinity">
-                <Button fx:id="backButton" text="Voltar" onAction="#handleBack"/>
-                <Button fx:id="sampleButton" text="Voltar para a partida de amostra" onAction="#handleSample"
+                <Button fx:id="backButton" text="%action.back" onAction="#handleBack"/>
+                <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample"
                         visible="false" wrapText="true" minHeight="-Infinity"/>
             </FlowPane>
             <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>

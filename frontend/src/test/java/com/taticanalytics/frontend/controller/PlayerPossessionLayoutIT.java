@@ -1,5 +1,8 @@
 package com.taticanalytics.frontend.controller;
 
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -52,7 +55,7 @@ import org.junit.jupiter.api.Test;
  */
 class PlayerPossessionLayoutIT {
     private static final int WAIT_SECONDS = 10;
-    private static final List<String> HEADERS = List.of("Jogador", "Time", "Posse\n(mm:ss)", "% do total");
+    private static final List<String> HEADERS = List.of(text("label.player"), text("label.team"), text("playerPossession.time.column"), text("playerPossession.percentage.column"));
 
     @BeforeAll
     static void startJavaFx() throws Exception {
@@ -81,7 +84,7 @@ class PlayerPossessionLayoutIT {
                         <fx:include fx:id="possession" source="/fxml/player-possession.fxml"/>
                     </VBox>
                     """;
-            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/"));
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/"), UiText.resources());
             Parent root = load(() -> loader.load(new ByteArrayInputStream(host.getBytes(StandardCharsets.UTF_8))));
             assertInstanceOf(PlayerPossessionController.class, loader.getNamespace().get("possessionController"));
 
@@ -140,7 +143,7 @@ class PlayerPossessionLayoutIT {
     @Test
     void statusAndRetryRemainReachableInAShortScrollableHost() throws Exception {
         onFx(() -> {
-            var loader = new FXMLLoader(getClass().getResource("/fxml/player-possession.fxml"));
+            var loader = new FXMLLoader(getClass().getResource("/fxml/player-possession.fxml"), UiText.resources());
             Region panel = load(loader::load);
             panel.setMinHeight(Region.USE_PREF_SIZE);
             var scroll = new ScrollPane(panel);
@@ -273,7 +276,7 @@ class PlayerPossessionLayoutIT {
     /** Shows the component without a client and puts the rows straight into the table's source list. */
     @SuppressWarnings("unchecked")
     private static View show(int width, List<PlayerPossessionRow> rows) {
-        FXMLLoader loader = new FXMLLoader(PlayerPossessionLayoutIT.class.getResource("/fxml/player-possession.fxml"));
+        FXMLLoader loader = new FXMLLoader(PlayerPossessionLayoutIT.class.getResource("/fxml/player-possession.fxml"), UiText.resources());
         Parent root = load(loader::load);
         Stage stage = new Stage();
         stage.setScene(new Scene(root, width, 450));
