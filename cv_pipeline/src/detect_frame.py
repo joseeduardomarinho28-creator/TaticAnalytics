@@ -12,6 +12,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from config import ConfigError, DetectionConfig, PipelineConfig, load_config
+
+_DEFAULT_DETECTION = DetectionConfig()
+
 
 def read_frame(video: Path, seconds: float):
     if not video.is_file():
@@ -89,7 +93,7 @@ def tile_starts(length, size):
     return sorted({*range(0, length - size + 1, max(1, int(size * 0.8))), length - size})
 
 
-def merge_overlapping(detections, threshold=0.4):
+def merge_overlapping(detections, threshold=_DEFAULT_DETECTION.nms_iou):
     kept = []
     for candidate in sorted(detections, key=lambda item: item["confidence"], reverse=True):
         a = candidate["xyxy_px"]
@@ -170,26 +174,39 @@ def annotate(frame, detections, polygon=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--video", required=True, type=Path)
+    parser.add_argument("--config", type=Path, help="Pipeline configuration JSON")
     parser.add_argument("--seconds", type=float, default=0)
-    parser.add_argument("--model", default="yolo26n.pt")
+    parser.add_argument("--model", help="Override the configured COCO weights")
     parser.add_argument("--imgsz", type=int, default=1280)
-    parser.add_argument("--conf", type=float, default=0.25)
+    parser.add_argument("--conf", type=float, help="Override the configured person confidence")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--field-region", type=Path, help="Convex field polygon for this frame")
     parser.add_argument("--ball-tile-size", type=int, default=0, help="0 disables ball crop search")
-    parser.add_argument("--ball-conf", type=float, default=0.25)
+    parser.add_argument("--ball-conf", type=float, help="Override the configured ball confidence")
     parser.add_argument("--ball-model", help="Optional dedicated ball detector weights")
     parser.add_argument("--ball-imgsz", type=int, default=1280)
     parser.add_argument("--output", type=Path, default=Path("output/first_detection"))
     args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config) if args.config else PipelineConfig()
+    except ConfigError as error:
+        parser.error(str(error))
+    if args.conf is None:
+        args.conf = config.detection.person_confidence
+    if args.ball_conf is None:
+        args.ball_conf = config.detection.ball_confidence
+    if args.model is None:
+        args.model = config.weights.person
+    if args.ball_model is None:
+        args.ball_model = config.weights.ball
     if not math.isfinite(args.seconds) or args.seconds < 0:
         parser.error("--seconds must be finite and non-negative")
     if args.imgsz <= 0 or args.ball_imgsz <= 0:
         parser.error("--imgsz and --ball-imgsz must be positive")
-    if not 0 < args.conf <= 1:
-        parser.error("--conf must be in (0, 1]")
-    if not 0 < args.ball_conf <= 1 or args.ball_tile_size < 0:
-        parser.error("--ball-conf must be in (0, 1] and --ball-tile-size non-negative")
+    if not 0 <= args.conf <= 1:
+        parser.error("--conf must be in [0, 1]")
+    if not 0 <= args.ball_conf <= 1 or args.ball_tile_size < 0:
+        parser.error("--ball-conf must be in [0, 1] and --ball-tile-size non-negative")
 
     try:
         frame = read_frame(args.video.expanduser(), args.seconds)
@@ -232,7 +249,8 @@ def main(argv=None):
             balls += detect_ball_tiles(
                 ball_model, frame, args.ball_tile_size, args.ball_conf, args.device
             )
-        detections = merge_overlapping(people) + merge_overlapping(balls)
+        iou = config.detection.nms_iou
+        detections = merge_overlapping(people, iou) + merge_overlapping(balls, iou)
         rejected = []
         if polygon is not None:
             detections, rejected = filter_field(detections, polygon)
