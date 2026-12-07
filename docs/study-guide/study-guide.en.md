@@ -1,6 +1,6 @@
 # TaticAnalytics Study Guide
 
-**Language:** English · [Português (Brasil)](study-guide.pt-BR.md) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [All languages](README.md)
+**Language:** English · [Português (Brasil)](study-guide.pt-BR.md) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [Deutsch](study-guide.de.md) · [Français](study-guide.fr.md) · [العربية](study-guide.ar.md) · [All languages](README.md)
 
 [Documentation index](../README.md) · [Project README](../../README.md)
 
@@ -953,4 +953,4 @@ This guide does not promise anything beyond this list. Check the [Current Limita
 - **The v1 contract has open gaps.** Examples are the speed limit on the ball, ID collisions, players with an unknown team, and reuse of an ID after a gap.
 - **No tracking and no re-identification.** Objects are not followed across frames. If a producer supplies tracks and loses one, the object returns with a new ID.
 - **No detection of match events.** The project does not detect passes, shots, or other events from video. The Observer reports possession changes that the core computes from positions, and out-of-play inference is optional and approximate.
-- **The translations follow the English text.** The Portuguese (Brazil), Spanish, and Italian versions are translations of this English version. If they differ, the English text is the reference.
+- **The translations follow the English text.** The Portuguese (Brazil), Spanish, Italian, German, French, and Arabic versions are translations of this English version. If they differ, the English text is the reference.

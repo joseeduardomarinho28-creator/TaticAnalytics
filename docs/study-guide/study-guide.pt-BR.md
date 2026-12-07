@@ -1,6 +1,6 @@
 # Guia de Estudos do TaticAnalytics
 
-**Idioma:** [English](study-guide.en.md) · Português (Brasil) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [Todos os idiomas](README.md)
+**Idioma:** [English](study-guide.en.md) · Português (Brasil) · [Español](study-guide.es.md) · [Italiano](study-guide.it.md) · [Deutsch](study-guide.de.md) · [Français](study-guide.fr.md) · [العربية](study-guide.ar.md) · [Todos os idiomas](README.md)
 
 [Índice da documentação](../README.md) · [README do projeto](../../README.md)
 
@@ -953,4 +953,4 @@ Este guia não promete nada além desta lista. Consulte as seções [Current Lim
 - **O contrato v1 tem lacunas abertas.** Exemplos são o limite de velocidade da bola, colisões de ID, jogadores com time desconhecido e a reutilização de um ID depois de uma lacuna.
 - **Sem rastreamento e sem reidentificação.** Os objetos não são acompanhados entre frames. Se um produtor fornece trilhas e perde uma, o objeto volta com um novo ID.
 - **Sem detecção de eventos da partida.** O projeto não detecta passes, finalizações nem outros eventos a partir do vídeo. O Observer informa as mudanças de posse que o núcleo calcula a partir das posições, e a inferência de jogo parado é opcional e aproximada.
-- **As traduções acompanham o texto em inglês.** As versões em português (Brasil), espanhol e italiano são traduções da versão em inglês. Se houver divergência, vale o texto em inglês.
+- **As traduções acompanham o texto em inglês.** As versões em português (Brasil), espanhol, italiano, alemão, francês e árabe são traduções da versão em inglês. Se houver divergência, vale o texto em inglês.
