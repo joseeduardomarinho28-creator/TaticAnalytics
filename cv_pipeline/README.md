@@ -858,7 +858,10 @@ bola (`ball` / `sports ball`). Os parâmetros padrão ficam na seção `team` de
   aparecerem; se o clipe terminar sem separação válida, falha o ajuste com aviso
   explícito (`fitted=false`, `fit_warning`, aviso em `stderr`) em vez de
   congelar uma divisão falsa. No modo online (`classify_track`/`classify_frame`),
-  nenhuma trilha é travada antes do ajuste ou sem recorte válido.
+  trilhas de jogador ainda não travadas (antes do ajuste, sem recorte válido ou
+  provisórias) retornam `None` e ficam listadas em `pending_tracks` em vez de
+  devolver `team_id = 1` provisório; o *fallback* para `1` só é atribuído em
+  `resolve_track_teams()`, sempre marcado em `fallback_tracks`.
 
 ### Gerar vídeo anotado com cores por time
 
@@ -915,8 +918,13 @@ Ao integrar `TeamClassifier` na geração do `tracking.json`:
   `is_team_entity(class_name, entity_type)` for verdadeiro, e `team_id = None`
   para `referee` e `ball`.
 - **Caminho online:** chamar `collect_fit_frame` seguido de `classify_frame` por
-  quadro (as trilhas só são travadas em `locked_teams` depois que o modelo
-  ajusta e obtém ao menos um recorte válido).
+  quadro. Enquanto o modelo não ajusta ou a trilha ainda está provisória/sem
+  recorte válido, `classify_frame` devolve `None` para esse jogador (e inclui o
+  `tracker_id` em `pending_tracks`) em vez de emitir `1` provisório que mudaria
+  para `2` depois; o chamador deve enfileirar esses quadros até `is_fitted` (e
+  ao fim do vídeo chamar `finalize_fit()` + `resolve_track_teams()`, que garante
+  `1` ou `2` no resultado final e registra qualquer *fallback* em
+  `fallback_tracks`).
 - **Não usar `summary.tracks[].team_id` para exportação quadro a quadro:** esse
   resumo usa a classe majoritária da trilha e devolve `None` em trilhas
   majoritariamente `referee` que tiveram quadros isolados classificados como
@@ -926,22 +934,31 @@ Ao integrar `TeamClassifier` na geração do `tracking.json`:
 
 - **Goleiro e *outliers* de cor:** goleiros e coletes usam cores distintas dos
   jogadores de linha. Quando o detector emite a classe `goalkeeper`, ela é
-  excluída do ajuste; com `yolo26n.pt` (`person`), a rejeição iterativa de
-  grupos menores que `min_cluster_fraction=0.2` (até 40% de aparo acumulado)
-  impede que 1–3 goleiros/coletes formem um grupo próprio e juntem os dois
-  times. Ainda assim, cada goleiro exportado como `player` recebe `1` ou `2`
-  pelo centróide mais próximo (pois o contrato exige `1` ou `2` para todo
-  `player`); em `teste_partida.mp4`, o goleiro da Argentina de camisa amarela
-  (`#543`, quadro 301) caiu em `T2`.
+  excluída do ajuste; com `yolo26n.pt` (`person`), a rejeição iterativa apara
+  grupos menores que `min_cluster_fraction=0.2` (até 40% de aparo acumulado).
+  Essa proteção depende da **fração de amostras** na janela, não da contagem de
+  pessoas: *outliers* da mesma cor com fração `>= 0.2` (por exemplo, coletes
+  iguais na lateral ou cenas com poucos jogadores, como `4 + 4 + 2`) não são
+  aparados e juntam os dois times em um único `team_id` **sem** emitir
+  `fit_warning` (e um só time acompanhado de `>= 20%` de coletes iguais ajusta
+  "time x colete" em vez de aguardar o segundo time). Além disso, cada goleiro
+  exportado como `player` recebe `1` ou `2` pelo centróide mais próximo (pois o
+  contrato exige `1` ou `2` para todo `player`); em `teste_partida.mp4`, o
+  goleiro da Argentina de camisa amarela (`#543`, quadro 301) caiu em `T2`.
 - **Janela inicial com um só time ou uniformes parecidos:** 2-means em HSV
-  circular depende de contraste mínimo (`min_centroid_distance=0.15`) entre as
-  camisas. Quando a janela inicial mostra apenas um time, o classificador evita
-  congelar uma divisão espúria e aguarda os dois times; se o clipe inteiro tiver
-  apenas um time ou uniformes quase idênticos, emite `fit_warning` e entra em
-  *fallback* (`fitted=false`). Ainda assim, contraste extremo de sol/sombra em um
-  único time ou uniformes muito listrados/multicoloridos podem confundir
-  agrupamento puramente cromático; uma evolução futura opcional (citada na
-  TA-57) é usar embeddings visuais (ex.: SigLIP).
+  circular depende de contraste mínimo (`min_centroid_distance=0.15`) e fração
+  mínima por grupo (`min_cluster_fraction=0.2`). Quando a janela inicial mostra
+  apenas um time (ou um time minoritário abaixo de `20%` das amostras), o
+  classificador evita congelar uma divisão espúria e aguarda; se o clipe inteiro
+  permanecer assim, emite `fit_warning` e entra em *fallback* (`fitted=false`,
+  todos em `team_id = 1`). Com o limiar `0.15`, pares de baixo contraste como
+  **branco x cinza claro** e **preto x cinza escuro** (distância ~`0.118`) são
+  rejeitados para *fallback* com aviso, enquanto um único time dividido entre
+  **sol x sombra** pode ultrapassar o limiar (ex.: branco `0.188`, verde
+  `0.259`) e ser aceito como divisão falsa sem aviso. Uniformes muito
+  listrados/multicoloridos também podem confundir o agrupamento puramente
+  cromático; uma evolução futura opcional (citada na TA-57) é usar embeddings
+  visuais (ex.: SigLIP).
 - **Ordem canônica entre clipes:** a ordenação dos centróides ao longo do eixo
   de maior separação torna `team_id = 1` vs `2` determinístico dentro do mesmo
   clipe (independente da ordem das amostras), mas não ancora qual clube é

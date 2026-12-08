@@ -524,6 +524,10 @@ class TeamClassifier:
     def fallback_tracks(self) -> frozenset[int]:
         return frozenset(self._fallback_tracks)
 
+    @property
+    def pending_tracks(self) -> frozenset[int]:
+        return frozenset(tid for tid in self._track_features if tid not in self._locked_teams)
+
     def track_sample_count(self, track_id: int) -> int:
         return len(self._track_features.get(track_id, ()))
 
@@ -676,9 +680,10 @@ class TeamClassifier:
         """Record a player track's jersey color feature without locking yet."""
         if not is_team_entity(track.detection.class_name, entity_type):
             return
+        samples = self._track_features.setdefault(track.track_id, [])
         feature = self.extract_feature(frame, track.detection.xyxy_px)
         if feature is not None:
-            self._track_features.setdefault(track.track_id, []).append(feature)
+            samples.append(feature)
 
     def resolve_track_teams(self) -> dict[int, int]:
         """Assign and lock one stable ``team_id`` (1 or 2) per observed player ``tracker_id``."""
@@ -701,11 +706,15 @@ class TeamClassifier:
         *,
         entity_type: str | None = None,
     ) -> int | None:
-        """Return ``team_id`` (1 or 2) for players, or ``None`` for referee and ball.
+        """Return locked ``team_id`` (1 or 2) for players, or ``None`` if non-team or pending.
 
-        Accumulates color features while tentative or before the model is fitted,
-        and locks a single ``team_id`` per ``tracker_id`` only once the classifier
-        is fitted, the track is confirmed, and at least one jersey crop was sampled.
+        Accumulates color features for player tracks and returns ``None`` while the
+        model is unfitted, the track has no usable jersey crop yet, or the track is
+        not yet confirmed (listing the track in ``pending_tracks``). Once fitted,
+        confirmed, and sampled, locks and returns a single permanent ``team_id`` per
+        ``tracker_id``. Call ``finalize_fit()`` and ``resolve_track_teams()`` at the
+        end of the clip to settle any remaining pending tracks to ``1`` or ``2``
+        (marking fallbacks in ``fallback_tracks``).
         """
         if not is_team_entity(track.detection.class_name, entity_type):
             return None
@@ -714,19 +723,18 @@ class TeamClassifier:
         if tid in self._locked_teams:
             return self._locked_teams[tid]
 
+        samples = self._track_features.setdefault(tid, [])
         feature = self.extract_feature(frame, track.detection.xyxy_px)
         if feature is not None:
-            self._track_features.setdefault(tid, []).append(feature)
+            samples.append(feature)
 
-        samples = self._track_features.get(tid)
-        if self._centroids is None or not samples:
-            return 1
+        if self._centroids is None or not samples or track.state is not TrackState.CONFIRMED:
+            return None
 
         median_feature = np.median(np.vstack(samples), axis=0)
         team_id = self.predict_feature(median_feature)
-        if track.state is TrackState.CONFIRMED:
-            self._locked_teams[tid] = team_id
-            self._fallback_tracks.discard(tid)
+        self._locked_teams[tid] = team_id
+        self._fallback_tracks.discard(tid)
         return team_id
 
     def classify_frame(
@@ -736,7 +744,7 @@ class TeamClassifier:
         *,
         entity_types: Mapping[int, str] | None = None,
     ) -> dict[int, int | None]:
-        """Classify every track in a frame, returning ``{track_id: team_id}``."""
+        """Classify every track in a frame, returning ``{track_id: team_id | None}``."""
         assignments: dict[int, int | None] = {}
         for track in tracks:
             override = entity_types.get(track.track_id) if entity_types else None

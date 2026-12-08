@@ -371,11 +371,13 @@ class TeamClassifierBehaviourTest(unittest.TestCase):
 
         clf.collect_fit_frame(f_clean, [t_red_confirmed, t_blue_confirmed])
         # Tentative observation records color without locking; confirmed locks it.
-        clf.classify_track(f_clean, t_red_tentative)
+        self.assertIsNone(clf.classify_track(f_clean, t_red_tentative))
         self.assertNotIn(9, clf.locked_teams)
+        self.assertIn(9, clf.pending_tracks)
         locked_team = clf.classify_track(f_clean, t_red_confirmed)
         self.assertIn(locked_team, (1, 2))
         self.assertEqual(locked_team, clf.locked_teams[9])
+        self.assertNotIn(9, clf.pending_tracks)
 
         # Even if a later frame paints the opposite jersey over track 9, its team_id does not flip.
         f_occluded = np.full((120, 200, 3), (45, 130, 50), dtype=np.uint8)
@@ -450,20 +452,57 @@ class TeamClassifierBehaviourTest(unittest.TestCase):
 
         clf = TeamClassifier()
         assignments: dict[int, int | None] = {}
+        seen_teams: dict[int, set[int]] = {i: set() for i in range(1, 13)}
         for frame_idx in range(1, 41):
             clf.collect_fit_frame(frame, tracks)
             assignments = clf.classify_frame(frame, tracks)
+            for tid, team_id in assignments.items():
+                if team_id is not None:
+                    seen_teams[tid].add(team_id)
             if frame_idx < 30:
                 self.assertFalse(clf.is_fitted)
                 self.assertEqual({}, clf.locked_teams)
+                self.assertTrue(all(v is None for v in assignments.values()))
+                self.assertEqual(frozenset(range(1, 13)), clf.pending_tracks)
+                self.assertEqual(frozenset(), clf.fallback_tracks)
 
         self.assertTrue(clf.is_fitted)
         self.assertEqual(12, len(clf.locked_teams))
+        self.assertEqual(frozenset(), clf.pending_tracks)
+        self.assertEqual(frozenset(), clf.fallback_tracks)
+        for tid, teams in seen_teams.items():
+            self.assertEqual(1, len(teams), f"track {tid} flipped teams: {teams}")
         red_teams = {assignments[i] for i in range(1, 13, 2)}
         blue_teams = {assignments[i] for i in range(2, 13, 2)}
         self.assertEqual(1, len(red_teams))
         self.assertEqual(1, len(blue_teams))
         self.assertNotEqual(red_teams, blue_teams)
+
+    def test_online_unfitted_video_stays_pending_until_resolve_marks_fallback(self) -> None:
+        red = _hsv_to_bgr(0, 230, 220)
+        frame = np.full((120, 60 * 12, 3), (45, 130, 50), dtype=np.uint8)
+        tracks: list[Track] = []
+        for idx in range(12):
+            box = (60 * idx, 0, 60 * idx + 50, 120)
+            _draw_player(frame, box, jersey_bgr=red)
+            tracks.append(_track(idx + 1, box, "person", TrackState.CONFIRMED))
+
+        clf = TeamClassifier()
+        for _ in range(35):
+            self.assertFalse(clf.collect_fit_frame(frame, tracks))
+            assignments = clf.classify_frame(frame, tracks)
+            self.assertTrue(all(v is None for v in assignments.values()))
+            self.assertEqual({}, clf.locked_teams)
+            self.assertEqual(frozenset(range(1, 13)), clf.pending_tracks)
+            self.assertEqual(frozenset(), clf.fallback_tracks)
+
+        self.assertIsNone(clf.finalize_fit())
+        self.assertIsNotNone(clf.fit_warning)
+        resolved = clf.resolve_track_teams()
+        self.assertEqual({i: 1 for i in range(1, 13)}, resolved)
+        self.assertEqual(frozenset(range(1, 13)), clf.fallback_tracks)
+        self.assertEqual(frozenset(), clf.pending_tracks)
+        self.assertEqual({i: 1 for i in range(1, 13)}, clf.classify_frame(frame, tracks))
 
     def test_classify_track_without_usable_crop_does_not_lock_to_team_1(self) -> None:
         clf = TeamClassifier(TeamConfig(fit_frames=1, min_samples_to_fit=2))
@@ -481,10 +520,11 @@ class TeamClassifierBehaviourTest(unittest.TestCase):
         red_team = clf.classify_track(frame, _track(1, (10, 10, 50, 110)))
         self.assertNotEqual(red_team, blue_team)
 
-        # Track 99 is first seen outside frame bounds: must not lock to fallback team 1.
+        # Track 99 is first seen outside frame bounds: stays pending (None), must not emit 1.
         outside_track = _track(99, (250, 10, 290, 110), "player", TrackState.CONFIRMED)
-        clf.classify_track(frame, outside_track)
+        self.assertIsNone(clf.classify_track(frame, outside_track))
         self.assertNotIn(99, clf.locked_teams)
+        self.assertIn(99, clf.pending_tracks)
 
         # Once track 99 enters frame with blue jersey (or red if blue happened to be 1), it locks.
         other_box = (110, 10, 150, 110) if blue_team == 2 else (10, 10, 50, 110)
@@ -492,6 +532,7 @@ class TeamClassifierBehaviourTest(unittest.TestCase):
         inside_track = _track(99, other_box, "player", TrackState.CONFIRMED)
         self.assertEqual(expected_team, clf.classify_track(frame, inside_track))
         self.assertEqual(expected_team, clf.locked_teams[99])
+        self.assertNotIn(99, clf.pending_tracks)
 
     def test_identical_uniforms_do_not_silently_fit_and_raise_warning(self) -> None:
         red = _hsv_to_bgr(0, 230, 220)
@@ -590,6 +631,37 @@ class TeamClassifierBehaviourTest(unittest.TestCase):
         resolved = clf.resolve_track_teams()
         self.assertEqual(1, resolved[1])
         self.assertIn(1, clf.fallback_tracks)
+
+    def test_track_without_valid_crop_enters_fallback_tracks_on_resolve(self) -> None:
+        clf = TeamClassifier(TeamConfig(fit_frames=1, min_samples_to_fit=2))
+        red = _hsv_to_bgr(0, 230, 220)
+        blue = _hsv_to_bgr(115, 230, 220)
+        frame = np.full((120, 200, 3), (45, 130, 50), dtype=np.uint8)
+        _draw_player(frame, (10, 10, 50, 110), jersey_bgr=red)
+        _draw_player(frame, (110, 10, 150, 110), jersey_bgr=blue)
+        self.assertTrue(
+            clf.collect_fit_frame(
+                frame, [_track(1, (10, 10, 50, 110)), _track(2, (110, 10, 150, 110))]
+            )
+        )
+
+        out_observed = _track(99, (250, 10, 290, 110), "player", TrackState.CONFIRMED)
+        out_online = _track(100, (250, 10, 290, 110), "player", TrackState.CONFIRMED)
+        out_referee = _track(101, (250, 10, 290, 110), "referee", TrackState.CONFIRMED)
+
+        clf.observe_track(frame, out_observed)
+        self.assertIsNone(clf.classify_track(frame, out_online))
+        clf.observe_track(frame, out_referee)
+        self.assertEqual(0, clf.track_sample_count(99))
+        self.assertEqual(0, clf.track_sample_count(100))
+
+        resolved = clf.resolve_track_teams()
+        self.assertEqual(1, resolved[99])
+        self.assertEqual(1, resolved[100])
+        self.assertNotIn(101, resolved)
+        self.assertIn(99, clf.fallback_tracks)
+        self.assertIn(100, clf.fallback_tracks)
+        self.assertNotIn(101, clf.fallback_tracks)
 
 
 class ClassifyVideoAndCLITest(unittest.TestCase):
