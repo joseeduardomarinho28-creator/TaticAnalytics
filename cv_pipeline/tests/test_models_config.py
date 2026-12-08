@@ -17,6 +17,7 @@ from config import (
     DetectionConfig,
     PipelineConfig,
     PitchConfig,
+    TeamConfig,
     TrackingConfig,
     WeightsConfig,
     load_config,
@@ -210,6 +211,16 @@ class ConfigTest(unittest.TestCase):
             ("weights", WeightsConfig, "person", 123),
             ("weights", WeightsConfig, "person", "  "),
             ("weights", WeightsConfig, "ball", ""),
+            ("team", TeamConfig, "crop_top_ratio", -0.1),
+            ("team", TeamConfig, "crop_bottom_ratio", 0.2),
+            ("team", TeamConfig, "crop_horizontal_margin", 0.5),
+            ("team", TeamConfig, "fit_frames", 0),
+            ("team", TeamConfig, "min_samples_to_fit", 1),
+            ("team", TeamConfig, "value_weight", -0.5),
+            ("team", TeamConfig, "min_cluster_fraction", -0.1),
+            ("team", TeamConfig, "min_cluster_fraction", 0.5),
+            ("team", TeamConfig, "min_centroid_distance", -0.1),
+            ("team", TeamConfig, "min_centroid_distance", float("nan")),
         )
         for section, kind, name, value in cases:
             message = rf"{section}\.{name}"
