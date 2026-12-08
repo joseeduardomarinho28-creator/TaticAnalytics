@@ -107,6 +107,27 @@ class TeamConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class CameraMotionConfig:
+    lens_k1: float | None = None  # radial distortion; null estimates it from the keyframes
+    features: int = 8000  # ORB keypoints per frame
+    ratio: float = 0.75  # Lowe ratio test between the two best matches
+    ransac_threshold_px: float = 2.0  # reprojection tolerance of the frame homography
+    min_inliers: int = 30  # fewer agreeing matches: the keyframe cannot be trusted
+    min_inlier_area_ratio: float = 0.05  # inliers must cover this share of the frame
+    max_disagreement_metres: float = 2.0  # the two keyframes may not differ more than this
+
+    def __post_init__(self) -> None:
+        if self.lens_k1 is not None:
+            _check_range("camera_motion.lens_k1", self.lens_k1, -0.15, 0.15)
+        _check_count("camera_motion.features", self.features, 100)
+        _check_range("camera_motion.ratio", self.ratio, 0, 1)
+        _check_range("camera_motion.ransac_threshold_px", self.ransac_threshold_px, 0.1, None)
+        _check_count("camera_motion.min_inliers", self.min_inliers, 4)
+        _check_range("camera_motion.min_inlier_area_ratio", self.min_inlier_area_ratio, 0, 1)
+        _check_range("camera_motion.max_disagreement_metres", self.max_disagreement_metres, 0, None)
+
+
+@dataclass(frozen=True, slots=True)
 class PipelineConfig:
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
@@ -114,6 +135,7 @@ class PipelineConfig:
     weights: WeightsConfig = field(default_factory=WeightsConfig)
     export: ExportConfig = field(default_factory=ExportConfig)
     team: TeamConfig = field(default_factory=TeamConfig)
+    camera_motion: CameraMotionConfig = field(default_factory=CameraMotionConfig)
 
     def __post_init__(self) -> None:
         for item in fields(self):
