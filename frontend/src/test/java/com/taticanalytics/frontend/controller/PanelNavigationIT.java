@@ -3,6 +3,7 @@ package com.taticanalytics.frontend.controller;
 import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -10,6 +11,8 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -28,6 +31,7 @@ import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
+import com.taticanalytics.frontend.ranking.RankingEntry;
 
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
@@ -41,19 +45,25 @@ import javafx.scene.control.TableView;
 import javafx.scene.layout.Pane;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-/** Run alone on a graphical desktop. Stubs the Core API on loopback. */
+/** Run alone on a graphical desktop. Stubs the Core API on loopback; optionally runs against a live Core. */
 class PanelNavigationIT {
+    private static final String BACKEND_PROPERTY = "panelNavigation.test.backend.url";
     private static final String MATCH_ID = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
     private static final String MATCH_LABEL = text("match.uploaded", MATCH_ID);
     private static final String EXPIRED = text("match.unavailable");
     private static final Duration WAIT = Duration.ofSeconds(10);
 
     private final AtomicBoolean expired = new AtomicBoolean();
+    private final AtomicBoolean expiredStatsOnly = new AtomicBoolean();
     private final AtomicBoolean failServer = new AtomicBoolean();
+    private final AtomicBoolean failPlayers = new AtomicBoolean();
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile CountDownLatch holdStarted;
     private volatile CountDownLatch releaseHold;
+    @TempDir
+    private Path tempDir;
     private Stage stage;
 
     @Test
@@ -68,7 +78,8 @@ class PanelNavigationIT {
                 requests.add(query == null ? path : path + "?" + query);
                 boolean scoped = query != null && List.of(query.split("&")).contains("matchId=" + MATCH_ID);
                 if (holdStarted != null && (path.equals("/api/v1/analytics/possession/players")
-                        || path.equals("/api/v1/analytics/possession/teams"))) {
+                        || path.equals("/api/v1/analytics/possession/teams")
+                        || path.endsWith("/stats"))) {
                     holdStarted.countDown();
                     try {
                         releaseHold.await(WAIT.toSeconds(), TimeUnit.SECONDS);
@@ -78,10 +89,11 @@ class PanelNavigationIT {
                 }
                 int status;
                 String json;
-                if (scoped && expired.get()) {
+                if (scoped && (expired.get() || (expiredStatsOnly.get() && path.endsWith("/stats")))) {
                     status = 404;
                     json = "{}";
-                } else if (failServer.get() && !path.equals("/api/v1/analytics/players")) {
+                } else if ((failServer.get() && !path.equals("/api/v1/analytics/players"))
+                        || (failPlayers.get() && path.equals("/api/v1/analytics/players"))) {
                     status = 503;
                     json = "{}";
                 } else if (path.equals("/api/v1/analytics/possession/players")) {
@@ -95,6 +107,12 @@ class PanelNavigationIT {
                     json = scoped
                             ? "[{\"id\":81,\"type\":\"player\",\"team_id\":2,\"frame_count\":4}]"
                             : "[{\"id\":17,\"type\":\"player\",\"team_id\":1,\"frame_count\":4}]";
+                } else if (path.equals("/api/v1/analytics/player/81/stats") && scoped) {
+                    status = 200;
+                    json = "{\"totalDistance\":145.5,\"maxSpeed\":6.0,\"maxSpeedKmh\":21.6}";
+                } else if (path.equals("/api/v1/analytics/player/17/stats") && !scoped) {
+                    status = 200;
+                    json = "{\"totalDistance\":32.0,\"maxSpeed\":4.0,\"maxSpeedKmh\":14.4}";
                 } else {
                     status = 404;
                     json = "{}";
@@ -119,7 +137,12 @@ class PanelNavigationIT {
             SceneManager scenes = openStage(client, 800, 600);
             verifyPlayerPossessionNavigation(scenes);
             verifyTeamPossessionNavigation(scenes);
+            verifyDistanceRankingNavigation(scenes);
             verifySmallWindows(client);
+            String backend = System.getProperty(BACKEND_PROPERTY);
+            if (backend != null) {
+                verifyLiveCoreFlow(new AnalyticsApiClient(new AnalyticsApiConfig(URI.create(backend), WAIT, WAIT)));
+            }
         } finally {
             server.stop(0);
             executor.shutdownNow();
@@ -290,6 +313,218 @@ class PanelNavigationIT {
                 && playerIds().equals(List.of(17)));
     }
 
+    private void verifyDistanceRankingNavigation(SceneManager scenes) throws Exception {
+        // 1. Sample match: navigate to Ranking de distância and return without sending matchId.
+        fx(() -> {
+            scenes.showDashboard(null);
+            return null;
+        });
+        await("sample home for ranking", () -> playerIds().equals(List.of(17)));
+        requests.clear();
+        fire("#distanceRankingButton");
+        await("sample distance ranking", () -> state("#rankingState") == DataStateView.State.CONTENT
+                && rankingPlayerIds().equals(List.of(17)));
+        fx(() -> {
+            assertEquals(text("match.sample"), label("#matchLabel").getText());
+            assertFalse(button("#sampleButton").isVisible());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-ranking-sample");
+            return null;
+        });
+        assertTrue(requests.stream().noneMatch(req -> req.contains("matchId=")), requests.toString());
+        fire("#backButton");
+        await("back to sample home from ranking", () -> playerIds().equals(List.of(17)));
+
+        // 2. Uploaded match: both /players and /player/{id}/stats use matchId, local 503 retry, cancel on back, 404.
+        fx(() -> {
+            scenes.showDashboard(MATCH_ID);
+            return null;
+        });
+        await("uploaded home for ranking", () -> playerIds().equals(List.of(81)));
+        requests.clear();
+        failPlayers.set(true);
+        fire("#distanceRankingButton");
+        await("ranking list 503", () -> state("#rankingState") == DataStateView.State.ERROR
+                && button("#rankingState .data-state-retry").isVisible());
+        assertTrue(requests.stream().allMatch(req -> req.contains("matchId=" + MATCH_ID)), requests.toString());
+
+        failPlayers.set(false);
+        fire("#rankingState .data-state-retry");
+        await("uploaded distance ranking", () -> state("#rankingState") == DataStateView.State.CONTENT
+                && rankingPlayerIds().equals(List.of(81)));
+        fx(() -> {
+            assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertTrue(button("#sampleButton").isVisible());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-ranking-uploaded");
+            return null;
+        });
+        assertTrue(requests.stream().allMatch(req -> req.contains("matchId=" + MATCH_ID)), requests.toString());
+
+        holdStarted = new CountDownLatch(1);
+        releaseHold = new CountDownLatch(1);
+        try {
+            fire("#loadButton");
+            assertTrue(holdStarted.await(WAIT.toSeconds(), TimeUnit.SECONDS));
+            fire("#backButton");
+            await("home after cancelling ranking", () -> playerIds().equals(List.of(81)));
+            assertEquals(MATCH_LABEL, fx(() -> label("#matchLabel").getText()));
+        } finally {
+            releaseHold.countDown();
+            holdStarted = null;
+            releaseHold = null;
+        }
+
+        // Mid-load 404 on stats also shows the standard unavailable match message without retry.
+        expiredStatsOnly.set(true);
+        fire("#distanceRankingButton");
+        await("ranking stats 404", () -> state("#rankingState") == DataStateView.State.ERROR
+                && label("#rankingState .data-state-message").getText().equals(EXPIRED));
+        fx(() -> {
+            assertFalse(button("#rankingState .data-state-retry").isVisible());
+            assertTrue(button("#loadButton").isDisabled());
+            return null;
+        });
+        expiredStatsOnly.set(false);
+        fire("#backButton");
+        await("home before ranking list 404", () -> playerIds().equals(List.of(81)));
+
+        // List 404 shows standard unavailable match message and returns cleanly to sample.
+        expired.set(true);
+        fire("#distanceRankingButton");
+        await("ranking list 404", () -> state("#rankingState") == DataStateView.State.ERROR
+                && label("#rankingState .data-state-message").getText().equals(EXPIRED));
+        fx(() -> {
+            assertFalse(button("#rankingState .data-state-retry").isVisible());
+            assertTrue(button("#loadButton").isDisabled());
+            assertTrue(button("#sampleButton").isVisible());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-ranking-404");
+            button("#sampleButton").fire();
+            return null;
+        });
+        expired.set(false);
+        await("sample home after ranking 404", () -> text("match.sample").equals(label("#matchLabel").getText())
+                && playerIds().equals(List.of(17)));
+    }
+
+    private void verifyLiveCoreFlow(AnalyticsApiClient client) throws Exception {
+        Path file = Files.writeString(tempDir.resolve("ta120-live-match.json"), """
+                {
+                  "match_info": {"video_name":"ta120.mp4","frame_rate":2,"resolution":{"width":640,"height":360}},
+                  "frames": [
+                    {"frame_id":1,"timestamp":0.5,"entities":[
+                      {"id":81,"type":"player","team_id":2,"x":10,"y":10},
+                      {"id":82,"type":"player","team_id":1,"x":40,"y":20},
+                      {"id":0,"type":"ball","team_id":null,"x":10.5,"y":10}]},
+                    {"frame_id":2,"timestamp":1.0,"entities":[
+                      {"id":81,"type":"player","team_id":2,"x":12.0,"y":10},
+                      {"id":82,"type":"player","team_id":1,"x":41.0,"y":20},
+                      {"id":0,"type":"ball","team_id":null,"x":12.2,"y":10}]}
+                  ]
+                }
+                """);
+        SceneManager scenes = openStage(client, 800, 600);
+        fx(() -> {
+            scenes.showDashboard(null);
+            return null;
+        });
+        await("live sample home", () -> !playerIds().isEmpty());
+        List<Integer> samplePlayers = fx(this::playerIds);
+        assertNotEquals(List.of(81, 82), samplePlayers);
+
+        // Sample match on all three panels.
+        fire("#playerPossessionButton");
+        await("live sample player possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+                && !possessionPlayerIds().isEmpty());
+        assertFalse(fx(() -> possessionPlayerIds().contains(81)));
+        fire("#backButton");
+        await("live sample home after player possession", () -> samplePlayers.equals(playerIds()));
+
+        fire("#teamPossessionButton");
+        await("live sample team possession", () -> state("#possessionState") == DataStateView.State.CONTENT);
+        fire("#backButton");
+        await("live sample home after team possession", () -> samplePlayers.equals(playerIds()));
+
+        fire("#distanceRankingButton");
+        await("live sample ranking", () -> state("#rankingState") == DataStateView.State.CONTENT
+                && !rankingPlayerIds().isEmpty());
+        assertFalse(fx(() -> rankingPlayerIds().contains(81)));
+        fire("#backButton");
+        await("live sample home after ranking", () -> samplePlayers.equals(playerIds()));
+
+        // Upload synthetic match and verify all three panels show uploaded match data.
+        String uploadedId = client.uploadMatch(file, (bytes, total) -> { });
+        String uploadedLabel = text("match.uploaded", uploadedId);
+        fx(() -> {
+            scenes.showDashboard(uploadedId);
+            return null;
+        });
+        await("live uploaded home", () -> playerIds().equals(List.of(81, 82)));
+        fx(() -> {
+            QueryStateEvidence.capture(stage.getScene(), "ta120-live-home-uploaded");
+            return null;
+        });
+
+        fire("#playerPossessionButton");
+        await("live uploaded player possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+                && possessionPlayerIds().equals(List.of(81)));
+        fx(() -> {
+            assertEquals(uploadedLabel, label("#matchLabel").getText());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-live-player-possession");
+            return null;
+        });
+        fire("#backButton");
+        await("live uploaded home after player possession", () -> playerIds().equals(List.of(81, 82)));
+
+        fire("#teamPossessionButton");
+        await("live uploaded team possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+                && "100,0%".equals(label("#team2PercentageLabel").getText()));
+        fx(() -> {
+            assertEquals(uploadedLabel, label("#matchLabel").getText());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-live-team-possession");
+            return null;
+        });
+        fire("#backButton");
+        await("live uploaded home after team possession", () -> playerIds().equals(List.of(81, 82)));
+
+        fire("#distanceRankingButton");
+        await("live uploaded ranking", () -> state("#rankingState") == DataStateView.State.CONTENT
+                && rankingPlayerIds().equals(List.of(81, 82)));
+        fx(() -> {
+            assertEquals(uploadedLabel, label("#matchLabel").getText());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-live-ranking");
+            return null;
+        });
+        fire("#backButton");
+        await("live uploaded home after ranking", () -> playerIds().equals(List.of(81, 82)));
+
+        // Evict the uploaded match (Core keeps 4 uploaded matches) and check 404 across all three panels.
+        for (int i = 0; i < 4; i++) {
+            client.uploadMatch(file, (bytes, total) -> { });
+        }
+        fire("#playerPossessionButton");
+        await("live evicted player possession 404", () -> state("#possessionState") == DataStateView.State.ERROR
+                && EXPIRED.equals(label("#possessionState .data-state-message").getText()));
+        assertFalse(fx(() -> button("#possessionState .data-state-retry").isVisible()));
+        fire("#backButton");
+        await("live evicted home", () -> state("#playersState") == DataStateView.State.ERROR);
+
+        fire("#teamPossessionButton");
+        await("live evicted team possession 404", () -> state("#possessionState") == DataStateView.State.ERROR
+                && EXPIRED.equals(label("#possessionState .data-state-message").getText()));
+        assertFalse(fx(() -> button("#possessionState .data-state-retry").isVisible()));
+        fire("#backButton");
+        await("live evicted home before ranking", () -> state("#playersState") == DataStateView.State.ERROR);
+
+        fire("#distanceRankingButton");
+        await("live evicted ranking 404", () -> state("#rankingState") == DataStateView.State.ERROR
+                && EXPIRED.equals(label("#rankingState .data-state-message").getText()));
+        assertFalse(fx(() -> button("#rankingState .data-state-retry").isVisible()));
+        fire("#sampleButton");
+        await("live sample restored after 404", () -> text("match.sample").equals(label("#matchLabel").getText())
+                && samplePlayers.equals(playerIds()));
+        System.out.println("TA-120 Core ao vivo (" + uploadedId
+                + "): posse por jogador, posse por time e ranking validados com amostra, upload e 404");
+    }
+
     private void verifySmallWindows(AnalyticsApiClient client) throws Exception {
         for (int[] size : List.of(new int[] {360, 300}, new int[] {320, 240})) {
             expired.set(true);
@@ -328,6 +563,25 @@ class PanelNavigationIT {
                 assertScrollableReachable(scroll, "#possessionState .data-state-message", 0.7);
                 QueryStateEvidence.capture(stage.getScene(),
                         "ta120-team-possession-404-" + size[0] + "x" + size[1]);
+                button("#backButton").fire();
+                return null;
+            });
+            await("home 404 before ranking at " + size[0] + "x" + size[1],
+                    () -> state("#playersState") == DataStateView.State.ERROR);
+            fire("#distanceRankingButton");
+            await("ranking 404 at " + size[0] + "x" + size[1],
+                    () -> state("#rankingState") == DataStateView.State.ERROR
+                            && label("#rankingState .data-state-message").getText().equals(EXPIRED));
+            fx(() -> {
+                stage.getScene().getRoot().applyCss();
+                stage.getScene().getRoot().layout();
+                assertInScene("#matchLabel");
+                assertInScene("#backButton");
+                assertInScene("#sampleButton");
+                ScrollPane scroll = (ScrollPane) stage.getScene().lookup("#root");
+                assertScrollableReachable(scroll, "#rankingState .data-state-message", 0.5);
+                QueryStateEvidence.capture(stage.getScene(),
+                        "ta120-ranking-404-" + size[0] + "x" + size[1]);
                 return null;
             });
             expired.set(false);
@@ -366,6 +620,18 @@ class PanelNavigationIT {
                 () -> selector + ": " + bounds + " outside " + limits);
     }
 
+    private void assertInScene(String selector) {
+        Node node = stage.getScene().lookup(selector);
+        Bounds bounds = node.localToScene(node.getLayoutBounds());
+        if (node instanceof Label label) {
+            assertTrue(label.getHeight() >= label.prefHeight(label.getWidth()) - 1, label.getText());
+        }
+        assertTrue(bounds.getMinX() >= -1 && bounds.getMaxX() <= stage.getScene().getWidth() + 1
+                        && bounds.getMinY() >= -1 && bounds.getMaxY() <= stage.getScene().getHeight() + 1,
+                () -> selector + ": " + bounds + " outside scene "
+                        + stage.getScene().getWidth() + "x" + stage.getScene().getHeight());
+    }
+
     private DataStateView.State state(String selector) {
         var view = (DataStateView) stage.getScene().lookup(selector);
         return view == null ? null : view.getState();
@@ -381,6 +647,12 @@ class PanelNavigationIT {
     private List<Integer> possessionPlayerIds() {
         var table = (TableView<PlayerPossessionRow>) stage.getScene().lookup("#possessionTable");
         return table == null ? List.of() : table.getItems().stream().map(PlayerPossessionRow::playerId).toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Integer> rankingPlayerIds() {
+        var table = (TableView<RankingEntry>) stage.getScene().lookup("#table");
+        return table == null ? List.of() : table.getItems().stream().map(RankingEntry::playerId).toList();
     }
 
     private Button button(String selector) {

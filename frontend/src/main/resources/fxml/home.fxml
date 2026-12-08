@@ -28,6 +28,8 @@
                         onAction="#handlePlayerPossession"/>
                 <Button fx:id="teamPossessionButton" text="%teamPossession.title"
                         onAction="#handleTeamPossession"/>
+                <Button fx:id="distanceRankingButton" text="%home.distanceRanking"
+                        onAction="#handleDistanceRanking"/>
             </FlowPane>
             <DataStateView fx:id="playersState" minWidth="0" maxWidth="440.0" minHeight="-Infinity">
                 <VBox alignment="CENTER" spacing="16.0">

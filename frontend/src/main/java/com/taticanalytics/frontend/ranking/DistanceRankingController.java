@@ -3,9 +3,11 @@ package com.taticanalytics.frontend.ranking;
 import static com.taticanalytics.frontend.text.UiText.text;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
@@ -90,16 +92,38 @@ public final class DistanceRankingController {
     @FXML
     private TableColumn<RankingEntry, String> statusColumn;
 
+    private final ApiSource apiSource;
     private final RankingLoader loader;
     private ObservableValue<Boolean> windowShowing;
     private ObservableValue<Boolean> showing;
 
     public DistanceRankingController() {
-        this(new ApiSource(), DistanceRankingController::runOnApiTasks);
+        this(new ApiSource());
+    }
+
+    private DistanceRankingController(ApiSource apiSource) {
+        this.apiSource = apiSource;
+        this.loader = new RankingLoader(apiSource, DistanceRankingController::runOnApiTasks, MAX_IN_FLIGHT);
     }
 
     DistanceRankingController(RankingLoader.PlayerSource source, RankingLoader.CallRunner runner) {
+        this.apiSource = null;
         this.loader = new RankingLoader(source, runner, MAX_IN_FLIGHT);
+    }
+
+    /** Sets the client used to load the ranking, cancelling any pending load and clearing old rows. */
+    public void setApiClient(AnalyticsApiClient apiClient) {
+        AnalyticsApiClient required = Objects.requireNonNull(apiClient, "apiClient");
+        setApiClientSupplier(() -> required);
+    }
+
+    /** Sets the lazy client supplier used to load the ranking, cancelling any pending load and clearing old rows. */
+    public void setApiClientSupplier(Supplier<AnalyticsApiClient> apiClientSupplier) {
+        if (apiSource == null) {
+            throw new IllegalStateException("Cannot replace the API client when using a custom PlayerSource.");
+        }
+        apiSource.setClientSupplier(Objects.requireNonNull(apiClientSupplier, "apiClientSupplier"));
+        resetForClientChange();
     }
 
     @FXML
@@ -164,6 +188,7 @@ public final class DistanceRankingController {
     public void load() {
         table.getItems().clear();
         root.setVvalue(root.getVmin());
+        rankingState.setOnRetry(this::load);
         setLoading(true);
         showProgress(LISTING);
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -176,6 +201,10 @@ public final class DistanceRankingController {
 
             @Override
             public void onFinished(RankingLoader.Result result) {
+                if (result.firstFailure() != null && ApiErrorTranslator.isUnavailableMatch(result.firstFailure())) {
+                    showUnavailableMatch(result.firstFailure());
+                    return;
+                }
                 // One log entry per load is enough; the rows already mark every failed player.
                 String failure = result.firstFailure() == null ? "" : ApiErrorTranslator.report(result.firstFailure());
                 table.getItems().setAll(result.entries());
@@ -191,6 +220,11 @@ public final class DistanceRankingController {
 
             @Override
             public void onListFailure(Throwable error) {
+                if (ApiErrorTranslator.isUnavailableMatch(error)) {
+                    showUnavailableMatch(error);
+                    return;
+                }
+                rankingState.setOnRetry(DistanceRankingController.this::load);
                 String message = ApiErrorTranslator.report(error);
                 statusLabel.setText(message);
                 rankingState.showError(message);
@@ -198,6 +232,28 @@ public final class DistanceRankingController {
                 revealAfterLayout(rankingState);
             }
         });
+    }
+
+    private void showUnavailableMatch(Throwable error) {
+        String message = ApiErrorTranslator.report(error);
+        table.getItems().clear();
+        rankingState.setOnRetry(null);
+        statusLabel.setText(message);
+        rankingState.showError(message);
+        setLoading(false);
+        loadButton.setDisable(true);
+        revealAfterLayout(rankingState);
+    }
+
+    private void resetForClientChange() {
+        loader.cancel();
+        if (table != null) {
+            table.getItems().clear();
+            statusLabel.setText(IDLE);
+            rankingState.setOnRetry(this::load);
+            rankingState.showContent();
+            setLoading(false);
+        }
     }
 
     /** Cancels a pending load. Does nothing when idle. */
@@ -272,9 +328,15 @@ public final class DistanceRankingController {
         return task::cancel;
     }
 
-    /** Creates the client on a worker thread, so configuration errors reach the failure path. */
+    /** Resolves the client on a worker thread, so configuration errors reach the failure path. */
     private static final class ApiSource implements RankingLoader.PlayerSource {
-        private AnalyticsApiClient client;
+        private Supplier<AnalyticsApiClient> clientSupplier;
+        private AnalyticsApiClient defaultClient;
+
+        synchronized void setClientSupplier(Supplier<AnalyticsApiClient> clientSupplier) {
+            this.clientSupplier = clientSupplier;
+            this.defaultClient = null;
+        }
 
         @Override
         public List<TrackedEntitySummary> listEntities() {
@@ -286,11 +348,18 @@ public final class DistanceRankingController {
             return client().getPlayerStats(playerId);
         }
 
-        private synchronized AnalyticsApiClient client() {
-            if (client == null) {
-                client = new AnalyticsApiClient();
+        private AnalyticsApiClient client() {
+            Supplier<AnalyticsApiClient> supplier;
+            synchronized (this) {
+                supplier = this.clientSupplier;
+                if (supplier == null) {
+                    if (defaultClient == null) {
+                        defaultClient = new AnalyticsApiClient();
+                    }
+                    return defaultClient;
+                }
             }
-            return client;
+            return Objects.requireNonNull(supplier.get(), "apiClient");
         }
     }
 }
