@@ -13,11 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import ConfigError, PitchConfig, load_config
-from validate_output import REFEREE_ID_BASE, validate_payload
+from validate_output import validate_payload
 
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
 DEFAULT_CLAMP_TOLERANCE_METRES = PitchConfig().margin_metres
+EXPORT_REFEREE_ID_BASE = 1_000_000
 ENTITY_TYPES = frozenset({"player", "ball", "referee"})
 
 LOGGER = logging.getLogger(__name__)
@@ -314,7 +315,7 @@ class TrackingJsonExporter:
         if entity.entity_type == "referee":
             if entity.team_id is not None:
                 raise ExportContractError(f"Frame {frame_id}: referee team_id must be null")
-            return REFEREE_ID_BASE + entity.tracker_id, None
+            return EXPORT_REFEREE_ID_BASE + entity.tracker_id, None
 
         if entity.tracker_id < 1:
             raise ExportContractError(f"Frame {frame_id}: player tracker_id must be 1 or greater")
