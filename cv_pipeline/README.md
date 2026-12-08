@@ -654,21 +654,37 @@ python src/camera_motion.py --video <clipe.mp4> `
 para `~/.taticanalytics/camera_motion/<clipe>/` (fora do Git): `verification.mp4`
 (linhas do campo e marcador `(0,0)`) e `camera_calibration.json` (matriz,
 correspondências e motivo por quadro, resumo e deriva). As matrizes valem para
-pixels **sem distorção**: leia com `load_camera_calibration()` e use
-`entities_to_metre()`, que devolve lista vazia nos quadros sem calibração. Um
-quadro fica sem calibração quando nenhum quadro-chave tem correspondências
-suficientes ou quando os dois discordam em mais de 2 m.
+pixels **sem distorção**: leia com `load_camera_calibration(json, video)`, que
+recusa outro vídeo (SHA-256) quando ele é informado, e use `entities_to_metre()`,
+que devolve lista vazia nos quadros sem calibração. Os índices de quadro começam
+em 1; um índice fora do clipe gera erro.
+
+Um quadro fica sem calibração quando:
+
+- nenhum quadro-chave tem correspondências suficientes;
+- os dois discordam, nos pontos do campo visíveis no quadro, em mais de 2 m na
+  mediana ou 4 m no pior ponto (em geral um canto), ou não se sobrepõem no campo;
+- só um quadro-chave serve e ele está a mais de 150 quadros ou tem menos de 100
+  inliers.
+
+Quando um dos lados falha no meio de um trecho misturado, a correção da mistura
+dos quadros vizinhos é desfeita aos poucos, em 25 quadros, sem salto. Os limites
+ficam em `camera_motion` na configuração. Uma fonte única não tem segunda opinião:
+um quadro-chave clicado errado, mas com boas correspondências, passa dentro
+desses limites.
 
 ### Medição em `teste_partida.mp4` (12 quadros-chave, k1 = −0,04)
 
 Deriva em quadros calibrados à mão e retirados do conjunto (meta: mediana ≤ 1 m,
-máximo ≤ 2 m), nos pontos clicados e em todos os pontos de referência visíveis:
+máximo ≤ 2 m), nos pontos clicados e em todos os pontos de referência visíveis.
+O quadro retirado não entra na estimativa de `k1` nem usa a própria calibração
+na detecção:
 
 | Quadros retirados | Cliques: mediana / média / máx. | Visíveis: mediana / média / máx. |
 |---|---|---|
-| Um de cada vez | 0,18 / 0,20 / 0,56 m | 0,11 / 0,14 / 0,96 m |
-| Alternados (posições pares) | 0,17 / 0,19 / 0,50 m | 0,09 / 0,13 / 0,96 m |
-| Alternados (posições ímpares) | 0,20 / 0,21 / 0,56 m | 0,13 / 0,15 / 0,70 m |
+| Um de cada vez | 0,18 / 0,20 / 0,53 m | 0,11 / 0,14 / 0,88 m |
+| Alternados (posições pares) | 0,17 / 0,19 / 0,49 m | 0,10 / 0,13 / 0,94 m |
+| Alternados (posições ímpares) | 0,19 / 0,21 / 0,53 m | 0,13 / 0,15 / 0,69 m |
 
 Os 1.248 quadros foram calibrados (0 sem calibração). O deslocamento aparente do
 gramado entre quadros consecutivos teve mediana 0,02 m, p99 0,13 m e máximo
@@ -677,12 +693,17 @@ gramado entre quadros consecutivos teve mediana 0,02 m, p99 0,13 m e máximo
 ### Limitações
 
 - Todos os cliques estão da linha do meio para a esquerda. O lado direito é
-  extrapolação: só dois pontos foram conferidos à mão (quadro 284, área direita:
-  0,15 m e 0,44 m). Sem `k1`, o erro ali passava de 2 m.
+  extrapolação, sem medição de deriva reproduzível; confira-o no
+  `verification.mp4`.
 - O primeiro e o último quadro-chave são medidos por extrapolação de um lado só.
 - A lateral inferior é a linha com maior folga (cerca de 0,4 m).
-- O valor de até 0,33 m entre quadros vira velocidade falsa se não houver
-  suavização (TA-64).
+- O salto de 0,33 m nos quadros 1106–1107 é ruído do estimador: a câmera está
+  parada (o 1106 é quase idêntico ao 1105) e a calibração vai e volta. Um jogador
+  parado ganharia cerca de 10 m/s falsos; é preciso suavizar antes de calcular
+  velocidade (TA-64, não implementada aqui).
+- Obstrução parcial pode passar: num teste forçado com as 450 linhas de cima
+  pretas (quadro 625), o quadro foi aceito com desvio mediano de 0,42 m e máximo
+  de 1,86 m em relação ao quadro íntegro.
 - A exportação do JSON ainda não consome este módulo.
 
 ## Testes

@@ -1,7 +1,10 @@
+import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -10,13 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from camera_motion import (
     CameraCalibration,
+    Features,
+    FrameCalibration,
     Keyframe,
     Lens,
     MotionEstimator,
+    SideEstimate,
     evaluate_held_out,
+    load_camera_calibration,
     process_video,
     project,
 )
+from config import CameraMotionConfig
 from video_io import FrameMask, PixelRect
 
 SIZE = (640, 360)
@@ -137,6 +145,79 @@ class CameraMotionTest(unittest.TestCase):
         report = evaluate_held_out(self.estimator, keyframes, [[11]])
         self.assertEqual(report["frames"][0]["sources"], [1, 21])
         self.assertLess(report["clicked"]["max_metres"], 0.3)
+
+    def test_single_source_too_far_or_too_weak_is_omitted(self) -> None:
+        keyframes = [self.keyframe(1, np.eye(3))]
+        features = self.estimator.detect(view(pan(10)))
+        far = self.estimator.estimate(1000, features, keyframes)
+        self.assertIsNone(far.matrix)
+        self.assertIn("distante", far.reason)
+        self.estimator.config = CameraMotionConfig(min_single_source_inliers=100_000)
+        weak = self.estimator.estimate(5, features, keyframes)
+        self.assertIsNone(weak.matrix)
+        self.assertIn("fraca", weak.reason)
+
+    def test_no_step_when_one_side_of_a_blend_fails(self) -> None:
+        offset = np.array([[1, 0, 1.0], [0, 1, 0], [0, 0, 1]], dtype=np.float64)
+        a = SideEstimate(1, REFERENCE, 500, 500)
+        b = SideEstimate(101, offset @ REFERENCE, 500, 500)
+        lost = SideEstimate(101, None, 0, 0)
+        results = [
+            FrameCalibration(i, offset @ REFERENCE, (a, b), 0.5, 2.0) for i in range(40, 43)
+        ] + [FrameCalibration(i, REFERENCE, (a, lost), None, None) for i in range(43, 90)]
+        faded = self.estimator.fade_single_source(results)
+        x = [float(project(r.matrix, np.array([[320.0, 180.0]]))[0, 0]) for r in faded]
+        self.assertLess(np.abs(np.diff(x)).max(), 0.1)
+        self.assertAlmostEqual(x[-1], 52.5, places=6)
+
+    def test_edge_disagreement_is_rejected(self) -> None:
+        # Equal at the centre, metres apart towards the sides: the median stays low.
+        first = self.keyframe(1, np.eye(3))
+        last = self.keyframe(101, np.eye(3))
+        stretch = np.array([[1.1, 0, -5.25], [0, 1, 0], [0, 0, 1]])
+        last = Keyframe(101, stretch @ last.matrix, last.features, *[last.clicked_metres] * 2)
+        self.estimator.config = CameraMotionConfig(
+            max_disagreement_metres=5, max_corner_disagreement_metres=4
+        )
+        result = self.estimator.estimate(51, self.estimator.detect(view(np.eye(3))), [first, last])
+        self.assertIsNone(result.matrix)
+        self.assertIn("bordas", result.reason)
+
+    def test_no_overlap_is_reported_without_infinity(self) -> None:
+        first = self.keyframe(1, np.eye(3))
+        last = self.keyframe(101, np.eye(3))
+        away = np.array([[1, 0, 1000.0], [0, 1, 0], [0, 0, 1]])
+        last = Keyframe(101, away @ last.matrix, last.features, *[last.clicked_metres] * 2)
+        result = self.estimator.estimate(51, self.estimator.detect(view(np.eye(3))), [first, last])
+        self.assertIsNone(result.disagreement_metres)
+        self.assertIn("sobreposição", result.reason)
+
+    def test_held_out_frame_leaks_neither_features_nor_lens(self) -> None:
+        keyframes = [self.keyframe(i, pan(s)) for i, s in ((1, 0), (11, 20), (21, 40))]
+        empty = Features(np.empty((0, 2)), None)
+        keyframes[1] = replace(keyframes[1], features=empty, target_features=keyframes[1].features)
+        with mock.patch.object(self.estimator, "estimate_lens_k1", return_value=0.0) as k1:
+            report = evaluate_held_out(self.estimator, keyframes, [[11]])
+        self.assertIsNotNone(report["clicked"])
+        self.assertEqual(k1.call_args.args[0], [keyframes[0].features, keyframes[2].features])
+
+    def test_loading_checks_the_video_and_the_frame_index(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / "clip.mp4"
+            video.write_bytes(b"other video")
+            report = Path(folder) / "camera_calibration.json"
+            payload = {
+                "schema_version": 1,
+                "video_sha256": "0" * 64,
+                "lens": {"width": 640, "height": 360, "k1": 0.0},
+                "frames": [{"frame_index": 1, "matrix_undistorted_pixel_to_metre": None}],
+            }
+            report.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_camera_calibration(report, video)
+            calibration = load_camera_calibration(report)
+        with self.assertRaises(ValueError):
+            calibration.entities_to_metre(0, [(1, 1, 5, 9)])
 
     def test_refuses_to_write_inside_the_calibration_folder(self) -> None:
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(ValueError):

@@ -21,6 +21,10 @@
     "ransac_threshold_px": 2.0,
     "min_inliers": 30,
     "min_inlier_area_ratio": 0.05,
-    "max_disagreement_metres": 2.0
+    "max_disagreement_metres": 2.0,
+    "max_corner_disagreement_metres": 4.0,
+    "max_single_source_frames": 150,
+    "min_single_source_inliers": 100,
+    "single_source_fade_frames": 25
   }
 }

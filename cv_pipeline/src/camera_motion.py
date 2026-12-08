@@ -7,7 +7,9 @@ the lens distortion removed (one radial term ``k1``, estimated from the scenery
 matches between keyframes, without clicks), so every matrix here maps
 *undistorted* pixels to metres: use ``CameraCalibration``. The estimates of the previous and
 next keyframes are blended linearly in time, so switching keyframes never jumps.
-A frame without a reliable estimate has no matrix: callers must omit its
+A single keyframe is trusted only near in time and with many inliers, and the
+correction of the neighbouring blended frames fades out over it
+(``fade_single_source``). A frame without a reliable estimate has no matrix: callers must omit its
 entities and never reuse a previous matrix.
 
 Outputs default to ``~/.taticanalytics/camera_motion/<clip-stem>/`` (outside
@@ -17,10 +19,11 @@ Git). The keyframe calibration folder is only read.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
 from math import isfinite
 from pathlib import Path
@@ -83,8 +86,13 @@ class CameraCalibration:
     def entities_to_metre(
         self, frame_index: int, boxes: Sequence[Sequence[float]]
     ) -> list[tuple[float, float]]:
-        """Foot positions of ``(x1, y1, x2, y2)`` boxes; empty for an uncalibrated frame."""
-        matrix = self.matrices.get(frame_index)
+        """Foot positions of ``(x1, y1, x2, y2)`` boxes; empty for an uncalibrated frame.
+
+        Frame indices start at 1; an index outside the clip raises ``ValueError``.
+        """
+        if frame_index not in self.matrices:
+            raise ValueError(f"Frame {frame_index} is not in this calibration (indices start at 1)")
+        matrix = self.matrices[frame_index]
         if matrix is None or not len(boxes):
             return []
         feet = np.array([((x1 + x2) / 2, y2) for x1, _, x2, y2 in boxes], dtype=np.float64)
@@ -104,6 +112,9 @@ class Keyframe:
     features: Features
     clicked_pixels: np.ndarray
     clicked_metres: np.ndarray
+    inliers: np.ndarray | None = None  # clicks used by the fit; None means all
+    # Detected without the hand calibration, as for any video frame (drift measurement).
+    target_features: Features | None = None
 
 
 @dataclass(frozen=True)
@@ -349,31 +360,111 @@ class MotionEstimator:
                 frame_index, None, sides, None, None, "poucas correspondências confiáveis"
             )
         if len(usable) == 1:
-            return FrameCalibration(frame_index, usable[0].matrix, sides, None, None)
+            side = usable[0]
+            distance = abs(frame_index - side.keyframe_index)
+            reason = None
+            if distance > self.config.max_single_source_frames:
+                reason = f"fonte única distante ({distance} quadros)"
+            elif side.inliers < self.config.min_single_source_inliers:
+                reason = f"fonte única fraca ({side.inliers} inliers)"
+            matrix = None if reason else side.matrix
+            return FrameCalibration(frame_index, matrix, sides, None, None, reason)
         first, second = usable
         weight = (frame_index - first.keyframe_index) / (
             second.keyframe_index - first.keyframe_index
         )
-        matrix, disagreement = self.blend(first.matrix, second.matrix, weight)
-        if matrix is None or disagreement > self.config.max_disagreement_metres:
+        matrix, disagreement, worst = self.blend(first.matrix, second.matrix, weight)
+        reason = None
+        if disagreement is None:
+            reason = "quadros-chave sem sobreposição no campo"
+        elif disagreement > self.config.max_disagreement_metres:
             reason = f"quadros-chave discordam ({disagreement:.2f} m)"
-            return FrameCalibration(frame_index, None, sides, weight, disagreement, reason)
-        return FrameCalibration(frame_index, matrix, sides, weight, disagreement)
+        elif worst > self.config.max_corner_disagreement_metres:
+            reason = f"quadros-chave discordam nas bordas ({worst:.2f} m)"
+        elif matrix is None:
+            reason = "mistura dos quadros-chave sem solução"
+        matrix = None if reason else matrix
+        return FrameCalibration(frame_index, matrix, sides, weight, disagreement, reason)
 
     def blend(
         self, first: np.ndarray, second: np.ndarray, weight: float
-    ) -> tuple[np.ndarray | None, float]:
-        """Mix two calibrations over the pitch pixels; also return their median distance."""
+    ) -> tuple[np.ndarray | None, float | None, float | None]:
+        """Mix two calibrations over the pitch pixels.
+
+        Also return their median and largest distance there, or ``None`` for both
+        when they do not overlap on the pitch.
+        """
         grid = self.lens.undistort(self._grid)
         a, b = project(first, grid), project(second, grid)
-        low, high = np.array([-5.0, -5.0]), np.array([FIELD_LENGTH + 5, FIELD_WIDTH + 5])
-        on_pitch = ((a >= low) & (a <= high) & (b >= low) & (b <= high)).all(axis=1)
+        on_pitch = _near_pitch(a) & _near_pitch(b)
         if on_pitch.sum() < 8:
-            return None, float("inf")
-        disagreement = float(np.median(np.linalg.norm(a - b, axis=1)[on_pitch]))
+            return None, None, None
+        distance = np.linalg.norm(a - b, axis=1)[on_pitch]
         mixed = (1 - weight) * a[on_pitch] + weight * b[on_pitch]
         matrix, _ = cv2.findHomography(grid[on_pitch], mixed, 0)
-        return matrix, disagreement
+        return matrix, float(np.median(distance)), float(distance.max())
+
+    def fade_single_source(self, results: Sequence[FrameCalibration]) -> list[FrameCalibration]:
+        """Remove the step where a blended stretch turns into a single keyframe.
+
+        A blended frame differs from each of its sides by a metre-to-metre
+        correction. Single-source frames receive the correction of the nearest
+        blended frames sharing their keyframe, fading to nothing over
+        ``single_source_fade_frames``. ``results`` are consecutive frames.
+        """
+        fade = self.config.single_source_fade_frames
+        output = list(results)
+        grid = self.lens.undistort(self._grid)
+        for position, result in enumerate(results):
+            usable = [s for s in result.sides if s.matrix is not None]
+            if result.matrix is None or result.next_weight is not None or len(usable) != 1:
+                continue
+            keyframe = usable[0].keyframe_index
+            if keyframe == result.frame_index:
+                continue
+            corrections = []
+            for step in (-1, 1):
+                for distance in range(1, fade + 1):
+                    other = position + step * distance
+                    if not 0 <= other < len(results):
+                        break
+                    blended = results[other]
+                    if blended.matrix is None or blended.next_weight is None:
+                        continue
+                    side = next((s for s in blended.sides if s.keyframe_index == keyframe), None)
+                    if side is None or side.matrix is None:
+                        continue
+                    correction = blended.matrix @ np.linalg.inv(side.matrix)
+                    corrections.append((1 - distance / (fade + 1), correction))
+                    break
+            if not corrections:
+                continue
+            metres = project(result.matrix, grid)
+            on_pitch = _near_pitch(metres)
+            if on_pitch.sum() < 8:
+                continue
+            base = metres[on_pitch]
+            total = max(1.0, sum(w for w, _ in corrections))
+            target = base + sum(w / total * (project(c, base) - base) for w, c in corrections)
+            matrix, _ = cv2.findHomography(grid[on_pitch], target, 0)
+            if matrix is not None:
+                output[position] = replace(result, matrix=matrix)
+        return output
+
+
+def _near_pitch(metres: np.ndarray) -> np.ndarray:
+    low, high = np.array([-5.0, -5.0]), np.array([FIELD_LENGTH + 5, FIELD_WIDTH + 5])
+    return ((metres >= low) & (metres <= high)).all(axis=1)
+
+
+def _fit_clicks(
+    lens: Lens, pixels: np.ndarray, metres: np.ndarray, inliers: np.ndarray | None
+) -> np.ndarray:
+    used = slice(None) if inliers is None else inliers
+    matrix, _ = cv2.findHomography(lens.undistort(pixels[used]), metres[used], 0)
+    if matrix is None:
+        raise ValueError("Não foi possível ajustar um quadro-chave")
+    return matrix
 
 
 def load_keyframes(
@@ -391,24 +482,21 @@ def load_keyframes(
         if image is None or sha256_frame(image) != entry["frame_sha256"]:
             raise ValueError(f"Quadro-chave {entry['frame_index']} ausente ou alterado")
         result = load_calibration(manifest_path.parent / entry["calibration"])
-        loaded.append((entry["frame_index"], result, estimator.detect(image, result.matrix)))
+        features = estimator.detect(image, result.matrix)
+        loaded.append((entry["frame_index"], result, features, estimator.detect(image)))
     if not loaded:
         raise ValueError("Nenhum quadro-chave calibrado no manifesto")
     if estimator.config.lens_k1 is None:
-        k1 = estimator.estimate_lens_k1([features for _, _, features in loaded])
+        k1 = estimator.estimate_lens_k1([features for _, _, features, _ in loaded])
         estimator.lens = Lens(*estimator.image_size, k1)
 
     keyframes = []
-    for index, result, features in loaded:
+    for index, result, features, target in loaded:
         pixels = np.asarray([p.pixel for p in result.points], dtype=np.float64)
         metres = np.asarray([p.metre for p in result.points], dtype=np.float64)
         inliers = np.asarray(result.inliers, dtype=bool)
-        matrix, _ = cv2.findHomography(
-            estimator.lens.undistort(pixels[inliers]), metres[inliers], 0
-        )
-        if matrix is None:
-            raise ValueError(f"Não foi possível ajustar o quadro-chave {index}")
-        keyframes.append(Keyframe(index, matrix, features, pixels, metres))
+        matrix = _fit_clicks(estimator.lens, pixels, metres, inliers)
+        keyframes.append(Keyframe(index, matrix, features, pixels, metres, inliers, target))
     return manifest, estimator, keyframes
 
 
@@ -429,19 +517,41 @@ def evaluate_held_out(
 ) -> dict:
     """Measure drift on calibrated frames removed from the keyframe set.
 
-    Each group in ``held_out`` is removed together. ``clicked`` compares with the
+    Each group in ``held_out`` is removed together, and nothing from it is used:
+    an estimated ``k1`` comes from the remaining keyframes, and the target frame
+    is detected without its hand calibration. ``clicked`` compares with the
     hand-clicked landmarks; ``visible`` compares every pitch landmark visible in
     the frame with where the frame's own hand calibration puts it.
     """
-    by_index = {k.frame_index: k for k in keyframes}
     rows, clicked, visible = [], [], []
     for group in held_out:
         remaining = [k for k in keyframes if k.frame_index not in set(group)]
+        removed = [k for k in keyframes if k.frame_index in set(group)]
+        model = estimator
+        if estimator.config.lens_k1 is None:
+            k1 = estimator.estimate_lens_k1([k.features for k in remaining])
+            if k1 != estimator.lens.k1:
+                model = copy.copy(estimator)
+                model.lens = Lens(*estimator.image_size, k1)
+                remaining, removed = (
+                    [
+                        replace(
+                            k,
+                            matrix=_fit_clicks(
+                                model.lens, k.clicked_pixels, k.clicked_metres, k.inliers
+                            ),
+                        )
+                        for k in keyframes_
+                    ]
+                    for keyframes_ in (remaining, removed)
+                )
+        by_index = {k.frame_index: k for k in removed}
         for index in group:
             truth = by_index[index]
-            result = estimator.estimate(index, truth.features, remaining)
+            result = model.estimate(index, truth.target_features or truth.features, remaining)
             row = {
                 "frame_index": index,
+                "lens_k1": model.lens.k1,
                 "sources": [s.keyframe_index for s in result.sides],
                 "inliers": [s.inliers for s in result.sides],
                 # Without a later (or earlier) keyframe the estimate is an extrapolation.
@@ -450,12 +560,10 @@ def evaluate_held_out(
             if result.matrix is None:
                 rows.append(row | {"clicked": None, "visible": None, "reason": result.reason})
                 continue
-            clicks = estimator.lens.undistort(truth.clicked_pixels)
+            clicks = model.lens.undistort(truth.clicked_pixels)
             a = np.linalg.norm(project(result.matrix, clicks) - truth.clicked_metres, axis=1)
-            seen, pixels = visible_pixels(
-                truth.matrix, _FIELD_METRES, estimator.lens, estimator.frame_mask
-            )
-            seen_pixels = estimator.lens.undistort(pixels[seen])
+            seen, pixels = visible_pixels(truth.matrix, _FIELD_METRES, model.lens, model.frame_mask)
+            seen_pixels = model.lens.undistort(pixels[seen])
             b = np.linalg.norm(
                 project(result.matrix, seen_pixels) - project(truth.matrix, seen_pixels), axis=1
             )
@@ -490,11 +598,18 @@ def continuity_error(
     return float(np.median(np.linalg.norm(after - before[on_pitch], axis=1)))
 
 
-def load_camera_calibration(path: str | Path) -> CameraCalibration:
-    """Read the lens and the per-frame matrices (None = omit that frame's entities)."""
+def load_camera_calibration(
+    path: str | Path, video_path: str | Path | None = None
+) -> CameraCalibration:
+    """Read the lens and the per-frame matrices (None = omit that frame's entities).
+
+    Pass ``video_path`` to make sure the calibration belongs to that video.
+    """
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     if payload.get("schema_version") != REPORT_SCHEMA_VERSION:
         raise ValueError("Unsupported camera calibration schema version")
+    if video_path is not None and sha256_file(Path(video_path)) != payload["video_sha256"]:
+        raise ValueError("O vídeo não é o mesmo desta calibração")
     matrices = {}
     for item in payload["frames"]:
         matrix = item["matrix_undistorted_pixel_to_metre"]
@@ -532,6 +647,29 @@ def _annotate(frame: np.ndarray, result: FrameCalibration, lens: Lens) -> np.nda
     return output
 
 
+def _write_verification(
+    video_path: Path,
+    output: Path,
+    manifest: Mapping,
+    estimator: MotionEstimator,
+    results: Sequence[FrameCalibration],
+) -> None:
+    writer = cv2.VideoWriter(
+        str(output / VIDEO_FILENAME),
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        manifest["video"]["fps"],
+        estimator.image_size,
+    )
+    if not writer.isOpened():
+        raise OSError("OpenCV não conseguiu criar o vídeo de verificação")
+    try:
+        with open_frames(video_path) as stream:
+            for (_, frame), result in zip(stream, results, strict=True):
+                writer.write(_annotate(frame, result, estimator.lens))
+    finally:
+        writer.release()
+
+
 def process_video(
     video_path: str | Path,
     calibration_dir: str | Path,
@@ -553,40 +691,29 @@ def process_video(
     output.mkdir(parents=True, exist_ok=True)
     drift = drift_report(estimator, keyframes)
 
-    writer = None
-    if write_video:
-        writer = cv2.VideoWriter(
-            str(output / VIDEO_FILENAME),
-            cv2.VideoWriter_fourcc(*"mp4v"),
-            manifest["video"]["fps"],
-            estimator.image_size,
-        )
-        if not writer.isOpened():
-            raise OSError("OpenCV não conseguiu criar o vídeo de verificação")
+    results: list[FrameCalibration] = []
+    motions: list[np.ndarray | None] = []  # homography from the previous frame
+    previous: Features | None = None
+    with open_frames(video_path) as stream:
+        for index, frame in stream:
+            features = estimator.detect(frame)
+            results.append(estimator.estimate(index, features, keyframes))
+            motions.append(None if previous is None else estimator.motion(previous, features)[0])
+            previous = features
+            if index % 100 == 0:
+                print(f"quadro {index}/{manifest['video']['frame_count']}", flush=True)
+    results = estimator.fade_single_source(results)
+
     records: list[dict] = []
-    previous: tuple[FrameCalibration, Features] | None = None
-    try:
-        with open_frames(video_path) as stream:
-            for index, frame in stream:
-                features = estimator.detect(frame)
-                result = estimator.estimate(index, features, keyframes)
-                continuity = None
-                if previous and previous[0].matrix is not None and result.matrix is not None:
-                    homography, _, _ = estimator.motion(previous[1], features)
-                    if homography is not None:
-                        value = continuity_error(
-                            estimator, previous[0].matrix, result.matrix, homography
-                        )
-                        continuity = value if isfinite(value) else None
-                previous = (result, features)
-                records.append(_frame_record(result, continuity))
-                if writer:
-                    writer.write(_annotate(frame, result, estimator.lens))
-                if index % 100 == 0:
-                    print(f"quadro {index}/{manifest['video']['frame_count']}", flush=True)
-    finally:
-        if writer:
-            writer.release()
+    for position, (result, homography) in enumerate(zip(results, motions, strict=True)):
+        before = results[position - 1].matrix if position else None
+        continuity = None
+        if before is not None and result.matrix is not None and homography is not None:
+            value = continuity_error(estimator, before, result.matrix, homography)
+            continuity = value if isfinite(value) else None
+        records.append(_frame_record(result, continuity))
+    if write_video:
+        _write_verification(video_path, output, manifest, estimator, results)
 
     steps = [r["continuity_error_metres"] for r in records if r["continuity_error_metres"]]
     uncalibrated = [
@@ -615,7 +742,7 @@ def process_video(
         "frames": records,
     }
     (output / REPORT_FILENAME).write_text(
-        json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(report, indent=1, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
     )
     return report
 
