@@ -1,4 +1,8 @@
+import contextlib
+import hashlib
+import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -20,6 +24,8 @@ from camera_motion import (
     Lens,
     MotionEstimator,
     SideEstimate,
+    _check_output_collisions,
+    _write_verification,
     evaluate_held_out,
     evaluate_validation,
     load_camera_calibration,
@@ -137,6 +143,59 @@ class CameraMotionTest(unittest.TestCase):
             image = cv2.remap(scene(), maps, None, cv2.INTER_LINEAR)
             features.append(self.estimator.detect(image))
         self.assertAlmostEqual(self.estimator.estimate_lens_k1(features), -0.06, delta=0.02)
+        estimate = self.estimator.estimate_lens(features)
+        self.assertEqual(estimate.status, "estimated")
+        self.assertLess(estimate.best_mse_px2, estimate.baseline_mse_px2)
+
+    def test_automatic_lens_is_inconclusive_for_static_and_low_motion_images(self) -> None:
+        for shifts in ((0, 0, 0), (0, 1, 2)):
+            with self.subTest(shifts=shifts):
+                features = [self.estimator.detect(view(pan(s))) for s in shifts]
+                estimate = self.estimator.estimate_lens(features)
+                self.assertEqual(estimate.k1, 0.0)
+                self.assertEqual(estimate.status, "inconclusive")
+                self.assertIn("insuficientes", estimate.reason)
+                self.assertEqual(self.estimator.estimate_lens_k1(features), 0.0)
+
+    def test_raw_pixel_scoring_does_not_invent_a_lens_for_an_undistorted_pan(self) -> None:
+        features = [self.estimator.detect(view(pan(s))) for s in (0, 30, 60)]
+        estimate = self.estimator.estimate_lens(features)
+        self.assertEqual(estimate.k1, 0.0)
+        self.assertEqual(estimate.status, "inconclusive")
+        self.assertIn("melhoria insuficiente", estimate.reason)
+        self.assertGreaterEqual(estimate.qualified_pairs, 2)
+
+    def test_numerically_tied_exact_homographies_do_not_select_a_nonzero_lens(self) -> None:
+        grid = np.stack(
+            np.meshgrid(np.linspace(50, 500, 14), np.linspace(40, 300, 10)), axis=-1
+        ).reshape(-1, 2)
+        descriptors = np.random.default_rng(6).integers(0, 256, (len(grid), 32), dtype=np.uint8)
+        features = [Features(project(pan(s), grid), descriptors) for s in (0, 30, 60)]
+        estimate = self.estimator.estimate_lens(features)
+        self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+        self.assertLess(estimate.baseline_mse_px2, 1e-8)
+
+    def test_automatic_lens_handles_no_matches_and_preserves_explicit_values(self) -> None:
+        empty = Features(np.empty((0, 2)), None)
+        estimate = self.estimator.estimate_lens([empty] * 3)
+        self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+        for k1 in (0.0, -0.06):
+            explicit = MotionEstimator(SIZE, config=CameraMotionConfig(lens_k1=k1))
+            with mock.patch.object(explicit, "_matches", side_effect=AssertionError):
+                result = explicit.estimate_lens([empty] * 3)
+                self.assertEqual((result.k1, result.status), (k1, "explicit"))
+
+    def test_lens_at_the_search_boundary_is_not_accepted_as_an_estimate(self) -> None:
+        lens = Lens(*SIZE, -0.12)
+        grid = np.stack(
+            np.meshgrid(np.linspace(50, 500, 14), np.linspace(40, 300, 10)), axis=-1
+        ).reshape(-1, 2)
+        descriptors = np.random.default_rng(5).integers(0, 256, (len(grid), 32), dtype=np.uint8)
+        features = [Features(lens.distort(project(pan(s), grid)), descriptors) for s in (0, 30, 60)]
+        estimate = self.estimator.estimate_lens(features)
+        self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+        self.assertEqual(estimate.candidate_k1, -0.12)
+        self.assertIn("limite", estimate.reason)
 
     def test_ignored_rectangles_produce_no_features(self) -> None:
         mask = FrameMask.from_rects(None, [PixelRect(0, 0, 320, 360)])
@@ -290,6 +349,59 @@ class CameraMotionTest(unittest.TestCase):
 
 
 class CameraMotionIntegrationTest(unittest.TestCase):
+    def test_low_motion_video_with_eight_correct_clicks_uses_automatic_zero_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            video = root / "low-motion.avi"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 10, SIZE)
+            self.assertTrue(writer.isOpened())
+            try:
+                for i in range(13):
+                    writer.write(view(pan(i / 6)))
+            finally:
+                writer.release()
+            calibration_dir, validation_dir = root / "calibration", root / "validation"
+            extract_keyframes(video, calibration_dir, frames=[1, 7, 13])
+            extract_keyframes(video, validation_dir, frames=[4, 10])
+            training = np.array([(x, y) for y in (15, 50) for x in (10, 25, 40, 55)])
+            independent = np.array([(x, y) for y in (8, 60) for x in (65, 75, 85, 95)])
+            for directory, metres in ((calibration_dir, training), (validation_dir, independent)):
+                path, manifest = load_manifest(directory)
+                for entry in manifest["keyframes"]:
+                    index = entry["frame_index"]
+                    matrix = REFERENCE @ np.linalg.inv(pan((index - 1) / 6))
+                    pixels = project(np.linalg.inv(matrix), metres)
+                    points = [
+                        CalibrationPoint(str(i), tuple(p), tuple(m))
+                        for i, (p, m) in enumerate(zip(pixels, metres, strict=True))
+                    ]
+                    destination = directory / f"calibration-{index}.json"
+                    save_calibration(
+                        destination,
+                        calculate_homography(points),
+                        frame_source=entry["image"],
+                        frame_index=index,
+                        image_size=SIZE,
+                    )
+                    entry.update(status="feito", calibration=destination.name)
+                save_manifest(path, manifest)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                report = process_video(
+                    video, calibration_dir, root / "output", validation_dir=validation_dir
+                )
+            self.assertIn("inconclusiva", stderr.getvalue())
+            self.assertEqual(report["lens"]["k1"], 0.0)
+            self.assertEqual(report["lens_estimation"]["status"], "inconclusive")
+            validation = report["independent_validation"]
+            self.assertTrue(validation["complete"])
+            self.assertTrue(validation["meets_error_targets"])
+            self.assertLessEqual(validation["clicked"]["median_metres"], 1.0)
+            self.assertLessEqual(validation["clicked"]["max_metres"], 2.0)
+            self.assertEqual(report["summary"]["uncalibrated_frames"], 0)
+            loaded = load_camera_calibration(root / "output" / "camera_calibration.json", video)
+            self.assertEqual(loaded.lens.k1, 0.0)
+
     def test_video_report_validation_and_reload_use_final_matrices(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -342,6 +454,7 @@ class CameraMotionIntegrationTest(unittest.TestCase):
             self.assertLess(validation["clicked"]["max_metres"], 0.2)
             self.assertEqual(original, (reference_dir / "manifest.json").read_bytes())
             self.assertEqual(report["frame_mask"], {"roi": None, "ignored": ()})
+            self.assertEqual(report["lens_estimation"]["status"], "explicit")
             loaded = load_camera_calibration(root / "output" / "camera_calibration.json", video)
             self.assertEqual(len(loaded.entities_to_metre(5, [(100, 50, 120, 80)])), 1)
             capture = cv2.VideoCapture(str(root / "output" / "verification.mp4"))
@@ -377,6 +490,77 @@ class CameraMotionIntegrationTest(unittest.TestCase):
                 )
             with self.assertRaisesRegex(ValueError, "outro vídeo"):
                 evaluate_validation(estimator, rejected, refs, validation_dir, "wrong")
+
+
+class OutputCollisionTest(unittest.TestCase):
+    def test_collisions_preserve_original_bytes_and_never_open_the_writer(self) -> None:
+        for mode in ("direct", "relative", "symlink", "hardlink", "report"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                output = root / "result"
+                output.mkdir()
+                filename = "camera_calibration.json" if mode == "report" else "verification.mp4"
+                original = (
+                    output / filename
+                    if mode in ("direct", "relative", "report")
+                    else root / "source.mp4"
+                )
+                original.write_bytes(b"original video - must remain intact")
+                if mode == "symlink":
+                    (output / filename).symlink_to(original)
+                elif mode == "hardlink":
+                    os.link(original, output / filename)
+                source = output / ".." / "result" / filename if mode == "relative" else original
+                before = hashlib.sha256(original.read_bytes()).hexdigest()
+                with (
+                    mock.patch("camera_motion.load_keyframes") as load,
+                    mock.patch("camera_motion.cv2.VideoWriter") as writer,
+                    self.assertRaisesRegex(ValueError, "vídeo de entrada"),
+                ):
+                    process_video(source, root / "calibration", output)
+                load.assert_not_called()
+                writer.assert_not_called()
+                self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(), before)
+                self.assertEqual(len(list(output.iterdir())), 1)
+
+    def test_direct_writer_call_also_rejects_input_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            video = output / "verification.mp4"
+            video.write_bytes(b"keep original")
+            with (
+                mock.patch("camera_motion.cv2.VideoWriter") as writer,
+                self.assertRaisesRegex(ValueError, "vídeo de entrada"),
+            ):
+                _write_verification(video, output, {}, MotionEstimator(SIZE), [])
+            writer.assert_not_called()
+            self.assertEqual(video.read_bytes(), b"keep original")
+
+    def test_report_and_video_cannot_alias_each_other(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            video, report = root / "verification.mp4", root / "camera_calibration.json"
+            video.write_bytes(b"existing output")
+            os.link(video, report)
+            with self.assertRaisesRegex(ValueError, "mesmo arquivo"):
+                _check_output_collisions(root / "source.mp4", [report, video])
+            self.assertEqual(report.read_bytes(), b"existing output")
+
+    def test_no_video_checks_only_the_report_before_loading_calibration(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = root / "verification.mp4"
+            original.write_bytes(b"keep original")
+            (root / "calibration").mkdir()
+            with (
+                mock.patch(
+                    "camera_motion.load_keyframes", side_effect=RuntimeError("reached loading")
+                ),
+                self.assertRaisesRegex(RuntimeError, "reached loading"),
+            ):
+                process_video(original, root / "calibration", root, write_video=False)
+            self.assertEqual(original.read_bytes(), b"keep original")
+            self.assertFalse((root / "camera_calibration.json").exists())
 
 
 if __name__ == "__main__":

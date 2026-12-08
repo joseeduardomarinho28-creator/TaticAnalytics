@@ -714,6 +714,27 @@ gramado entre quadros consecutivos teve mediana 0,02 m, p99 0,13 m e máximo
 
 ### Verificações e validação independente
 
+A estimação automática da lente compara o erro reprojetado em pixels originais,
+sem favorecer candidatos que apenas comprimem as coordenadas. Exige pelo menos
+dois pares com deslocamento mediano de 1% da diagonal da imagem. O melhor
+candidato precisa melhorar o erro quadrático médio limitado em pelo menos
+0,01 pixel² e 1% em relação a `k1=0`. Um mínimo na extremidade da busca
+(`−0,12` ou `+0,12`) é inconclusivo. Também são inconclusivos mínimos com
+candidatos praticamente empatados: tolerância de `max(0,01 pixel², 1% do melhor
+erro)` abrangendo uma faixa de `k1` maior que 0,04.
+
+Quando esses critérios não são atendidos, o módulo usa **`k1=0` como hipótese**,
+emite um aviso e registra motivo, candidato e erros em `lens_estimation`,
+separado do objeto `lens` usado para recarregar as matrizes. Isso não comprova
+ausência de distorção: o aceite continua dependendo de cliques independentes.
+Um `camera_motion.lens_k1` explícito é respeitado, sem estimação automática.
+
+Antes de qualquer escrita, os destinos reais `verification.mp4` e
+`camera_calibration.json` são comparados com o vídeo de entrada e entre si.
+Colisões por caminho equivalente, link simbólico ou hard link são rejeitadas.
+`--no-video` verifica apenas o relatório, pois o vídeo de conferência não será
+escrito. A função que abre o gravador também protege o vídeo em chamadas diretas.
+
 Correspondências precisam ser únicas no destino e ter pelo menos 25% de
 inliers, com cobertura geométrica nos dois quadros. Depois da mistura e do
 desvanecimento, a continuidade é medida compensando o movimento da câmera.

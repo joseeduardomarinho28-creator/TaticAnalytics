@@ -39,6 +39,11 @@ from video_io import FrameMask, PixelRect, open_frames
 
 REPORT_SCHEMA_VERSION = 1
 _K1_CANDIDATES = np.round(np.arange(-0.12, 0.1201, 0.01), 3)
+_LENS_MIN_MOTION_DIAGONAL = 0.01
+_LENS_MIN_PAIRS = 2
+_LENS_MIN_GAIN_PX2 = 0.01
+_LENS_MIN_RELATIVE_GAIN = 0.01
+_LENS_MAX_NEAR_MINIMUM_SPAN = 0.04
 REPORT_FILENAME = "camera_calibration.json"
 VIDEO_FILENAME = "verification.mp4"
 _FIELD_METRES = np.asarray([point.metre for point in FIELD_POINTS.values()], dtype=np.float64)
@@ -74,6 +79,23 @@ class Lens:
             radius2 = np.minimum((q**2).sum(axis=1, keepdims=True), 2.5)
             q = u / (1 + self.k1 * radius2)
         return centre + q * scale
+
+
+@dataclass(frozen=True)
+class LensEstimate:
+    """Evidence for k1, separate from the persisted geometric lens model.
+
+    An inconclusive result uses zero as an assumption, not as a measured lens.
+    MSE values are clipped reprojection errors in the original pixel coordinates.
+    """
+
+    k1: float
+    status: str
+    reason: str | None = None
+    qualified_pairs: int = 0
+    baseline_mse_px2: float | None = None
+    best_mse_px2: float | None = None
+    candidate_k1: float | None = None
 
 
 @dataclass(frozen=True)
@@ -241,6 +263,11 @@ class MotionEstimator:
         self.config = config or CameraMotionConfig()
         width, height = self.image_size
         self.lens = Lens(width, height, self.config.lens_k1 or 0.0)
+        self.lens_estimation = LensEstimate(
+            self.lens.k1,
+            "explicit" if self.config.lens_k1 is not None else "inconclusive",
+            None if self.config.lens_k1 is not None else "estimação ainda não executada",
+        )
         self.frame_mask.validate(width, height)
         white = np.full((height, width, 3), 255, dtype=np.uint8)
         self._static = self.frame_mask.apply(white)[:, :, 0]
@@ -284,21 +311,35 @@ class MotionEstimator:
         )
 
     def estimate_lens_k1(self, features: Sequence[Features]) -> float:
-        """``k1`` under which keyframe pairs are best explained by a homography.
+        """Compatibility interface: return k1, using zero when evidence is inconclusive."""
+        return self.estimate_lens(features).k1
 
-        A rotating, zooming camera relates two views exactly by a homography once
-        the distortion is removed. Returns 0 when no pair has enough matches.
+    def estimate_lens(self, features: Sequence[Features]) -> LensEstimate:
+        """Estimate a lens only with measurable motion and an identifiable minimum.
+
+        Score every candidate in raw pixels: scoring undistorted coordinates
+        rewards negative k1 merely for compressing the coordinate system.
+        This method has no side effects, including during held-out evaluation.
         """
+        if self.config.lens_k1 is not None:
+            return LensEstimate(self.config.lens_k1, "explicit")
         pairs = []
+        minimum_motion = _LENS_MIN_MOTION_DIAGONAL * np.hypot(*self.image_size)
         for step in (1, 2):
             for first, second in zip(features, features[step:], strict=False):
                 source, target = self._matches(first, second)
-                if len(source) >= self.config.min_inliers:
+                if (
+                    len(source) >= self.config.min_inliers
+                    and np.median(np.linalg.norm(target - source, axis=1)) >= minimum_motion
+                ):
                     pairs.append((source, target))
-        if not pairs:
-            return 0.0
+        if len(pairs) < _LENS_MIN_PAIRS:
+            return LensEstimate(
+                0.0, "inconclusive", "movimento ou correspondências insuficientes", len(pairs)
+            )
         limit = 1.5 * self.config.ransac_threshold_px
         scores = []
+        point_count = sum(len(source) for source, _ in pairs)
         for k1 in _K1_CANDIDATES:
             lens = Lens(*self.image_size, float(k1))
             score = 0.0
@@ -308,13 +349,37 @@ class MotionEstimator:
                 homography, _ = cv2.findHomography(
                     a, b, cv2.RANSAC, self.config.ransac_threshold_px, maxIters=5000
                 )
-                if homography is None:
+                if homography is None or not np.isfinite(homography).all():
                     score += len(a) * limit**2
                     continue
-                error = np.linalg.norm(project(homography, a) - b, axis=1)
+                error = np.linalg.norm(lens.distort(project(homography, a)) - target, axis=1)
+                error = np.where(np.isfinite(error), error, limit)
                 score += float((np.minimum(error, limit) ** 2).sum())
-            scores.append(score)
-        return float(_K1_CANDIDATES[int(np.argmin(scores))])
+            scores.append(score / point_count)
+        scores = np.asarray(scores)
+        best_index = int(np.argmin(scores))
+        candidate = float(_K1_CANDIDATES[best_index])
+        best = float(scores[best_index])
+        baseline = float(scores[np.flatnonzero(_K1_CANDIDATES == 0.0)[0]])
+        reason = None
+        if best_index in (0, len(scores) - 1):
+            reason = "mínimo no limite da busca"
+        elif baseline - best < max(_LENS_MIN_GAIN_PX2, _LENS_MIN_RELATIVE_GAIN * baseline):
+            reason = "melhoria insuficiente em relação a k1=0"
+        else:
+            tolerance = max(_LENS_MIN_GAIN_PX2, _LENS_MIN_RELATIVE_GAIN * best)
+            near = _K1_CANDIDATES[scores <= best + tolerance]
+            if float(np.ptp(near)) > _LENS_MAX_NEAR_MINIMUM_SPAN + 1e-12:
+                reason = "mínimo ambíguo: candidatos praticamente empatados"
+        return LensEstimate(
+            0.0 if reason else candidate,
+            "inconclusive" if reason else "estimated",
+            reason,
+            len(pairs),
+            baseline,
+            best,
+            candidate,
+        )
 
     def motion(self, source: Features, target: Features) -> tuple[np.ndarray | None, int, int]:
         """Return ``(H or None, matches, inliers)``; H relates undistorted pixels."""
@@ -507,8 +572,10 @@ def load_keyframes(
     if not loaded:
         raise ValueError("Nenhum quadro-chave calibrado no manifesto")
     if estimator.config.lens_k1 is None:
-        k1 = estimator.estimate_lens_k1([features for _, _, features, _ in loaded])
-        estimator.lens = Lens(*estimator.image_size, k1)
+        estimator.lens_estimation = estimator.estimate_lens(
+            [features for _, _, features, _ in loaded]
+        )
+        estimator.lens = Lens(*estimator.image_size, estimator.lens_estimation.k1)
 
     keyframes = []
     for index, result, features, target in loaded:
@@ -801,6 +868,26 @@ def _annotate(frame: np.ndarray, result: FrameCalibration, lens: Lens) -> np.nda
     return output
 
 
+def _same_file(first: Path, second: Path) -> bool:
+    """Compare aliases as well as existing files, including symlinks and hard links."""
+    first, second = first.expanduser(), second.expanduser()
+    if first.resolve() == second.resolve():
+        return True
+    try:
+        return first.samefile(second)
+    except FileNotFoundError:
+        return False
+
+
+def _check_output_collisions(video_path: Path, targets: Sequence[Path]) -> None:
+    """Reject destructive aliases before creating a directory or opening a writer."""
+    for index, target in enumerate(targets):
+        if _same_file(video_path, target):
+            raise ValueError(f"A saída {target} aponta para o vídeo de entrada")
+        if any(_same_file(target, earlier) for earlier in targets[:index]):
+            raise ValueError(f"Os arquivos de saída apontam para o mesmo arquivo: {target}")
+
+
 def _write_verification(
     video_path: Path,
     output: Path,
@@ -808,6 +895,7 @@ def _write_verification(
     estimator: MotionEstimator,
     results: Sequence[FrameCalibration],
 ) -> None:
+    _check_output_collisions(video_path, [output / VIDEO_FILENAME])
     writer = cv2.VideoWriter(
         str(output / VIDEO_FILENAME),
         cv2.VideoWriter_fourcc(*"mp4v"),
@@ -835,7 +923,11 @@ def process_video(
     validation_dir: str | Path | None = None,
 ) -> dict:
     """Calibrate every frame, measure drift, and write the report and verification video."""
-    video_path, output = Path(video_path), Path(output_dir).expanduser()
+    video_path, output = Path(video_path).expanduser(), Path(output_dir).expanduser()
+    targets = [output / REPORT_FILENAME]
+    if write_video:
+        targets.append(output / VIDEO_FILENAME)
+    _check_output_collisions(video_path, targets)
     source = Path(calibration_dir).expanduser().resolve()
     if output.resolve().is_relative_to(source if source.is_dir() else source.parent):
         raise ValueError("A saída não pode ficar dentro da pasta de calibração (somente leitura)")
@@ -850,6 +942,12 @@ def process_video(
     manifest, estimator, keyframes = load_keyframes(source, mask, config or CameraMotionConfig())
     if sha256_file(video_path) != manifest["video"]["sha256"]:
         raise ValueError("O vídeo não é o mesmo usado para extrair os quadros-chave")
+    if estimator.lens_estimation.status == "inconclusive":
+        print(
+            f"AVISO: estimação da lente inconclusiva ({estimator.lens_estimation.reason}); "
+            "usando k1=0 como hipótese. Valide com cliques independentes.",
+            file=sys.stderr,
+        )
     output.mkdir(parents=True, exist_ok=True)
     drift = drift_report(estimator, keyframes)
 
@@ -909,12 +1007,14 @@ def process_video(
         "config": asdict(estimator.config),
         "frame_mask": asdict(mask),
         "lens": asdict(estimator.lens),
+        "lens_estimation": asdict(estimator.lens_estimation),
         "summary": summary,
         "drift": drift,
         "drift_truth": "clicked landmarks; visible landmarks use the held-out fitted matrix",
         "independent_validation": validation,
         "frames": records,
     }
+    _check_output_collisions(video_path, targets)
     (output / REPORT_FILENAME).write_text(
         json.dumps(report, indent=1, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
     )

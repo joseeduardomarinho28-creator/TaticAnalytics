@@ -94,6 +94,17 @@ Os arquivos `result/verification.mp4` e `result/camera_calibration.json` mostram
 as linhas/origem, referências, motivos de rejeição, métricas e intervalos sem
 calibração. Inspecionar especialmente as trocas de referência e a câmera parada.
 
+Se aparecer o aviso de lente inconclusiva, `k1=0` é uma hipótese de trabalho,
+não uma medição de ausência de distorção. O relatório `lens_estimation` registra
+o motivo e a comparação dos erros quando houve dados suficientes para a busca.
+Prosseguir com os cliques independentes; não declarar o aceite somente porque
+o processamento terminou. Valores explícitos em `camera_motion.lens_k1` continuam
+disponíveis para uma lente conhecida por outra medição.
+
+A saída não pode apontar para o vídeo de entrada, mesmo por um link ou outro
+caminho equivalente. Uma colisão é recusada antes de abrir o gravador ou o
+relatório. Escolher uma pasta de resultados separada como nos exemplos acima.
+
 Se houver lacunas, rever primeiro os cliques das referências próximas. Para
 refazer uma referência, usar `calibrate ... --frames <indice>`; a ferramenta faz
 backup antes da alteração. Para reforçar um trecho, escolher um novo quadro
@@ -109,6 +120,13 @@ para ajustar a solução, acrescentar outros quadros independentes para a
 conferência final. Não promover um quadro da validação para referência.
 
 ## Situação e critérios de conclusão
+
+A regressão sintética de baixo movimento usa oito cliques de calibração e
+16 pontos independentes no lado oposto do campo, com estimação automática
+habilitada. Contra o commit `2bf28d6`, ela reproduziu `k1=-0,12`, mediana de
+4,241 m e máximo de 8,797 m. Com a detecção de ajuste inconclusivo, o mesmo
+teste usa `k1=0` e mede 0,005 m e 0,011 m, respectivamente. Esses resultados
+comprovam a regressão, não a precisão na gravação real.
 
 - Preparação no macOS: 900 quadros decodificados, 30 fps, 1920×1080, 30 s.
 - Nenhuma mudança de cena detectada pelo FFmpeg com limiar 0,35; isso não
