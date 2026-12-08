@@ -543,7 +543,7 @@ linhas laterais, meio-campo, áreas, círculo central e o marcador vermelho
 calibração espelhada que testes baseados apenas em distância não detectam.
 
 Refaça qualquer ponto cujo erro seja muito maior que os demais. O limite padrão
-do RANSAC é 1 metro. Quatro pontos são o mínimo matemático, mas o fluxo normal
+do RANSAC é 1,25 metro (`DEFAULT_RANSAC_THRESHOLD_METRES`). Quatro pontos são o mínimo matemático, mas o fluxo normal
 exige de seis a oito; `--allow-four` é reservado para frames sem referências
 adicionais confiáveis.
 
@@ -556,6 +556,83 @@ from calibration import bbox_foot_to_metre, load_calibration
 calibration = load_calibration("output/calibration-keyframe-001.json")
 x_m, y_m = bbox_foot_to_metre(calibration.matrix, x1, y1, x2, y2)
 ```
+
+### Extração de quadros-chave e calibração em lote (TA-121)
+
+Para calibrar um clipe com câmera em movimento sem instalar PyTorch, use um ambiente virtual mínimo **fora do repositório**, apenas com NumPy e o `opencv-python` completo (com suporte a janelas — **não** use `opencv-python-headless`, que não abre janelas interativas).
+
+#### 1. Criar o ambiente mínimo no Windows PowerShell
+
+```powershell
+$venv = "$env:USERPROFILE\.taticanalytics-venv-calib"
+py -3.12 -m venv $venv
+& "$venv\Scripts\python.exe" -m pip install --upgrade pip
+& "$venv\Scripts\python.exe" -m pip install numpy==2.4.6 opencv-python==4.14.0.94
+```
+
+#### 2. Extrair os quadros-chave (fora do Git)
+
+Abra o PowerShell na pasta `cv_pipeline` do repositório principal (após o merge e atualização da `main`) e extraia os quadros do clipe. Por padrão, o comando escolhe cerca de **12 quadros espaçados** do início ao fim e grava tudo em `C:\Users\<usuario>\.taticanalytics\calibration\<nome-do-clipe>\` (`frames/`, `mapa_pontos_campo.png` e `manifest.json`), sempre fora do Git:
+
+```powershell
+cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
+$python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
+$clip = "$env:USERPROFILE\Downloads\teste_partida.mp4"
+& $python src/keyframes.py extract --video $clip
+```
+
+Opções úteis de seleção (use apenas uma por vez):
+
+- `--count 12`: quantidade de quadros espaçados (padrão).
+- `--interval 100`: extrai 1 quadro a cada 100 quadros (a partir do quadro 1).
+- `--frames 1,120,450,1248`: índices 1-based escolhidos manualmente.
+- `--output "C:\caminho\personalizado"`: altera a pasta de saída padrão.
+- `--force`: recria um manifesto já existente **após confirmação explícita (`sim`) e backup automático** do manifesto e das calibrações anteriores em `backups/` (por padrão, o comando recusa sobrescrever).
+
+#### 3. Calibrar os quadros pendentes por cliques
+
+A partir da pasta `cv_pipeline` do repositório principal (nunca dependa de um worktree temporário), inicie ou retome a sessão apontando para a pasta do clipe ou para o `manifest.json`:
+
+```powershell
+cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
+$python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
+$pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
+& $python src/keyframes.py calibrate $pasta
+```
+
+Como a sessão funciona em cada quadro:
+
+1. **Escolha dos pontos com quadro e mapa abertos ao vivo**: ao iniciar o quadro, duas janelas DPI-aware abrem lado a lado — **o quadro atual** (com zoom pela roda do mouse ou `+`/`-`, arrastar com o botão direito e `0` para 100%) e **o mapa numerado dos 39 pontos** — e permanecem abertas enquanto você digita no terminal de **6 a 8 números** (recomendado: **`1, 5, 8, 9, 13, 14, 21, 22`**; quando `1` e `14` estiverem fora do quadro, como no frame 228, use **`5, 6, 8, 9, 13, 21, 22`**) ou nomes canônicos, separados por vírgula ou espaço.
+   - `Enter` (em branco) **reaproveita a seleção do quadro anterior** — confira no quadro aberto se todos esses pontos ainda aparecem antes de apertar `Enter` (por exemplo, nos quadros finais em que o ponto `6` fica sob o ícone do gravador, não reaproveite uma seleção com `6`).
+   - `l` mostra o desenho ASCII e a lista numerada completa em português; `m` reabre o mapa; `v` reabre o quadro; `p` pula o quadro; `s` sai salvando tudo.
+   - Pontos alinhados ou concentrados demais no campo já são recusados antes mesmo de clicar.
+2. **Cliques no quadro com zoom**: clique na ordem indicada no topo da janela (as coordenadas são convertidas para os pixels originais em 1080p mesmo com zoom ou redimensionamento).
+   - **Zoom e enquadramento**: roda do mouse ou `+`/`-` dão zoom na posição do cursor; arraste com o botão direito (ou do meio) para mover a área ampliada; `0` volta para 100%.
+   - **Atalhos**: `U` desfaz o último clique; `R` limpa os cliques do quadro atual; `C` volta para trocar os pontos escolhidos (se não vê o ponto no quadro, aperte `C`); `P` pede confirmação para pular o quadro; `Esc` pede confirmação se já houver cliques no quadro atual e sai sem perder quadros já salvos; `Enter` calcula a homografia quando todos os pontos estiverem marcados.
+3. **Conferência da sobreposição, orientação e erro**: o terminal imprime o erro de cada ponto em metros (RMSE, máximo e inliers) e a janela de revisão (também com zoom) exibe as linhas amarelas projetadas sobre o campo, o marcador vermelho `(0,0)` e os rótulos (`#número nome`) de cada clique (pontos discrepantes aparecem destacados em laranja-avermelhado).
+   - A ferramenta **bloqueia o aceite automaticamente** se a calibração falhar em qualquer critério: RMSE acima de `1,0 m`, menos de 4 inliers, **qualquer ponto discrepante** — marcado como `OUTLIER` pelo RANSAC (padrão `--ransac-threshold 1.25`, ajustado para 1,25 m por causa do erro maior em metros nos pontos distantes da câmera), com erro individual acima de `1,25 m` (`--max-point-error`), ou (com 7–8 pontos) com erro de exclusão um-por-vez (*leave-one-out*) acima de `3,0 m` (`--max-loo-error`) para capturar erros escondidos —, **orientação espelhada ou invertida** (topo/base, esquerda/direita ou 180° inconsistente com a origem `(0,0)` no canto superior esquerdo), ou **pontos quase alinhados/agrupados** (no campo ou na imagem). Quando há ponto discrepante, a mensagem indica o número e o nome do ponto, o erro medido e orienta refazer os cliques com `R` ou pular o quadro com `P` (também é possível marcar como rejeitado com `J` ou sair com `Esc`).
+   - Se for aprovada nos critérios automáticos, confira visualmente as linhas amarelas, os rótulos dos cliques e o marcador `(0,0)` e pressione `Enter` para confirmar e salvar (`feito`), `R` para refazer ou `J` para rejeitar.
+
+O manifesto e os JSONs de calibração são salvos de forma atômica após cada quadro (`Ctrl+C` ou `Esc` preservam todo o trabalho salvo). Ao usar `--frames` em quadros já marcados como `feito`, a ferramenta pede confirmação (`sim`), cria backup automático em `backups/` antes de sobrescrever ou rejeitar e preserva a calibração anterior se você apertar `P`. Para conferir o andamento ou revisar quadros específicos:
+
+```powershell
+cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
+$python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
+$pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
+& $python src/keyframes.py status $pasta
+& $python src/keyframes.py calibrate $pasta --include-skipped --include-rejected
+& $python src/keyframes.py calibrate $pasta --frames 1,114
+```
+
+#### 4. Dicas para escolher bons pontos
+
+- **Prefira 8 pontos espalhados em linhas diferentes**: o conjunto recomendado para o clipe principal é **`1, 5, 8, 9, 13, 14, 21, 22`** (3 linhas distintas, maior redundância contra cliques errados e verificação *leave-one-out* ativa). Quando `1` e `14` saírem do quadro (ex.: frame 228), use **`5, 6, 8, 9, 13, 21, 22`**. Evite conjuntos de 6 pontos com 4 deles sobre a mesma reta e apenas 2 fora dela (como `5, 6, 13, 14, 21, 22`), pois um clique errado nos 2 pontos isolados pode distorcer o campo sem gerar resíduo alto.
+- **Prefira qualidade A** (pontos em amarelo no `mapa_pontos_campo.png`): cantos de escanteio, quinas das áreas grande e pequena, encontro da linha do meio-campo com as laterais (`5`, `6`) e com o círculo central (`8`, `9`) e encontros da meia-lua com a grande área (`21`, `22`, `35`, `36`). Evite os pontos de qualidade C (`10`, `11`) sempre que houver alternativas.
+- **Evite `--allow-four`**: com apenas 4 pontos o RMSE é matematicamente sempre `0` e não detecta cliques errados. Use sempre de **6 a 8 pontos** (ou pule o quadro com `P`).
+- **Distribua os pontos em X e em Y**: combine pontos próximos à lateral superior e à lateral inferior, espalhados da esquerda para a direita da imagem. Nunca escolha pontos quase em linha reta (por exemplo, todos sobre a linha do meio-campo) nem agrupados apenas na pequena área.
+- **Use zoom para clicar no centro exato da interseção no gramado**: para traves (`24`, `25`, `38`, `39`), clique na base do poste sobre a linha de gol, não no travessão.
+- **Pule quadros ruins**: se o quadro estiver muito borrado por movimento rápido ou sem 6 referências nítidas, pressione `P` para marcar como `pulado` (retomável depois com `--include-skipped`).
+- **Sempre valide o visual**: confira o alinhamento das linhas amarelas, os rótulos `#número nome` sobre cada ponto clicado e a posição do marcador `(0,0)` antes de pressionar `Enter`.
 
 ## Testes
 
