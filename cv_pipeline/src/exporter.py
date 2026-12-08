@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import ConfigError, PitchConfig, load_config
+from validate_output import REFEREE_ID_BASE, validate_payload
 
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
@@ -313,7 +314,7 @@ class TrackingJsonExporter:
         if entity.entity_type == "referee":
             if entity.team_id is not None:
                 raise ExportContractError(f"Frame {frame_id}: referee team_id must be null")
-            return 1000 + entity.tracker_id, None
+            return REFEREE_ID_BASE + entity.tracker_id, None
 
         if entity.tracker_id < 1:
             raise ExportContractError(f"Frame {frame_id}: player tracker_id must be 1 or greater")
@@ -386,6 +387,21 @@ def _normalize_coordinate(
     return clamped, clamped != numeric
 
 
+def exported_position(
+    x_metres: float, y_metres: float, tolerance_metres: float
+) -> tuple[float, float] | None:
+    """Return the coordinates the JSON will hold, or None when the exporter would discard them."""
+    x_result = _normalize_coordinate(
+        x_metres, maximum=FIELD_LENGTH_METRES, tolerance=tolerance_metres
+    )
+    y_result = _normalize_coordinate(
+        y_metres, maximum=FIELD_WIDTH_METRES, tolerance=tolerance_metres
+    )
+    if x_result is None or y_result is None:
+        return None
+    return _round_coordinate(x_result[0]), _round_coordinate(y_result[0])
+
+
 def _round_coordinate(value: float) -> float:
     rounded = round(value, 2)
     return 0.0 if rounded == 0 else rounded
@@ -415,11 +431,6 @@ def _is_integer(value: object) -> bool:
 
 def _validate_generated_payload(payload: Mapping[str, object]) -> None:
     """Catch programming regressions before an invalid file replaces a valid one."""
-    try:
-        from validate_output import validate_payload
-    except ImportError:  # pragma: no cover - package import used by downstream callers
-        from .validate_output import validate_payload
-
     report = validate_payload(payload)
     if report.errors:
         details = "; ".join(issue.message for issue in report.errors[:3])

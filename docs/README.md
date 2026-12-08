@@ -706,6 +706,38 @@ python cv_pipeline/src/validate_output.py java_core/src/main/resources/tracking_
 
 Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [CV export instructions](../cv_pipeline/README.md#exportação-e-validação-do-json-ta-61-e-ta-62) for exporting prepared observations. `JsonFrameParser` applies the ingestion checks below.
 
+### Producer export rules (TA-122)
+
+`cv_pipeline/src/export_rules.py` runs before the exporter so that its output satisfies the v1 limits. The contract and the validator are unchanged, nothing is interpolated, and the limits are read from `validate_output.py`. Frames must be numbered 1, 2, 3, ..., and invalid arguments or tracker ids raise `ValueError`.
+
+The rules apply in this order:
+
+| Case | Rule |
+|---|---|
+| A person alternates between player and referee | One type for the whole sequence: the majority of that tracker id's observations (tie: player). A referee observation turned into a player takes the track's most frequent team. |
+| Outside the field beyond the clamp tolerance | The position is omitted and never used as a reference. |
+| Short player track | Player tracks with fewer than `export.min_player_trail_frames` positions inside the field (default 15) are omitted and get no id. Referees and the ball are not filtered. |
+| Ball faster than 40 km/h | Compared only with the ball detected in the immediately previous frame, whether or not that one was exported. Without a detection there, the position is accepted. |
+| Player or referee faster than 40 km/h | The position is omitted. Each one is compared with the last exported position of the same identity over the elapsed time, so one error does not remove the trail. |
+| Wrong first observation (players, referees) | The first reference is the earliest position that one of the next two observations agrees with; earlier ones are omitted. If none is confirmed, the first is kept. Positions out by the player limit take no part in this choice. |
+| More than 22 players in a frame | The limit applies to the players that pass the speed and start rules: the lowest confidence ones are omitted (ties: higher tracker id). Such a position is never a reference and is counted as `player_limit`, even if it also precedes the start. A referee observation turned into a player may lack a confidence, which counts as 0; an invalid value still raises `ValueError`. |
+| Player ids | Renumbered from 1 by first export. A tracker id keeps its number, also when it returns after a gap. Ids are never recycled: needing a 1000th player id raises `PlayerIdRangeError` and nothing is returned. Referees keep their tracker id and are exported from 1000. |
+
+Omissions are listed per frame in `FrameResult.discarded` (original tracker id, reason and entity type) and counted by reason and entity type in `ExportRulesReport`, whose `retyped` counts the observations whose type changed.
+
+#### Why 15 frames
+
+In the TA-55 BoT-SORT run on the 41.6 s clip, 59 of 331 person tracks lasted one or two frames, and the tracker already withholds unconfirmed ones. Of the 272 confirmed tracks, 216 were seen in at least 15 frames, and those under 15 held about 2% of the person observations (3.7% with ByteTrack). The threshold counts positions that reach this step, which excludes the tentative frames, so it omits somewhat more tracks than these figures show.
+
+#### Known limits
+
+- Ball flights above 40 km/h are missing from the output; the ball returns as soon as it slows down. One wrong ball detection also costs the following frame. A ball seen after a frame without detection is accepted anywhere on the field.
+- Two wrong positions that agree with each other within the first three observations of a player or referee are taken as the reference, even with a correct one between them.
+- A tracker id that moves to a distant person is omitted until the elapsed time makes the distance possible. One reused for a person of the other type is merged into the majority type.
+- Tracks that the tracker splits into pieces shorter than the threshold disappear, and a clip shorter than the threshold exports no players.
+- The id range is still too small for a full match: at the confirmed-track rate measured in TA-55, a clip of about 3 minutes would reach it and fail. This is an estimate from one clip, not a measured export.
+- The type vote does not cover a tracker id that alternates between person and ball.
+
 ### Coordinate units (TA-43)
 
 `x`/`y` on every entity are **meters** on the pitch (0–105 for `x`, 0–68 for `y`, matching `MatchConstants.FIELD_LENGTH`/`FIELD_WIDTH`), never pixels. An earlier version of `tracking_sample.json` had them in pixel space (e.g. the ball sitting at `x:960.5, y:540.0`, exactly the center of a 1920×1080 frame), which silently broke `HeatmapGrid` — coordinates that large mapped to grid cells far outside its bounds, so the boundary check in `HeatmapGrid.addTime` discarded every update without ever throwing, and the heatmap came back essentially empty. Distance and speed were wrong in the same way, just less visibly (large numbers instead of an obviously-empty result).
