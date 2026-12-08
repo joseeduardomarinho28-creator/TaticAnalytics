@@ -217,6 +217,17 @@ public class HomeController {
     }
 
     @FXML
+    private void handlePlayerPossession() {
+        TrackedEntitySummary player = playerSelector.getValue();
+        try {
+            sceneManager.showPlayerPossession(player == null ? null : player.id());
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open player possession.", error);
+            navigationError.setText(text("navigation.playerPossession.error"));
+        }
+    }
+
+    @FXML
     private void handleAnalyze() {
         TrackedEntitySummary player = playerSelector.getValue();
         if (player == null) {
