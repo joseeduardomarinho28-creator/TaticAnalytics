@@ -86,6 +86,7 @@ public final class PlayerPossessionController {
     @FXML private VBox root;
     @FXML private Label radiusLabel;
     @FXML private TextField radiusField;
+    @FXML private Button applyButton;
     @FXML private Button refreshButton;
     @FXML private Label radiusError;
     @FXML private DataStateView possessionState;
@@ -185,6 +186,7 @@ public final class PlayerPossessionController {
         loaded = false;
         deferred = false;
         refreshButton.setDisable(true);
+        applyButton.setDisable(false);
         possessionState.setOnRetry(this::reload);
 
         if (client == null) {
@@ -220,6 +222,7 @@ public final class PlayerPossessionController {
                         boolean matchUnavailable = ApiErrorTranslator.isUnavailableMatch(error);
                         possessionState.setOnRetry(matchUnavailable ? null : this::reload);
                         refreshButton.setDisable(matchUnavailable);
+                        applyButton.setDisable(matchUnavailable);
                         possessionState.showFailure(error);
                     }
                 });
@@ -227,6 +230,9 @@ public final class PlayerPossessionController {
 
     @FXML
     private void applyRadius() {
+        if (applyButton.isDisabled()) {
+            return;
+        }
         Double requested;
         try {
             requested = parseRadius(radiusField.getText());

@@ -17,6 +17,7 @@ import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
@@ -36,6 +37,7 @@ import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.concurrent.Task;
 import javafx.css.PseudoClass;
+import javafx.event.ActionEvent;
 import javafx.event.Event;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
@@ -344,6 +346,58 @@ class PlayerPossessionViewIT {
     }
 
     @Test
+    void disablesApplyAndRefreshAfterUnavailableMatchAndReenablesOnClientChange() throws Exception {
+        String matchId = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
+        try (ServerSocket server = server()) {
+            AnalyticsApiClient sampleClient = client(url(server));
+            AnalyticsApiClient matchClient = sampleClient.forMatch(matchId);
+            View view = onFx(() -> {
+                View loaded = load();
+                loaded.stage().setScene(new Scene(loaded.root(), 700, 450));
+                loaded.stage().show();
+                loaded.controller().setClient(matchClient);
+                return loaded;
+            });
+            try {
+                awaitStatus(view, text("match.unavailable"), () -> {
+                    try (Socket current = server.accept()) {
+                        readRequest(current, "possession/players?matchId=" + matchId);
+                        respond(current, 404, "{}");
+                    }
+                });
+                runOnFx(() -> {
+                    assertEquals(DataStateView.State.ERROR, view.state().getState());
+                    assertFalse(view.retry().isVisible());
+                    assertTrue(view.refresh().isDisabled());
+                    assertTrue(view.applyButton().isDisabled());
+                    view.radius().setText("3,5");
+                    view.radius().fireEvent(new ActionEvent());
+                    assertNull(pending(view), "Pressing Enter in radius field after 404 must not re-query");
+                });
+                server.setSoTimeout(300);
+                try (Socket unexpected = server.accept()) {
+                    throw new AssertionError("No request should be sent after 404");
+                } catch (SocketTimeoutException expected) {
+                    // Expected: no request sent.
+                } finally {
+                    server.setSoTimeout(WAIT_SECONDS * 1000);
+                }
+
+                awaitStatus(view, LOADED, () -> {
+                    runOnFx(() -> view.controller().setClient(sampleClient));
+                    serve(server, "", POSSESSION, PLAYERS);
+                });
+                runOnFx(() -> {
+                    assertFalse(view.refresh().isDisabled());
+                    assertFalse(view.applyButton().isDisabled());
+                });
+            } finally {
+                runOnFx(view.stage()::close);
+            }
+        }
+    }
+
+    @Test
     void rendersPossessionFromTheSampleBackend() throws Exception {
         String backend = System.getProperty("possession.test.backend.url");
         assumeTrue(backend != null, "Set possession.test.backend.url to a local instance of the sample API");
@@ -412,6 +466,10 @@ class PlayerPossessionViewIT {
 
         Button refresh() {
             return (Button) root.lookup("#possessionRefresh");
+        }
+
+        Button applyButton() {
+            return (Button) root.lookup("#possessionApply");
         }
     }
 

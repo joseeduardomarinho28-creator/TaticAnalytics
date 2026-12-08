@@ -51,8 +51,13 @@ import javafx.stage.Window;
  * status describes the first failure, which alone is logged, and the load button repeats the whole
  * load. This also applies when every statistics request fails.
  *
- * <p>The component scrolls vertically when its host is too short for it. A failed list scrolls
- * down as far as needed to show the retry button, and every load starts back at the top.
+ * <p>An HTTP 404 for an uploaded match (on the player list or on any statistics request) aborts
+ * the remaining requests, clears the table, shows the error state without a retry button, and
+ * disables the load button until a new client is configured.
+ *
+ * <p>The component scrolls vertically when its host is too short for it. An error state scrolls
+ * down as far as needed to show the error view (and its retry button when present), and every load
+ * starts back at the top.
  */
 public final class DistanceRankingController {
     /** Matches the size of the {@link ApiTasks} pool, so other screens wait behind one request at most. */
@@ -201,10 +206,6 @@ public final class DistanceRankingController {
 
             @Override
             public void onFinished(RankingLoader.Result result) {
-                if (result.firstFailure() != null && ApiErrorTranslator.isUnavailableMatch(result.firstFailure())) {
-                    showUnavailableMatch(result.firstFailure());
-                    return;
-                }
                 // One log entry per load is enough; the rows already mark every failed player.
                 String failure = result.firstFailure() == null ? "" : ApiErrorTranslator.report(result.firstFailure());
                 table.getItems().setAll(result.entries());
@@ -230,6 +231,11 @@ public final class DistanceRankingController {
                 rankingState.showError(message);
                 setLoading(false);
                 revealAfterLayout(rankingState);
+            }
+
+            @Override
+            public void onUnavailableMatch(Throwable error) {
+                showUnavailableMatch(error);
             }
         });
     }

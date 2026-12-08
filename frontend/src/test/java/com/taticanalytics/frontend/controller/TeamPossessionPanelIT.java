@@ -48,9 +48,11 @@ import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView.State;
 import com.taticanalytics.frontend.model.TeamPossessionSummary;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.application.Platform;
 import javafx.concurrent.Task;
+import javafx.fxml.FXMLLoader;
 import javafx.geometry.Bounds;
 import javafx.scene.AccessibleRole;
 import javafx.scene.Node;
@@ -741,6 +743,36 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             respond(server, TEAMS_PATH, "200 OK", "{\"1\":70,\"2\":30}");
             assertTrue(restored.await(5, TimeUnit.SECONDS));
             assertFalse(onFx(() -> loaded.refreshButton().isDisabled()));
+        }
+    }
+
+    @Test
+    void usesApiClientInjectedBeforeInitialize() throws Exception {
+        String matchId = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
+        try (ServerSocket server = bindLoopbackServer()) {
+            URI base = URI.create("http://127.0.0.1:" + server.getLocalPort());
+            AnalyticsApiClient matchClient = new AnalyticsApiClient(AnalyticsApiConfig.of(base.toString()))
+                    .forMatch(matchId);
+
+            LoadedPanel loaded = onFx(() -> {
+                TeamPossessionController controller = new TeamPossessionController();
+                controller.setApiClient(matchClient);
+                FXMLLoader loader = new FXMLLoader(
+                        TeamPossessionController.class.getResource(TeamPossessionController.FXML_PATH),
+                        UiText.resources());
+                loader.setControllerFactory(type -> controller);
+                Parent root = loader.load();
+                return new LoadedPanel(root, controller);
+            });
+
+            CountDownLatch rendered = onFx(() -> {
+                CountDownLatch done = observeText(loaded.team1PercentageLabel(), "25,0%");
+                stage.setScene(new Scene(loaded.root(), 540.0, 340.0));
+                stage.show();
+                return done;
+            });
+            respond(server, TEAMS_PATH + "?matchId=" + matchId, "200 OK", "{\"1\":25,\"2\":75}");
+            assertTrue(rendered.await(5, TimeUnit.SECONDS));
         }
     }
 

@@ -127,6 +127,7 @@ public class TeamPossessionController {
     private TeamPossessionSummary currentSummary;
 
     private ObservableValue<Boolean> showing;
+    private boolean initialized;
     private Task<Map<Integer, Double>> pendingTask;
     private long requestVersion;
 
@@ -147,6 +148,7 @@ public class TeamPossessionController {
                 showIdleState();
             }
         });
+        initialized = true;
         updateSubtitle();
         showIdleState();
     }
@@ -245,7 +247,7 @@ public class TeamPossessionController {
     }
 
     private void loadIfVisible() {
-        if (!showing.getValue() || pendingTask != null
+        if (!initialized || !showing.getValue() || pendingTask != null
                 || !(loadRequested || (autoLoadOnShow && !hasSettledState))) {
             return;
         }
@@ -309,6 +311,9 @@ public class TeamPossessionController {
         invalidatePendingTask();
         currentSummary = null;
         hasSettledState = false;
+        if (!initialized) {
+            return;
+        }
         updateSubtitle();
         showIdleState();
     }

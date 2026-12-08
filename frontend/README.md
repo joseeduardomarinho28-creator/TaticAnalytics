@@ -231,10 +231,11 @@ A tabela fica dentro do `DataStateView` `rankingState`, e o controller define a 
 | Antes da primeira carga ou após cancelar | Conteúdo, com a tabela vazia. |
 | Lista ou estatísticas em andamento | Carregamento, com a barra de progresso acima e sem o indicador giratório. |
 | Lista sem jogadores | Vazio. |
-| Falha na lista de jogadores | Falha, com **Tentar novamente**, que refaz a carga do ranking. |
-| Falha em parte ou em todas as estatísticas | Conteúdo: os jogadores afetados aparecem como `Falha ao carregar` e sem posição. O resumo informa a quantidade e a primeira causa (só ela é registrada no console), e **Carregar ranking** repete a carga inteira. |
+| Falha na lista de jogadores (exceto HTTP 404 de partida enviada) | Falha, com **Tentar novamente**, que refaz a carga do ranking. |
+| Falha em parte ou em todas as estatísticas (exceto HTTP 404 de partida enviada) | Conteúdo: os jogadores afetados aparecem como `Falha ao carregar` e sem posição. O resumo informa a quantidade e a primeira causa (só ela é registrada no console), e **Carregar ranking** repete a carga inteira. |
+| Partida enviada indisponível (HTTP 404 na lista ou em qualquer estatística) | Falha, sem **Tentar novamente**, tabela limpa e **Carregar ranking** desabilitado; as estatísticas pendentes são interrompidas. |
 
-Quando a altura é insuficiente, o painel ganha rolagem vertical. Após uma falha na lista, ele rola o necessário para mostrar **Tentar novamente**.
+Quando a altura é insuficiente, o painel ganha rolagem vertical. No estado de falha, ele rola o necessário para mostrar a mensagem e, quando presente, **Tentar novamente**.
 
 O teste de janela usa um servidor local de loopback. Rode-o a partir da raiz do clone, em uma sessão gráfica de teste e em uma invocação própria do Maven. Acrescente `"-Dta99.snapshot-dir=<pasta temporária>"` para salvar PNGs. A abertura desse FXML no Scene Builder não foi verificada.
 

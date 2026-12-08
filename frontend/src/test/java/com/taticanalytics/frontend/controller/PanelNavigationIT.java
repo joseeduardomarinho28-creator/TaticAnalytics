@@ -226,6 +226,7 @@ class PanelNavigationIT {
         fx(() -> {
             assertFalse(button("#possessionState .data-state-retry").isVisible());
             assertTrue(button("#possessionRefresh").isDisabled());
+            assertTrue(button("#possessionApply").isDisabled());
             assertTrue(button("#sampleButton").isVisible());
             QueryStateEvidence.capture(stage.getScene(), "ta120-player-possession-404");
             button("#sampleButton").fire();
