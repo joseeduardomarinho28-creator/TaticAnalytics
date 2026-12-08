@@ -44,6 +44,7 @@ import javax.imageio.ImageIO;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView.State;
 import com.taticanalytics.frontend.model.TeamPossessionSummary;
@@ -684,6 +685,62 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
             respond(server, TEAMS_PATH + "?radius=5.0", "200 OK", "{\"1\":20,\"2\":80}");
             assertTrue(rendered.await(5, TimeUnit.SECONDS));
             assertEquals("20,0%", onFx(() -> loaded.team1PercentageLabel().getText()));
+        }
+    }
+
+    @Test
+    void reloadsWhenApiClientChangesAndHandlesUnavailableMatch() throws Exception {
+        String matchId = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
+        try (ServerSocket server = bindLoopbackServer()) {
+            URI base = URI.create("http://127.0.0.1:" + server.getLocalPort());
+            AnalyticsApiClient sampleClient = new AnalyticsApiClient(AnalyticsApiConfig.of(base.toString()));
+            AnalyticsApiClient matchClient = sampleClient.forMatch(matchId);
+            LoadedPanel loaded = loadEmbeddedPanel(true);
+
+            CountDownLatch sampleRendered = onFx(() -> {
+                loaded.controller().setApiClient(sampleClient);
+                CountDownLatch done = observeText(loaded.team1PercentageLabel(), "60,0%");
+                stage.setScene(new Scene(loaded.root(), 540.0, 340.0));
+                stage.show();
+                return done;
+            });
+            respond(server, TEAMS_PATH, "200 OK", "{\"1\":60,\"2\":40}");
+            assertTrue(sampleRendered.await(5, TimeUnit.SECONDS));
+
+            // Changing the client on an already-settled panel reloads automatically for the new match.
+            CountDownLatch matchRendered = onFx(() -> {
+                CountDownLatch done = observeText(loaded.team1PercentageLabel(), "25,0%");
+                loaded.controller().setApiClient(matchClient);
+                return done;
+            });
+            respond(server, TEAMS_PATH + "?matchId=" + matchId, "200 OK", "{\"1\":25,\"2\":75}");
+            assertTrue(matchRendered.await(5, TimeUnit.SECONDS));
+
+            // Unavailable uploaded match (404) shows the standard message, hides retry and disables refresh.
+            String expired = text("match.unavailable");
+            CountDownLatch unavailable = observeText(loaded.statusLabel(), expired);
+            onFx(() -> {
+                loaded.refreshButton().fire();
+                return null;
+            });
+            respond(server, TEAMS_PATH + "?matchId=" + matchId, "404 Not Found", "{}");
+            assertTrue(unavailable.await(5, TimeUnit.SECONDS));
+            onFx(() -> {
+                assertEquals(State.ERROR, loaded.possessionState().getState());
+                assertFalse(loaded.retryButton().isVisible());
+                assertTrue(loaded.refreshButton().isDisabled());
+                return null;
+            });
+
+            // Switching back to the sample client re-enables the panel and reloads sample data.
+            CountDownLatch restored = onFx(() -> {
+                CountDownLatch done = observeText(loaded.team1PercentageLabel(), "70,0%");
+                loaded.controller().setApiClient(sampleClient);
+                return done;
+            });
+            respond(server, TEAMS_PATH, "200 OK", "{\"1\":70,\"2\":30}");
+            assertTrue(restored.await(5, TimeUnit.SECONDS));
+            assertFalse(onFx(() -> loaded.refreshButton().isDisabled()));
         }
     }
 

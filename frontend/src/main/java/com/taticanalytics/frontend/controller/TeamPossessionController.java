@@ -7,6 +7,7 @@ import java.lang.System.Logger.Level;
 import java.net.http.HttpClient;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -14,6 +15,7 @@ import com.fasterxml.jackson.databind.KeyDeserializer;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TeamPossessionSummary;
@@ -116,6 +118,8 @@ public class TeamPossessionController {
     private Label unattributedNoteLabel;
 
     private AnalyticsApiClient apiClient;
+    private Supplier<AnalyticsApiClient> apiClientSupplier;
+    private AnalyticsApiClient defaultApiClient;
     private Double controlRadius;
     private boolean autoLoadOnShow = true;
     private boolean hasSettledState;
@@ -156,9 +160,42 @@ public class TeamPossessionController {
     /**
      * Injects a shared {@link AnalyticsApiClient} instance (optional). Pass {@code null} to fall
      * back to lazy default client creation via {@link AnalyticsApiClient#AnalyticsApiClient()}.
+     * Changing the client clears previous data and reloads when the panel is active. Must be
+     * called on the JavaFX Application Thread.
      */
-    public synchronized void setApiClient(AnalyticsApiClient apiClient) {
-        this.apiClient = apiClient;
+    public void setApiClient(AnalyticsApiClient apiClient) {
+        boolean changed;
+        synchronized (this) {
+            changed = this.apiClient != apiClient
+                    || this.apiClientSupplier != null
+                    || (apiClient == null && this.defaultApiClient != null);
+            this.apiClient = apiClient;
+            this.apiClientSupplier = null;
+            if (apiClient == null) {
+                this.defaultApiClient = null;
+            }
+        }
+        if (!changed) {
+            return;
+        }
+        resetView();
+        loadIfVisible();
+    }
+
+    /**
+     * Injects a lazy {@link AnalyticsApiClient} supplier so configuration errors are reported
+     * through the panel's error state. Clears previous data and reloads when the panel is active.
+     * Must be called on the JavaFX Application Thread.
+     */
+    public void setApiClientSupplier(Supplier<AnalyticsApiClient> apiClientSupplier) {
+        Supplier<AnalyticsApiClient> required = Objects.requireNonNull(apiClientSupplier, "apiClientSupplier");
+        synchronized (this) {
+            this.apiClient = null;
+            this.apiClientSupplier = required;
+            this.defaultApiClient = null;
+        }
+        resetView();
+        loadIfVisible();
     }
 
     /**
@@ -216,8 +253,14 @@ public class TeamPossessionController {
         loadRequested = true;
         long version = requestVersion;
         Double requestedRadius = controlRadius;
+        AnalyticsApiClient configuredClient;
+        Supplier<AnalyticsApiClient> configuredSupplier;
+        synchronized (this) {
+            configuredClient = this.apiClient;
+            configuredSupplier = this.apiClientSupplier;
+        }
         pendingTask = ApiTasks.submit(
-                () -> resolveApiClient().getPossessionPerTeam(requestedRadius),
+                () -> resolveApiClient(configuredClient, configuredSupplier).getPossessionPerTeam(requestedRadius),
                 response -> handleLoadSuccess(version, response),
                 error -> handleLoadFailure(version, error));
         possessionState.setOnRetry(this::handleRefresh);
@@ -279,31 +322,41 @@ public class TeamPossessionController {
         }
     }
 
-    private synchronized AnalyticsApiClient resolveApiClient() {
-        if (apiClient == null) {
-            AnalyticsApiConfig config = AnalyticsApiConfig.load();
-            // This panel expects canonical integer keys so aliases such as "1" and "01"
-            // cannot silently overwrite one another during conversion to Map<Integer, Double>.
-            SimpleModule teamIds = new SimpleModule();
-            teamIds.addKeyDeserializer(Integer.class, new KeyDeserializer() {
-                @Override
-                public Integer deserializeKey(String key, DeserializationContext context) throws IOException {
-                    try {
-                        int teamId = Integer.parseInt(key);
-                        if (Integer.toString(teamId).equals(key)) {
-                            return teamId;
-                        }
-                    } catch (NumberFormatException ignored) {
-                        // Report invalid keys through the API client's deserialization error path.
-                    }
-                    throw context.weirdKeyException(Integer.class, key, "Expected a canonical integer team ID");
-                }
-            });
-            apiClient = new AnalyticsApiClient(config, HttpClient.newBuilder()
-                    .connectTimeout(config.connectTimeout()).build(), AnalyticsApiClient.createDefaultObjectMapper()
-                    .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).registerModule(teamIds));
+    private AnalyticsApiClient resolveApiClient(
+            AnalyticsApiClient configuredClient,
+            Supplier<AnalyticsApiClient> configuredSupplier) {
+        if (configuredClient != null) {
+            return configuredClient;
         }
-        return apiClient;
+        if (configuredSupplier != null) {
+            return Objects.requireNonNull(configuredSupplier.get(), "apiClient");
+        }
+        synchronized (this) {
+            if (defaultApiClient == null) {
+                AnalyticsApiConfig config = AnalyticsApiConfig.load();
+                // This panel expects canonical integer keys so aliases such as "1" and "01"
+                // cannot silently overwrite one another during conversion to Map<Integer, Double>.
+                SimpleModule teamIds = new SimpleModule();
+                teamIds.addKeyDeserializer(Integer.class, new KeyDeserializer() {
+                    @Override
+                    public Integer deserializeKey(String key, DeserializationContext context) throws IOException {
+                        try {
+                            int teamId = Integer.parseInt(key);
+                            if (Integer.toString(teamId).equals(key)) {
+                                return teamId;
+                            }
+                        } catch (NumberFormatException ignored) {
+                            // Report invalid keys through the API client's deserialization error path.
+                        }
+                        throw context.weirdKeyException(Integer.class, key, "Expected a canonical integer team ID");
+                    }
+                });
+                defaultApiClient = new AnalyticsApiClient(config, HttpClient.newBuilder()
+                        .connectTimeout(config.connectTimeout()).build(), AnalyticsApiClient.createDefaultObjectMapper()
+                        .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).registerModule(teamIds));
+            }
+            return defaultApiClient;
+        }
     }
 
     private void handleLoadSuccess(long version, Map<Integer, Double> rawPossession) {
@@ -323,7 +376,9 @@ public class TeamPossessionController {
         }
         pendingTask = null;
         loadRequested = false;
-        refreshButton.setDisable(false);
+        boolean matchUnavailable = ApiErrorTranslator.isUnavailableMatch(error);
+        refreshButton.setDisable(matchUnavailable);
+        possessionState.setOnRetry(matchUnavailable ? null : this::handleRefresh);
         currentSummary = null;
         hasSettledState = true;
         possessionState.showFailure(error);

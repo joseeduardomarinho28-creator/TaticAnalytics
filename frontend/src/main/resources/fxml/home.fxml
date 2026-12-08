@@ -26,6 +26,8 @@
                       prefWrapLength="440.0" minHeight="-Infinity">
                 <Button fx:id="playerPossessionButton" text="%playerPossession.title"
                         onAction="#handlePlayerPossession"/>
+                <Button fx:id="teamPossessionButton" text="%teamPossession.title"
+                        onAction="#handleTeamPossession"/>
             </FlowPane>
             <DataStateView fx:id="playersState" minWidth="0" maxWidth="440.0" minHeight="-Infinity">
                 <VBox alignment="CENTER" spacing="16.0">
