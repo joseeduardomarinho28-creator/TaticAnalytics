@@ -28,15 +28,20 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.KeyDeserializer;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import com.taticanalytics.frontend.model.HeatmapGrid;
 import com.taticanalytics.frontend.model.PlayerStats;
@@ -52,7 +57,7 @@ public class AnalyticsApiClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final JavaType entityListType;
-    private final JavaType possessionMapType;
+    private final ObjectReader possessionMapReader;
     private final String matchId;
 
     public AnalyticsApiClient() {
@@ -82,8 +87,7 @@ public class AnalyticsApiClient {
         this.objectMapper = objectMapper;
         this.entityListType = objectMapper.getTypeFactory()
                 .constructCollectionType(List.class, TrackedEntitySummary.class);
-        this.possessionMapType = objectMapper.getTypeFactory()
-                .constructMapType(LinkedHashMap.class, Integer.class, Double.class);
+        this.possessionMapReader = createPossessionMapReader(objectMapper);
         this.matchId = null;
     }
 
@@ -92,7 +96,7 @@ public class AnalyticsApiClient {
         this.httpClient = source.httpClient;
         this.objectMapper = source.objectMapper;
         this.entityListType = source.entityListType;
-        this.possessionMapType = source.possessionMapType;
+        this.possessionMapReader = source.possessionMapReader;
         this.matchId = matchId;
     }
 
@@ -113,6 +117,32 @@ public class AnalyticsApiClient {
                         .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
                         .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
                 .build();
+    }
+
+    private static ObjectReader createPossessionMapReader(ObjectMapper baseMapper) {
+        // Possession endpoints expect canonical integer keys so aliases such as "1" and "01"
+        // cannot silently overwrite one another during conversion to Map<Integer, Double>.
+        SimpleModule canonicalIntegerKeys = new SimpleModule();
+        canonicalIntegerKeys.addKeyDeserializer(Integer.class, new KeyDeserializer() {
+            @Override
+            public Integer deserializeKey(String key, DeserializationContext context) throws IOException {
+                try {
+                    int id = Integer.parseInt(key);
+                    if (Integer.toString(id).equals(key)) {
+                        return id;
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Report invalid keys through the API client's deserialization error path.
+                }
+                throw context.weirdKeyException(Integer.class, key, "Expected a canonical integer ID");
+            }
+        });
+        ObjectMapper possessionMapper = baseMapper.copy()
+                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .registerModule(canonicalIntegerKeys);
+        JavaType possessionMapType = possessionMapper.getTypeFactory()
+                .constructMapType(LinkedHashMap.class, Integer.class, Double.class);
+        return possessionMapper.readerFor(possessionMapType);
     }
 
     private static HttpClient createDefaultHttpClient(AnalyticsApiConfig config) {
@@ -250,7 +280,7 @@ public class AnalyticsApiClient {
         }
         URI uri = buildQueryUri(endpointPath, queryParams);
         String body = sendGet(uri);
-        Map<Integer, Double> possession = deserialize(uri, body, possessionMapType);
+        Map<Integer, Double> possession = deserialize(uri, body, possessionMapReader);
         for (Map.Entry<Integer, Double> entry : possession.entrySet()) {
             if (entry.getKey() == null || entry.getValue() == null || !Double.isFinite(entry.getValue())) {
                 throw ApiClientException.deserializationError(
@@ -447,6 +477,21 @@ public class AnalyticsApiClient {
         }
         try {
             T result = objectMapper.readValue(body, targetType);
+            if (result == null) {
+                throw ApiClientException.deserializationError(uri, body, "A resposta JSON foi nula.", null);
+            }
+            return result;
+        } catch (JsonProcessingException ex) {
+            throw ApiClientException.deserializationError(uri, body, ex.getOriginalMessage(), ex);
+        }
+    }
+
+    private <T> T deserialize(URI uri, String body, ObjectReader reader) {
+        if (body == null || body.isBlank()) {
+            throw ApiClientException.deserializationError(uri, body, "Corpo da resposta vazio.", null);
+        }
+        try {
+            T result = reader.readValue(body);
             if (result == null) {
                 throw ApiClientException.deserializationError(uri, body, "A resposta JSON foi nula.", null);
             }

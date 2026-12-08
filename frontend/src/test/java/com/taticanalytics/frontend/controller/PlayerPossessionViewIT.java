@@ -275,6 +275,20 @@ class PlayerPossessionViewIT {
                 awaitStatus(view, text("api.deserialization"),
                         () -> serve(server, "?radius=4.5", "{\"2\":-1.0}", PLAYERS));
 
+                for (String duplicateJson : List.of("{\"2\":10,\"2\":20}", "{\"2\":10,\"02\":20}")) {
+                    awaitStatus(view, text("api.deserialization"), () -> {
+                        runOnFx(view.retry()::fire);
+                        try (Socket possession = server.accept()) {
+                            readRequest(possession, "possession/players?radius=4.5");
+                            respond(possession, 200, duplicateJson);
+                        }
+                    });
+                    runOnFx(() -> {
+                        assertEquals(DataStateView.State.ERROR, view.state().getState());
+                        assertTrue(view.table().getItems().isEmpty());
+                    });
+                }
+
                 runOnFx(() -> {
                     view.capture("possession-04-error", DataStateView.State.ERROR);
                     assertTrue(view.retry().isVisible());

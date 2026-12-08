@@ -2,19 +2,12 @@ package com.taticanalytics.frontend.controller;
 
 import static com.taticanalytics.frontend.text.UiText.text;
 
-import java.io.IOException;
 import java.lang.System.Logger.Level;
-import java.net.http.HttpClient;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.KeyDeserializer;
-import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
-import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
@@ -338,27 +331,7 @@ public class TeamPossessionController {
         }
         synchronized (this) {
             if (defaultApiClient == null) {
-                AnalyticsApiConfig config = AnalyticsApiConfig.load();
-                // This panel expects canonical integer keys so aliases such as "1" and "01"
-                // cannot silently overwrite one another during conversion to Map<Integer, Double>.
-                SimpleModule teamIds = new SimpleModule();
-                teamIds.addKeyDeserializer(Integer.class, new KeyDeserializer() {
-                    @Override
-                    public Integer deserializeKey(String key, DeserializationContext context) throws IOException {
-                        try {
-                            int teamId = Integer.parseInt(key);
-                            if (Integer.toString(teamId).equals(key)) {
-                                return teamId;
-                            }
-                        } catch (NumberFormatException ignored) {
-                            // Report invalid keys through the API client's deserialization error path.
-                        }
-                        throw context.weirdKeyException(Integer.class, key, "Expected a canonical integer team ID");
-                    }
-                });
-                defaultApiClient = new AnalyticsApiClient(config, HttpClient.newBuilder()
-                        .connectTimeout(config.connectTimeout()).build(), AnalyticsApiClient.createDefaultObjectMapper()
-                        .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).registerModule(teamIds));
+                defaultApiClient = new AnalyticsApiClient();
             }
             return defaultApiClient;
         }

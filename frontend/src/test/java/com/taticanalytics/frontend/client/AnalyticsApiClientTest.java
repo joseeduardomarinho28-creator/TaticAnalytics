@@ -44,6 +44,8 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -444,6 +446,39 @@ class AnalyticsApiClientTest {
         respondWithJson(200, body);
 
         assertInvalidResponse(body, client::getPossessionPerPlayer);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"1\":10,\"1\":20}",
+            "{\"1\":10,\"01\":20}",
+            "{\"01\":20}",
+            "{\"+1\":10}",
+            "{\"-0\":10}",
+            "{\" 1\":10}"
+    })
+    void rejectsDuplicateAndNonCanonicalPossessionKeysForPlayersAndTeams(String body) {
+        respondWithJson(200, body);
+        AnalyticsApiClient uploaded = client.forMatch("9a88bd82-86a1-472a-854a-931cbd92c2d7");
+
+        assertInvalidResponse(body, client::getPossessionPerPlayer);
+        assertInvalidResponse(body, client::getPossessionPerTeam);
+        assertInvalidResponse(body, uploaded::getPossessionPerPlayer);
+        assertInvalidResponse(body, uploaded::getPossessionPerTeam);
+    }
+
+    @Test
+    void enforcesCanonicalPossessionKeysWithoutMutatingInjectedObjectMapper() {
+        String duplicateJson = "{\"1\":10,\"01\":20}";
+        respondWithJson(200, duplicateJson);
+        ObjectMapper customMapper = AnalyticsApiClient.createDefaultObjectMapper();
+        AnalyticsApiClient customClient = new AnalyticsApiClient(
+                new AnalyticsApiConfig(baseUrl, Duration.ofSeconds(5), Duration.ofSeconds(5)),
+                sharedHttpClient,
+                customMapper);
+
+        assertInvalidResponse(duplicateJson, customClient::getPossessionPerTeam);
+        assertFalse(customMapper.isEnabled(JsonParser.Feature.STRICT_DUPLICATE_DETECTION));
     }
 
     @ParameterizedTest

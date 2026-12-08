@@ -419,6 +419,23 @@ class TeamPossessionPanelIT extends TeamPossessionPanelSupport {
                     {"1":0,"3":10}
                     """, () -> observeText(loaded.statusLabel(), ZERO));
             assertTrue(onFx(() -> loaded.detailNoteLabel().isVisible()));
+
+            // Shared AnalyticsApiClient (as used via dashboard navigation) must also reject duplicates/aliases.
+            AnalyticsApiClient sharedClient = new AnalyticsApiClient(
+                    AnalyticsApiConfig.of("http://127.0.0.1:" + server.getLocalPort()));
+            onFx(() -> {
+                loaded.controller().setApiClient(sharedClient);
+                return null;
+            });
+            for (String json : new String[]{"{\"1\":10,\"1\":20}", "{\"1\":10,\"01\":20}"}) {
+                requestAndRespond(server, loaded, null, "200 OK", json,
+                        () -> observeText(loaded.statusLabel(), INVALID_JSON));
+                onFx(() -> {
+                    assertFalse(loaded.comparisonContainer().isVisible());
+                    assertNull(loaded.controller().getCurrentSummary());
+                    return null;
+                });
+            }
         }
     }
 
