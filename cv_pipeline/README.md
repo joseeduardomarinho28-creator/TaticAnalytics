@@ -822,3 +822,88 @@ separado, indicada no relatório. Publicação do PR ainda pendente.
 
 Os experimentos de otimização são uma entrega posterior e não alteram a
 configuração C escolhida nesta comparação. Sua revisão permanece incompleta.
+
+## Classificação de times por cor de uniforme (TA-57)
+
+`src/team_classifier.py` atribui `team_id` (`1` ou `2`) a todo jogador rastreado
+a partir da cor da camisa, mantendo `team_id = null` para árbitro (`referee`) e
+bola (`ball` / `sports ball`). Os parâmetros padrão ficam na seção `team` de
+`src/config.py` (`TeamConfig`) e `configs/pipeline.default.json`.
+
+**Como funciona:**
+- **Recorte da camisa (`extract_jersey_crop`):** recorta a faixa do tronco entre
+  `20%` e `50%` da altura da caixa, descartando `20%` em cada borda lateral para
+  reduzir pixels de grama, short e chuteira.
+- **Cor representativa em HSV circular (`extract_color_feature`):** converte o
+  recorte BGR para HSV e projeta cada pixel em
+  `[s·cos(2πH/180), s·sin(2πH/180), value_weight·v]`, usando a mediana por
+  componente. O seno/cosseno evita descontinuidade do matiz vermelho em
+  `0°/360°`, a ponderação por saturação atenua ruído de matiz em uniformes
+  brancos/pretos e `value_weight=0.6` preserva contraste claro/escuro reduzindo
+  a sensibilidade a sombra.
+- **Agrupamento 2-means em NumPy (`fit_two_means`):** implementa 2-means
+  determinístico (par mais distante + reinícios k-means++ com semente fixa)
+  diretamente em NumPy, sem adicionar `scikit-learn` às dependências do projeto
+  nem ao CI.
+- **Mapeamento fixo e estabilidade por `tracker_id` (`TeamClassifier`):** ajusta
+  os 2 centróides uma única vez nos quadros iniciais (`fit_frames=30`,
+  `min_samples_to_fit=10`), ordena canonicamente os centróides para fixar
+  `grupo → team_id` (`1` ou `2`) pelo vídeo inteiro e trava um único `team_id`
+  por `tracker_id` (usando a mediana das observações da trilha no modo de vídeo).
+
+### Gerar vídeo anotado com cores por time
+
+Com o ambiente de inferência ativo, a partir de `cv_pipeline`:
+
+```bash
+python src/team_classifier.py \
+  --video "$HOME/Downloads/teste_partida.mp4" \
+  --model "$HOME/.taticanalytics/models/yolo26n.pt" \
+  --config configs/pipeline.default.json \
+  --tracker botsort.yaml \
+  --output output/ta57-teams-yolo26n.mp4 \
+  --summary-json output/ta57-teams-yolo26n-summary.json
+```
+
+Use `--max-frames N` para inspeções rápidas com modelos mais lentos em CPU (por
+exemplo, `football-player-detection-v9.pt`). Vídeos anotados e resumos ficam em
+`output/` (fora do Git).
+
+### Conferência visual em `teste_partida.mp4`
+
+Executado em 08/12/2026 com `botsort.yaml`, `imgsz=1280` e `configs/pipeline.default.json`:
+- **Clipe completo (1.248 quadros) com `yolo26n.pt`:** modelo ajustado em 30
+  quadros (518 amostras), gerando `output/ta57-teams-yolo26n.mp4` (116 trilhas
+  confirmadas `T1`, 156 `T2`, 10 bola; 405,3 s em CPU). Na inspeção visual dos
+  quadros 16, 301, 601, 901 e 1.181, **66/66** jogadores de linha detectados em
+  campo ficaram coerentes (`T1` = Argentina branco/azul-claro, `T2` = Argélia
+  verde), sem inversão de times do início ao fim do vídeo.
+- **Amostra de 60 quadros com `football-player-detection-v9.pt`:** modelo
+  ajustado em 30 quadros (647 amostras), gerando `output/ta57-teams-football-60f.mp4`
+  (10 `T1`, 13 `T2`, 2 `referee`, 1 `ball`). Nos quadros 16 e 46, todos os 20
+  jogadores de linha (10 Argentina em `T1`, 10 Argélia em `T2`) foram separados
+  corretamente e o bandeirinha rotulado como `referee` (`REF #21`) saiu com
+  `team_id = null`.
+
+### Limitações conhecidas
+
+- **Goleiro:** usa uniforme distinto dos jogadores de linha. Quando o detector
+  emite a classe `goalkeeper`, o goleiro é excluído do ajuste do 2-means para não
+  deslocar os centróides dos times, mas ainda recebe `1` ou `2` pelo centróide
+  mais próximo (pois o contrato exige `team_id` 1 ou 2 para todo `player`). Em
+  `teste_partida.mp4`, o goleiro da Argentina de camisa amarela (`#543`, quadro
+  301) caiu no grupo `T2` (Argélia).
+- **Uniformes parecidos:** 2-means em HSV circular depende de contraste de matiz,
+  saturação ou luminosidade entre as camisas. Partidas com dois uniformes muito
+  próximos ou muito listrados/multicoloridos podem misturar grupos; uma evolução
+  futura opcional (citada na TA-57) é usar embeddings visuais (ex.: SigLIP).
+- **Sombra e iluminação:** o espaço HSV reduz o efeito de iluminação em relação a
+  RGB, mas sombras fortes de estádio, reflexos e *motion blur* em giros rápidos
+  da câmera alteram luminosidade (`V`) e comprimem saturação (`S`), podendo
+  afetar trilhas curtas observadas apenas na sombra.
+- **Árbitro e pessoas fora do campo:** `referee` e `ball` sempre recebem
+  `team_id = null`, mas o detector COCO (`yolo26n.pt`) emite toda pessoa como
+  `person` — assim árbitros, bandeirinhas, comissão técnica e torcedores recebem
+  `1` ou `2` até a filtragem de campo (TA-108) e a distinção dedicada de papéis.
+  Mesmo com `football-player-detection-v9.pt`, o árbitro central no círculo
+  (`#14`) foi rotulado como `player` pelo detector e entrou em `T2`.

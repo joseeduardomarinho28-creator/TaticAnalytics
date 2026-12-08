@@ -2,5 +2,13 @@
   "detection": {"person_confidence": 0.25, "ball_confidence": 0.15, "nms_iou": 0.4},
   "tracking": {"max_lost_frames": 30, "min_confirmed_frames": 3},
   "pitch": {"margin_metres": 2.0, "max_rmse_metres": 1.0, "min_inliers": 4},
-  "weights": {"person": "yolo26n.pt", "ball": null}
+  "weights": {"person": "yolo26n.pt", "ball": null},
+  "team": {
+    "crop_top_ratio": 0.2,
+    "crop_bottom_ratio": 0.5,
+    "crop_horizontal_margin": 0.2,
+    "fit_frames": 30,
+    "min_samples_to_fit": 10,
+    "value_weight": 0.6
+  }
 }

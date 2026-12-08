@@ -63,11 +63,40 @@ class WeightsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class TeamConfig:
+    crop_top_ratio: float = 0.2  # top of torso crop as fraction of box height
+    crop_bottom_ratio: float = 0.5  # bottom of torso crop as fraction of box height
+    crop_horizontal_margin: float = 0.2  # fraction discarded from each vertical side
+    fit_frames: int = 30  # initial frames used to fit and lock the two team clusters
+    min_samples_to_fit: int = 10  # minimum player color samples before locking clusters
+    value_weight: float = 0.6  # weight of HSV value relative to circular chroma
+
+    def __post_init__(self) -> None:
+        _check_range("team.crop_top_ratio", self.crop_top_ratio, 0, 1)
+        _check_range("team.crop_bottom_ratio", self.crop_bottom_ratio, 0, 1)
+        if self.crop_bottom_ratio <= self.crop_top_ratio:
+            raise ConfigError(
+                "team.crop_bottom_ratio must be greater than team.crop_top_ratio, "
+                f"got {self.crop_top_ratio}..{self.crop_bottom_ratio}"
+            )
+        _check_range("team.crop_horizontal_margin", self.crop_horizontal_margin, 0, 0.5)
+        if self.crop_horizontal_margin >= 0.5:
+            raise ConfigError(
+                "team.crop_horizontal_margin must be less than 0.5, "
+                f"got {self.crop_horizontal_margin}"
+            )
+        _check_count("team.fit_frames", self.fit_frames, 1)
+        _check_count("team.min_samples_to_fit", self.min_samples_to_fit, 2)
+        _check_range("team.value_weight", self.value_weight, 0, None)
+
+
+@dataclass(frozen=True, slots=True)
 class PipelineConfig:
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
     pitch: PitchConfig = field(default_factory=PitchConfig)
     weights: WeightsConfig = field(default_factory=WeightsConfig)
+    team: TeamConfig = field(default_factory=TeamConfig)
 
     def __post_init__(self) -> None:
         for item in fields(self):
