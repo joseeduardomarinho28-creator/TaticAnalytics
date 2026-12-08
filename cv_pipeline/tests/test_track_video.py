@@ -17,7 +17,14 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from config import DetectionConfig, PipelineConfig, TrackingConfig, WeightsConfig
 from models import TrackState
-from track_video import TrackTrackerState, annotate_frame, extract_tracks, main, track_video
+from track_video import (
+    TrackTrackerState,
+    annotate_frame,
+    extract_tracks,
+    main,
+    track_color,
+    track_video,
+)
 from video_io import FrameMask, PixelRect
 
 
@@ -33,8 +40,19 @@ def _boxes(xyxy: list[list[float]], cls: list[int], conf: list[float], ids: list
 class _FakeDetector:
     """Scripted detector mimicking Ultralytics ``YOLO.track`` without PyTorch."""
 
-    def __init__(self, responses: list[Any], *, fail_on_call: int | None = None) -> None:
+    def __init__(
+        self,
+        responses: list[Any],
+        *,
+        names: Any = None,
+        expose_names: bool = True,
+        fail_on_call: int | None = None,
+    ) -> None:
         self.responses = list(responses)
+        default_names = {0: "person", 32: "sports ball"}
+        self._result_names = default_names if names is None else names
+        if expose_names:
+            self.names = self._result_names
         self.fail_on_call = fail_on_call
         self.calls: list[dict[str, object]] = []
         self.predictor: Any = None
@@ -63,7 +81,7 @@ class _FakeDetector:
             raise RuntimeError("simulated detector failure")
         boxes = self.responses[self._run_index] if self._run_index < len(self.responses) else None
         self._run_index += 1
-        return [SimpleNamespace(names={0: "person", 32: "sports ball"}, boxes=boxes)]
+        return [SimpleNamespace(names=self._result_names, boxes=boxes)]
 
 
 class TrackVideoTest(unittest.TestCase):
@@ -918,6 +936,305 @@ class TrackVideoTest(unittest.TestCase):
             finally:
                 if junction_dir.exists():
                     os.rmdir(junction_dir)
+
+    def test_derives_tracked_classes_from_model_names_for_football_and_custom_indices(
+        self,
+    ) -> None:
+        football_names = {0: "ball", 1: "goalkeeper", 2: "player", 3: "referee"}
+        frame_boxes = _boxes(
+            [
+                [10, 20, 20, 30],  # ball conf 0.25 -> accepted (>= ball_conf 0.20)
+                [25, 20, 35, 30],  # ball conf 0.10 -> rejected (< ball_conf 0.20)
+                [40, 20, 60, 80],  # goalkeeper conf 0.30 -> rejected (< person_conf 0.50)
+                [65, 20, 85, 80],  # goalkeeper conf 0.65 -> accepted
+                [90, 20, 110, 80],  # player conf 0.60 -> accepted
+                [115, 20, 135, 80],  # referee conf 0.55 -> accepted
+            ],
+            [0, 0, 1, 1, 2, 3],
+            [0.25, 0.10, 0.30, 0.65, 0.60, 0.55],
+            ids=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        )
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            video = self._write_video(d, frames=2)
+            yaml_path = root / "tracker.yaml"
+            yaml_path.write_text("tracker_type: botsort\ntrack_buffer: 30\n", encoding="utf-8")
+            cfg = PipelineConfig(
+                detection=DetectionConfig(person_confidence=0.5, ball_confidence=0.2),
+                tracking=TrackingConfig(min_confirmed_frames=2),
+            )
+            detector = _FakeDetector([frame_boxes, frame_boxes], names=football_names)
+            summary_path = root / "football_summary.json"
+            summary = track_video(
+                video,
+                root / "football.avi",
+                detector=detector,
+                config=cfg,
+                tracker=str(yaml_path),
+                summary_json=summary_path,
+            )
+            self.assertEqual([0, 1, 2, 3], detector.calls[0]["classes"])
+            self.assertEqual([1, 4, 5, 6], [t.track_id for t in summary.tracks])
+            expected_by_class = {"ball": 1, "goalkeeper": 1, "player": 1, "referee": 1}
+            self.assertEqual(expected_by_class, summary.unique_ids_by_class)
+            self.assertEqual(expected_by_class, summary.confirmed_ids_by_class)
+            payload = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(expected_by_class, payload["unique_ids_by_class"])
+            self.assertEqual(expected_by_class, payload["confirmed_ids_by_class"])
+            formatted = summary.format()
+            for cls_label in ("ball=1", "goalkeeper=1", "player=1", "referee=1"):
+                self.assertIn(cls_label, formatted)
+
+            # Non-standard indices and sequence-based names never rely on hardcoded [0, 32].
+            cases = [
+                (
+                    "shuffled_football",
+                    {10: "player", 5: "ball", 2: "referee", 99: "goalkeeper", 1: "bench"},
+                    [2, 5, 10, 99],
+                ),
+                (
+                    "shifted_coco",
+                    {7: "person", 44: "sports ball", 3: "car"},
+                    [7, 44],
+                ),
+                (
+                    "list_names",
+                    ["ball", "goalkeeper", "player", "referee"],
+                    [0, 1, 2, 3],
+                ),
+                (
+                    "person_only",
+                    {4: "player", 8: "referee"},
+                    [4, 8],
+                ),
+            ]
+            for label, names, expected_ids in cases:
+                with self.subTest(case=label):
+                    det = _FakeDetector([None, None], names=names)
+                    track_video(video, root / f"{label}.avi", detector=det, tracker=str(yaml_path))
+                    self.assertEqual(expected_ids, det.calls[0]["classes"])
+
+    def test_fails_early_when_model_has_no_supported_person_class(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            video = self._write_video(d, frames=2)
+            existing_out = root / "existing.avi"
+            existing_out.write_bytes(b"keep-video")
+            existing_summary = root / "existing.json"
+            existing_summary.write_text('{"keep": true}\n', encoding="utf-8")
+
+            cases = [
+                ("ball_only", {0: "ball"}, True, ("ball",)),
+                ("unrelated", {0: "car", 1: "truck"}, True, ("car", "truck")),
+                ("empty_names", {}, True, ("no class names",)),
+                ("missing_names", {}, False, ("no class names",)),
+            ]
+            for label, names, expose_names, expected_tokens in cases:
+                with self.subTest(case=label):
+                    det = _FakeDetector([], names=names, expose_names=expose_names)
+                    with (
+                        patch("track_video.cv2.VideoWriter") as writer_cls,
+                        self.assertRaises(ValueError) as ctx,
+                    ):
+                        track_video(
+                            video,
+                            existing_out,
+                            detector=det,
+                            summary_json=existing_summary,
+                        )
+                    writer_cls.assert_not_called()
+                    self.assertEqual([], det.calls)
+                    msg = str(ctx.exception)
+                    for token in expected_tokens:
+                        self.assertIn(token, msg)
+                    self.assertEqual(b"keep-video", existing_out.read_bytes())
+                    self.assertEqual(
+                        '{"keep": true}\n', existing_summary.read_text(encoding="utf-8")
+                    )
+
+                    code = main(
+                        [
+                            "--video",
+                            str(video),
+                            "--output",
+                            str(existing_out),
+                            "--summary-json",
+                            str(existing_summary),
+                        ],
+                        detector_factory=lambda _w, n=names, e=expose_names: _FakeDetector(
+                            [], names=n, expose_names=e
+                        ),
+                    )
+                    self.assertEqual(2, code)
+                    self.assertEqual(b"keep-video", existing_out.read_bytes())
+                    self.assertEqual(
+                        '{"keep": true}\n', existing_summary.read_text(encoding="utf-8")
+                    )
+
+    def test_football_classes_anchors_majority_rendering_and_models_conversion(self) -> None:
+        football_names = {0: "ball", 1: "goalkeeper", 2: "player", 3: "referee", 4: "car"}
+        mask = FrameMask(ignored=(PixelRect(0, 70, 160, 120),))
+        state = TrackTrackerState()
+        # Foot y=80 is masked for goalkeeper/player/referee, while ball center y=60 is usable.
+        # Unknown class 'car' must be ignored rather than treated as a person.
+        result = SimpleNamespace(
+            names=football_names,
+            boxes=_boxes(
+                [
+                    [10, 40, 30, 80],  # ball: center (20, 60) -> usable
+                    [40, 20, 60, 80],  # goalkeeper: foot (50, 80) -> masked
+                    [70, 20, 90, 80],  # player: foot (80, 80) -> masked
+                    [100, 20, 120, 80],  # referee: foot (110, 80) -> masked
+                    [10, 10, 30, 50],  # car: unsupported -> ignored
+                ],
+                [0, 1, 2, 3, 4],
+                [0.7, 0.9, 0.9, 0.9, 0.95],
+                ids=[1.0, 2.0, 3.0, 4.0, 5.0],
+            ),
+        )
+        tracks, had_none = self._extract(result, state, mask=mask)
+        self.assertFalse(had_none)
+        self.assertEqual([1], [t.track_id for t in tracks])
+        self.assertEqual("ball", tracks[0].detection.class_name)
+
+        # Confirmed football tracks convert through models.Track.to_observation with proper anchors.
+        conv_state = TrackTrackerState()
+        usable_result = SimpleNamespace(
+            names=football_names,
+            boxes=_boxes(
+                [
+                    [10, 20, 30, 40],  # ball -> center (20, 30)
+                    [40, 20, 60, 60],  # goalkeeper -> foot (50, 60)
+                    [70, 20, 90, 60],  # player -> foot (80, 60)
+                    [100, 20, 120, 60],  # referee -> foot (110, 60)
+                ],
+                [0, 1, 2, 3],
+                [0.7, 0.8, 0.85, 0.9],
+                ids=[10.0, 11.0, 12.0, 13.0],
+            ),
+        )
+        confirmed_tracks, _ = self._extract(usable_result, conv_state, frame=1, min_c=1)
+        scale = np.diag([0.1, 0.1, 1.0])
+        expected_obs = {
+            10: ("ball", 2.0, 3.0),
+            11: ("player", 5.0, 6.0),
+            12: ("player", 8.0, 6.0),
+            13: ("referee", 11.0, 6.0),
+        }
+        for tr in confirmed_tracks:
+            obs = tr.to_observation(scale)
+            exp_type, exp_x, exp_y = expected_obs[tr.track_id]
+            self.assertEqual(exp_type, obs.entity_type)
+            self.assertAlmostEqual(exp_x, obs.x_metres, places=4)
+            self.assertAlmostEqual(exp_y, obs.y_metres, places=4)
+
+        # Rendering treats goalkeeper/player/referee as people and only ball/sports ball as ball.
+        self.assertEqual(track_color(10, "sports ball"), track_color(10, "ball"))
+        for person_cls in ("person", "player", "goalkeeper", "referee"):
+            self.assertEqual(track_color(11, "person"), track_color(11, person_cls))
+            self.assertNotEqual(track_color(11, "ball"), track_color(11, person_cls))
+        blank = np.zeros((self.HEIGHT, self.WIDTH, 3), dtype=np.uint8)
+        annotated = annotate_frame(blank, confirmed_tracks, frame_index=1, tracker_name="botsort")
+        self.assertEqual(0, int(blank.sum()))
+        self.assertGreater(int(annotated[20:41, 10:31].sum()), 0)
+        self.assertGreater(int(annotated[20:61, 40:61].sum()), 0)
+        self.assertGreater(int(annotated[20:61, 70:91].sum()), 0)
+        self.assertGreater(int(annotated[20:61, 100:121].sum()), 0)
+
+        # Majority class keeps person and ball separated when person sub-labels split.
+        # Track 1: 2 ball vs 3 person (1 player + 1 goalkeeper + 1 referee) -> person ('player').
+        # Track 2: 1 player + 2 goalkeeper -> 'goalkeeper'.
+        # Track 3: 3 ball + 1 player -> 'ball'.
+        responses = [
+            _boxes(
+                [[10, 10, 30, 50], [50, 10, 70, 50], [90, 10, 110, 30]],
+                [0, 2, 0],
+                [0.8, 0.8, 0.8],
+                [1.0, 2.0, 3.0],
+            ),
+            _boxes(
+                [[10, 10, 30, 50], [50, 10, 70, 50], [90, 10, 110, 30]],
+                [0, 1, 0],
+                [0.8, 0.8, 0.8],
+                [1.0, 2.0, 3.0],
+            ),
+            _boxes(
+                [[10, 10, 30, 50], [50, 10, 70, 50], [90, 10, 110, 30]],
+                [2, 1, 0],
+                [0.8, 0.8, 0.8],
+                [1.0, 2.0, 3.0],
+            ),
+            _boxes(
+                [[10, 10, 30, 50], [90, 10, 110, 30]],
+                [1, 2],
+                [0.8, 0.8],
+                [1.0, 3.0],
+            ),
+            _boxes([[10, 10, 30, 50]], [3], [0.8], [1.0]),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            video = self._write_video(d, frames=5)
+            summary = track_video(
+                video,
+                Path(d) / "maj.avi",
+                detector=_FakeDetector(responses, names=football_names),
+                config=PipelineConfig(tracking=TrackingConfig(min_confirmed_frames=2)),
+            )
+            by_id = {t.track_id: t.class_name for t in summary.tracks}
+            self.assertEqual({1: "player", 2: "goalkeeper", 3: "ball"}, by_id)
+            self.assertEqual(3, summary.mixed_class_ids)
+
+    def test_rejects_impossible_json_and_output_destinations_before_processing(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            video = self._write_video(d, frames=2)
+            fresh_out = root / "fresh.avi"
+            fresh_json = root / "fresh.json"
+
+            cases: list[tuple[str, str | Path, str | Path | None]] = [
+                ("summary_inside_nonexistent_output", fresh_out, fresh_out / "summary.json"),
+                ("output_inside_nonexistent_summary", fresh_json / "out.avi", fresh_json),
+            ]
+            if os.name == "nt":
+                cases.extend(
+                    [
+                        ("summary_nul", fresh_out, "NUL"),
+                        ("summary_nul_ext", fresh_out, root / "nul.json"),
+                        ("summary_con", fresh_out, root / "CON"),
+                        ("output_nul", "NUL", fresh_json),
+                        ("summary_ads_x", fresh_out, f"{fresh_out}:x"),
+                        ("summary_ads_data", fresh_out, f"{fresh_out}::$DATA"),
+                        ("summary_ads_stream", fresh_out, str(root / "arquivo:fluxo")),
+                    ]
+                )
+
+            for label, out_arg, summary_arg in cases:
+                with self.subTest(case=label):
+                    det = _FakeDetector([])
+                    with (
+                        patch("track_video.cv2.VideoWriter") as writer_cls,
+                        self.assertRaises(ValueError),
+                    ):
+                        track_video(video, out_arg, detector=det, summary_json=summary_arg)
+                    writer_cls.assert_not_called()
+                    self.assertEqual([], det.calls)
+
+                    called = False
+
+                    def fail_factory(_w: str) -> _FakeDetector:
+                        nonlocal called
+                        called = True
+                        return _FakeDetector([])
+
+                    argv = ["--video", str(video), "--output", str(out_arg)]
+                    if summary_arg is not None:
+                        argv.extend(["--summary-json", str(summary_arg)])
+                    code = main(argv, detector_factory=fail_factory)
+                    self.assertEqual(2, code)
+                    self.assertFalse(called)
+                    self.assertFalse(fresh_out.exists())
+                    self.assertFalse(fresh_json.exists())
+                    self.assertEqual({video.name}, {p.name for p in root.iterdir()})
 
 
 if __name__ == "__main__":

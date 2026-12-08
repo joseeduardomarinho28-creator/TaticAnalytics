@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,15 +26,19 @@ import numpy as np
 
 from config import ConfigError, PipelineConfig, load_config
 from main import VideoInspectionError, inspect_video
-from models import BALL_CLASS, Detection, Track, TrackState
+from models import BALL_CLASSES, PERSON_CLASSES, Detection, Track, TrackState
 from video_io import FrameMask, PixelRect, open_frames
 
 DEFAULT_TRACKER = "botsort.yaml"
 DEFAULT_TRACK_CONF = 0.1
 DEFAULT_SHORT_TRACK_FRAMES = 15
-TRACKED_CLASSES = (0, 32)  # COCO: person, sports ball
 _BUNDLED_TRACKERS = frozenset({"botsort.yaml", "bytetrack.yaml"})
 _BALL_COLOR = (0, 140, 255)
+_WIN_RESERVED_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
 
 
 @dataclass
@@ -130,8 +134,66 @@ def _to_list(values: Any) -> list[Any]:
     return list(values.tolist()) if hasattr(values, "tolist") else list(values)
 
 
+def _is_person(class_name: str) -> bool:
+    return class_name in PERSON_CLASSES
+
+
 def _is_ball(class_name: str) -> bool:
-    return class_name in {BALL_CLASS, "ball"}
+    return class_name in BALL_CLASSES
+
+
+def _extract_class_names(source: Any) -> dict[int, str]:
+    if isinstance(source, Mapping):
+        names: dict[int, str] = {}
+        for key, value in source.items():
+            if isinstance(key, bool):
+                continue
+            try:
+                cls_id = int(key)
+            except (TypeError, ValueError):
+                continue
+            names[cls_id] = str(value)
+        return names
+    if isinstance(source, Sequence) and not isinstance(source, (str, bytes, bytearray)):
+        return {index: str(value) for index, value in enumerate(source)}
+    return {}
+
+
+def _detector_class_names(detector: Any) -> dict[int, str]:
+    names = _extract_class_names(getattr(detector, "names", None))
+    if names:
+        return names
+    inner = getattr(detector, "model", None)
+    return _extract_class_names(getattr(inner, "names", None))
+
+
+def resolve_tracked_classes(detector: Any) -> tuple[int, ...]:
+    """Derive tracked class IDs from the loaded model's class names."""
+    names = _detector_class_names(detector)
+    expected = ", ".join(sorted(PERSON_CLASSES))
+    if not names:
+        raise ValueError(
+            f"Model exposes no class names (expected at least one person class: {expected})"
+        )
+    person_ids = [cls_id for cls_id, name in sorted(names.items()) if _is_person(name)]
+    if not person_ids:
+        listed = ", ".join(f"{cls_id}: {name!r}" for cls_id, name in sorted(names.items()))
+        raise ValueError(
+            f"Model has no supported person class (expected one of: {expected}); "
+            f"model classes: {listed}"
+        )
+    ball_ids = [cls_id for cls_id, name in sorted(names.items()) if _is_ball(name)]
+    return tuple(sorted((*person_ids, *ball_ids)))
+
+
+def _majority_class(counts: Counter[str]) -> str:
+    person_total = sum(n for name, n in counts.items() if _is_person(name))
+    ball_total = sum(n for name, n in counts.items() if _is_ball(name))
+    if person_total > ball_total:
+        return next(name for name, _ in counts.most_common() if _is_person(name))
+    if ball_total > person_total:
+        return next(name for name, _ in counts.most_common() if _is_ball(name))
+    return counts.most_common(1)[0][0]
 
 
 def _is_usable_anchor(
@@ -217,8 +279,19 @@ def _validate_output_target(raw: str | Path, label: str) -> Path:
     if isinstance(raw, str) and not raw.strip():
         raise ValueError(f"{label} path must not be empty")
     dst = Path(raw).expanduser().resolve()
+    if os.name == "nt":
+        if str(dst).startswith("\\\\.\\"):
+            raise ValueError(f"{label} path must be a regular file, not a device: {raw}")
+        for part in dst.parts[1:]:
+            if ":" in part:
+                raise ValueError(f"{label} path must not use an alternate data stream: {raw}")
+            stem = part.rstrip(". ").split(".", 1)[0].upper()
+            if stem in _WIN_RESERVED_DEVICE_NAMES:
+                raise ValueError(f"{label} path uses a reserved Windows device name: {raw}")
     if dst.exists() and dst.is_dir():
         raise ValueError(f"{label} path must be a file, not a directory: {dst}")
+    if dst.exists() and not dst.is_file():
+        raise ValueError(f"{label} path must be a regular file: {dst}")
     for parent in dst.parents:
         if parent.exists() and not parent.is_dir():
             raise ValueError(f"{label} parent path is not a directory: {parent}")
@@ -303,12 +376,21 @@ def _validate_io_paths(
             if _paths_refer_to_same_target(in_path, Path(out_raw)):
                 raise ValueError(f"{out_label} path must differ from {in_label}: {dst}")
 
-    if (
-        summary_json is not None
-        and summary_dst is not None
-        and _paths_refer_to_same_target(Path(output_path), Path(summary_json))
-    ):
-        raise ValueError(f"Summary JSON path must differ from output video: {summary_dst}")
+    if summary_json is not None and summary_dst is not None:
+        if _paths_refer_to_same_target(Path(output_path), Path(summary_json)):
+            raise ValueError(f"Summary JSON path must differ from output video: {summary_dst}")
+        if any(
+            _paths_refer_to_same_target(Path(output_path), parent) for parent in summary_dst.parents
+        ):
+            raise ValueError(
+                f"Summary JSON path cannot be nested inside output video path: {summary_dst}"
+            )
+        if any(
+            _paths_refer_to_same_target(Path(summary_json), parent) for parent in out_dst.parents
+        ):
+            raise ValueError(
+                f"Output video path cannot be nested inside summary JSON path: {out_dst}"
+            )
 
     return out_dst, summary_dst
 
@@ -365,6 +447,7 @@ def extract_tracks(
     person_confidence: float = 0.0,
     ball_confidence: float = 0.0,
     source: str = "yolo",
+    class_names: Mapping[int, str] | None = None,
 ) -> tuple[list[Track], bool]:
     """Convert one Ultralytics result into validated ``Track`` instances."""
     boxes = getattr(result, "boxes", None) if result is not None else None
@@ -372,7 +455,9 @@ def extract_tracks(
     if raw_ids is None:
         return [], True
 
-    names = getattr(result, "names", {}) or {}
+    names = _extract_class_names(getattr(result, "names", None))
+    if not names and class_names is not None:
+        names = _extract_class_names(class_names)
     tracks: list[Track] = []
     frame_ids: set[int] = set()
     rows = zip(
@@ -387,7 +472,9 @@ def extract_tracks(
             continue
         tid = round(float(id_val))
         cls_id = round(float(cls_val))
-        cls_name = str(names.get(cls_id, cls_id))
+        cls_name = names.get(cls_id)
+        if cls_name is None or not (_is_person(cls_name) or _is_ball(cls_name)):
+            continue
         try:
             det = Detection(tuple(float(v) for v in box), cls_name, float(conf_val), source)
         except (TypeError, ValueError):
@@ -567,6 +654,8 @@ def track_video(
             tracker=tracker,
             resolved_tracker_path=tracker_source,
         )
+    tracked_classes = resolve_tracked_classes(detector)
+    model_names = _detector_class_names(detector)
     _reset_detector_tracker(detector)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -606,7 +695,7 @@ def track_video(
                         tracker=tracker_arg,
                         imgsz=imgsz,
                         conf=effective_conf,
-                        classes=list(TRACKED_CLASSES),
+                        classes=list(tracked_classes),
                         device=device,
                         verbose=False,
                     )
@@ -620,6 +709,7 @@ def track_video(
                         min_confirmed_frames=cfg.tracking.min_confirmed_frames,
                         person_confidence=cfg.detection.person_confidence,
                         ball_confidence=cfg.detection.ball_confidence,
+                        class_names=model_names,
                     )
                     frames_with_none_id += int(had_none_id)
                     counts.append(len(tracks))
@@ -651,7 +741,7 @@ def track_video(
     track_stats = tuple(
         TrackStats(
             tid,
-            state.classes[tid].most_common(1)[0][0],
+            _majority_class(state.classes[tid]),
             state.first_frame[tid],
             state.last_frame[tid],
             state.seen_counts[tid],
