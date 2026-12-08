@@ -6,6 +6,7 @@
 <?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.layout.FlowPane?>
 <?import javafx.scene.layout.VBox?>
 
 <ScrollPane fx:id="root" fitToWidth="true" fitToHeight="true" prefHeight="600.0" prefWidth="800.0"
@@ -21,6 +22,11 @@
                    style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
             <Label fx:id="matchLabel" text="%match.sample" maxWidth="440.0" wrapText="true"
                    textAlignment="CENTER" minHeight="-Infinity"/>
+            <FlowPane fx:id="panelNavigation" alignment="CENTER" hgap="8.0" vgap="8.0"
+                      prefWrapLength="440.0" minHeight="-Infinity">
+                <Button fx:id="playerPossessionButton" text="%playerPossession.title"
+                        onAction="#handlePlayerPossession"/>
+            </FlowPane>
             <DataStateView fx:id="playersState" minWidth="0" maxWidth="440.0" minHeight="-Infinity">
                 <VBox alignment="CENTER" spacing="16.0">
                     <VBox alignment="CENTER_LEFT" maxWidth="300.0" spacing="6.0">
