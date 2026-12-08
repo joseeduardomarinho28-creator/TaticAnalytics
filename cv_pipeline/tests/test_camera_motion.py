@@ -42,8 +42,8 @@ SIZE = (640, 360)
 REFERENCE = np.array([[105 / 640, 0, 0], [0, 68 / 360, 0], [0, 0, 1]], dtype=np.float64)
 
 
-def scene() -> np.ndarray:
-    rng = np.random.default_rng(7)
+def scene(seed: int = 7) -> np.ndarray:
+    rng = np.random.default_rng(seed)
     image = np.full((360, 640, 3), 90, dtype=np.uint8)
     for _ in range(700):
         x, y = int(rng.integers(0, 620)), int(rng.integers(0, 340))
@@ -58,8 +58,8 @@ def pan(shift: float, zoom: float = 1.0) -> np.ndarray:
     return np.array([[zoom, 0, shift], [0, zoom, shift / 4], [0, 0, 1]], dtype=np.float64)
 
 
-def view(homography: np.ndarray) -> np.ndarray:
-    return cv2.warpPerspective(scene(), homography, SIZE)
+def view(homography: np.ndarray, seed: int = 7) -> np.ndarray:
+    return cv2.warpPerspective(scene(seed), homography, SIZE)
 
 
 class CameraMotionTest(unittest.TestCase):
@@ -146,6 +146,98 @@ class CameraMotionTest(unittest.TestCase):
         estimate = self.estimator.estimate_lens(features)
         self.assertEqual(estimate.status, "estimated")
         self.assertLess(estimate.best_mse_px2, estimate.baseline_mse_px2)
+        self.assertEqual(estimate.score_method, "spatial_cross_validation")
+        self.assertGreaterEqual(estimate.relative_gain, 0.05)
+        self.assertGreaterEqual(estimate.absolute_gain_px2, 0.05)
+        self.assertGreaterEqual(estimate.folds_improved / estimate.folds_total, 0.75)
+
+    def test_medium_motion_without_distortion_has_no_accepted_automatic_lens(self) -> None:
+        features = [self.estimator.detect(view(pan(s))) for s in (0, 8, 16)]
+        estimate = self.estimator.estimate_lens(features)
+        self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+        self.assertGreaterEqual(estimate.qualified_pairs, 2)
+        self.assertEqual(estimate.folds_total, 4 * estimate.qualified_pairs)
+        self.assertEqual(estimate.score_method, "spatial_cross_validation")
+
+    def test_undistorted_textures_and_zoom_do_not_produce_an_accepted_lens(self) -> None:
+        for seed, shifts, zooms in (
+            (7, (0, 16, 32), (1.0, 1.0, 1.0)),
+            (13, (0, 8, 16), (1.0, 1.0, 1.0)),
+            (29, (0, 30, 60), (1.0, 1.0, 1.0)),
+            (7, (0, 8, 16), (1.0, 1.02, 1.04)),
+            (13, (0, 30, 60), (1.0, 1.04, 1.08)),
+        ):
+            with self.subTest(seed=seed, shifts=shifts, zooms=zooms):
+                features = [
+                    self.estimator.detect(view(pan(s, z), seed))
+                    for s, z in zip(shifts, zooms, strict=True)
+                ]
+                estimate = self.estimator.estimate_lens(features)
+                self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+
+    def test_spatial_holdouts_are_disjoint_and_only_training_points_fit_the_model(self) -> None:
+        source = np.stack(
+            np.meshgrid(np.linspace(20, 620, 20), np.linspace(20, 340, 20)), axis=-1
+        ).reshape(-1, 2)
+        target = project(pan(30), source)
+        folds = self.estimator._lens_folds(source, target)
+        self.assertEqual(len(folds), 4)
+        seen = []
+        for fold in folds:
+            train_source, train_target, test_source, test_target = fold
+            self.assertGreaterEqual(len(train_source), 30)
+            self.assertGreaterEqual(len(test_source), 10)
+            self.assertFalse(set(map(tuple, train_source)) & set(map(tuple, test_source)))
+            self.assertFalse(set(map(tuple, train_target)) & set(map(tuple, test_target)))
+            seen.extend(map(tuple, test_source))
+            with (
+                mock.patch("camera_motion.cv2.findHomography", wraps=cv2.findHomography) as fit,
+                mock.patch("camera_motion.project", wraps=project) as predict,
+            ):
+                mse = self.estimator._lens_fold_mse(Lens(*SIZE), fold)
+            np.testing.assert_allclose(fit.call_args.args[0], train_source, rtol=0, atol=1e-12)
+            np.testing.assert_allclose(fit.call_args.args[1], train_target, rtol=0, atol=1e-12)
+            np.testing.assert_allclose(predict.call_args.args[1], test_source, rtol=0, atol=1e-12)
+            self.assertLess(mse, 1e-8)
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertEqual(set(seen), set(map(tuple, source)))
+
+    def test_incomplete_spatial_evidence_is_inconclusive(self) -> None:
+        source = np.stack(
+            np.meshgrid(np.linspace(20, 60, 10), np.linspace(20, 60, 10)), axis=-1
+        ).reshape(-1, 2)
+        self.assertEqual(self.estimator._lens_folds(source, project(pan(30), source)), [])
+        descriptors = np.random.default_rng(8).integers(0, 256, (len(source), 32), dtype=np.uint8)
+        features = [Features(project(pan(s), source), descriptors) for s in (0, 30, 60)]
+        with mock.patch.object(self.estimator, "_lens_fold_mse", side_effect=AssertionError):
+            estimate = self.estimator.estimate_lens(features)
+        self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+        self.assertEqual(estimate.qualified_pairs, 0)
+
+    def test_large_aggregate_gain_is_rejected_when_only_half_the_folds_improve(self) -> None:
+        source = np.stack(
+            np.meshgrid(np.linspace(20, 620, 20), np.linspace(20, 340, 20)), axis=-1
+        ).reshape(-1, 2)
+        descriptors = np.random.default_rng(9).integers(0, 256, (len(source), 32), dtype=np.uint8)
+        features = [Features(project(pan(s), source), descriptors) for s in (0, 30, 60)]
+        calls = 0
+
+        def scores(lens, fold):
+            nonlocal calls
+            group = calls % 4
+            calls += 1
+            if lens.k1 == 0:
+                return 1.0
+            if lens.k1 == -0.06:
+                return 0.2 if group < 2 else 1.1
+            return 1.5
+
+        with mock.patch.object(self.estimator, "_lens_fold_mse", side_effect=scores):
+            estimate = self.estimator.estimate_lens(features)
+        self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+        self.assertGreater(estimate.relative_gain, 0.05)
+        self.assertEqual(estimate.folds_improved / estimate.folds_total, 0.5)
+        self.assertIn("inconsistente", estimate.reason)
 
     def test_automatic_lens_is_inconclusive_for_static_and_low_motion_images(self) -> None:
         for shifts in ((0, 0, 0), (0, 1, 2)):
@@ -350,14 +442,23 @@ class CameraMotionTest(unittest.TestCase):
 
 class CameraMotionIntegrationTest(unittest.TestCase):
     def test_low_motion_video_with_eight_correct_clicks_uses_automatic_zero_fallback(self) -> None:
+        self._check_automatic_lens_video(2)
+
+    def test_medium_motion_video_with_eight_correct_clicks_uses_automatic_zero_fallback(
+        self,
+    ) -> None:
+        # Lossy MJPG alters ORB features enough to hide the old false acceptance.
+        self._check_automatic_lens_video(16, "FFV1")
+
+    def _check_automatic_lens_video(self, span: float, codec: str = "MJPG") -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             video = root / "low-motion.avi"
-            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 10, SIZE)
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*codec), 10, SIZE)
             self.assertTrue(writer.isOpened())
             try:
                 for i in range(13):
-                    writer.write(view(pan(i / 6)))
+                    writer.write(view(pan(i * span / 12)))
             finally:
                 writer.release()
             calibration_dir, validation_dir = root / "calibration", root / "validation"
@@ -369,7 +470,7 @@ class CameraMotionIntegrationTest(unittest.TestCase):
                 path, manifest = load_manifest(directory)
                 for entry in manifest["keyframes"]:
                     index = entry["frame_index"]
-                    matrix = REFERENCE @ np.linalg.inv(pan((index - 1) / 6))
+                    matrix = REFERENCE @ np.linalg.inv(pan((index - 1) * span / 12))
                     pixels = project(np.linalg.inv(matrix), metres)
                     points = [
                         CalibrationPoint(str(i), tuple(p), tuple(m))

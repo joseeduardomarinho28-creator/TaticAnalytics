@@ -714,20 +714,32 @@ gramado entre quadros consecutivos teve mediana 0,02 m, p99 0,13 m e máximo
 
 ### Verificações e validação independente
 
-A estimação automática da lente compara o erro reprojetado em pixels originais,
-sem favorecer candidatos que apenas comprimem as coordenadas. Exige pelo menos
-dois pares com deslocamento mediano de 1% da diagonal da imagem. O melhor
-candidato precisa melhorar o erro quadrático médio limitado em pelo menos
-0,01 pixel² e 1% em relação a `k1=0`. Um mínimo na extremidade da busca
+A estimação automática da lente compara o erro reprojetado em pixels originais
+em correspondências separadas das usadas para ajustar cada homografia. Uma
+grade 4×4 define quatro partições espaciais determinísticas; em cada rodada,
+três partições ajustam a homografia e a restante avalia o candidato. A divisão
+é feita antes da busca e é igual para todos os valores de `k1`.
+
+Exige pelo menos dois pares completos, com deslocamento mediano de 1% da
+diagonal, no mínimo 30 correspondências de ajuste e 10 de avaliação em cada
+partição. Um par sem as quatro partições válidas é descartado. O erro agregado
+é ponderado pela quantidade de pontos avaliados. O melhor candidato precisa
+melhorar esse erro quadrático médio limitado em pelo menos **0,05 pixel² e 5%**
+em relação a `k1=0`, com melhoria em pelo menos **75% das partições**.
+Um mínimo na extremidade da busca
 (`−0,12` ou `+0,12`) é inconclusivo. Também são inconclusivos mínimos com
 candidatos praticamente empatados: tolerância de `max(0,01 pixel², 1% do melhor
 erro)` abrangendo uma faixa de `k1` maior que 0,04.
 
 Quando esses critérios não são atendidos, o módulo usa **`k1=0` como hipótese**,
-emite um aviso e registra motivo, candidato e erros em `lens_estimation`,
+emite um aviso e registra motivo, candidato, erros, ganhos absoluto/relativo e
+quantidade de partições que melhoraram em `lens_estimation`,
 separado do objeto `lens` usado para recarregar as matrizes. Isso não comprova
 ausência de distorção: o aceite continua dependendo de cliques independentes.
 Um `camera_motion.lens_k1` explícito é respeitado, sem estimação automática.
+`score_method=spatial_cross_validation` identifica as métricas novas; valores
+explícitos não recebem esse método. Essa avaliação das correspondências não
+utiliza cliques de validação e não mede a precisão em metros.
 
 Antes de qualquer escrita, os destinos reais `verification.mp4` e
 `camera_calibration.json` são comparados com o vídeo de entrada e entre si.

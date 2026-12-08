@@ -41,8 +41,13 @@ REPORT_SCHEMA_VERSION = 1
 _K1_CANDIDATES = np.round(np.arange(-0.12, 0.1201, 0.01), 3)
 _LENS_MIN_MOTION_DIAGONAL = 0.01
 _LENS_MIN_PAIRS = 2
-_LENS_MIN_GAIN_PX2 = 0.01
-_LENS_MIN_RELATIVE_GAIN = 0.01
+_LENS_MIN_GAIN_PX2 = 0.05
+_LENS_MIN_RELATIVE_GAIN = 0.05
+_LENS_MIN_IMPROVING_FOLDS = 0.75
+_LENS_MIN_TRAIN_MATCHES = 30
+_LENS_MIN_TEST_MATCHES = 10
+_LENS_TIE_TOLERANCE_PX2 = 0.01
+_LENS_TIE_RELATIVE_TOLERANCE = 0.01
 _LENS_MAX_NEAR_MINIMUM_SPAN = 0.04
 REPORT_FILENAME = "camera_calibration.json"
 VIDEO_FILENAME = "verification.mp4"
@@ -96,6 +101,11 @@ class LensEstimate:
     baseline_mse_px2: float | None = None
     best_mse_px2: float | None = None
     candidate_k1: float | None = None
+    score_method: str | None = None
+    folds_total: int = 0
+    folds_improved: int = 0
+    absolute_gain_px2: float | None = None
+    relative_gain: float | None = None
 
 
 @dataclass(frozen=True)
@@ -314,16 +324,56 @@ class MotionEstimator:
         """Compatibility interface: return k1, using zero when evidence is inconclusive."""
         return self.estimate_lens(features).k1
 
+    def _lens_folds(
+        self, source: np.ndarray, target: np.ndarray
+    ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        """Four spatial holdouts fixed in raw coordinates, independent of candidate k1.
+
+        Checkerboard groups of a 4x4 grid keep held-out cells distributed across
+        the image. Drop an entire pair if any fold lacks sufficient evidence.
+        """
+        cells = np.clip((source / np.asarray(self.image_size) * 4).astype(int), 0, 3)
+        groups = (cells[:, 0] + 2 * cells[:, 1]) % 4
+        folds = []
+        for group in range(4):
+            test = groups == group
+            if test.sum() < _LENS_MIN_TEST_MATCHES or (~test).sum() < _LENS_MIN_TRAIN_MATCHES:
+                return []
+            folds.append((source[~test], target[~test], source[test], target[test]))
+        return folds
+
+    def _lens_fold_mse(
+        self, lens: Lens, fold: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    ) -> float:
+        """Fit on training correspondences and score only the spatial holdout."""
+        train_source, train_target, test_source, test_target = fold
+        limit = 1.5 * self.config.ransac_threshold_px
+        cv2.setRNGSeed(0)
+        homography, _ = cv2.findHomography(
+            lens.undistort(train_source),
+            lens.undistort(train_target),
+            cv2.RANSAC,
+            self.config.ransac_threshold_px,
+            maxIters=5000,
+        )
+        if homography is None or not np.isfinite(homography).all():
+            return limit**2
+        predicted = lens.distort(project(homography, lens.undistort(test_source)))
+        error = np.linalg.norm(predicted - test_target, axis=1)
+        error = np.where(np.isfinite(error), error, limit)
+        return float(np.mean(np.minimum(error, limit) ** 2))
+
     def estimate_lens(self, features: Sequence[Features]) -> LensEstimate:
         """Estimate a lens only with measurable motion and an identifiable minimum.
 
-        Score every candidate in raw pixels: scoring undistorted coordinates
-        rewards negative k1 merely for compressing the coordinate system.
+        Score only held-out spatial correspondences in raw pixels: training error
+        can reward fitting noise and distorted coordinates reward compression.
         This method has no side effects, including during held-out evaluation.
         """
         if self.config.lens_k1 is not None:
             return LensEstimate(self.config.lens_k1, "explicit")
-        pairs = []
+        qualified_pairs = 0
+        folds = []
         minimum_motion = _LENS_MIN_MOTION_DIAGONAL * np.hypot(*self.image_size)
         for step in (1, 2):
             for first, second in zip(features, features[step:], strict=False):
@@ -332,42 +382,43 @@ class MotionEstimator:
                     len(source) >= self.config.min_inliers
                     and np.median(np.linalg.norm(target - source, axis=1)) >= minimum_motion
                 ):
-                    pairs.append((source, target))
-        if len(pairs) < _LENS_MIN_PAIRS:
+                    pair_folds = self._lens_folds(source, target)
+                    if pair_folds:
+                        qualified_pairs += 1
+                        folds.extend(pair_folds)
+        if qualified_pairs < _LENS_MIN_PAIRS:
             return LensEstimate(
-                0.0, "inconclusive", "movimento ou correspondências insuficientes", len(pairs)
+                0.0,
+                "inconclusive",
+                "movimento ou correspondências espaciais insuficientes",
+                qualified_pairs,
+                score_method="spatial_cross_validation",
+                folds_total=len(folds),
             )
-        limit = 1.5 * self.config.ransac_threshold_px
-        scores = []
-        point_count = sum(len(source) for source, _ in pairs)
-        for k1 in _K1_CANDIDATES:
-            lens = Lens(*self.image_size, float(k1))
-            score = 0.0
-            for source, target in pairs:
-                a, b = lens.undistort(source), lens.undistort(target)
-                cv2.setRNGSeed(0)
-                homography, _ = cv2.findHomography(
-                    a, b, cv2.RANSAC, self.config.ransac_threshold_px, maxIters=5000
-                )
-                if homography is None or not np.isfinite(homography).all():
-                    score += len(a) * limit**2
-                    continue
-                error = np.linalg.norm(lens.distort(project(homography, a)) - target, axis=1)
-                error = np.where(np.isfinite(error), error, limit)
-                score += float((np.minimum(error, limit) ** 2).sum())
-            scores.append(score / point_count)
-        scores = np.asarray(scores)
+        fold_scores = np.asarray(
+            [
+                [self._lens_fold_mse(Lens(*self.image_size, float(k1)), fold) for fold in folds]
+                for k1 in _K1_CANDIDATES
+            ]
+        )
+        scores = np.average(fold_scores, axis=1, weights=[len(fold[2]) for fold in folds])
         best_index = int(np.argmin(scores))
         candidate = float(_K1_CANDIDATES[best_index])
         best = float(scores[best_index])
-        baseline = float(scores[np.flatnonzero(_K1_CANDIDATES == 0.0)[0]])
+        zero_index = int(np.flatnonzero(_K1_CANDIDATES == 0.0)[0])
+        baseline = float(scores[zero_index])
+        gain = baseline - best
+        relative_gain = gain / baseline if baseline > 0 else 0.0
+        improved = int(np.count_nonzero(fold_scores[best_index] < fold_scores[zero_index] - 1e-12))
         reason = None
         if best_index in (0, len(scores) - 1):
             reason = "mínimo no limite da busca"
-        elif baseline - best < max(_LENS_MIN_GAIN_PX2, _LENS_MIN_RELATIVE_GAIN * baseline):
+        elif gain < max(_LENS_MIN_GAIN_PX2, _LENS_MIN_RELATIVE_GAIN * baseline):
             reason = "melhoria insuficiente em relação a k1=0"
+        elif improved / len(folds) < _LENS_MIN_IMPROVING_FOLDS:
+            reason = "melhoria inconsistente entre partições espaciais"
         else:
-            tolerance = max(_LENS_MIN_GAIN_PX2, _LENS_MIN_RELATIVE_GAIN * best)
+            tolerance = max(_LENS_TIE_TOLERANCE_PX2, _LENS_TIE_RELATIVE_TOLERANCE * best)
             near = _K1_CANDIDATES[scores <= best + tolerance]
             if float(np.ptp(near)) > _LENS_MAX_NEAR_MINIMUM_SPAN + 1e-12:
                 reason = "mínimo ambíguo: candidatos praticamente empatados"
@@ -375,10 +426,15 @@ class MotionEstimator:
             0.0 if reason else candidate,
             "inconclusive" if reason else "estimated",
             reason,
-            len(pairs),
+            qualified_pairs,
             baseline,
             best,
             candidate,
+            score_method="spatial_cross_validation",
+            folds_total=len(folds),
+            folds_improved=improved,
+            absolute_gain_px2=gain,
+            relative_gain=relative_gain,
         )
 
     def motion(self, source: Features, target: Features) -> tuple[np.ndarray | None, int, int]:

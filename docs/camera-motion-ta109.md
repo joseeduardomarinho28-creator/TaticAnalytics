@@ -97,6 +97,12 @@ calibração. Inspecionar especialmente as trocas de referência e a câmera par
 Se aparecer o aviso de lente inconclusiva, `k1=0` é uma hipótese de trabalho,
 não uma medição de ausência de distorção. O relatório `lens_estimation` registra
 o motivo e a comparação dos erros quando houve dados suficientes para a busca.
+O método `spatial_cross_validation` ajusta cada homografia com três partições
+espaciais de correspondências e mede o erro na quarta, mantendo esses conjuntos
+separados. Para aceitar uma lente, exige ganho de pelo menos 5% e 0,05 pixel²
+sobre zero e melhoria em pelo menos 75% das partições. Os ganhos e contagens
+ficam no diagnóstico. Essas correspondências são características de imagem;
+não substituem os pontos do campo marcados independentemente em metros.
 Prosseguir com os cliques independentes; não declarar o aceite somente porque
 o processamento terminou. Valores explícitos em `camera_motion.lens_k1` continuam
 disponíveis para uma lente conhecida por outra medição.
@@ -127,6 +133,16 @@ habilitada. Contra o commit `2bf28d6`, ela reproduziu `k1=-0,12`, mediana de
 4,241 m e máximo de 8,797 m. Com a detecção de ajuste inconclusivo, o mesmo
 teste usa `k1=0` e mede 0,005 m e 0,011 m, respectivamente. Esses resultados
 comprovam a regressão, não a precisão na gravação real.
+
+A regressão adicional `0/8/16` usa vídeo sintético sem perdas (FFV1), oito
+cliques de calibração e 16 pontos independentes. A compressão MJPG altera as
+características ORB e pode esconder esse defeito. No commit `703c3bc`, o teste
+aceita `k1=-0,09` e mede mediana de 3,183 m e máximo de 6,887 m. Com avaliação
+espacial separada, o candidato melhora apenas 4,65% e somente 4 das 12
+partições: o ajuste fica inconclusivo e usa zero como hipótese. A mediana passa
+a 0,064 m e o máximo a 0,208 m. As coordenadas de validação desta regressão
+são diferentes das usadas na revisão do PR; esses valores não são uma nova
+medição do vídeo real.
 
 - Preparação no macOS: 900 quadros decodificados, 30 fps, 1920×1080, 30 s.
 - Nenhuma mudança de cena detectada pelo FFmpeg com limiar 0,35; isso não
