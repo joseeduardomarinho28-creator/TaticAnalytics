@@ -20,6 +20,8 @@ from exporter import EntityObservation, FrameObservation
 
 PERSON_CLASS = "person"
 BALL_CLASS = "sports ball"
+PERSON_CLASSES = frozenset({PERSON_CLASS, "player", "goalkeeper", "referee"})
+BALL_CLASSES = frozenset({BALL_CLASS, "ball"})
 _ENTITY_TYPES = {
     PERSON_CLASS: "player",
     BALL_CLASS: "ball",
