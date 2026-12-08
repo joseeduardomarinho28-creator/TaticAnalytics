@@ -15,7 +15,7 @@ import os
 import sys
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -72,6 +72,8 @@ class TeamCentroids:
     sample_count: int
     inertia: float
     value_weight: float
+    centroid_distance: float = 0.0
+    trimmed_samples: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         t1_hsv, t1_bgr = feature_to_hsv_bgr(self.team_1, value_weight=self.value_weight)
@@ -96,6 +98,8 @@ class TeamCentroids:
                 "approx_bgr": list(t2_bgr),
             },
             "sample_count": self.sample_count,
+            "trimmed_samples": self.trimmed_samples,
+            "centroid_distance": round(self.centroid_distance, 4),
             "inertia": round(self.inertia, 6),
             "value_weight": self.value_weight,
         }
@@ -110,6 +114,7 @@ class TrackTeamStats:
     frames_seen: int
     color_samples: int
     confirmed: bool
+    team_fallback: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +131,7 @@ class TeamClassificationSummary:
     centroids: TeamCentroids | None
     elapsed_seconds: float
     tracks: tuple[TrackTeamStats, ...]
+    fit_warning: str | None = None
 
     @property
     def confirmed_by_team(self) -> dict[str, int]:
@@ -150,6 +156,7 @@ class TeamClassificationSummary:
             "fitted": self.fitted,
             "fit_frames_used": self.fit_frames_used,
             "fit_sample_count": self.fit_sample_count,
+            "fit_warning": self.fit_warning,
             "centroids": None if self.centroids is None else self.centroids.to_dict(),
             "confirmed_ids": sum(t.confirmed for t in self.tracks),
             "confirmed_by_team": self.confirmed_by_team,
@@ -161,24 +168,34 @@ class TeamClassificationSummary:
         by_team = self.confirmed_by_team
         mean_ms = (self.elapsed_seconds / self.total_frames * 1000) if self.total_frames else 0.0
         w, h = self.resolution
-        status = (
-            f"fitted ({self.fit_sample_count} samples in {self.fit_frames_used}f)"
-            if self.fitted
-            else f"fallback ({self.fit_sample_count} samples)"
-        )
-        return "\n".join(
-            [
-                "TaticAnalytics — team classification",
-                f"Video: {self.video_path} ({self.total_frames}f, {w}x{h} @ {self.fps:.3f} fps)",
-                f"Output: {self.output_path} | Tracker: {self.tracker}",
-                f"Model: {status}",
-                f"Confirmed tracks: T1={by_team.get('team_1', 0)}, "
-                f"T2={by_team.get('team_2', 0)}, "
-                f"referee={by_team.get('referee', 0)}, "
-                f"ball={by_team.get('ball', 0)}",
-                f"Elapsed: {self.elapsed_seconds:.2f} s ({mean_ms:.1f} ms/frame)",
-            ]
-        )
+        if self.fitted and self.centroids is not None:
+            trim_note = (
+                f", {self.centroids.trimmed_samples} outliers trimmed"
+                if self.centroids.trimmed_samples
+                else ""
+            )
+            status = (
+                f"fitted ({self.fit_sample_count} samples in {self.fit_frames_used}f"
+                f"{trim_note}, sep={self.centroids.centroid_distance:.3f})"
+            )
+        elif self.fitted:
+            status = f"fitted ({self.fit_sample_count} samples in {self.fit_frames_used}f)"
+        else:
+            status = f"fallback ({self.fit_sample_count} samples)"
+        lines = [
+            "TaticAnalytics — team classification",
+            f"Video: {self.video_path} ({self.total_frames}f, {w}x{h} @ {self.fps:.3f} fps)",
+            f"Output: {self.output_path} | Tracker: {self.tracker}",
+            f"Model: {status}",
+            f"Confirmed tracks: T1={by_team.get('team_1', 0)}, "
+            f"T2={by_team.get('team_2', 0)}, "
+            f"referee={by_team.get('referee', 0)}, "
+            f"ball={by_team.get('ball', 0)}",
+            f"Elapsed: {self.elapsed_seconds:.2f} s ({mean_ms:.1f} ms/frame)",
+        ]
+        if self.fit_warning:
+            lines.append(f"WARNING: {self.fit_warning}")
+        return "\n".join(lines)
 
 
 def resolve_entity_type(class_name: str, entity_type: str | None = None) -> str:
@@ -338,31 +355,9 @@ def _kmeans_pp_init_2(points: np.ndarray, rng: np.random.Generator) -> np.ndarra
     return np.vstack([points[first_idx], points[second_idx]])
 
 
-def fit_two_means(
-    samples: Sequence[Sequence[float]] | np.ndarray,
-    *,
-    max_iter: int = 100,
-    tol: float = 1e-6,
-    n_init: int = 10,
-    seed: int = 0,
+def _fit_raw_two_means(
+    points: np.ndarray, *, max_iter: int, tol: float, n_init: int, seed: int
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Fit deterministic 2-means in pure NumPy and order centroids canonically.
-
-    Combines a deterministic farthest-pair initialization with seeded k-means++
-    restarts, picking the solution with minimum inertia. Centroids are ordered
-    canonically along the axis of maximum separation so cluster 0 / 1 mapping
-    does not depend on sample order or random initialization.
-    """
-    points = np.asarray(samples, dtype=np.float64)
-    if points.ndim != 2 or points.shape[0] < 2 or points.shape[1] < 1:
-        raise ValueError(
-            f"Expected a 2D array with at least 2 samples for 2-means, got shape {points.shape}"
-        )
-    if not np.all(np.isfinite(points)):
-        raise ValueError("All 2-means sample coordinates must be finite")
-    if max_iter < 1 or n_init < 1:
-        raise ValueError("max_iter and n_init must be positive integers")
-
     # Initialization 0: deterministic farthest-pair from global mean.
     global_mean = points.mean(axis=0)
     idx0 = int(np.argmax(np.sum((points - global_mean) ** 2, axis=1)))
@@ -380,31 +375,124 @@ def fit_two_means(
         if inertia + 1e-12 < best_inertia:
             best_centroids, best_labels, best_inertia = centroids, labels, inertia
 
+    return best_centroids, best_labels, best_inertia
+
+
+def _fit_two_means_robust(
+    samples: Sequence[Sequence[float]] | np.ndarray,
+    *,
+    max_iter: int = 100,
+    tol: float = 1e-6,
+    n_init: int = 10,
+    seed: int = 0,
+    min_cluster_fraction: float = 0.2,
+    max_trimmed_fraction: float = 0.4,
+) -> tuple[np.ndarray, np.ndarray, float, tuple[int, int], int]:
+    """Fit outlier-resistant 2-means and return centroids, labels, inertia, counts, and trims."""
+    points = np.asarray(samples, dtype=np.float64)
+    if points.ndim != 2 or points.shape[0] < 2 or points.shape[1] < 1:
+        raise ValueError(
+            f"Expected a 2D array with at least 2 samples for 2-means, got shape {points.shape}"
+        )
+    if not np.all(np.isfinite(points)):
+        raise ValueError("All 2-means sample coordinates must be finite")
+    if max_iter < 1 or n_init < 1:
+        raise ValueError("max_iter and n_init must be positive integers")
+    if not math.isfinite(min_cluster_fraction) or not 0.0 <= min_cluster_fraction < 0.5:
+        raise ValueError(f"min_cluster_fraction must be in [0, 0.5), got {min_cluster_fraction}")
+    if not math.isfinite(max_trimmed_fraction) or not 0.0 <= max_trimmed_fraction < 1.0:
+        raise ValueError(f"max_trimmed_fraction must be in [0, 1), got {max_trimmed_fraction}")
+
+    total_n = points.shape[0]
+    min_kept = max(2, math.ceil(total_n * (1.0 - max_trimmed_fraction)))
+    working = points
+
+    while True:
+        best_centroids, working_labels, best_inertia = _fit_raw_two_means(
+            working, max_iter=max_iter, tol=tol, n_init=n_init, seed=seed
+        )
+        if min_cluster_fraction <= 0.0:
+            break
+        counts = np.bincount(working_labels, minlength=2)
+        minor_idx = int(np.argmin(counts))
+        minor_count = int(counts[minor_idx])
+        if minor_count == 0 or (minor_count / working.shape[0]) >= min_cluster_fraction:
+            break
+        remaining = working.shape[0] - minor_count
+        if remaining < min_kept:
+            break
+        working = working[working_labels != minor_idx]
+
     # Canonical ordering along the axis with the largest separation between centroids.
+    # Deterministic within a clip (independent of sample order), though team 1 vs 2
+    # can swap across different clips of the same match if lighting shifts the dominant axis.
     diff = np.abs(best_centroids[0] - best_centroids[1])
     if float(np.max(diff)) > 0.0:
         axis = int(np.argmax(diff))
         if best_centroids[0, axis] > best_centroids[1, axis]:
             best_centroids = best_centroids[[1, 0]]
-            best_labels = 1 - best_labels
+            working_labels = 1 - working_labels
 
-    return best_centroids, best_labels, best_inertia
+    inlier_counts_arr = np.bincount(working_labels, minlength=2)
+    inlier_counts = (int(inlier_counts_arr[0]), int(inlier_counts_arr[1]))
+    trimmed_count = total_n - int(working.shape[0])
+
+    # Assign labels for all original points against the clean inlier centroids.
+    d0 = np.sum((points - best_centroids[0]) ** 2, axis=1)
+    d1 = np.sum((points - best_centroids[1]) ** 2, axis=1)
+    all_labels = (d1 < d0).astype(np.int64)
+    return best_centroids, all_labels, best_inertia, inlier_counts, trimmed_count
+
+
+def fit_two_means(
+    samples: Sequence[Sequence[float]] | np.ndarray,
+    *,
+    max_iter: int = 100,
+    tol: float = 1e-6,
+    n_init: int = 10,
+    seed: int = 0,
+    min_cluster_fraction: float = 0.2,
+    max_trimmed_fraction: float = 0.4,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Fit deterministic, outlier-resistant 2-means in pure NumPy.
+
+    Combines a deterministic farthest-pair initialization with seeded k-means++
+    restarts, iteratively rejecting tiny outlier clusters (such as a vividly
+    colored goalkeeper or bib) that hold less than ``min_cluster_fraction`` of
+    the working samples. Centroids are ordered canonically along the axis of
+    maximum separation so the cluster 0 / 1 mapping is deterministic within one
+    clip regardless of sample order (not anchored to home/away across clips).
+    """
+    centroids, labels, inertia, _counts, _trimmed = _fit_two_means_robust(
+        samples,
+        max_iter=max_iter,
+        tol=tol,
+        n_init=n_init,
+        seed=seed,
+        min_cluster_fraction=min_cluster_fraction,
+        max_trimmed_fraction=max_trimmed_fraction,
+    )
+    return centroids, labels, inertia
 
 
 class TeamClassifier:
     """Assigns stable ``team_id`` (1 or 2) to tracked players for one video.
 
-    The cluster-to-team mapping is fitted once from initial frames and frozen for
-    the rest of the video. Ball and referee tracks always receive ``None``.
+    The cluster-to-team mapping is fitted once from confirmed initial-frame
+    observations and frozen for the rest of the video. Ball and referee tracks
+    always receive ``None``.
     """
 
     def __init__(self, config: TeamConfig | None = None) -> None:
         self.config = config or TeamConfig()
         self._centroids: TeamCentroids | None = None
         self._fit_frames_seen = 0
-        self._fit_samples: list[np.ndarray] = []
+        self._fit_batches: deque[list[np.ndarray]] = deque()
+        self._fit_sample_count = 0
+        self._fit_warning: str | None = None
         self._track_features: dict[int, list[np.ndarray]] = {}
         self._locked_teams: dict[int, int] = {}
+        self._fallback_tracks: set[int] = set()
 
     @property
     def is_fitted(self) -> bool:
@@ -421,12 +509,20 @@ class TeamClassifier:
     @property
     def fit_sample_count(self) -> int:
         return (
-            self._centroids.sample_count if self._centroids is not None else len(self._fit_samples)
+            self._centroids.sample_count if self._centroids is not None else self._fit_sample_count
         )
+
+    @property
+    def fit_warning(self) -> str | None:
+        return self._fit_warning
 
     @property
     def locked_teams(self) -> dict[int, int]:
         return dict(self._locked_teams)
+
+    @property
+    def fallback_tracks(self) -> frozenset[int]:
+        return frozenset(self._fallback_tracks)
 
     def track_sample_count(self, track_id: int) -> int:
         return len(self._track_features.get(track_id, ()))
@@ -437,21 +533,62 @@ class TeamClassifier:
         crop = extract_jersey_crop(frame, xyxy_px, config=self.config)
         return extract_color_feature(crop, value_weight=self.config.value_weight)
 
+    def _collect_window_samples(self) -> np.ndarray:
+        return np.vstack([feat for batch in self._fit_batches for feat in batch])
+
+    def _evaluate_candidate_fit(
+        self, points: np.ndarray
+    ) -> tuple[TeamCentroids | None, str | None]:
+        centroids, _labels, inertia, inlier_counts, trimmed = _fit_two_means_robust(
+            points,
+            min_cluster_fraction=self.config.min_cluster_fraction,
+        )
+        centroid_distance = float(np.linalg.norm(centroids[0] - centroids[1]))
+        inlier_total = inlier_counts[0] + inlier_counts[1]
+        minor_fraction = (min(inlier_counts) / inlier_total) if inlier_total > 0 else 0.0
+
+        if centroid_distance < self.config.min_centroid_distance:
+            return (
+                None,
+                "Insufficient color separation between team clusters "
+                f"(distance={centroid_distance:.3f} < {self.config.min_centroid_distance:.3f}); "
+                "initial window may contain only one team or nearly identical jerseys",
+            )
+        if minor_fraction < self.config.min_cluster_fraction:
+            return (
+                None,
+                "Unbalanced team color clusters after outlier rejection "
+                f"(minor cluster share={minor_fraction:.3f} < "
+                f"{self.config.min_cluster_fraction:.3f}); "
+                "ensure both teams are visible in the fit window",
+            )
+
+        return (
+            TeamCentroids(
+                team_1=(float(centroids[0, 0]), float(centroids[0, 1]), float(centroids[0, 2])),
+                team_2=(float(centroids[1, 0]), float(centroids[1, 1]), float(centroids[1, 2])),
+                sample_count=int(points.shape[0]),
+                inertia=inertia,
+                value_weight=self.config.value_weight,
+                centroid_distance=centroid_distance,
+                trimmed_samples=trimmed,
+            ),
+            None,
+        )
+
     def fit(self, features: Sequence[Sequence[float]] | np.ndarray) -> TeamCentroids:
-        """Fit 2-means once and permanently lock the cluster -> team_id mapping."""
+        """Fit outlier-resistant 2-means once and permanently lock cluster -> team_id."""
         if self._centroids is not None:
             raise RuntimeError("TeamClassifier mapping is already fixed for this video")
         points = np.asarray(features, dtype=np.float64)
         if points.ndim != 2 or points.shape[1] != 3:
             raise ValueError(f"Expected features of shape (N, 3), got {points.shape}")
-        centroids, _labels, inertia = fit_two_means(points)
-        self._centroids = TeamCentroids(
-            team_1=(float(centroids[0, 0]), float(centroids[0, 1]), float(centroids[0, 2])),
-            team_2=(float(centroids[1, 0]), float(centroids[1, 1]), float(centroids[1, 2])),
-            sample_count=int(points.shape[0]),
-            inertia=inertia,
-            value_weight=self.config.value_weight,
-        )
+        candidate, warning = self._evaluate_candidate_fit(points)
+        if candidate is None:
+            self._fit_warning = warning
+            raise ValueError(warning or "Could not fit two distinct team clusters")
+        self._centroids = candidate
+        self._fit_warning = None
         return self._centroids
 
     def collect_fit_frame(
@@ -461,33 +598,60 @@ class TeamClassifier:
         *,
         entity_types: Mapping[int, str] | None = None,
     ) -> bool:
-        """Collect initial-frame player features and fit once the window is ready."""
+        """Collect confirmed player features and fit once two distinct teams are separable."""
         if self._centroids is not None:
             return True
         self._fit_frames_seen += 1
+        batch: list[np.ndarray] = []
         for track in tracks:
+            if track.state is not TrackState.CONFIRMED:
+                continue
             override = entity_types.get(track.track_id) if entity_types else None
             if not is_fit_candidate(track.detection.class_name, override):
                 continue
             feature = self.extract_feature(frame, track.detection.xyxy_px)
             if feature is not None:
-                self._fit_samples.append(feature)
+                batch.append(feature)
+
+        self._fit_batches.append(batch)
+        self._fit_sample_count += len(batch)
+        while (
+            len(self._fit_batches) > self.config.fit_frames
+            and self._fit_sample_count - len(self._fit_batches[0]) >= self.config.min_samples_to_fit
+        ):
+            dropped = self._fit_batches.popleft()
+            self._fit_sample_count -= len(dropped)
 
         if (
             self._fit_frames_seen >= self.config.fit_frames
-            and len(self._fit_samples) >= self.config.min_samples_to_fit
+            and self._fit_sample_count >= self.config.min_samples_to_fit
+            and (batch or self._fit_frames_seen == self.config.fit_frames)
         ):
-            self.fit(np.vstack(self._fit_samples))
-            return True
+            candidate, warning = self._evaluate_candidate_fit(self._collect_window_samples())
+            if candidate is not None:
+                self._centroids = candidate
+                self._fit_warning = None
+                return True
+            self._fit_warning = warning
         return False
 
     def finalize_fit(self) -> TeamCentroids | None:
-        """Fit on all collected samples if the initial window ended with fewer than target."""
+        """Fit on collected samples if the initial window ended without locking."""
         if self._centroids is not None:
             return self._centroids
-        if len(self._fit_samples) < 2:
+        if self._fit_sample_count < 2:
+            self._fit_warning = (
+                "Insufficient confirmed player color samples to fit team clusters "
+                f"(need at least 2, got {self._fit_sample_count}); falling back to team_id=1"
+            )
             return None
-        return self.fit(np.vstack(self._fit_samples))
+        candidate, warning = self._evaluate_candidate_fit(self._collect_window_samples())
+        if candidate is None:
+            self._fit_warning = warning
+            return None
+        self._centroids = candidate
+        self._fit_warning = None
+        return self._centroids
 
     def predict_feature(self, feature: Sequence[float] | np.ndarray) -> int:
         """Map one circular-HSV feature vector to ``1`` or ``2`` using frozen centroids."""
@@ -523,9 +687,11 @@ class TeamClassifier:
                 continue
             if self._centroids is None or not features:
                 self._locked_teams[track_id] = 1
+                self._fallback_tracks.add(track_id)
                 continue
             median_feature = np.median(np.vstack(features), axis=0)
             self._locked_teams[track_id] = self.predict_feature(median_feature)
+            self._fallback_tracks.discard(track_id)
         return dict(self._locked_teams)
 
     def classify_track(
@@ -537,8 +703,9 @@ class TeamClassifier:
     ) -> int | None:
         """Return ``team_id`` (1 or 2) for players, or ``None`` for referee and ball.
 
-        Accumulates color features while a track is tentative and locks a single
-        ``team_id`` per ``tracker_id`` on the first confirmed observation.
+        Accumulates color features while tentative or before the model is fitted,
+        and locks a single ``team_id`` per ``tracker_id`` only once the classifier
+        is fitted, the track is confirmed, and at least one jersey crop was sampled.
         """
         if not is_team_entity(track.detection.class_name, entity_type):
             return None
@@ -552,16 +719,14 @@ class TeamClassifier:
             self._track_features.setdefault(tid, []).append(feature)
 
         samples = self._track_features.get(tid)
-        if self._centroids is None:
-            team_id = 1
-        elif samples:
-            median_feature = np.median(np.vstack(samples), axis=0)
-            team_id = self.predict_feature(median_feature)
-        else:
-            team_id = 1
+        if self._centroids is None or not samples:
+            return 1
 
+        median_feature = np.median(np.vstack(samples), axis=0)
+        team_id = self.predict_feature(median_feature)
         if track.state is TrackState.CONFIRMED:
             self._locked_teams[tid] = team_id
+            self._fallback_tracks.discard(tid)
         return team_id
 
     def classify_frame(
@@ -779,6 +944,8 @@ def classify_video(
                     )
 
     classifier.finalize_fit()
+    if classifier.fit_warning:
+        print(f"WARNING: {classifier.fit_warning}", file=sys.stderr, flush=True)
     locked_teams = classifier.resolve_track_teams()
 
     # Pass 2: render annotated video with fixed per-track team colors, atomic replace.
@@ -849,6 +1016,7 @@ def classify_video(
         centroids=classifier.centroids,
         elapsed_seconds=time.perf_counter() - start,
         tracks=track_stats,
+        fit_warning=classifier.fit_warning,
     )
     if summary_path is not None:
         _write_json_atomic(summary_path, summary.to_dict())
@@ -863,7 +1031,9 @@ def _build_track_stats(
 ) -> TrackTeamStats:
     majority_cls = _majority_class(state.classes[tid])
     entity_type = resolve_entity_type(majority_cls)
-    team_id = locked_teams.get(tid, 1) if entity_type == "player" else None
+    is_player = entity_type == "player"
+    team_id = locked_teams.get(tid, 1) if is_player else None
+    team_fallback = is_player and (tid not in locked_teams or tid in classifier.fallback_tracks)
     sample_count = classifier.track_sample_count(tid)
     return TrackTeamStats(
         track_id=tid,
@@ -873,6 +1043,7 @@ def _build_track_stats(
         frames_seen=state.seen_counts[tid],
         color_samples=sample_count,
         confirmed=tid in state.confirmed,
+        team_fallback=team_fallback,
     )
 
 

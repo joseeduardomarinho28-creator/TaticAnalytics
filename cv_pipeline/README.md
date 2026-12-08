@@ -841,15 +841,24 @@ bola (`ball` / `sports ball`). Os parâmetros padrão ficam na seção `team` de
   `0°/360°`, a ponderação por saturação atenua ruído de matiz em uniformes
   brancos/pretos e `value_weight=0.6` preserva contraste claro/escuro reduzindo
   a sensibilidade a sombra.
-- **Agrupamento 2-means em NumPy (`fit_two_means`):** implementa 2-means
+- **Agrupamento 2-means robusto em NumPy (`fit_two_means`):** implementa 2-means
   determinístico (par mais distante + reinícios k-means++ com semente fixa)
   diretamente em NumPy, sem adicionar `scikit-learn` às dependências do projeto
-  nem ao CI.
-- **Mapeamento fixo e estabilidade por `tracker_id` (`TeamClassifier`):** ajusta
-  os 2 centróides uma única vez nos quadros iniciais (`fit_frames=30`,
-  `min_samples_to_fit=10`), ordena canonicamente os centróides para fixar
-  `grupo → team_id` (`1` ou `2`) pelo vídeo inteiro e trava um único `team_id`
-  por `tracker_id` (usando a mediana das observações da trilha no modo de vídeo).
+  nem ao CI. Rejeita iterativamente grupos minúsculos de *outliers* de cor com
+  fração abaixo de `min_cluster_fraction=0.2` (ex.: goleiro ou colete de cor
+  viva detectado como `person` no `yolo26n.pt`), evitando que um único *outlier*
+  roube um dos dois grupos e junte os dois times no mesmo `team_id`.
+- **Validação de separação, mapeamento fixo e estabilidade por `tracker_id`
+  (`TeamClassifier`):** coleta apenas trilhas `CONFIRMED` na janela inicial
+  (`fit_frames=30`, `min_samples_to_fit=10`) e só congela os centróides quando
+  os dois grupos têm fração mínima (`min_cluster_fraction=0.2`) e separação
+  mínima em HSV circular (`min_centroid_distance=0.15`). Se a janela inicial
+  contiver apenas um time (ex.: replay ou *close*), o modelo registra
+  `fit_warning`, mantém uma janela deslizante e aguarda os dois times
+  aparecerem; se o clipe terminar sem separação válida, falha o ajuste com aviso
+  explícito (`fitted=false`, `fit_warning`, aviso em `stderr`) em vez de
+  congelar uma divisão falsa. No modo online (`classify_track`/`classify_frame`),
+  nenhuma trilha é travada antes do ajuste ou sem recorte válido.
 
 ### Gerar vídeo anotado com cores por time
 
@@ -873,30 +882,76 @@ exemplo, `football-player-detection-v9.pt`). Vídeos anotados e resumos ficam em
 
 Executado em 08/12/2026 com `botsort.yaml`, `imgsz=1280` e `configs/pipeline.default.json`:
 - **Clipe completo (1.248 quadros) com `yolo26n.pt`:** modelo ajustado em 30
-  quadros (518 amostras), gerando `output/ta57-teams-yolo26n.mp4` (116 trilhas
-  confirmadas `T1`, 156 `T2`, 10 bola; 405,3 s em CPU). Na inspeção visual dos
-  quadros 16, 301, 601, 901 e 1.181, **66/66** jogadores de linha detectados em
-  campo ficaram coerentes (`T1` = Argentina branco/azul-claro, `T2` = Argélia
-  verde), sem inversão de times do início ao fim do vídeo.
-- **Amostra de 60 quadros com `football-player-detection-v9.pt`:** modelo
-  ajustado em 30 quadros (647 amostras), gerando `output/ta57-teams-football-60f.mp4`
-  (10 `T1`, 13 `T2`, 2 `referee`, 1 `ball`). Nos quadros 16 e 46, todos os 20
-  jogadores de linha (10 Argentina em `T1`, 10 Argélia em `T2`) foram separados
-  corretamente e o bandeirinha rotulado como `referee` (`REF #21`) saiu com
+  quadros com trilhas confirmadas (467 amostras, `trimmed_samples=0`,
+  `centroid_distance=0.351`, `fit_warning=null`, `fallbacks=0`), gerando
+  `output/ta57-teams-yolo26n.mp4` (116 trilhas confirmadas `T1`, 156 `T2`, 10
+  bola; 293,2 s em CPU). Na inspeção visual por amostragem dos quadros 16, 301,
+  601, 901 e 1.181, todos os jogadores de linha com caixa isolada em campo
+  ficaram coerentes (`T1` = Argentina branco/azul-claro, `T2` = Argélia verde),
+  sem inversão de times do início ao fim do vídeo. Ressalvas observadas nessa
+  amostragem: no quadro 601, a caixa `#1284` (`T2`) mescla dois jogadores em
+  uma única detecção (artefato de detecção/rastreamento); goleiros (`#3`,
+  `#543`, `#879`), árbitros (`#13`, `#32`, `#1016`, `#1542`, `#2041`) e
+  pessoas/coletes na linha lateral recebem `T1`/`T2` no `yolo26n.pt` (conforme
+  limitações abaixo).
+- **Amostra de 60 quadros com `football-player-detection-v9.pt`:** conferida
+  anteriormente (modelo ajustado em 30 quadros, 647 amostras, `10 T1`, `13 T2`,
+  `2 referee`, `1 ball`), com separação correta dos 20 jogadores de linha nos
+  quadros 16 e 46 e bandeirinha rotulado como `referee` (`REF #21`) saindo com
   `team_id = null`.
+
+### Integração com a exportação (fora do escopo da TA-57)
+
+A ligação do classificador de times com o orquestrador de exportação em produção
+fica deliberadamente fora desta tarefa (será integrada após o merge da TA-122 /
+regras de exportação). A compatibilidade com o contrato v1 é coberta por teste
+unitário (`test_excludes_goalkeeper_referee_and_ball_from_fit_and_enforces_contract`).
+
+Ao integrar `TeamClassifier` na geração do `tracking.json`:
+- **Caminho em lote (recomendado):** chamar `collect_fit_frame` e
+  `observe_track` no passo de rastreamento, depois `finalize_fit()` e
+  `locked = resolve_track_teams()`. Para cada observação (antes de aplicar
+  regras de exportação), passar `team_id = locked.get(tid, 1)` quando
+  `is_team_entity(class_name, entity_type)` for verdadeiro, e `team_id = None`
+  para `referee` e `ball`.
+- **Caminho online:** chamar `collect_fit_frame` seguido de `classify_frame` por
+  quadro (as trilhas só são travadas em `locked_teams` depois que o modelo
+  ajusta e obtém ao menos um recorte válido).
+- **Não usar `summary.tracks[].team_id` para exportação quadro a quadro:** esse
+  resumo usa a classe majoritária da trilha e devolve `None` em trilhas
+  majoritariamente `referee` que tiveram quadros isolados classificados como
+  `player`, o que violaria o contrato do exportador.
 
 ### Limitações conhecidas
 
-- **Goleiro:** usa uniforme distinto dos jogadores de linha. Quando o detector
-  emite a classe `goalkeeper`, o goleiro é excluído do ajuste do 2-means para não
-  deslocar os centróides dos times, mas ainda recebe `1` ou `2` pelo centróide
-  mais próximo (pois o contrato exige `team_id` 1 ou 2 para todo `player`). Em
-  `teste_partida.mp4`, o goleiro da Argentina de camisa amarela (`#543`, quadro
-  301) caiu no grupo `T2` (Argélia).
-- **Uniformes parecidos:** 2-means em HSV circular depende de contraste de matiz,
-  saturação ou luminosidade entre as camisas. Partidas com dois uniformes muito
-  próximos ou muito listrados/multicoloridos podem misturar grupos; uma evolução
-  futura opcional (citada na TA-57) é usar embeddings visuais (ex.: SigLIP).
+- **Goleiro e *outliers* de cor:** goleiros e coletes usam cores distintas dos
+  jogadores de linha. Quando o detector emite a classe `goalkeeper`, ela é
+  excluída do ajuste; com `yolo26n.pt` (`person`), a rejeição iterativa de
+  grupos menores que `min_cluster_fraction=0.2` (até 40% de aparo acumulado)
+  impede que 1–3 goleiros/coletes formem um grupo próprio e juntem os dois
+  times. Ainda assim, cada goleiro exportado como `player` recebe `1` ou `2`
+  pelo centróide mais próximo (pois o contrato exige `1` ou `2` para todo
+  `player`); em `teste_partida.mp4`, o goleiro da Argentina de camisa amarela
+  (`#543`, quadro 301) caiu em `T2`.
+- **Janela inicial com um só time ou uniformes parecidos:** 2-means em HSV
+  circular depende de contraste mínimo (`min_centroid_distance=0.15`) entre as
+  camisas. Quando a janela inicial mostra apenas um time, o classificador evita
+  congelar uma divisão espúria e aguarda os dois times; se o clipe inteiro tiver
+  apenas um time ou uniformes quase idênticos, emite `fit_warning` e entra em
+  *fallback* (`fitted=false`). Ainda assim, contraste extremo de sol/sombra em um
+  único time ou uniformes muito listrados/multicoloridos podem confundir
+  agrupamento puramente cromático; uma evolução futura opcional (citada na
+  TA-57) é usar embeddings visuais (ex.: SigLIP).
+- **Ordem canônica entre clipes:** a ordenação dos centróides ao longo do eixo
+  de maior separação torna `team_id = 1` vs `2` determinístico dentro do mesmo
+  clipe (independente da ordem das amostras), mas não ancora qual clube é
+  mandante/visitante. Dois clipes distintos da mesma partida (por exemplo, sob
+  mudança de iluminação que altere o eixo dominante) podem inverter quem recebe
+  `1` e quem recebe `2`.
+- **Fallback (`team_id = 1`):** quando o modelo não consegue ajustar ou uma
+  trilha de jogador nunca produz recorte válido, o jogador recebe `team_id = 1`
+  para manter conformidade com o contrato v1, mas fica marcado explicitamente em
+  `TeamClassifier.fallback_tracks` e `TrackTeamStats.team_fallback = true`.
 - **Sombra e iluminação:** o espaço HSV reduz o efeito de iluminação em relação a
   RGB, mas sombras fortes de estádio, reflexos e *motion blur* em giros rápidos
   da câmera alteram luminosidade (`V`) e comprimem saturação (`S`), podendo

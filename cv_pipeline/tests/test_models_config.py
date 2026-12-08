@@ -217,6 +217,10 @@ class ConfigTest(unittest.TestCase):
             ("team", TeamConfig, "fit_frames", 0),
             ("team", TeamConfig, "min_samples_to_fit", 1),
             ("team", TeamConfig, "value_weight", -0.5),
+            ("team", TeamConfig, "min_cluster_fraction", -0.1),
+            ("team", TeamConfig, "min_cluster_fraction", 0.5),
+            ("team", TeamConfig, "min_centroid_distance", -0.1),
+            ("team", TeamConfig, "min_centroid_distance", float("nan")),
         )
         for section, kind, name, value in cases:
             message = rf"{section}\.{name}"

@@ -201,6 +201,43 @@ class TwoMeansTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             fit_two_means(np.array([[0.1, float("nan"), 0.3], [0.2, 0.3, 0.4]]))
 
+    def test_fit_two_means_rejects_vivid_outlier_cluster_and_preserves_both_teams(self) -> None:
+        rng = np.random.default_rng(0)
+        white = rng.normal([-0.0257, 0.0521, 0.3336], 0.02, (300, 3))
+        green = rng.normal([0.1036, 0.3725, 0.2778], 0.02, (300, 3))
+        outliers = {
+            "pink": np.tile([0.75, -0.45, 0.54], (30, 1)),
+            "blue": np.tile([-0.55, -0.68, 0.52], (30, 1)),
+            "purple": np.tile([0.15, -0.77, 0.47], (30, 1)),
+            "orange": np.tile([0.74, 0.27, 0.54], (30, 1)),
+        }
+        for name, outlier in outliers.items():
+            with self.subTest(outlier=name):
+                samples = np.vstack([white, green, outlier])
+                _, labels, _ = fit_two_means(samples)
+                self.assertEqual((630,), labels.shape)
+                white_labels = set(int(v) for v in labels[:300])
+                green_labels = set(int(v) for v in labels[300:600])
+                self.assertEqual(1, len(white_labels))
+                self.assertEqual(1, len(green_labels))
+                self.assertNotEqual(white_labels, green_labels)
+
+    def test_fit_two_means_handles_multiple_distinct_vivid_outliers(self) -> None:
+        rng = np.random.default_rng(7)
+        white = rng.normal([-0.0257, 0.0521, 0.3336], 0.02, (300, 3))
+        green = rng.normal([0.1036, 0.3725, 0.2778], 0.02, (300, 3))
+        pink_gk = np.tile([0.75, -0.45, 0.54], (30, 1))
+        blue_bib = np.tile([-0.55, -0.68, 0.52], (30, 1))
+        orange_bib = np.tile([0.74, 0.27, 0.54], (30, 1))
+
+        samples = np.vstack([white, green, pink_gk, blue_bib, orange_bib])
+        _, labels, _ = fit_two_means(samples)
+        white_labels = set(int(v) for v in labels[:300])
+        green_labels = set(int(v) for v in labels[300:600])
+        self.assertEqual(1, len(white_labels))
+        self.assertEqual(1, len(green_labels))
+        self.assertNotEqual(white_labels, green_labels)
+
 
 class TeamClassifierBehaviourTest(unittest.TestCase):
     def test_entity_role_rules(self) -> None:
@@ -366,6 +403,194 @@ class TeamClassifierBehaviourTest(unittest.TestCase):
         resolved = clf.resolve_track_teams()
         self.assertNotEqual(resolved[1], resolved[2])
 
+    def test_vivid_goalkeeper_as_coco_person_does_not_merge_outfield_teams(self) -> None:
+        white = _hsv_to_bgr(48, 27, 162)
+        green = _hsv_to_bgr(39, 97, 116)
+        gk_colors = {
+            "pink": _hsv_to_bgr(165, 220, 230),
+            "blue": _hsv_to_bgr(115, 220, 220),
+            "purple": _hsv_to_bgr(140, 200, 200),
+            "orange": _hsv_to_bgr(10, 200, 230),
+            "yellow": _hsv_to_bgr(28, 230, 230),
+        }
+        for name, gk in gk_colors.items():
+            with self.subTest(goalkeeper=name):
+                cols = [white] * 10 + [green] * 10 + [gk]
+                frame = np.full((120, 60 * len(cols), 3), (45, 130, 50), dtype=np.uint8)
+                tracks: list[Track] = []
+                for idx, jersey in enumerate(cols):
+                    box = (60 * idx, 0, 60 * idx + 50, 120)
+                    _draw_player(frame, box, jersey_bgr=jersey)
+                    tracks.append(_track(idx + 1, box, "person", TrackState.CONFIRMED))
+
+                clf = TeamClassifier()
+                for _ in range(30):
+                    clf.collect_fit_frame(frame, tracks)
+                self.assertTrue(clf.is_fitted)
+                for track in tracks:
+                    clf.observe_track(frame, track)
+                resolved = clf.resolve_track_teams()
+                white_teams = {resolved[i] for i in range(1, 11)}
+                green_teams = {resolved[i] for i in range(11, 21)}
+                self.assertEqual(1, len(white_teams))
+                self.assertEqual(1, len(green_teams))
+                self.assertNotEqual(white_teams, green_teams)
+                self.assertIn(resolved[21], (1, 2))
+
+    def test_classify_track_before_fit_does_not_lock_tracks_to_team_1(self) -> None:
+        red = _hsv_to_bgr(0, 230, 220)
+        blue = _hsv_to_bgr(115, 230, 220)
+        cols = [red, blue] * 6
+        frame = np.full((120, 60 * len(cols), 3), (45, 130, 50), dtype=np.uint8)
+        tracks: list[Track] = []
+        for idx, jersey in enumerate(cols):
+            box = (60 * idx, 0, 60 * idx + 50, 120)
+            _draw_player(frame, box, jersey_bgr=jersey)
+            tracks.append(_track(idx + 1, box, "person", TrackState.CONFIRMED))
+
+        clf = TeamClassifier()
+        assignments: dict[int, int | None] = {}
+        for frame_idx in range(1, 41):
+            clf.collect_fit_frame(frame, tracks)
+            assignments = clf.classify_frame(frame, tracks)
+            if frame_idx < 30:
+                self.assertFalse(clf.is_fitted)
+                self.assertEqual({}, clf.locked_teams)
+
+        self.assertTrue(clf.is_fitted)
+        self.assertEqual(12, len(clf.locked_teams))
+        red_teams = {assignments[i] for i in range(1, 13, 2)}
+        blue_teams = {assignments[i] for i in range(2, 13, 2)}
+        self.assertEqual(1, len(red_teams))
+        self.assertEqual(1, len(blue_teams))
+        self.assertNotEqual(red_teams, blue_teams)
+
+    def test_classify_track_without_usable_crop_does_not_lock_to_team_1(self) -> None:
+        clf = TeamClassifier(TeamConfig(fit_frames=1, min_samples_to_fit=2))
+        red = _hsv_to_bgr(0, 230, 220)
+        blue = _hsv_to_bgr(115, 230, 220)
+        frame = np.full((120, 200, 3), (45, 130, 50), dtype=np.uint8)
+        _draw_player(frame, (10, 10, 50, 110), jersey_bgr=red)
+        _draw_player(frame, (110, 10, 150, 110), jersey_bgr=blue)
+        self.assertTrue(
+            clf.collect_fit_frame(
+                frame, [_track(1, (10, 10, 50, 110)), _track(2, (110, 10, 150, 110))]
+            )
+        )
+        blue_team = clf.classify_track(frame, _track(2, (110, 10, 150, 110)))
+        red_team = clf.classify_track(frame, _track(1, (10, 10, 50, 110)))
+        self.assertNotEqual(red_team, blue_team)
+
+        # Track 99 is first seen outside frame bounds: must not lock to fallback team 1.
+        outside_track = _track(99, (250, 10, 290, 110), "player", TrackState.CONFIRMED)
+        clf.classify_track(frame, outside_track)
+        self.assertNotIn(99, clf.locked_teams)
+
+        # Once track 99 enters frame with blue jersey (or red if blue happened to be 1), it locks.
+        other_box = (110, 10, 150, 110) if blue_team == 2 else (10, 10, 50, 110)
+        expected_team = 2
+        inside_track = _track(99, other_box, "player", TrackState.CONFIRMED)
+        self.assertEqual(expected_team, clf.classify_track(frame, inside_track))
+        self.assertEqual(expected_team, clf.locked_teams[99])
+
+    def test_identical_uniforms_do_not_silently_fit_and_raise_warning(self) -> None:
+        red = _hsv_to_bgr(0, 230, 220)
+        frame = np.full((120, 60 * 12, 3), (45, 130, 50), dtype=np.uint8)
+        tracks: list[Track] = []
+        for idx in range(12):
+            box = (60 * idx, 0, 60 * idx + 50, 120)
+            _draw_player(frame, box, jersey_bgr=red)
+            tracks.append(_track(idx + 1, box, "player", TrackState.CONFIRMED))
+
+        clf = TeamClassifier(TeamConfig(fit_frames=1))
+        self.assertFalse(clf.collect_fit_frame(frame, tracks))
+        self.assertFalse(clf.is_fitted)
+        self.assertIsNotNone(clf.fit_warning)
+        self.assertIsNone(clf.finalize_fit())
+        self.assertFalse(clf.is_fitted)
+        self.assertIsNotNone(clf.fit_warning)
+
+        feats = [clf.extract_feature(frame, t.detection.xyxy_px) for t in tracks]
+        with self.assertRaisesRegex(ValueError, "separation"):
+            clf.fit(np.vstack([f for f in feats if f is not None]))
+
+    def test_single_team_initial_window_waits_and_fits_when_second_team_appears(self) -> None:
+        red = _hsv_to_bgr(0, 230, 220)
+        blue = _hsv_to_bgr(115, 230, 220)
+        shades = [_hsv_to_bgr(0, 230, v) for v in (220, 215, 210, 200, 190, 180)]
+        f_one = np.full((120, 60 * len(shades), 3), (45, 130, 50), dtype=np.uint8)
+        t_one: list[Track] = []
+        for idx, jersey in enumerate(shades):
+            box = (60 * idx, 0, 60 * idx + 50, 120)
+            _draw_player(f_one, box, jersey_bgr=jersey)
+            t_one.append(_track(idx + 1, box, "player", TrackState.CONFIRMED))
+
+        clf = TeamClassifier(TeamConfig(fit_frames=2, min_samples_to_fit=10))
+        self.assertFalse(clf.collect_fit_frame(f_one, t_one))
+        self.assertFalse(clf.collect_fit_frame(f_one, t_one))
+        self.assertFalse(clf.is_fitted)
+        self.assertIsNotNone(clf.fit_warning)
+
+        # Now both teams appear: sliding window drops stale one-team frames and fits cleanly.
+        both_cols = [red] * 3 + [blue] * 3
+        f_both = np.full((120, 60 * len(both_cols), 3), (45, 130, 50), dtype=np.uint8)
+        t_both: list[Track] = []
+        for idx, jersey in enumerate(both_cols):
+            box = (60 * idx, 0, 60 * idx + 50, 120)
+            _draw_player(f_both, box, jersey_bgr=jersey)
+            t_both.append(_track(100 + idx, box, "player", TrackState.CONFIRMED))
+
+        fitted = clf.collect_fit_frame(f_both, t_both) or clf.collect_fit_frame(f_both, t_both)
+        self.assertTrue(fitted)
+        self.assertTrue(clf.is_fitted)
+        self.assertIsNone(clf.fit_warning)
+        assigned = clf.classify_frame(f_both, t_both)
+        self.assertEqual(1, len({assigned[100], assigned[101], assigned[102]}))
+        self.assertEqual(1, len({assigned[103], assigned[104], assigned[105]}))
+        self.assertNotEqual(assigned[100], assigned[103])
+
+    def test_single_team_plus_vivid_goalkeeper_does_not_falsely_fit(self) -> None:
+        white = _hsv_to_bgr(48, 27, 162)
+        pink_gk = _hsv_to_bgr(165, 220, 230)
+        cols = [white] * 10 + [pink_gk]
+        frame = np.full((120, 60 * len(cols), 3), (45, 130, 50), dtype=np.uint8)
+        tracks: list[Track] = []
+        for idx, jersey in enumerate(cols):
+            box = (60 * idx, 0, 60 * idx + 50, 120)
+            _draw_player(frame, box, jersey_bgr=jersey)
+            tracks.append(_track(idx + 1, box, "person", TrackState.CONFIRMED))
+
+        clf = TeamClassifier(TeamConfig(fit_frames=2, min_samples_to_fit=10))
+        self.assertFalse(clf.collect_fit_frame(frame, tracks))
+        self.assertFalse(clf.collect_fit_frame(frame, tracks))
+        self.assertFalse(clf.is_fitted)
+        self.assertIsNotNone(clf.fit_warning)
+
+    def test_collect_fit_frame_ignores_tentative_tracks(self) -> None:
+        red = _hsv_to_bgr(0, 230, 220)
+        blue = _hsv_to_bgr(115, 230, 220)
+        frame = np.full((120, 200, 3), (45, 130, 50), dtype=np.uint8)
+        _draw_player(frame, (10, 10, 50, 110), jersey_bgr=red)
+        _draw_player(frame, (110, 10, 150, 110), jersey_bgr=blue)
+        tentative = [
+            _track(1, (10, 10, 50, 110), "player", TrackState.TENTATIVE),
+            _track(2, (110, 10, 150, 110), "player", TrackState.TENTATIVE),
+        ]
+        clf = TeamClassifier(TeamConfig(fit_frames=1, min_samples_to_fit=2))
+        self.assertFalse(clf.collect_fit_frame(frame, tentative))
+        self.assertEqual(0, clf.fit_sample_count)
+
+    def test_fallback_tracks_are_marked_when_unfitted_or_missing_crops(self) -> None:
+        clf = TeamClassifier(TeamConfig(fit_frames=1, min_samples_to_fit=2))
+        red = _hsv_to_bgr(0, 230, 220)
+        frame = np.full((120, 200, 3), (45, 130, 50), dtype=np.uint8)
+        _draw_player(frame, (10, 10, 50, 110), jersey_bgr=red)
+        t1 = _track(1, (10, 10, 50, 110))
+        clf.observe_track(frame, t1)
+        resolved = clf.resolve_track_teams()
+        self.assertEqual(1, resolved[1])
+        self.assertIn(1, clf.fallback_tracks)
+
 
 class ClassifyVideoAndCLITest(unittest.TestCase):
     WIDTH = 240
@@ -513,6 +738,44 @@ class ClassifyVideoAndCLITest(unittest.TestCase):
             self.assertFalse(single_summary.fitted)
             self.assertEqual(1, len(single_summary.tracks))
             self.assertEqual(1, single_summary.tracks[0].team_id)
+            self.assertTrue(single_summary.tracks[0].team_fallback)
+            self.assertIsNotNone(single_summary.fit_warning)
+            self.assertIn("WARNING:", single_summary.format())
+
+    def test_classify_video_warns_clearly_when_only_one_team_is_present(self) -> None:
+        one_team_boxes = _boxes(
+            [[15, 10, 55, 110], [15, 10, 55, 110]],
+            [2, 2],
+            [0.9, 0.9],
+            ids=[1.0, 2.0],
+        )
+        detector = _FakeDetector([one_team_boxes] * 4)
+        cfg = PipelineConfig(
+            tracking=TrackingConfig(min_confirmed_frames=1),
+            team=TeamConfig(fit_frames=2, min_samples_to_fit=4),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            video = self._write_two_team_video(directory, frames=4)
+            out_video = Path(directory) / "one_team.avi"
+            summary_path = Path(directory) / "one_team.json"
+            yaml_path = Path(directory) / "tracker.yaml"
+            yaml_path.write_text("tracker_type: botsort\ntrack_buffer: 30\n", encoding="utf-8")
+
+            summary = classify_video(
+                video,
+                out_video,
+                detector=detector,
+                config=cfg,
+                tracker=str(yaml_path),
+                summary_json=summary_path,
+            )
+            self.assertFalse(summary.fitted)
+            self.assertIsNotNone(summary.fit_warning)
+            self.assertIn("WARNING:", summary.format())
+            payload = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertFalse(payload["fitted"])
+            self.assertIsNotNone(payload["fit_warning"])
+            self.assertTrue(all(t["team_fallback"] for t in payload["tracks"]))
 
     def test_cli_rejects_output_overwriting_input_video(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -9,6 +9,8 @@
     "crop_horizontal_margin": 0.2,
     "fit_frames": 30,
     "min_samples_to_fit": 10,
-    "value_weight": 0.6
+    "value_weight": 0.6,
+    "min_cluster_fraction": 0.2,
+    "min_centroid_distance": 0.15
   }
 }

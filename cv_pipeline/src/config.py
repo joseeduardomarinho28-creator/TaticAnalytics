@@ -70,6 +70,8 @@ class TeamConfig:
     fit_frames: int = 30  # initial frames used to fit and lock the two team clusters
     min_samples_to_fit: int = 10  # minimum player color samples before locking clusters
     value_weight: float = 0.6  # weight of HSV value relative to circular chroma
+    min_cluster_fraction: float = 0.2  # minimum inlier share required for each team cluster
+    min_centroid_distance: float = 0.15  # minimum circular-HSV separation between team centroids
 
     def __post_init__(self) -> None:
         _check_range("team.crop_top_ratio", self.crop_top_ratio, 0, 1)
@@ -88,6 +90,12 @@ class TeamConfig:
         _check_count("team.fit_frames", self.fit_frames, 1)
         _check_count("team.min_samples_to_fit", self.min_samples_to_fit, 2)
         _check_range("team.value_weight", self.value_weight, 0, None)
+        _check_range("team.min_cluster_fraction", self.min_cluster_fraction, 0, 0.5)
+        if self.min_cluster_fraction >= 0.5:
+            raise ConfigError(
+                f"team.min_cluster_fraction must be less than 0.5, got {self.min_cluster_fraction}"
+            )
+        _check_range("team.min_centroid_distance", self.min_centroid_distance, 0, None)
 
 
 @dataclass(frozen=True, slots=True)
