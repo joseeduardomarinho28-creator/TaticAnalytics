@@ -11,10 +11,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiClientException;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
@@ -96,7 +98,7 @@ public final class PlayerPossessionController {
 
     private final ObservableList<PlayerPossessionRow> rows = FXCollections.observableArrayList();
     private ObservableValue<Boolean> showing;
-    private AnalyticsApiClient client;
+    private Supplier<AnalyticsApiClient> client;
     /** Applied radius in metres; {@code null} leaves the server default in place. */
     private Double radius;
     private Integer selectedPlayerId;
@@ -144,7 +146,13 @@ public final class PlayerPossessionController {
 
     /** Sets the client used by this component and loads the table, now or when it is next shown. */
     public void setClient(AnalyticsApiClient client) {
-        this.client = Objects.requireNonNull(client, "client");
+        AnalyticsApiClient required = Objects.requireNonNull(client, "client");
+        setClientSupplier(() -> required);
+    }
+
+    /** Sets the client supplier used by this component and loads the table, now or when it is next shown. */
+    public void setClientSupplier(Supplier<AnalyticsApiClient> clientSupplier) {
+        this.client = Objects.requireNonNull(clientSupplier, "clientSupplier");
         reload();
     }
 
@@ -177,6 +185,7 @@ public final class PlayerPossessionController {
         loaded = false;
         deferred = false;
         refreshButton.setDisable(true);
+        possessionState.setOnRetry(this::reload);
 
         if (client == null) {
             possessionState.showLoading(text("playerPossession.pendingConfiguration"), false);
@@ -187,11 +196,14 @@ public final class PlayerPossessionController {
             possessionState.showLoading(text("playerPossession.pendingDisplay"), false);
             return;
         }
-        AnalyticsApiClient requestClient = client;
+        Supplier<AnalyticsApiClient> requestClient = client;
         Double requestedRadius = radius;
         possessionState.showLoading(text("playerPossession.loading"), true);
         pending = ApiTasks.submit(
-                () -> buildRows(requestClient.getPossessionPerPlayer(requestedRadius), requestClient.listEntities()),
+                () -> {
+                    AnalyticsApiClient resolved = Objects.requireNonNull(requestClient.get(), "client");
+                    return buildRows(resolved.getPossessionPerPlayer(requestedRadius), resolved.listEntities());
+                },
                 result -> {
                     if (complete(version)) {
                         loaded = true;
@@ -205,6 +217,9 @@ public final class PlayerPossessionController {
                     }
                 }, error -> {
                     if (complete(version)) {
+                        boolean matchUnavailable = ApiErrorTranslator.isUnavailableMatch(error);
+                        possessionState.setOnRetry(matchUnavailable ? null : this::reload);
+                        refreshButton.setDisable(matchUnavailable);
                         possessionState.showFailure(error);
                     }
                 });

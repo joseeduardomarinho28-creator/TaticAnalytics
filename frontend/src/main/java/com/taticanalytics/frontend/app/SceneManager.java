@@ -10,6 +10,7 @@ import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.MatchUploadController;
 import com.taticanalytics.frontend.controller.PlayerAnalysisController;
+import com.taticanalytics.frontend.controller.PlayerPossessionScreenController;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.fxml.FXMLLoader;
@@ -70,6 +71,14 @@ public class SceneManager {
         show("/fxml/player-analysis.fxml", playerId, players, selectedMatchId);
     }
 
+    public void showPlayerPossession() throws IOException {
+        showPlayerPossession(null);
+    }
+
+    public void showPlayerPossession(Integer selectedPlayerId) throws IOException {
+        show("/fxml/player-possession-screen.fxml", selectedPlayerId, List.of(), selectedMatchId);
+    }
+
     private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId)
             throws IOException {
         if (fxmlPath == null || fxmlPath.isBlank()) {
@@ -99,6 +108,8 @@ public class SceneManager {
                 throw new IllegalArgumentException("Informe o ID do jogador para abrir a análise.");
             }
             analysis.configure(this, playerId, players, matchId);
+        } else if (loader.getController() instanceof PlayerPossessionScreenController possession) {
+            possession.configure(this, matchId, playerId);
         }
 
         Scene scene = stage.getScene();
