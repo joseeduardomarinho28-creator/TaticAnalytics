@@ -368,6 +368,8 @@ aplica `tracking.max_lost_frames` (via `track_buffer` no YAML),
 `detection.person_confidence` (`track_high_thresh`/`new_track_thresh` e admissão
 de novas trilhas), `detection.ball_confidence` (piso mínimo e admissão de bola,
 limitado pelo `new_track_thresh` único do tracker) e `weights.person`.
+`export.min_player_trail_frames` é usado pelas
+[regras de exportação](#regras-de-exportação-ta-122).
 
 O detector de quadro único usa COCO para desenvolvimento, com `yolo26n.pt` por
 padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
@@ -409,8 +411,8 @@ tentativas não desenhadas).
   modelo principal (`--model` ou `weights.person`) e não combina um segundo
   detector dedicado de bola (que fica para a TA-56 / integração da alternativa C).
 - Também ficam fora desta etapa a filtragem de pessoas fora do campo (TA-108),
-  a interpolação da bola (TA-56), a renumeração de IDs (TA-122) e a exportação
-  do JSON do contrato v1.
+  a interpolação da bola (TA-56), a renumeração de IDs (feita depois, nas regras
+  da TA-122) e a exportação do JSON do contrato v1.
 
 A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
 declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
@@ -474,7 +476,8 @@ toda detecção não associada com `conf >= new_track_thresh` (`0,25`) increment
 contador global `BaseTrack._count`, inclusive trilhas não ativadas descartadas no
 quadro seguinte (~84% dos ~2.217 IDs internos nunca aparecem na saída). Como o
 contrato v1 reserva `>= 1000` para árbitros (`src/exporter.py`), há colisão de
-faixa — a renumeração densa pertence à **TA-122** (não implementada aqui).
+faixa — a renumeração densa é feita pela **TA-122** (`src/export_rules.py`), não
+pelo tracking.
 
 **Causas prováveis (hipóteses a isolar com detector C e filtro de campo):**
 (1) câmera em movimento e *motion blur* intenso (medido em `240–360`, quando a
@@ -763,6 +766,46 @@ clip will vary with missed detections and numeric values, but remains in the
 expected few-megabyte range. Full matches may require a future contract change;
 do not change the v1 root shape or fields without coordinating with the Java
 side.
+
+## Regras de exportação (TA-122)
+
+`src/export_rules.py` roda depois da calibração e antes do `exporter`. Nada é
+interpolado nem inventado; contrato v1 e validador não mudam.
+
+```python
+frames, report = apply_export_rules(frame_results, frame_rate=30, player_confidence={(1, 7): 0.91})
+```
+
+Na ordem em que são aplicadas:
+
+- Cada id de pessoa tem um só tipo na sequência: a maioria entre `player` e
+  `referee` (empate: `player`). O árbitro convertido em jogador recebe o time mais
+  frequente da trilha.
+- Posição fora do campo (além da tolerância) é omitida.
+- Trilha de jogador com menos de `export.min_player_trail_frames` posições (padrão
+  15) é omitida e não gasta id. Passe `config.export.min_player_trail_frames` em
+  `min_player_trail_frames` para usar o valor do arquivo.
+- Bola: o limite de 40 km/h compara só com a bola detectada no quadro
+  imediatamente anterior, exportada ou não.
+- Jogadores e árbitros: o limite compara com a última posição exportada,
+  considerando o tempo decorrido. Se a primeira observação for o erro, a
+  referência começa na primeira confirmada por uma das duas seguintes.
+- Com mais de 22 jogadores que passam nos limites acima, saem os de menor
+  confiança; posições assim descartadas não viram referência nem confirmam início,
+  e contam como `player_limit`. Árbitro convertido em jogador sem confiança vale 0.
+- Jogadores são renumerados a partir de 1; o id se mantém após lacunas e não é
+  reciclado. Se forem necessários mais de 999, a etapa **falha** com
+  `PlayerIdRangeError`, sem omitir ninguém em silêncio.
+- `report` conta as omissões por motivo e tipo (`retyped` conta as trocas de
+  tipo); cada quadro as lista em `discarded`.
+
+Limitações: voos de bola acima de 40 km/h não aparecem; um falso positivo de bola
+custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e a
+faixa de ids não comporta uma partida inteira (pela taxa medida na TA-55, cerca de
+3 minutos já a esgotariam; é estimativa). Use no `exporter` a mesma tolerância
+passada em `clamp_tolerance_metres`. A etapa ainda não está ligada a um comando do
+pipeline. Justificativa do limiar e demais limitações em
+[`docs/README.md`](../docs/README.md#producer-export-rules-ta-122).
 
 ## Solução de problemas
 
