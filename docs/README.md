@@ -706,6 +706,22 @@ python cv_pipeline/src/validate_output.py java_core/src/main/resources/tracking_
 
 Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [CV export instructions](../cv_pipeline/README.md#exportação-e-validação-do-json-ta-61-e-ta-62) for exporting prepared observations. `JsonFrameParser` applies the ingestion checks below.
 
+### Producer export rules (TA-122)
+
+`cv_pipeline/src/export_rules.py` runs before the exporter so that its output satisfies the v1 limits. The contract and the validator are unchanged, nothing is interpolated, and the limits are read from `validate_output.py`.
+
+| Case | Rule |
+|---|---|
+| Outside the field beyond the clamp tolerance | The position is omitted and never used as a reference. |
+| Faster than 40 km/h (ball, players, referees) | The position is omitted. Each one is compared with the last accepted position of the same identity over the elapsed time, so one error does not remove the trail. |
+| Wrong first observation | The first reference is the earliest position that one of the next two observations agrees with; earlier ones are omitted. If none is confirmed, the first is kept. |
+| More than 22 players in a frame | The lowest confidence players are omitted (ties: higher tracker id). |
+| Player ids | Renumbered from 1 by first export. A tracker id keeps its number, also when it returns after a gap. Ids are never recycled: after 999 identities, new players are omitted. Referees keep their tracker id and are exported from 1000. |
+
+Omissions are listed per frame in `FrameResult.discarded` (original tracker id and reason) and counted by reason and entity type in `ExportRulesReport`.
+
+Known limits: two or more consecutive wrong positions that agree with each other at the start of a trail are taken as the reference, and a tracker id that moves to a distant person is omitted until the elapsed time makes the distance possible.
+
 ### Coordinate units (TA-43)
 
 `x`/`y` on every entity are **meters** on the pitch (0–105 for `x`, 0–68 for `y`, matching `MatchConstants.FIELD_LENGTH`/`FIELD_WIDTH`), never pixels. An earlier version of `tracking_sample.json` had them in pixel space (e.g. the ball sitting at `x:960.5, y:540.0`, exactly the center of a 1920×1080 frame), which silently broke `HeatmapGrid` — coordinates that large mapped to grid cells far outside its bounds, so the boundary check in `HeatmapGrid.addTime` discarded every update without ever throwing, and the heatmap came back essentially empty. Distance and speed were wrong in the same way, just less visibly (large numbers instead of an obviously-empty result).

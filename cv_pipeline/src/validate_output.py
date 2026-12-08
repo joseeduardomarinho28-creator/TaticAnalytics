@@ -14,6 +14,8 @@ from pathlib import Path
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
 MAX_SPEED_KMH = 40.0
+MAX_PLAYERS_PER_FRAME = 22
+REFEREE_ID_BASE = 1000
 TIMESTAMP_TOLERANCE_SECONDS = 0.002
 ENTITY_TYPES = frozenset({"player", "ball", "referee"})
 
@@ -194,11 +196,11 @@ def validate_payload(payload: object) -> ValidationReport:
                 f"{frame_path}.entities",
                 f"contains {balls_in_frame} balls; maximum is one",
             )
-        if players_in_frame > 22:
+        if players_in_frame > MAX_PLAYERS_PER_FRAME:
             report.add_error(
                 "entity.too_many_players",
                 f"{frame_path}.entities",
-                f"contains {players_in_frame} players; maximum is 22",
+                f"contains {players_in_frame} players; maximum is {MAX_PLAYERS_PER_FRAME}",
             )
         maximum_players = max(maximum_players, players_in_frame)
 
@@ -383,8 +385,10 @@ def _validate_entity(
     elif entity_type == "referee":
         if team_id is not None:
             report.add_error("entity.referee_team", f"{path}.team_id", "must be null")
-        if not _integer(entity_id) or entity_id < 1000:
-            report.add_error("entity.referee_id", f"{path}.id", "must be 1000 or greater")
+        if not _integer(entity_id) or entity_id < REFEREE_ID_BASE:
+            report.add_error(
+                "entity.referee_id", f"{path}.id", f"must be {REFEREE_ID_BASE} or greater"
+            )
 
     for coordinate_name, coordinate in (("x", entity["x"]), ("y", entity["y"])):
         if _has_more_than_two_decimal_places(coordinate):

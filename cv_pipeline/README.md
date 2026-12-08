@@ -687,6 +687,30 @@ expected few-megabyte range. Full matches may require a future contract change;
 do not change the v1 root shape or fields without coordinating with the Java
 side.
 
+## Regras de exportação (TA-122)
+
+`src/export_rules.py` roda depois da calibração e antes do `exporter`. Nada é
+interpolado nem inventado; contrato v1 e validador não mudam.
+
+```python
+frames, report = apply_export_rules(
+    frame_results, frame_rate=30, player_confidence={(1, 7): 0.91}
+)
+```
+
+- Posição fora do campo (além da tolerância) ou acima de 40 km/h é omitida. A
+  velocidade é medida contra a última posição aceita, considerando o tempo decorrido.
+- Se a primeira observação for o erro, a referência começa na primeira posição
+  confirmada por uma das duas observações seguintes.
+- Com mais de 22 jogadores no quadro, saem os de menor confiança.
+- Jogadores são renumerados a partir de 1; o id se mantém após lacunas e não é
+  reciclado (além de 999 identidades, as novas são omitidas).
+- `report` conta as omissões por motivo e tipo; cada quadro as lista em `discarded`.
+
+Use no `exporter` a mesma tolerância passada em `clamp_tolerance_metres`. A etapa
+ainda não está ligada a um comando do pipeline. Regras e limitações completas em
+[`docs/README.md`](../docs/README.md#producer-export-rules-ta-122).
+
 ## Solução de problemas
 
 - **`Video not found`**: confira o caminho e mantenha aspas quando houver
