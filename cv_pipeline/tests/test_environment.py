@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from check_environment import pinned_versions
+from check_environment import REQUIRED_PACKAGES, pinned_versions
 
 
 class EnvironmentCheckTest(unittest.TestCase):
@@ -30,6 +30,15 @@ class EnvironmentCheckTest(unittest.TestCase):
             pins = pinned_versions(requirements)
 
         self.assertEqual({}, pins)
+
+    def test_lap_tracking_dependency_is_declared_and_checked(self):
+        project_root = Path(__file__).parents[1]
+        direct = pinned_versions(project_root / "requirements.in")
+        frozen = pinned_versions(project_root / "requirements.txt")
+
+        self.assertIn("lap", REQUIRED_PACKAGES)
+        self.assertIn("lap", direct)
+        self.assertEqual(direct["lap"], frozen.get("lap"))
 
 
 if __name__ == "__main__":

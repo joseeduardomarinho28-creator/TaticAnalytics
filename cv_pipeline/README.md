@@ -5,8 +5,9 @@
 Pipeline Python responsável por transformar vídeo de futebol em dados de
 tracking consumidos pelo núcleo Java. Atualmente, o projeto valida vídeos e
 seus metadados, oferece calibração do campo de pixels para metros, detecção
-de objetos em um quadro, exportação e validação do contrato JSON.
-Tracking e classificação de times serão acrescentados nas próximas issues.
+de objetos em um quadro, tracking de vídeo com IDs persistentes, exportação e
+validação do contrato JSON. Filtragem por campo e classificação de times serão
+acrescentadas nas próximas issues.
 
 ## Insumos de desenvolvimento: clipe e pesos (TA-118)
 
@@ -361,8 +362,12 @@ de sobreposição. O padrão de confiança da bola é `0.15`. Os argumentos expl
 `--model`, `--ball-model`, `--conf` e `--ball-conf` têm precedência.
 `exporter.py --config caminho.json` aplica `pitch.margin_metres`, com precedência
 para `--clamp-tolerance-metres`. Ao usar a API, passe essa margem como
-`clamp_tolerance_metres` ao exportador. Os parâmetros de tracking aguardam a etapa
-de rastreamento.
+`clamp_tolerance_metres` ao exportador. `track_video.py --config caminho.json`
+aplica `tracking.max_lost_frames` (via `track_buffer` no YAML),
+`tracking.min_confirmed_frames` (confirmação consecutiva e desenho no vídeo),
+`detection.person_confidence` (`track_high_thresh`/`new_track_thresh` e admissão
+de novas trilhas), `detection.ball_confidence` (piso mínimo e admissão de bola,
+limitado pelo `new_track_thresh` único do tracker) e `weights.person`.
 
 O detector de quadro único usa COCO para desenvolvimento, com `yolo26n.pt` por
 padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
@@ -370,6 +375,143 @@ padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
 Use caminhos absolutos ou relativos ao diretório de execução. As referências aos
 pesos são repassadas ao carregador do detector, inclusive nomes reconhecidos
 pelo Ultralytics. O diretório do JSON não altera a resolução dos caminhos.
+
+## Tracking de vídeo com IDs estáveis (TA-55)
+
+`src/track_video.py` executa o rastreamento no vídeo inteiro com `open_frames` e
+`FrameMask` (`src/video_io.py`), `Detection`/`Track`/`TrackState` (`src/models.py`)
+e `PipelineConfig` (`src/config.py`). O detector é injetado para que os testes
+rodem sem `torch`, sem pesos e sem rede. As classes rastreadas são derivadas dos
+nomes expostos pelo modelo carregado — sem depender de índices fixos COCO —
+aceitando tanto COCO (`person`, `sports ball`) quanto pesos de futebol
+(`ball`, `goalkeeper`, `player`, `referee`), onde `goalkeeper`, `player` e
+`referee` são tratados como pessoas (limiar `person_confidence` e ponto dos pés)
+e `ball`/`sports ball` como bola (`ball_confidence` e centro da caixa). Se o
+modelo não expuser nenhuma classe de pessoa suportada (por exemplo, um modelo
+exclusivo de bola), a execução falha antes do processamento listando as classes
+do modelo. O módulo reinicia o estado interno do tracker entre chamadas com o
+mesmo detector, valida todos os caminhos de escrita (`--output` e
+`--summary-json`) contra todas as entradas (`--video`, `--config`, pesos e YAML
+do tracker), contra destinos inválidos e entre si antes de carregar o detector ou
+abrir arquivos, grava o vídeo e o resumo JSON em arquivos temporários com
+substituição atômica no sucesso, aplica `--ignore-rect` antes da inferência,
+confirma trilhas apenas após `min_confirmed_frames` quadros consecutivos e
+desenha somente trilhas confirmadas no vídeo anotado (`total_observations` e as
+contagens de trilhas por quadro no resumo incluem também as observações
+tentativas não desenhadas).
+
+**Limitações fora do escopo da TA-55:**
+- **Caixas duplicadas de classes diferentes:** nos pesos de futebol, se o detector
+  emitir duas caixas sobrepostas para o mesmo indivíduo com classes distintas
+  (por exemplo, `player` e `goalkeeper` ou `referee`), o módulo não faz
+  deduplicação entre classes.
+- **Detector de bola dedicado (`weights.ball`):** `track_video.py` usa apenas o
+  modelo principal (`--model` ou `weights.person`) e não combina um segundo
+  detector dedicado de bola (que fica para a TA-56 / integração da alternativa C).
+- Também ficam fora desta etapa a filtragem de pessoas fora do campo (TA-108),
+  a interpolação da bola (TA-56), a renumeração de IDs (TA-122) e a exportação
+  do JSON do contrato v1.
+
+A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
+declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
+`scripts/check_environment.py`. Com o ambiente de inferência ativo, a partir de
+`cv_pipeline`:
+
+```bash
+python src/track_video.py \
+  --video "$HOME/Downloads/teste_partida.mp4" \
+  --model "$HOME/.taticanalytics/models/yolo26n.pt" \
+  --config configs/pipeline.default.json \
+  --tracker botsort.yaml \
+  --output output/ta55-botsort-corrigido.mp4 \
+  --summary-json output/ta55-botsort-corrigido-summary.json
+```
+
+Use `--tracker bytetrack.yaml` para o ByteTrack e `--ignore-rect L,T,R,B`
+(repetível) para mascarar sobreposições estáticas de tela.
+
+### Comparação real: ByteTrack vs BoT-SORT
+
+Executado em 07/12/2026 no clipe canônico `teste_partida.mp4` (1.248 quadros,
+1920×1080, 30 fps, câmera móvel) com detector A (`yolo26n.pt`, CPU, `imgsz=1280`,
+`person_confidence=0,25`, `ball_confidence=0,15`, `max_lost_frames=30`,
+`min_confirmed_frames=3`). A coluna do BoT-SORT reflete a reexecução completa após
+as correções; os tempos isolados de CPU foram medidos sem disputa de carga (a
+reexecução com CPU compartilhada levou 1.473,3 s):
+
+| Métrica | ByteTrack (`bytetrack.yaml`) | BoT-SORT (`botsort.yaml`) |
+| --- | ---: | ---: |
+| Quadros processados / `boxes.id None` | 1.248 / 0 | 1.248 / 0 |
+| IDs únicos totais (`person` / `sports ball`) | 413 (388 / 25) | 357 (331 / 26) |
+| IDs confirmados `>= 3` q. (`person` / `sports ball`) | 335 (326 / 9) | 282 (272 / 10) |
+| Trilhas curtas `< 15` quadros (`person` / `sports ball`) | 189 (168 / 21) | 136 (115 / 21) |
+| Duração mediana / máxima das trilhas (quadros) | 19,0 / 834 | 24,0 / 873 |
+| Trilhas por quadro (mediana / máx.) e observações | 21,0 / 29 (24.638) | 21,0 / 29 (25.277) |
+| IDs de `person` `>= 1000` / maior ID de `person` | 218 / 2.508 | 170 (146 conf.) / 2.217 |
+| IDs com troca de classe (`person` ↔ `sports ball`) | não medido na 1ª rodada | 3 |
+| Quebras/trocas confirmadas em 6 janelas (136 q., 10,9%) | 14 | 8 |
+| Tempo em CPU isolada (média por quadro) | 242,7 s (194,5 ms/q.) | 293,7 s (235,4 ms/q.) |
+
+**Inspeção de trocas de ID:** sem verdade-terreno anotada, não extrapolamos um
+total para o clipe inteiro. Nas 6 janelas inspecionadas visualmente (136 quadros,
+10,9% do clipe: `44–62`, `122–142`, `168–186`, `255–285`, `588–612` e `907–927`,
+escolhidas por terem cruzamentos e *pan*), confirmaram-se **8** quebras/trocas no
+BoT-SORT contra **14** no ByteTrack (em `168–186`, o ByteTrack quebrou
+`#247→#330→#363` e `#11→…→#365`, enquanto o BoT-SORT manteve `#224` e `#11`; em
+`255–285`, há muitos jogadores sem detecção/trilha, o que a contagem de trocas
+não mede).
+
+### Por que os IDs de jogadores ficam tão altos
+
+**O que foi medido:** há em média ~21 trilhas por quadro (mediana `21,0`, máx.
+`29`), mas em 41,6 s o BoT-SORT emitiu **`331` IDs únicos de `person`** (`272`
+confirmados, `115` curtos `< 15` q., mediana de `27` quadros por pessoa) e atingiu
+o maior ID **`2217`**, com **`170` IDs de `person` `>= 1000`** (`146` entre os
+confirmados; somados aos `14` de bola `>= 1000`, são `184` no total). No ByteTrack
+foram `388` IDs de `person`, **`218` `>= 1000`** (`+ 19` de bola = `237`) e
+máximo `2508`. O mecanismo foi verificado no código do `ultralytics==8.4.163`:
+toda detecção não associada com `conf >= new_track_thresh` (`0,25`) incrementa o
+contador global `BaseTrack._count`, inclusive trilhas não ativadas descartadas no
+quadro seguinte (~84% dos ~2.217 IDs internos nunca aparecem na saída). Como o
+contrato v1 reserva `>= 1000` para árbitros (`src/exporter.py`), há colisão de
+faixa — a renumeração densa pertence à **TA-122** (não implementada aqui).
+
+**Causas prováveis (hipóteses a isolar com detector C e filtro de campo):**
+(1) câmera em movimento e *motion blur* intenso (medido em `240–360`, quando a
+cobertura cai para ~7–10 trilhas/quadro); (2) omissões e oscilações do detector A
+(`yolo26n.pt` COCO), sobretudo em camisas verdes e jogadores distantes;
+(3) pessoas fora do campo (torcida, banco, fiscais) entrando no tracking até a
+TA-108; (4) limiares únicos (`new_track_thresh=0,25`, `track_buffer=30`) que
+criam trilhas em rajadas ruidosas e encerram IDs em oclusões acima de 1 s.
+
+### Por que a bola não é rastreada de forma utilizável
+
+**A bola não é rastreada de forma utilizável nesta entrega.** Com o detector A
+(`yolo26n.pt` COCO), a TA-54 já havia confirmado **0/10** quadros com bola
+correta. No BoT-SORT foram apenas `26` IDs de `sports ball` (`10` confirmados,
+`21` curtos `< 15` q., mediana `1,5` quadro) e `346` observações em `1.248`
+quadros (**no máximo 27,7%**, contando falsos positivos). Na amostragem de 104
+quadros (1 a cada 12) da revisão, houve `151` caixas brutas de bola (`59 < 0,15`,
+`61` em `[0,15, 0,25)` e apenas `31 >= 0,25`, em 30 quadros). As trilhas longas
+inspecionadas são falsos positivos: `B#54` (`143` das `346` observações do
+BoT-SORT) e `B#912` (`21` q.) são um objeto amarelo nas placas; `B#1124` (`213`
+das `499` observações do ByteTrack) é o colete de um fiscal. Além disso, o
+tracker compartilhado do Ultralytics usa um único `new_track_thresh` (`0,25`,
+alinhado a `person_confidence`), impedindo que caixas de bola em `[0,15, 0,25)`
+iniciem trilha sem admitir ruído de pessoas, e não separa classes na associação
+(`3` IDs misturaram `person` e `sports ball` no clipe). O rastreamento útil da
+bola exige detector dedicado e lógica própria na **TA-56**.
+
+### Tracker escolhido (provisório)
+
+**Escolhido provisoriamente: BoT-SORT (`botsort.yaml`, padrão).** A compensação de
+movimento global (`gmc_method: sparseOptFlow`, mantendo `with_reid: False`)
+reduziu IDs de pessoa em 14,7% (`331` vs `388`), trilhas curtas em 28,0% (`136`
+vs `189`) e quebras nas 6 janelas de cruzamento/*pan* (`8` vs `14`), com +40,9
+ms/quadro em CPU isolada. **Ressalvas:** as `499` observações de bola do ByteTrack
+incluem o falso positivo de `213` quadros no colete (`B#1124`), e esta comparação
+usou o detector A sem verdade-terreno; como a TA-54 escolheu o detector C, a
+escolha do tracker deve ser revalidada com o detector C.
 
 ## Calibração do campo (TA-58)
 
