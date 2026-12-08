@@ -696,9 +696,7 @@ side.
 interpolado nem inventado; contrato v1 e validador não mudam.
 
 ```python
-frames, report = apply_export_rules(
-    frame_results, frame_rate=30, player_confidence={(1, 7): 0.91}
-)
+frames, report = apply_export_rules(frame_results, frame_rate=30, player_confidence={(1, 7): 0.91})
 ```
 
 Na ordem em que são aplicadas:
@@ -715,8 +713,9 @@ Na ordem em que são aplicadas:
 - Jogadores e árbitros: o limite compara com a última posição exportada,
   considerando o tempo decorrido. Se a primeira observação for o erro, a
   referência começa na primeira confirmada por uma das duas seguintes.
-- Com mais de 22 jogadores no quadro, saem os de menor confiança; posições assim
-  descartadas não viram referência.
+- Com mais de 22 jogadores que passam nos limites acima, saem os de menor
+  confiança; posições assim descartadas não viram referência nem confirmam início,
+  e contam como `player_limit`. Árbitro convertido em jogador sem confiança vale 0.
 - Jogadores são renumerados a partir de 1; o id se mantém após lacunas e não é
   reciclado. Se forem necessários mais de 999, a etapa **falha** com
   `PlayerIdRangeError`, sem omitir ninguém em silêncio.

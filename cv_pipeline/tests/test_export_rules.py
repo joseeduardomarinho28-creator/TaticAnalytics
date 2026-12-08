@@ -192,6 +192,70 @@ class ExportRulesTest(unittest.TestCase):
         # A position that never gets exported cannot confirm a start either.
         self.assertEqual([None, None, 10.0, 10.1], run([80.0, 80.1, 10.0, 10.1], {2}))
 
+    def reasons_of(self, results, tracker_id):
+        return [
+            next((d.reason for d in f.discarded if d.track_id == tracker_id), None) for f in results
+        ]
+
+    def test_place_freed_by_a_jump_goes_to_a_consistent_player(self):
+        frames, confidence = [], {}
+        for index in range(1, 7):
+            entities = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+            if index in (3, 4):
+                entities[0] = player(1, 90.0, 60.0)
+            frames.append([*entities, player(99, 10.0)])
+            confidence.update({(index, n): 0.9 for n in range(1, 23)})
+            # Player 99 also outranks player 2 from frame 5 on.
+            confidence[index, 99] = 0.1
+            if index >= 5:
+                confidence[index, 2] = 0.05
+
+        results, report = self.apply(sequence(*frames), player_confidence=confidence)
+
+        self.assertEqual([22] * 6, [len(f.entities) for f in results])
+        self.assertEqual([PLAYER_LIMIT] * 2 + [None] * 4, self.reasons_of(results, 99))
+        self.assertEqual({PLAYER_LIMIT, SPEED_JUMP}, set(report.omitted))
+        self.assertEqual([], self.validate(results).errors)
+
+    def test_out_by_the_limit_is_not_reported_as_unconfirmed_start(self):
+        others = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+        confidence = {(i, n): 0.9 for i in (1, 2) for n in range(1, 23)}
+        confidence.update({(1, 99): 0.1, (2, 99): 0.1})
+        extra = [player(99, 10.0)]
+        frames = sequence([*others, *extra], [*others, *extra], extra, extra)
+
+        results, report = self.apply(frames, player_confidence=confidence)
+
+        self.assertEqual([PLAYER_LIMIT, PLAYER_LIMIT, None, None], self.reasons_of(results, 99))
+        self.assertEqual({PLAYER_LIMIT: {"player": 2}}, dict(report.omitted))
+
+    def test_start_that_only_the_limit_could_confirm_is_not_confirmed(self):
+        # Confirming x=10 with frame 3 would put frame 3 out by the limit, so it cannot.
+        others = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+        confidence = {(3, n): 0.9 for n in range(1, 23)}
+        confidence[3, 99] = 0.1
+        frames = sequence([player(99, 90.0)], [player(99, 10.0)], [*others, player(99, 10.0)])
+
+        results, _ = self.apply(frames, player_confidence=confidence)
+
+        self.assertEqual([None, SPEED_JUMP, SPEED_JUMP], self.reasons_of(results, 99))
+
+    def test_unrated_referee_turned_player_has_the_lowest_priority(self):
+        others = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+        frames = sequence(
+            [player(50, 10.0)],
+            [player(50, 10.0)],
+            [*others, EntityObservation(50, "referee", None, 10.0, 10.0)],
+        )
+        confidence = {(3, n): 0.1 for n in range(1, 23)}
+
+        results, _ = self.apply(frames, player_confidence=confidence)
+
+        self.assertIn(Discard(50, PLAYER_LIMIT, "player"), results[2].discarded)
+        for bad in (None, 1.5, float("nan")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "player 50 needs"):
+                self.apply(frames, player_confidence={**confidence, (3, 50): bad})
+
     def test_short_player_trails_get_no_id(self):
         frames = sequence(
             *([player(5, 10.0), *([player(8, 30.0)] if n < 2 else [])] for n in range(3)),
