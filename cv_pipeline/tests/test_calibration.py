@@ -11,17 +11,26 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from calibration import (
+    DEFAULT_MAX_LOO_ERROR_METRES,
+    DEFAULT_MAX_POINT_ERROR_METRES,
+    DEFAULT_RANSAC_THRESHOLD_METRES,
+    MIN_POINTS_FOR_LOO_CHECK,
     CalibrationPoint,
+    CalibrationResult,
     bbox_foot_to_metre,
     calculate_homography,
     field_geometry_issues,
+    find_discrepant_points,
     is_inside_field,
+    leave_one_out_errors,
     load_calibration,
+    metre_to_pixel,
     orientation_issues,
     pixel_geometry_issues,
     pixel_to_metre,
     save_calibration,
 )
+from field_model import FIELD_POINTS
 
 
 class CalibrationTest(unittest.TestCase):
@@ -187,6 +196,101 @@ class CalibrationTest(unittest.TestCase):
         self.assertTrue(pixel_geometry_issues(tiny_pixels, (1920, 1080)))
         wide_pixels = [(180.0, 140.0), (1820.0, 160.0), (1900.0, 980.0), (40.0, 960.0)]
         self.assertEqual([], pixel_geometry_issues(wide_pixels, (1920, 1080)))
+
+    def test_discrepant_points_detects_outlier_high_error_and_hidden_loo_error(self):
+        self.assertGreater(DEFAULT_RANSAC_THRESHOLD_METRES, 0.0)
+        self.assertGreater(DEFAULT_MAX_POINT_ERROR_METRES, 0.0)
+        self.assertGreater(DEFAULT_MAX_LOO_ERROR_METRES, 0.0)
+        self.assertGreaterEqual(MIN_POINTS_FOR_LOO_CHECK, 5)
+
+        metre_corners = np.float32([[0, 0], [105, 0], [105, 68], [0, 68]])
+        pixel_corners = np.float32(
+            [
+                [1920 * 0.12, 1080 * 0.18],
+                [1920 * 0.88, 1080 * 0.20],
+                [1920 * 0.94, 1080 * 0.86],
+                [1920 * 0.06, 1080 * 0.88],
+            ]
+        )
+        h_p2m = cv2.getPerspectiveTransform(pixel_corners, metre_corners)
+        names_8 = [
+            "top_left_corner",
+            "halfway_top",
+            "center_circle_top",
+            "center_circle_bottom",
+            "left_penalty_top_inner",
+            "left_penalty_bottom_inner",
+            "left_arc_top",
+            "left_arc_bottom",
+        ]
+        exact_clicks = [metre_to_pixel(h_p2m, *FIELD_POINTS[n].metre) for n in names_8]
+        exact_pts = [
+            CalibrationPoint.from_field_point(FIELD_POINTS[n], px)
+            for n, px in zip(names_8, exact_clicks, strict=True)
+        ]
+
+        # Clean 8-point calibration has zero discrepant points and small LOO errors.
+        clean = calculate_homography(exact_pts)
+        self.assertEqual([], find_discrepant_points(clean))
+        loos = leave_one_out_errors(exact_pts)
+        self.assertEqual(8, len(loos))
+        self.assertTrue(all(err is not None and err < 0.05 for err in loos))
+
+        # 1. Single RANSAC outlier with low overall RMSE (<= 1.0 m) must be flagged.
+        outlier_clicks = list(exact_clicks)
+        outlier_clicks[1] = (outlier_clicks[1][0] - 35.0, outlier_clicks[1][1] - 10.0)
+        outlier_pts = [
+            CalibrationPoint.from_field_point(FIELD_POINTS[n], px)
+            for n, px in zip(names_8, outlier_clicks, strict=True)
+        ]
+        outlier_res = calculate_homography(outlier_pts)
+        self.assertLessEqual(outlier_res.rmse_metres, 1.0)
+        self.assertGreaterEqual(sum(outlier_res.inliers), 4)
+        discrepant_out = find_discrepant_points(outlier_res)
+        self.assertTrue(any(d.name == "halfway_top" and d.is_outlier for d in discrepant_out))
+
+        # 2. All inliers & low RMSE, but individual error > max_point_error_metres must be flagged.
+        high_err = CalibrationResult(
+            matrix=clean.matrix,
+            points=clean.points,
+            errors_metres=(0.1, 1.45, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1),
+            inliers=(True,) * 8,
+            ransac_threshold_metres=DEFAULT_RANSAC_THRESHOLD_METRES,
+        )
+        self.assertLessEqual(high_err.rmse_metres, 1.0)
+        discrepant_err = find_discrepant_points(high_err, max_loo_error_metres=None)
+        self.assertEqual(1, len(discrepant_err))
+        self.assertEqual("halfway_top", discrepant_err[0].name)
+        self.assertFalse(discrepant_err[0].is_outlier)
+        self.assertAlmostEqual(1.45, discrepant_err[0].error_metres, places=2)
+
+        # 3. Hidden error: all 8 inliers, individual errors <= threshold, RMSE <= 1.0 m,
+        #    but LOO exposes the warped click on halfway_top.
+        hidden_clicks = list(exact_clicks)
+        hidden_clicks[1] = (hidden_clicks[1][0] - 35.0, hidden_clicks[1][1] + 20.0)
+        hidden_pts = [
+            CalibrationPoint.from_field_point(FIELD_POINTS[n], px)
+            for n, px in zip(names_8, hidden_clicks, strict=True)
+        ]
+        hidden_res = calculate_homography(hidden_pts)
+        self.assertTrue(all(hidden_res.inliers))
+        self.assertLessEqual(hidden_res.max_error_metres, DEFAULT_MAX_POINT_ERROR_METRES)
+        self.assertLessEqual(hidden_res.rmse_metres, 1.0)
+        discrepant_loo = find_discrepant_points(hidden_res)
+        self.assertTrue(
+            any(
+                d.name == "halfway_top"
+                and d.loo_error_metres is not None
+                and d.loo_error_metres > DEFAULT_MAX_LOO_ERROR_METRES
+                for d in discrepant_loo
+            )
+        )
+
+        # 4. Invalid (non-positive) thresholds raise ValueError.
+        with self.assertRaises(ValueError):
+            find_discrepant_points(clean, max_point_error_metres=0.0)
+        with self.assertRaises(ValueError):
+            find_discrepant_points(clean, max_loo_error_metres=-1.0)
 
 
 if __name__ == "__main__":

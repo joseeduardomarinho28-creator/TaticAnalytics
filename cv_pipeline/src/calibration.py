@@ -7,8 +7,9 @@ import json
 import os
 import tempfile
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 
 import cv2
@@ -18,6 +19,11 @@ from config import PitchConfig
 from field_model import FIELD_LENGTH, FIELD_POLYLINES, FIELD_WIDTH, FieldPoint
 
 _DEFAULT_PITCH = PitchConfig()
+
+DEFAULT_RANSAC_THRESHOLD_METRES = 1.25
+DEFAULT_MAX_POINT_ERROR_METRES = 1.25
+DEFAULT_MAX_LOO_ERROR_METRES = 3.0
+MIN_POINTS_FOR_LOO_CHECK = 7
 
 MIN_QUAD_TRIANGLE_AREA_M2 = 150.0
 MIN_SPAN_X_METRES = 12.0
@@ -77,7 +83,8 @@ class CalibrationResult:
 
 
 def calculate_homography(
-    points: Sequence[CalibrationPoint], ransac_threshold_metres: float = 1.0
+    points: Sequence[CalibrationPoint],
+    ransac_threshold_metres: float = DEFAULT_RANSAC_THRESHOLD_METRES,
 ) -> CalibrationResult:
     if len(points) < 4:
         raise ValueError("At least four calibration points are required")
@@ -293,6 +300,121 @@ def pixel_geometry_issues(
     return []
 
 
+@dataclass(frozen=True)
+class DiscrepantPoint:
+    """Calibration point flagged as outlier, above per-point error limit, or LOO-inconsistent."""
+
+    position: int
+    name: str
+    error_metres: float
+    limit_metres: float
+    is_outlier: bool
+    loo_error_metres: float | None = None
+    loo_limit_metres: float | None = None
+
+
+def leave_one_out_errors(
+    points: Sequence[CalibrationPoint],
+    *,
+    min_points: int = MIN_POINTS_FOR_LOO_CHECK,
+) -> tuple[float | None, ...]:
+    """Estimate each point's error (in metres) from a homography fitted without that point.
+
+    Returns ``None`` for points whose leave-one-out subset is degenerate (e.g., collinear)
+    or when ``len(points) < min_points``.
+    """
+    n = len(points)
+    if n < max(5, min_points):
+        return (None,) * n
+
+    pixels_all = np.asarray([pt.pixel for pt in points], dtype=np.float32)
+    metres_all = np.asarray([pt.metre for pt in points], dtype=np.float32)
+    errors: list[float | None] = []
+    for idx in range(n):
+        keep = [j for j in range(n) if j != idx]
+        sub_metres_list = [points[j].metre for j in keep]
+        if field_geometry_issues(sub_metres_list):
+            errors.append(None)
+            continue
+        sub_pixels = pixels_all[keep]
+        sub_metres = metres_all[keep]
+        if len(np.unique(sub_pixels, axis=0)) < 4 or len(np.unique(sub_metres, axis=0)) < 4:
+            errors.append(None)
+            continue
+        h_sub, _ = cv2.findHomography(sub_pixels, sub_metres, method=0)
+        if (
+            h_sub is None
+            or not np.isfinite(h_sub).all()
+            or abs(float(np.linalg.det(h_sub))) < 1e-12
+        ):
+            errors.append(None)
+            continue
+        sub_ws = [
+            float(h_sub[2, 0] * points[j].pixel[0] + h_sub[2, 1] * points[j].pixel[1] + h_sub[2, 2])
+            for j in keep
+        ]
+        if any(not isfinite(w) or abs(w) <= 1e-9 for w in sub_ws) or (
+            min(sub_ws) <= 0.0 < max(sub_ws)
+        ):
+            errors.append(None)
+            continue
+        pt = points[idx]
+        w_pt = float(h_sub[2, 0] * pt.pixel[0] + h_sub[2, 1] * pt.pixel[1] + h_sub[2, 2])
+        if not isfinite(w_pt) or abs(w_pt) <= 1e-9 or (w_pt * sub_ws[0] <= 0.0):
+            errors.append(float("inf"))
+            continue
+        pred_x, pred_y = pixel_to_metre(h_sub, pt.pixel[0], pt.pixel[1])
+        dist = float(np.hypot(pred_x - pt.metre[0], pred_y - pt.metre[1]))
+        errors.append(dist if isfinite(dist) else float("inf"))
+    return tuple(errors)
+
+
+def find_discrepant_points(
+    result: CalibrationResult,
+    *,
+    max_point_error_metres: float = DEFAULT_MAX_POINT_ERROR_METRES,
+    max_loo_error_metres: float | None = DEFAULT_MAX_LOO_ERROR_METRES,
+    min_points_for_loo: int = MIN_POINTS_FOR_LOO_CHECK,
+) -> list[DiscrepantPoint]:
+    """Return every calibration point flagged as outlier, above error limit, or LOO-discrepant."""
+    if not isfinite(max_point_error_metres) or max_point_error_metres <= 0:
+        raise ValueError("Max point error threshold must be a positive finite number")
+    if max_loo_error_metres is not None and (
+        not isfinite(max_loo_error_metres) or max_loo_error_metres <= 0
+    ):
+        raise ValueError("Max leave-one-out error threshold must be a positive finite number")
+
+    loo_values = (
+        leave_one_out_errors(result.points, min_points=min_points_for_loo)
+        if max_loo_error_metres is not None
+        else (None,) * len(result.points)
+    )
+    discrepant: list[DiscrepantPoint] = []
+    for pos, (point, error, inlier, loo_error) in enumerate(
+        zip(result.points, result.errors_metres, result.inliers, loo_values, strict=True)
+    ):
+        is_outlier = not inlier
+        exceeds_point = (not isfinite(error)) or error > max_point_error_metres
+        exceeds_loo = (
+            max_loo_error_metres is not None
+            and loo_error is not None
+            and ((not isfinite(loo_error)) or loo_error > max_loo_error_metres)
+        )
+        if is_outlier or exceeds_point or exceeds_loo:
+            discrepant.append(
+                DiscrepantPoint(
+                    position=pos,
+                    name=point.name,
+                    error_metres=float(error),
+                    limit_metres=float(max_point_error_metres),
+                    is_outlier=is_outlier,
+                    loo_error_metres=loo_error if exceeds_loo else None,
+                    loo_limit_metres=float(max_loo_error_metres) if exceeds_loo else None,
+                )
+            )
+    return discrepant
+
+
 def _ascii_label(text: str) -> str:
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
@@ -302,6 +424,7 @@ def draw_calibration_points(
     result: CalibrationResult,
     *,
     labels: dict[str, str] | None = None,
+    flagged_indices: Collection[int] | None = None,
 ) -> np.ndarray:
     """Draw clicked calibration points with their number and name for visual verification."""
     output = image.copy()
@@ -309,12 +432,14 @@ def draw_calibration_points(
     font = cv2.FONT_HERSHEY_SIMPLEX
     scale = 0.52
     thickness = 1
+    flagged = set(flagged_indices) if flagged_indices is not None else set()
     for idx, (point, inlier) in enumerate(zip(result.points, result.inliers, strict=True), start=1):
         px = round(point.pixel[0])
         py = round(point.pixel[1])
         if not (0 <= px < width and 0 <= py < height):
             continue
-        color = (0, 255, 0) if inlier else (0, 80, 255)
+        is_ok = inlier and ((idx - 1) not in flagged)
+        color = (0, 255, 0) if is_ok else (0, 80, 255)
         cv2.circle(output, (px, py), 6, (0, 0, 0), -1, cv2.LINE_AA)
         cv2.circle(output, (px, py), 4, color, -1, cv2.LINE_AA)
         cv2.drawMarker(output, (px, py), (0, 0, 0), cv2.MARKER_CROSS, 12, 1)

@@ -17,12 +17,21 @@ from calibrate_click import (
     compute_display_transform,
     resize_for_display,
 )
-from calibration import calculate_homography, draw_field_overlay, load_calibration
+from calibration import (
+    DEFAULT_MAX_LOO_ERROR_METRES,
+    DEFAULT_MAX_POINT_ERROR_METRES,
+    DEFAULT_RANSAC_THRESHOLD_METRES,
+    calculate_homography,
+    draw_field_overlay,
+    load_calibration,
+    metre_to_pixel,
+)
 from field_model import FIELD_POINTS
 from keyframes import (
     FIELD_MAP_FILENAME,
     POINT_CATALOG,
     POINT_DESCRIPTIONS,
+    build_parser,
     default_output_dir,
     evaluate_calibration,
     extract_keyframes,
@@ -365,9 +374,166 @@ class ExtractAndSessionTest(unittest.TestCase):
             ransac_threshold_metres=1.0,
         )
         issues = reliability_issues(bad, max_rmse_metres=1.0, min_inliers=4)
-        self.assertEqual(2, len(issues))
+        self.assertGreaterEqual(len(issues), 3)
         self.assertTrue(any("inliers" in item for item in issues))
         self.assertTrue(any("RMSE" in item for item in issues))
+        self.assertTrue(any("discrepante" in item.lower() for item in issues))
+
+    def test_reliability_issues_blocks_outlier_individual_error_and_loo_with_pt_guidance(self):
+        from calibration import CalibrationPoint, CalibrationResult
+
+        metre_corners = np.float32([[0, 0], [105, 0], [105, 68], [0, 68]])
+        pixel_corners = np.float32(
+            [
+                [1920 * 0.12, 1080 * 0.18],
+                [1920 * 0.88, 1080 * 0.20],
+                [1920 * 0.94, 1080 * 0.86],
+                [1920 * 0.06, 1080 * 0.88],
+            ]
+        )
+        h_p2m = cv2.getPerspectiveTransform(pixel_corners, metre_corners)
+        names_8 = [
+            "top_left_corner",
+            "halfway_top",
+            "center_circle_top",
+            "center_circle_bottom",
+            "left_penalty_top_inner",
+            "left_penalty_bottom_inner",
+            "left_arc_top",
+            "left_arc_bottom",
+        ]
+        exact_clicks = [metre_to_pixel(h_p2m, *FIELD_POINTS[n].metre) for n in names_8]
+
+        # Case A: 1 outlier with RMSE <= 1.0 m and 7/8 inliers -> blocks and names #5 halfway_top.
+        out_clicks = list(exact_clicks)
+        out_clicks[1] = (out_clicks[1][0] - 35.0, out_clicks[1][1] - 10.0)
+        image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        out_res, _ov, out_issues = evaluate_calibration(image, names_8, out_clicks)
+        self.assertLessEqual(out_res.rmse_metres, 1.0)
+        self.assertEqual(7, sum(out_res.inliers))
+        joined_out = " ".join(out_issues)
+        self.assertIn("#5", joined_out)
+        self.assertIn("halfway_top", joined_out)
+        self.assertIn("OUTLIER", joined_out)
+        self.assertIn("m", joined_out)
+        self.assertIn("R", joined_out)
+        self.assertIn("pule", joined_out.lower())
+
+        # Case B: All inliers & low RMSE, but 1 point exceeds max_point_error_metres.
+        exact_pts = tuple(
+            CalibrationPoint.from_field_point(FIELD_POINTS[n], px)
+            for n, px in zip(names_8, exact_clicks, strict=True)
+        )
+        clean = calculate_homography(exact_pts)
+        high_single = CalibrationResult(
+            matrix=clean.matrix,
+            points=clean.points,
+            errors_metres=(0.1, 1.60, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1),
+            inliers=(True,) * 8,
+            ransac_threshold_metres=DEFAULT_RANSAC_THRESHOLD_METRES,
+        )
+        err_issues = reliability_issues(high_single, image_size=(1920, 1080))
+        joined_err = " ".join(err_issues)
+        self.assertIn("#5", joined_err)
+        self.assertIn("halfway_top", joined_err)
+        self.assertIn("1.60", joined_err)
+        self.assertIn("R", joined_err)
+        self.assertIn("pule", joined_err.lower())
+
+        # Case C: Hidden error (all 8 inliers, each <= 1.25 m, RMSE <= 1.0 m, LOO > 3.0 m).
+        hidden_clicks = list(exact_clicks)
+        hidden_clicks[1] = (hidden_clicks[1][0] - 35.0, hidden_clicks[1][1] + 20.0)
+        hid_res, _hov, hid_issues = evaluate_calibration(image, names_8, hidden_clicks)
+        self.assertTrue(all(hid_res.inliers))
+        self.assertLessEqual(hid_res.max_error_metres, DEFAULT_MAX_POINT_ERROR_METRES)
+        joined_hid = " ".join(hid_issues)
+        self.assertIn("#5", joined_hid)
+        self.assertIn("halfway_top", joined_hid)
+        self.assertIn("R", joined_hid)
+        self.assertIn("pule", joined_hid.lower())
+
+    def test_session_blocks_accept_when_single_click_is_discrepant_despite_low_rmse(self):
+        out_dir = self.root / "discrepant_guard"
+        manifest_path = extract_keyframes(self.video_path, out_dir, frames=[1])
+
+        metre_corners = np.float32([[0, 0], [105, 0], [105, 68], [0, 68]])
+        pixel_corners = np.float32(
+            [
+                [self.WIDTH * 0.12, self.HEIGHT * 0.18],
+                [self.WIDTH * 0.88, self.HEIGHT * 0.20],
+                [self.WIDTH * 0.94, self.HEIGHT * 0.86],
+                [self.WIDTH * 0.06, self.HEIGHT * 0.88],
+            ]
+        )
+        h_p2m = cv2.getPerspectiveTransform(pixel_corners, metre_corners)
+        names_8 = [
+            "top_left_corner",
+            "halfway_top",
+            "center_circle_top",
+            "center_circle_bottom",
+            "left_penalty_top_inner",
+            "left_penalty_bottom_inner",
+            "left_arc_top",
+            "left_arc_bottom",
+        ]
+        good_clicks = [metre_to_pixel(h_p2m, *FIELD_POINTS[n].metre) for n in names_8]
+        bad_clicks = list(good_clicks)
+        # Displace #5 halfway_top (scaled to 320x180) so it becomes an OUTLIER with RMSE <= 1.0 m.
+        bad_clicks[1] = (bad_clicks[1][0] - 35.0 / 6.0, bad_clicks[1][1] - 10.0 / 6.0)
+
+        prompts = iter(["1, 5, 8, 9, 13, 14, 21, 22", ""])
+        click_calls = iter([("confirm", bad_clicks), ("confirm", good_clicks)])
+        seen_issues: list[list[str]] = []
+
+        def fake_review(_ov, res, issues, _hdr):
+            seen_issues.append(list(issues))
+            if len(seen_issues) == 1:
+                self.assertLessEqual(res.rmse_metres, 1.0)
+                self.assertGreaterEqual(sum(res.inliers), 4)
+            # Always tries to accept; discrepant attempt MUST be blocked and forced to redo.
+            return "accept"
+
+        run_session(
+            manifest_path,
+            prompt_fn=lambda _m: next(prompts),
+            preview_fn=lambda _i, _h: "continue",
+            click_fn=lambda _i, _p, _h: next(click_calls),
+            review_fn=fake_review,
+            show_map_fn=lambda: None,
+        )
+        self.assertEqual(2, len(seen_issues))
+        self.assertTrue(seen_issues[0])
+        joined = " ".join(seen_issues[0])
+        self.assertIn("#5", joined)
+        self.assertIn("halfway_top", joined)
+        self.assertIn("R", joined)
+        self.assertIn("pule", joined.lower())
+        self.assertEqual([], seen_issues[1])
+        _, manifest = load_manifest(manifest_path)
+        self.assertEqual("feito", manifest["keyframes"][0]["status"])
+
+    def test_cli_uses_calibration_threshold_constants_and_allows_overrides(self):
+        parser = build_parser()
+        defaults = parser.parse_args(["calibrate", "dummy"])
+        self.assertEqual(DEFAULT_RANSAC_THRESHOLD_METRES, defaults.ransac_threshold)
+        self.assertEqual(DEFAULT_MAX_POINT_ERROR_METRES, defaults.max_point_error)
+        self.assertEqual(DEFAULT_MAX_LOO_ERROR_METRES, defaults.max_loo_error)
+
+        custom = parser.parse_args(
+            [
+                "calibrate",
+                "dummy",
+                "--ransac-threshold",
+                "1.5",
+                "--max-point-error",
+                "1.1",
+                "--max-loo-error",
+                "2.5",
+            ]
+        )
+        self.assertEqual(1.5, custom.ransac_threshold)
+        self.assertEqual(1.1, custom.max_point_error)
+        self.assertEqual(2.5, custom.max_loo_error)
 
     def test_evaluate_calibration_rejects_mirrored_and_degenerate_and_draws_clicks(self):
         image = np.zeros((1080, 1920, 3), dtype=np.uint8)

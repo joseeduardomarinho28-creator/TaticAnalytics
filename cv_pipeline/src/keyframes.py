@@ -32,12 +32,17 @@ from calibrate_click import (
     show_zoomable_window_and_wait,
 )
 from calibration import (
+    DEFAULT_MAX_LOO_ERROR_METRES,
+    DEFAULT_MAX_POINT_ERROR_METRES,
+    DEFAULT_RANSAC_THRESHOLD_METRES,
     CalibrationPoint,
     CalibrationResult,
+    DiscrepantPoint,
     calculate_homography,
     draw_calibration_points,
     draw_field_overlay,
     field_geometry_issues,
+    find_discrepant_points,
     orientation_issues,
     pixel_geometry_issues,
     save_calibration,
@@ -522,11 +527,36 @@ def parse_point_selection(
     return names
 
 
+def _format_discrepant_point(item: DiscrepantPoint) -> str:
+    idx = NAME_TO_INDEX.get(item.name)
+    label = f"#{idx} {item.name}" if idx is not None else f"#{item.position + 1} {item.name}"
+    details: list[str] = []
+    if item.is_outlier:
+        details.append("OUTLIER")
+    if item.error_metres > item.limit_metres or not np.isfinite(item.error_metres):
+        details.append(f"erro {item.error_metres:.2f} m > {item.limit_metres:.2f} m")
+    else:
+        details.append(f"erro {item.error_metres:.2f} m")
+    if item.loo_error_metres is not None and item.loo_limit_metres is not None:
+        details.append(
+            f"ao excluir o ponto: {item.loo_error_metres:.2f} m > {item.loo_limit_metres:.2f} m"
+        )
+    return f"{label} ({', '.join(details)})"
+
+
+def _format_discrepant_issue(discrepant: Sequence[DiscrepantPoint]) -> str:
+    formatted = ", ".join(_format_discrepant_point(item) for item in discrepant)
+    prefix = "ponto discrepante" if len(discrepant) == 1 else "pontos discrepantes"
+    return f"{prefix}: {formatted} — refaça os cliques com R ou pule o quadro com P"
+
+
 def reliability_issues(
     result: CalibrationResult,
     *,
     max_rmse_metres: float = _DEFAULT_PITCH.max_rmse_metres,
     min_inliers: int = _DEFAULT_PITCH.min_inliers,
+    max_point_error_metres: float = DEFAULT_MAX_POINT_ERROR_METRES,
+    max_loo_error_metres: float | None = DEFAULT_MAX_LOO_ERROR_METRES,
     image_size: tuple[int, int] | None = None,
 ) -> list[str]:
     issues: list[str] = []
@@ -537,6 +567,13 @@ def reliability_issues(
         issues.append(
             f"RMSE de {result.rmse_metres:.3f} m acima do limite de {max_rmse_metres:.3f} m"
         )
+    discrepant = find_discrepant_points(
+        result,
+        max_point_error_metres=max_point_error_metres,
+        max_loo_error_metres=max_loo_error_metres,
+    )
+    if discrepant:
+        issues.append(_format_discrepant_issue(discrepant))
     issues.extend(orientation_issues(result))
 
     active = [point for point, inlier in zip(result.points, result.inliers, strict=True) if inlier]
@@ -553,9 +590,11 @@ def evaluate_calibration(
     names: Sequence[str],
     clicks: Sequence[tuple[float, float]],
     *,
-    ransac_threshold: float = 1.0,
+    ransac_threshold: float = DEFAULT_RANSAC_THRESHOLD_METRES,
     max_rmse_metres: float = _DEFAULT_PITCH.max_rmse_metres,
     min_inliers: int = _DEFAULT_PITCH.min_inliers,
+    max_point_error_metres: float = DEFAULT_MAX_POINT_ERROR_METRES,
+    max_loo_error_metres: float | None = DEFAULT_MAX_LOO_ERROR_METRES,
 ) -> tuple[CalibrationResult, np.ndarray, list[str]]:
     points = [
         CalibrationPoint.from_field_point(FIELD_POINTS[name], click)
@@ -563,14 +602,26 @@ def evaluate_calibration(
     ]
     result = calculate_homography(points, ransac_threshold)
     height, width = image.shape[:2]
+    discrepant = find_discrepant_points(
+        result,
+        max_point_error_metres=max_point_error_metres,
+        max_loo_error_metres=max_loo_error_metres,
+    )
     issues = reliability_issues(
         result,
         max_rmse_metres=max_rmse_metres,
         min_inliers=min_inliers,
+        max_point_error_metres=max_point_error_metres,
+        max_loo_error_metres=max_loo_error_metres,
         image_size=(width, height),
     )
     overlay = draw_field_overlay(image, result.matrix)
-    overlay = draw_calibration_points(overlay, result, labels=OVERLAY_LABELS)
+    overlay = draw_calibration_points(
+        overlay,
+        result,
+        labels=OVERLAY_LABELS,
+        flagged_indices={item.position for item in discrepant},
+    )
     return result, overlay, issues
 
 
@@ -678,13 +729,35 @@ def format_status_summary(manifest: dict[str, Any]) -> str:
     )
 
 
-def _print_errors(result: CalibrationResult, issues: Sequence[str]) -> None:
+def _print_errors(
+    result: CalibrationResult,
+    issues: Sequence[str],
+    *,
+    max_point_error_metres: float = DEFAULT_MAX_POINT_ERROR_METRES,
+    max_loo_error_metres: float | None = DEFAULT_MAX_LOO_ERROR_METRES,
+) -> None:
+    discrepant_by_pos = {
+        item.position: item
+        for item in find_discrepant_points(
+            result,
+            max_point_error_metres=max_point_error_metres,
+            max_loo_error_metres=max_loo_error_metres,
+        )
+    }
     print("\nErro por ponto (em metros):")
-    for point, error, inlier in zip(
-        result.points, result.errors_metres, result.inliers, strict=True
+    for pos, (point, error, inlier) in enumerate(
+        zip(result.points, result.errors_metres, result.inliers, strict=True)
     ):
         idx = NAME_TO_INDEX.get(point.name, 0)
-        flag = "inlier" if inlier else "OUTLIER"
+        item = discrepant_by_pos.get(pos)
+        if not inlier:
+            flag = "OUTLIER"
+        elif item is not None and item.loo_error_metres is not None:
+            flag = f"DISCREPANTE (LOO {item.loo_error_metres:.2f} m)"
+        elif item is not None:
+            flag = f"DISCREPANTE (> {item.limit_metres:.2f} m)"
+        else:
+            flag = "inlier"
         print(f"  #{idx:2d} {point.name:34} {error:6.3f} m  {flag}")
     print(
         f"RMSE: {result.rmse_metres:.3f} m | Máximo: {result.max_error_metres:.3f} m | "
@@ -706,9 +779,11 @@ def run_session(
     include_skipped: bool = False,
     include_rejected: bool = False,
     allow_four: bool = False,
-    ransac_threshold: float = 1.0,
+    ransac_threshold: float = DEFAULT_RANSAC_THRESHOLD_METRES,
     max_rmse_metres: float = _DEFAULT_PITCH.max_rmse_metres,
     min_inliers: int = _DEFAULT_PITCH.min_inliers,
+    max_point_error_metres: float = DEFAULT_MAX_POINT_ERROR_METRES,
+    max_loo_error_metres: float | None = DEFAULT_MAX_LOO_ERROR_METRES,
     max_display_size: tuple[int, int] | None = None,
     prompt_fn: Callable[[str], str] = input,
     preview_fn: Callable[[np.ndarray, str], str] | None = None,
@@ -932,6 +1007,8 @@ def run_session(
                         ransac_threshold=ransac_threshold,
                         max_rmse_metres=max_rmse_metres,
                         min_inliers=min_inliers,
+                        max_point_error_metres=max_point_error_metres,
+                        max_loo_error_metres=max_loo_error_metres,
                     )
                 except ValueError as error:
                     reason = f"homografia inválida: {error}"
@@ -967,7 +1044,12 @@ def run_session(
                         return _pause()
                     continue
 
-                _print_errors(result, issues)
+                _print_errors(
+                    result,
+                    issues,
+                    max_point_error_metres=max_point_error_metres,
+                    max_loo_error_metres=max_loo_error_metres,
+                )
                 while True:
                     decision = review(overlay, result, issues, header)
                     if decision == "accept" and issues:
@@ -1109,9 +1191,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Permitir 4 ou 5 pontos (NÃO recomendado: 4 pontos sempre dão RMSE 0)",
     )
-    calib.add_argument("--ransac-threshold", type=float, default=1.0)
+    calib.add_argument("--ransac-threshold", type=float, default=DEFAULT_RANSAC_THRESHOLD_METRES)
     calib.add_argument("--max-rmse", type=float, default=_DEFAULT_PITCH.max_rmse_metres)
     calib.add_argument("--min-inliers", type=int, default=_DEFAULT_PITCH.min_inliers)
+    calib.add_argument(
+        "--max-point-error",
+        type=float,
+        default=DEFAULT_MAX_POINT_ERROR_METRES,
+        help="Erro individual máximo permitido por ponto em metros",
+    )
+    calib.add_argument(
+        "--max-loo-error",
+        type=float,
+        default=DEFAULT_MAX_LOO_ERROR_METRES,
+        help="Erro máximo em metros ao excluir um ponto por vez (com 7-8 pontos)",
+    )
     calib.add_argument("--max-display-width", type=int, help="Largura máxima da janela em pixels")
     calib.add_argument("--max-display-height", type=int, help="Altura máxima da janela em pixels")
 
@@ -1170,6 +1264,8 @@ def main(argv: list[str] | None = None) -> int:
             ransac_threshold=args.ransac_threshold,
             max_rmse_metres=args.max_rmse,
             min_inliers=args.min_inliers,
+            max_point_error_metres=args.max_point_error,
+            max_loo_error_metres=args.max_loo_error,
             max_display_size=max_size,
         )
         return 0

@@ -19,7 +19,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from calibration import CalibrationPoint, calculate_homography, draw_field_overlay, save_calibration
+from calibration import (
+    DEFAULT_RANSAC_THRESHOLD_METRES,
+    CalibrationPoint,
+    calculate_homography,
+    draw_field_overlay,
+    save_calibration,
+)
 from field_model import FIELD_POINTS
 
 WINDOW = "TaticAnalytics calibration"
@@ -654,7 +660,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--overlay-output", help="Optional path for the visual verification image")
     parser.add_argument("--frame-index", type=int, default=1)
     parser.add_argument("--points", help="Comma-separated field point names; prompts when omitted")
-    parser.add_argument("--ransac-threshold", type=float, default=1.0)
+    parser.add_argument("--ransac-threshold", type=float, default=DEFAULT_RANSAC_THRESHOLD_METRES)
     parser.add_argument(
         "--allow-four",
         action="store_true",
