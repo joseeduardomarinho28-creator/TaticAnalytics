@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
+import com.taticanalytics.frontend.client.ApiClientException;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
@@ -243,6 +245,58 @@ class RankingLoaderTest {
         assertNull(cancelling.result);
     }
 
+    @Test
+    void abortsRemainingStatisticsRequestsOnUnavailableMatchAfterEarlierFailure() {
+        String matchId = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
+        RuntimeException firstError = ApiClientException.httpError(
+                URI.create("http://127.0.0.1/api/v1/analytics/player/1/stats?matchId=" + matchId), 503, null, "{}");
+        RuntimeException unavailable = ApiClientException.httpError(
+                URI.create("http://127.0.0.1/api/v1/analytics/player/2/stats?matchId=" + matchId), 404, null, "{}");
+        source.entities = List.of(player(1), player(2), player(3), player(4));
+        source.statsFailures.put(1, firstError);
+        source.statsFailures.put(2, unavailable);
+        source.distances.putAll(Map.of(3, 12.0, 4, 20.0));
+
+        loader.load(recorder);
+        runner.calls.get(0).complete(); // list -> submits players 1 and 2
+        assertEquals(3, runner.calls.size());
+
+        runner.calls.get(1).complete(); // player 1 fails 503 -> submits player 3
+        assertEquals(4, runner.calls.size());
+        assertNull(recorder.unavailableMatch);
+
+        runner.calls.get(2).complete(); // player 2 fails 404 -> aborts load, cancels player 3, never requests player 4
+        assertSame(unavailable, recorder.unavailableMatch);
+        assertNull(recorder.result);
+        assertFalse(loader.isLoading());
+        assertFalse(runner.calls.get(2).cancelled);
+        assertTrue(runner.calls.get(3).cancelled);
+        assertEquals(4, runner.calls.size(), "Player 4 must not be requested after 404");
+
+        // Late queued callback for cancelled player 3 is ignored.
+        runner.calls.get(3).complete();
+        assertNull(recorder.result);
+        assertEquals(4, runner.calls.size());
+    }
+
+    @Test
+    void treatsNotFoundWithoutMatchIdAsRegularStatisticsFailure() {
+        RuntimeException sampleNotFound = ApiClientException.httpError(
+                URI.create("http://127.0.0.1/api/v1/analytics/player/1/stats"), 404, null, "{}");
+        source.entities = List.of(player(1), player(2));
+        source.statsFailures.put(1, sampleNotFound);
+        source.distances.put(2, 15.0);
+
+        loader.load(recorder);
+        runner.completeAll();
+
+        assertNull(recorder.unavailableMatch);
+        assertNotNull(recorder.result);
+        assertEquals(1, recorder.result.failed());
+        assertSame(sampleNotFound, recorder.result.firstFailure());
+        assertEquals(List.of(2, 1), recorder.rankedIds());
+    }
+
     private static TrackedEntitySummary player(int id) {
         return new TrackedEntitySummary(id, "player", 1, 5);
     }
@@ -251,6 +305,7 @@ class RankingLoaderTest {
         private List<TrackedEntitySummary> entities = List.of();
         private RuntimeException listFailure;
         private final Map<Integer, Double> distances = new HashMap<>();
+        private final Map<Integer, RuntimeException> statsFailures = new HashMap<>();
         private final List<Integer> requestedIds = new ArrayList<>();
 
         @Override
@@ -264,6 +319,10 @@ class RankingLoaderTest {
         @Override
         public PlayerStats getPlayerStats(int playerId) {
             requestedIds.add(playerId);
+            RuntimeException failure = statsFailures.get(playerId);
+            if (failure != null) {
+                throw failure;
+            }
             Double distance = distances.get(playerId);
             if (distance == null) {
                 throw new IllegalStateException("No stats for " + playerId);
@@ -320,6 +379,7 @@ class RankingLoaderTest {
         final List<String> progress = new ArrayList<>();
         RankingLoader.Result result;
         Throwable listFailure;
+        Throwable unavailableMatch;
 
         @Override
         public void onProgress(int completed, int total) {
@@ -334,6 +394,11 @@ class RankingLoaderTest {
         @Override
         public void onListFailure(Throwable error) {
             listFailure = error;
+        }
+
+        @Override
+        public void onUnavailableMatch(Throwable error) {
+            unavailableMatch = error;
         }
 
         List<Integer> rankedIds() {

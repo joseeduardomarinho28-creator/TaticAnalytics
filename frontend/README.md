@@ -182,7 +182,7 @@ Falhas locais lançam `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LAR
 
 Após uma resposta 201 válida, o dashboard abre automaticamente na partida enviada e o seletor recebe o foco quando os jogadores chegam. Se a abertura falhar, **Abrir dashboard** tenta abrir a partida confirmada e **Voltar** retorna à seleção anterior. A tela inicial e a análise do jogador exibem o identificador da partida. A lista de jogadores, as estatísticas e o mapa de calor usam esse mesmo `matchId`. Nas duas telas, **Voltar para a partida de amostra** troca a seleção e cancela as consultas anteriores. Em janelas baixas, a tela inicial ganha rolagem vertical.
 
-O Core mantém até quatro partidas enviadas em memória. Uma partida desconhecida, removida ou perdida após reiniciar o servidor retorna HTTP 404. A interface indica que é preciso enviar o arquivo novamente ou voltar para a amostra. Os painéis de posse por jogador, posse por time (TA-95) e ranking de distância aguardam integração com a navegação do dashboard.
+O Core mantém até quatro partidas enviadas em memória. Uma partida desconhecida, removida ou perdida após reiniciar o servidor retorna HTTP 404. A interface indica que é preciso enviar o arquivo novamente ou voltar para a amostra. Os painéis **Posse por jogador**, **Posse por time** e **Ranking de distância** são acessíveis a partir da tela inicial via `SceneManager` (`showPlayerPossession()`, `showTeamPossession()` e `showDistanceRanking()`), usam o mesmo `matchId` selecionado e oferecem **Voltar** e **Voltar para a partida de amostra**.
 
 ```sh
 mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
@@ -197,9 +197,10 @@ Execute cada classe de janela em sua própria invocação Maven, em uma sessão 
 ```sh
 mvn -f frontend/pom.xml "-Dtest=DashboardNavigationIT" test
 mvn -f frontend/pom.xml "-Dtest=MatchDashboardViewIT" test
+mvn -f frontend/pom.xml "-Dtest=PanelNavigationIT" test
 ```
 
-`DashboardNavigationIT` verifica o foco, a rolagem da Home e a recuperação do HTTP 404 na Home e na análise. `MatchDashboardViewIT` verifica a transição automática, o cancelamento, a saída com uma resposta enfileirada e a recuperação de falha de navegação contra um stub em loopback. Com `"-DmatchDashboard.test.backend.url=http://127.0.0.1:<porta>"`, ele também verifica os dados da partida enviada e a volta para a amostra após expulsão. Use uma instância descartável do Core, pois o cenário registra partidas adicionais.
+`DashboardNavigationIT` verifica o foco, a rolagem da Home e a recuperação do HTTP 404 na Home e na análise. `MatchDashboardViewIT` verifica a transição automática, o cancelamento, a saída com uma resposta enfileirada e a recuperação de falha de navegação contra um stub em loopback. Com `"-DmatchDashboard.test.backend.url=http://127.0.0.1:<porta>"`, ele também verifica os dados da partida enviada e a volta para a amostra após expulsão. `PanelNavigationIT` verifica a navegação da tela inicial para **Posse por jogador**, **Posse por time** e **Ranking de distância** (amostra, partida enviada, retry local, cancelamento ao voltar, HTTP 404 e janelas pequenas); com `"-DpanelNavigation.test.backend.url=http://127.0.0.1:<porta>"`, exercita os três painéis contra um Core descartável. Use uma instância descartável do Core, pois o cenário registra partidas adicionais.
 
 ### Mensagens de erro e validação com o backend
 
@@ -221,7 +222,7 @@ A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não
 
 ## Ranking de distância
 
-`src/main/resources/fxml/ranking/distance-ranking.fxml` (controller `com.taticanalytics.frontend.ranking.DistanceRankingController`) é um painel reutilizável, carregado diretamente ou por `fx:include`. Ele **ainda não tem entrada na navegação** da aplicação. Nada é consultado até o usuário clicar em **Carregar ranking** ou o hospedeiro chamar `load()`. Cancelar, ocultar o painel ou fechar a janela descarta a carga pendente.
+`src/main/resources/fxml/ranking/distance-ranking.fxml` (controller `com.taticanalytics.frontend.ranking.DistanceRankingController`) é um painel reutilizável, carregado diretamente ou por `fx:include` e acessível pelo dashboard em `distance-ranking-screen.fxml` (`SceneManager.showDistanceRanking()`). Quando usado isoladamente, nada é consultado até o usuário clicar em **Carregar ranking** ou o hospedeiro chamar `load()`; pela tela do dashboard, o carregamento inicia ao exibir a tela usando o cliente da partida selecionada. Cancelar, ocultar o painel ou fechar a janela descarta a carga pendente.
 
 A tabela fica dentro do `DataStateView` `rankingState`, e o controller define a ação de **Tentar novamente** em Java com `setOnRetry`:
 
@@ -230,10 +231,11 @@ A tabela fica dentro do `DataStateView` `rankingState`, e o controller define a 
 | Antes da primeira carga ou após cancelar | Conteúdo, com a tabela vazia. |
 | Lista ou estatísticas em andamento | Carregamento, com a barra de progresso acima e sem o indicador giratório. |
 | Lista sem jogadores | Vazio. |
-| Falha na lista de jogadores | Falha, com **Tentar novamente**, que refaz a carga do ranking. |
-| Falha em parte ou em todas as estatísticas | Conteúdo: os jogadores afetados aparecem como `Falha ao carregar` e sem posição. O resumo informa a quantidade e a primeira causa (só ela é registrada no console), e **Carregar ranking** repete a carga inteira. |
+| Falha na lista de jogadores (exceto HTTP 404 de partida enviada) | Falha, com **Tentar novamente**, que refaz a carga do ranking. |
+| Falha em parte ou em todas as estatísticas (exceto HTTP 404 de partida enviada) | Conteúdo: os jogadores afetados aparecem como `Falha ao carregar` e sem posição. O resumo informa a quantidade e a primeira causa (só ela é registrada no console), e **Carregar ranking** repete a carga inteira. |
+| Partida enviada indisponível (HTTP 404 na lista ou em qualquer estatística) | Falha, sem **Tentar novamente**, tabela limpa e **Carregar ranking** desabilitado; as estatísticas pendentes são interrompidas. |
 
-Quando a altura é insuficiente, o painel ganha rolagem vertical. Após uma falha na lista, ele rola o necessário para mostrar **Tentar novamente**.
+Quando a altura é insuficiente, o painel ganha rolagem vertical. No estado de falha, ele rola o necessário para mostrar a mensagem e, quando presente, **Tentar novamente**.
 
 O teste de janela usa um servidor local de loopback. Rode-o a partir da raiz do clone, em uma sessão gráfica de teste e em uma invocação própria do Maven. Acrescente `"-Dta99.snapshot-dir=<pasta temporária>"` para salvar PNGs. A abertura desse FXML no Scene Builder não foi verificada.
 

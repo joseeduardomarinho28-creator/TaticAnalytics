@@ -238,6 +238,16 @@ public class HomeController {
     }
 
     @FXML
+    private void handleDistanceRanking() {
+        try {
+            sceneManager.showDistanceRanking();
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open distance ranking.", error);
+            navigationError.setText(text("navigation.distanceRanking.error"));
+        }
+    }
+
+    @FXML
     private void handleAnalyze() {
         TrackedEntitySummary player = playerSelector.getValue();
         if (player == null) {

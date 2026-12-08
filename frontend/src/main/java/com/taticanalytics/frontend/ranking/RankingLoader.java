@@ -10,6 +10,7 @@ import java.util.Queue;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
@@ -50,6 +51,9 @@ final class RankingLoader {
 
         /** The player list itself could not be loaded. */
         void onListFailure(Throwable error);
+
+        /** The selected uploaded match became unavailable (HTTP 404), aborting remaining requests. */
+        void onUnavailableMatch(Throwable error);
     }
 
     /**
@@ -179,6 +183,12 @@ final class RankingLoader {
 
         private void failedToLoad(TrackedEntitySummary player, Throwable error) {
             if (current != this) {
+                return;
+            }
+            if (ApiErrorTranslator.isUnavailableMatch(error)) {
+                inFlight.remove(player.id());
+                cancel();
+                listener.onUnavailableMatch(error);
                 return;
             }
             failed++;

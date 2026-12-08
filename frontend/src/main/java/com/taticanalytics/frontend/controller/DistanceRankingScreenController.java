@@ -1,0 +1,91 @@
+package com.taticanalytics.frontend.controller;
+
+import static com.taticanalytics.frontend.text.UiText.text;
+
+import java.io.IOException;
+
+import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.ranking.DistanceRankingController;
+
+import javafx.beans.value.ObservableValue;
+import javafx.fxml.FXML;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.VBox;
+import javafx.stage.Window;
+
+public class DistanceRankingScreenController {
+    private static final System.Logger LOGGER = System.getLogger(DistanceRankingScreenController.class.getName());
+
+    @FXML
+    private VBox screenRoot;
+    @FXML
+    private Label matchLabel;
+    @FXML
+    private Button sampleButton;
+    @FXML
+    private Label navigationError;
+    @FXML
+    private ScrollPane distanceRanking;
+    @FXML
+    private DistanceRankingController distanceRankingController;
+
+    private SceneManager sceneManager;
+    private ObservableValue<Boolean> showing;
+    private boolean configured;
+    private boolean initialLoadStarted;
+
+    @FXML
+    private void initialize() {
+        navigationError.visibleProperty().bind(navigationError.textProperty().isNotEmpty());
+        navigationError.managedProperty().bind(navigationError.visibleProperty());
+        sampleButton.managedProperty().bind(sampleButton.visibleProperty());
+        distanceRanking.setMinHeight(0.0);
+
+        showing = screenRoot.sceneProperty()
+                .flatMap(Scene::windowProperty)
+                .flatMap(Window::showingProperty)
+                .orElse(false);
+        showing.addListener((observable, wasShowing, isShowing) -> {
+            if (isShowing && configured && !initialLoadStarted) {
+                initialLoadStarted = true;
+                distanceRankingController.load();
+            }
+        });
+    }
+
+    public void configure(SceneManager sceneManager, String matchId) {
+        this.sceneManager = sceneManager;
+        this.configured = true;
+        this.initialLoadStarted = false;
+        matchLabel.setText(HomeController.formatMatch(matchId));
+        sampleButton.setVisible(matchId != null);
+        distanceRankingController.setApiClientSupplier(() -> sceneManager.apiClient().forMatch(matchId));
+        if (showing.getValue()) {
+            initialLoadStarted = true;
+            distanceRankingController.load();
+        }
+    }
+
+    @FXML
+    private void handleSample() {
+        try {
+            sceneManager.showDashboard(null);
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
+            navigationError.setText(text("navigation.sample.error"));
+        }
+    }
+
+    @FXML
+    private void handleBack() {
+        try {
+            sceneManager.showHome();
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to return to Home.", error);
+            navigationError.setText(text("navigation.home.error"));
+        }
+    }
+}

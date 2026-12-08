@@ -7,6 +7,7 @@ import java.net.URL;
 import java.util.List;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.controller.DistanceRankingScreenController;
 import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.MatchUploadController;
 import com.taticanalytics.frontend.controller.PlayerAnalysisController;
@@ -84,6 +85,10 @@ public class SceneManager {
         show("/fxml/team-possession-screen.fxml");
     }
 
+    public void showDistanceRanking() throws IOException {
+        show("/fxml/distance-ranking-screen.fxml");
+    }
+
     private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId)
             throws IOException {
         if (fxmlPath == null || fxmlPath.isBlank()) {
@@ -117,6 +122,8 @@ public class SceneManager {
             possession.configure(this, matchId, playerId);
         } else if (loader.getController() instanceof TeamPossessionScreenController teamPossession) {
             teamPossession.configure(this, matchId);
+        } else if (loader.getController() instanceof DistanceRankingScreenController ranking) {
+            ranking.configure(this, matchId);
         }
 
         Scene scene = stage.getScene();

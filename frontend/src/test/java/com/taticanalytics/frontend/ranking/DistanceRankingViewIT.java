@@ -39,6 +39,7 @@ import java.util.logging.Logger;
 
 import javax.imageio.ImageIO;
 
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
@@ -129,6 +130,7 @@ class DistanceRankingViewIT {
             verifyUnconfirmedZeroGetsNoPodiumOrPosition(stage, server);
             verifyEmptyAndListFailure(stage, server);
             verifyTotalStatisticsFailureKeepsTheRows(stage, server);
+            verifyUnavailableMatchAfterEarlierStatsFailureAbortsRemainingRequests(stage, server);
             verifySmallScene(stage, server, 200);
             verifySmallScene(stage, server, 300);
             LOGGED.clear();
@@ -451,6 +453,55 @@ class DistanceRankingViewIT {
         await(view, () -> !button(view, "#loadButton").isDisabled(), "repeated load finished");
         onFx(() -> {
             assertEquals(text("ranking.loaded", 1), status(view));
+            return null;
+        });
+    }
+
+    private static void verifyUnavailableMatchAfterEarlierStatsFailureAbortsRemainingRequests(
+            Stage stage, ServerSocket server) throws Exception {
+        LOGGED.clear();
+        String matchId = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
+        String baseUrl = "http://" + InetAddress.getLoopbackAddress().getHostAddress() + ":" + server.getLocalPort();
+        AnalyticsApiClient matchClient = new AnalyticsApiClient(AnalyticsApiConfig.of(baseUrl)).forMatch(matchId);
+
+        Parent view = onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(
+                    DistanceRankingViewIT.class.getResource("/fxml/ranking/distance-ranking.fxml"), UiText.resources());
+            Parent loaded = loader.load();
+            DistanceRankingController controller = loader.getController();
+            controller.setApiClient(matchClient);
+            stage.setScene(new Scene(loaded, 800, 600));
+            stage.show();
+            return loaded;
+        });
+        fire(view, "#loadButton");
+        try (Request list = accept(server, LIST_PATH + "?matchId=" + matchId)) {
+            list.respond("200 OK", """
+                    [{"id":1,"type":"player","team_id":1,"frame_count":4},
+                     {"id":2,"type":"player","team_id":2,"frame_count":4},
+                     {"id":3,"type":"player","team_id":1,"frame_count":4},
+                     {"id":4,"type":"player","team_id":2,"frame_count":4}]
+                    """);
+        }
+        try (Request first = accept(server); Request second = accept(server)) {
+            assertTrue(first.path.contains("matchId=" + matchId), first.path);
+            assertTrue(second.path.contains("matchId=" + matchId), second.path);
+            first.respond("503 Service Unavailable", "{}");
+            try (Request third = accept(server)) {
+                assertTrue(third.path.contains("matchId=" + matchId), third.path);
+                second.respond("404 Not Found", "{}");
+                third.assertClosedByClient("unavailable match 404 on statistics");
+            }
+        }
+        assertNoRequest(server);
+        awaitStatus(view, text("match.unavailable"));
+        onFx(() -> {
+            assertState(view, State.ERROR, text("match.unavailable"));
+            assertFalse(retry(view).isVisible());
+            assertTrue(button(view, "#loadButton").isDisabled());
+            assertTrue(button(view, "#cancelButton").isDisabled());
+            assertTrue(table(view).getItems().isEmpty());
+            assertEquals(1, LOGGED.size(), "Unavailable match is logged once");
             return null;
         });
     }
