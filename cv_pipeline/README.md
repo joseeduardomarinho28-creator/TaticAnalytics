@@ -381,17 +381,36 @@ pelo Ultralytics. O diretório do JSON não altera a resolução dos caminhos.
 `src/track_video.py` executa o rastreamento no vídeo inteiro com `open_frames` e
 `FrameMask` (`src/video_io.py`), `Detection`/`Track`/`TrackState` (`src/models.py`)
 e `PipelineConfig` (`src/config.py`). O detector é injetado para que os testes
-rodem sem `torch`, sem pesos e sem rede. O módulo reinicia o estado interno do
-tracker entre chamadas com o mesmo detector, valida todos os caminhos de escrita
-(`--output` e `--summary-json`) contra todas as entradas (`--video`, `--config`,
-pesos e YAML do tracker) e entre si antes de carregar o detector ou abrir
-arquivos, grava o vídeo e o resumo JSON em arquivos temporários com substituição
-atômica no sucesso, aplica `--ignore-rect` antes da inferência, confirma trilhas
-apenas após `min_confirmed_frames` quadros consecutivos e desenha somente trilhas
-confirmadas no vídeo anotado (`total_observations` e as contagens de trilhas por
-quadro no resumo incluem também as observações tentativas não desenhadas). Não
-filtra pessoas fora do campo (TA-108), não interpola a bola (TA-56), não renumera
-IDs (TA-122) nem exporta o JSON do contrato v1.
+rodem sem `torch`, sem pesos e sem rede. As classes rastreadas são derivadas dos
+nomes expostos pelo modelo carregado — sem depender de índices fixos COCO —
+aceitando tanto COCO (`person`, `sports ball`) quanto pesos de futebol
+(`ball`, `goalkeeper`, `player`, `referee`), onde `goalkeeper`, `player` e
+`referee` são tratados como pessoas (limiar `person_confidence` e ponto dos pés)
+e `ball`/`sports ball` como bola (`ball_confidence` e centro da caixa). Se o
+modelo não expuser nenhuma classe de pessoa suportada (por exemplo, um modelo
+exclusivo de bola), a execução falha antes do processamento listando as classes
+do modelo. O módulo reinicia o estado interno do tracker entre chamadas com o
+mesmo detector, valida todos os caminhos de escrita (`--output` e
+`--summary-json`) contra todas as entradas (`--video`, `--config`, pesos e YAML
+do tracker), contra destinos inválidos e entre si antes de carregar o detector ou
+abrir arquivos, grava o vídeo e o resumo JSON em arquivos temporários com
+substituição atômica no sucesso, aplica `--ignore-rect` antes da inferência,
+confirma trilhas apenas após `min_confirmed_frames` quadros consecutivos e
+desenha somente trilhas confirmadas no vídeo anotado (`total_observations` e as
+contagens de trilhas por quadro no resumo incluem também as observações
+tentativas não desenhadas).
+
+**Limitações fora do escopo da TA-55:**
+- **Caixas duplicadas de classes diferentes:** nos pesos de futebol, se o detector
+  emitir duas caixas sobrepostas para o mesmo indivíduo com classes distintas
+  (por exemplo, `player` e `goalkeeper` ou `referee`), o módulo não faz
+  deduplicação entre classes.
+- **Detector de bola dedicado (`weights.ball`):** `track_video.py` usa apenas o
+  modelo principal (`--model` ou `weights.person`) e não combina um segundo
+  detector dedicado de bola (que fica para a TA-56 / integração da alternativa C).
+- Também ficam fora desta etapa a filtragem de pessoas fora do campo (TA-108),
+  a interpolação da bola (TA-56), a renumeração de IDs (TA-122) e a exportação
+  do JSON do contrato v1.
 
 A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
 declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
