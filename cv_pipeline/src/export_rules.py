@@ -3,19 +3,23 @@
 The contract v1 and ``validate_output`` stay unchanged: whatever would break them is
 left out, never moved, interpolated or invented. The limits come from the validator.
 
-Identity is ``(type, tracker_id)``; the ball is a single identity whatever its tracker
-id. A reused tracker id, even after a gap, is still the same identity.
+Identity is ``tracker_id`` for people (players and referees) and a single one for the
+ball. A reused tracker id, even after a gap, is still the same identity.
 
-1. Positions the exporter would discard as outside the field are omitted first.
-2. Speed: each position is compared with the last *accepted* one of its identity over
-   the time elapsed between them, so a rejected position never becomes a reference
-   and the allowed distance grows while a trail is rejected. The first reference is
-   the earliest position that one of the next two observations agrees with; positions
-   before it are omitted. When none is ever confirmed, the first one is the reference.
-3. Players above the limit lose the lowest confidence ones (ties: higher tracker id).
-4. Players are renumbered 1, 2, ... by first export, below the referee range. Ids are
-   never recycled: once the range is full, new identities are omitted. Referees keep
-   their tracker id, which the exporter offsets into their own range.
+1. Each person gets one type for the whole sequence: the majority of its observations
+   (tie: player). An observation turned into a player takes the track's usual team.
+2. Positions the exporter would discard as outside the field are omitted.
+3. Player tracks with fewer than ``min_player_trail_frames`` positions are omitted.
+4. Ball speed: compared only with the ball detected in the immediately previous frame.
+5. Player and referee speed: compared with the last *exported* position of the identity
+   over the elapsed time. The first reference is the earliest position that one of the
+   next two observations agrees with; positions before it are omitted. When none is
+   ever confirmed, the first one is the reference. Positions that cannot make the
+   player limit of their frame take no part in this choice.
+6. Players above the limit lose the lowest confidence ones (ties: higher tracker id).
+7. Players are renumbered 1, 2, ... by first export, below the referee range. Ids are
+   never recycled: running out raises ``PlayerIdRangeError``. Referees keep their
+   tracker id, which the exporter offsets into their own range.
 """
 
 from __future__ import annotations
@@ -24,26 +28,45 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from math import hypot, isfinite
+from numbers import Real
 
-from exporter import DEFAULT_CLAMP_TOLERANCE_METRES, EntityObservation, exported_position
+from config import ExportConfig
+from exporter import (
+    DEFAULT_CLAMP_TOLERANCE_METRES,
+    ENTITY_TYPES,
+    EntityObservation,
+    exported_position,
+)
 from models import Discard, FrameResult
 from validate_output import MAX_PLAYERS_PER_FRAME, MAX_SPEED_KMH, REFEREE_ID_BASE
 
 OUTSIDE_FIELD = "outside_field"
+SHORT_TRAIL = "short_trail"
 SPEED_JUMP = "speed_jump"
 UNCONFIRMED_START = "unconfirmed_start"
 PLAYER_LIMIT = "player_limit"
-ID_RANGE_FULL = "player_id_range_full"
 _CONFIRMATION_WINDOW = 2
 _MAX_PLAYER_ID = REFEREE_ID_BASE - 1
+_BALL = ("ball", 0)
+
+_Slot = tuple[int, int]  # (frame position, entity position)
+_Point = tuple[float, float]
+
+
+class PlayerIdRangeError(ValueError):
+    """Raised when the sequence needs more player ids than the contract range holds."""
 
 
 @dataclass(frozen=True, slots=True)
 class ExportRulesReport:
-    """Omissions as ``{reason: {entity type: count}}`` and the player id mapping."""
+    """Omissions as ``{reason: {entity type: count}}`` and the player id mapping.
+
+    ``retyped`` counts observations whose type was changed to their track's majority.
+    """
 
     omitted: Mapping[str, Mapping[str, int]]
     player_ids: Mapping[int, int]
+    retyped: int = 0
 
     @property
     def total_omitted(self) -> int:
@@ -53,156 +76,266 @@ class ExportRulesReport:
         return sum(self.omitted.get(reason, {}).values())
 
 
-@dataclass(frozen=True, slots=True)
-class _Sample:
-    slot: tuple[int, int]  # (frame position, entity position)
-    frame_index: int
-    x: float
-    y: float
-
-
 def apply_export_rules(
     frames: Iterable[FrameResult],
     *,
     frame_rate: float,
     player_confidence: Mapping[tuple[int, int], float] | None = None,
     clamp_tolerance_metres: float = DEFAULT_CLAMP_TOLERANCE_METRES,
+    min_player_trail_frames: int = ExportConfig().min_player_trail_frames,
 ) -> tuple[tuple[FrameResult, ...], ExportRulesReport]:
     """Filter and renumber a whole sequence.
 
-    ``player_confidence`` maps ``(frame_index, tracker_id)`` to the detector confidence
-    and is only needed in frames above the player limit. ``clamp_tolerance_metres`` must
-    be the one given to the exporter. Omissions are appended to ``FrameResult.discarded``
-    with the original tracker id. Frames without reliable calibration come out empty.
+    ``frames`` are numbered 1, 2, 3, ... as the exporter requires. ``player_confidence``
+    maps ``(frame_index, tracker_id)`` to the detector confidence and is only needed in
+    frames with more players than the limit. ``clamp_tolerance_metres`` must be the one
+    given to the exporter. Omissions are appended to ``FrameResult.discarded`` with the
+    original tracker id. Frames without reliable calibration come out empty.
     """
-    if not (isfinite(frame_rate) and frame_rate > 0):
+    if not (_is_finite(frame_rate) and frame_rate > 0):
         raise ValueError("frame_rate must be a positive finite number")
+    if not (_is_finite(clamp_tolerance_metres) and clamp_tolerance_metres >= 0):
+        raise ValueError("clamp_tolerance_metres must be finite and non-negative")
+    if not (_is_integer(min_player_trail_frames) and min_player_trail_frames >= 1):
+        raise ValueError("min_player_trail_frames must be a positive integer")
     frames = tuple(frames)
     confidence = player_confidence or {}
-    omitted: dict[tuple[int, int], str] = {}
-    trails = _collect_trails(frames, clamp_tolerance_metres, omitted)
-    for trail in trails.values():
-        omitted.update(_speed_omissions(trail, frame_rate))
+    entities, retyped = _stable_types(_validated_entities(frames))
+    omitted: dict[_Slot, str] = {}
+    points = _field_positions(frames, entities, clamp_tolerance_metres, omitted)
+    _omit_short_trails(entities, points, min_player_trail_frames, omitted)
+    starts = _trail_starts(frames, entities, points, omitted, confidence, frame_rate)
 
+    references: dict[tuple[str, int], tuple[int, _Point]] = {}
+    previous_ball: tuple[int, _Point] | None = None
     player_ids: dict[int, int] = {}
     counts: dict[str, Counter[str]] = {}
     results = []
     for position, frame in enumerate(frames):
-        entities = frame.entities if frame.calibration_reliable else ()
-        kept = {i: e for i, e in enumerate(entities) if (position, i) not in omitted}
+        current = entities[position]
+        kept: dict[int, EntityObservation] = {}
+        for i, entity in enumerate(current):
+            slot = position, i
+            if slot in omitted:
+                continue
+            key = _identity(entity)
+            now = frame.frame_index, points[slot]
+            if key == _BALL:
+                adjacent = previous_ball and previous_ball[0] == frame.frame_index - 1
+                if adjacent and not _reachable(previous_ball, now, frame_rate):
+                    omitted[slot] = SPEED_JUMP
+                else:
+                    kept[i] = entity
+                previous_ball = now
+            elif position < starts.get(key, 0):
+                omitted[slot] = UNCONFIRMED_START
+            elif key in references and not _reachable(references[key], now, frame_rate):
+                omitted[slot] = SPEED_JUMP
+            else:
+                kept[i] = entity
+
         players = [i for i, e in kept.items() if e.entity_type == "player"]
-        if len(player_ids) >= _MAX_PLAYER_ID:
-            for i in [i for i in players if kept[i].tracker_id not in player_ids]:
-                omitted[position, i] = ID_RANGE_FULL
-                players.remove(i)
+        if len(players) > MAX_PLAYERS_PER_FRAME:
+            ranked = _ranked(frame.frame_index, players, current, confidence)
+            for i in ranked[MAX_PLAYERS_PER_FRAME:]:
+                omitted[position, i] = PLAYER_LIMIT
                 del kept[i]
-        for i in _over_limit(frame.frame_index, players, kept, confidence):
-            omitted[position, i] = PLAYER_LIMIT
-            del kept[i]
 
         exported = []
         for i, entity in kept.items():
+            references[_identity(entity)] = frame.frame_index, points[position, i]
             if entity.entity_type == "player":
                 new_id = player_ids.get(entity.tracker_id)
                 if new_id is None:
                     if len(player_ids) >= _MAX_PLAYER_ID:
-                        omitted[position, i] = ID_RANGE_FULL
-                        continue
+                        raise PlayerIdRangeError(
+                            f"Frame {frame.frame_index}: more than {_MAX_PLAYER_ID} player "
+                            f"identities (tracker id {entity.tracker_id} has none left). "
+                            "Export a shorter clip, reduce tracker fragmentation or raise "
+                            f"export.min_player_trail_frames (now {min_player_trail_frames})."
+                        )
                     new_id = player_ids[entity.tracker_id] = len(player_ids) + 1
                 entity = replace(entity, tracker_id=new_id)
             exported.append(entity)
 
         discarded = list(frame.discarded)
-        for i, entity in enumerate(entities):
+        for i, entity in enumerate(current):
             reason = omitted.get((position, i))
             if reason is not None:
-                discarded.append(Discard(entity.tracker_id, reason))
+                discarded.append(Discard(entity.tracker_id, reason, entity.entity_type))
                 counts.setdefault(reason, Counter())[entity.entity_type] += 1
         results.append(replace(frame, entities=tuple(exported), discarded=tuple(discarded)))
 
-    report = ExportRulesReport({k: dict(v) for k, v in counts.items()}, player_ids)
+    report = ExportRulesReport({k: dict(v) for k, v in counts.items()}, player_ids, retyped)
     return tuple(results), report
 
 
-def _collect_trails(
-    frames: tuple[FrameResult, ...],
-    tolerance: float,
-    omitted: dict[tuple[int, int], str],
-) -> dict[tuple[str, int], list[_Sample]]:
-    trails: dict[tuple[str, int], list[_Sample]] = {}
-    previous_index = 0
-    for position, frame in enumerate(frames):
-        if frame.frame_index <= previous_index:
-            raise ValueError("frames must be in strictly increasing frame_index order")
-        previous_index = frame.frame_index
-        if not frame.calibration_reliable:
-            continue
-        seen: set[tuple[str, int]] = set()
-        for i, entity in enumerate(frame.entities):
-            key = _identity(entity)
-            if key in seen:
-                raise ValueError(f"Frame {frame.frame_index}: identity {key} is duplicated")
-            seen.add(key)
-            point = exported_position(entity.x_metres, entity.y_metres, tolerance)
-            if point is None:
-                omitted[position, i] = OUTSIDE_FIELD
+def _is_finite(value: object) -> bool:
+    return isinstance(value, Real) and not isinstance(value, bool) and isfinite(value)
+
+
+def _is_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validated_entities(frames: tuple[FrameResult, ...]) -> list[tuple[EntityObservation, ...]]:
+    """Return the entities of each frame, empty when its calibration is unreliable."""
+    result = []
+    for expected, frame in enumerate(frames, start=1):
+        if frame.frame_index != expected:
+            raise ValueError(f"frame_index must be consecutive: expected {expected}")
+        entities = frame.entities if frame.calibration_reliable else ()
+        for entity in entities:
+            if entity.entity_type not in ENTITY_TYPES:
+                raise ValueError(f"Frame {expected}: unsupported type {entity.entity_type!r}")
+            lowest = 1 if entity.entity_type == "player" else 0
+            if not (_is_integer(entity.tracker_id) and entity.tracker_id >= lowest):
+                raise ValueError(
+                    f"Frame {expected}: {entity.entity_type} tracker_id must be an integer "
+                    f">= {lowest}, got {entity.tracker_id!r}"
+                )
+        result.append(entities)
+    return result
+
+
+def _stable_types(
+    frames: list[tuple[EntityObservation, ...]],
+) -> tuple[list[tuple[EntityObservation, ...]], int]:
+    types: dict[int, Counter[str]] = {}
+    teams: dict[int, Counter[int | None]] = {}
+    for entities in frames:
+        for entity in entities:
+            if entity.entity_type == "ball":
                 continue
-            sample = _Sample((position, i), frame.frame_index, *point)
-            trails.setdefault(key, []).append(sample)
-    return trails
+            types.setdefault(entity.tracker_id, Counter())[entity.entity_type] += 1
+            if entity.entity_type == "player":
+                teams.setdefault(entity.tracker_id, Counter())[entity.team_id] += 1
+
+    retyped = 0
+    result = []
+    for entities in frames:
+        stable = []
+        for entity in entities:
+            if entity.entity_type != "ball":
+                votes = types[entity.tracker_id]
+                kind = "player" if votes["player"] >= votes["referee"] else "referee"
+                if kind != entity.entity_type:
+                    team = None
+                    if kind == "player":
+                        team = teams[entity.tracker_id].most_common(1)[0][0]
+                    entity = replace(entity, entity_type=kind, team_id=team)
+                    retyped += 1
+            stable.append(entity)
+        result.append(tuple(stable))
+    return result, retyped
 
 
 def _identity(entity: EntityObservation) -> tuple[str, int]:
     if entity.entity_type == "ball":
-        return "ball", 0
-    return entity.entity_type, entity.tracker_id
+        return _BALL
+    return "person", entity.tracker_id
 
 
-def _reachable(start: _Sample, end: _Sample, frame_rate: float) -> bool:
+def _field_positions(
+    frames: tuple[FrameResult, ...],
+    entities: list[tuple[EntityObservation, ...]],
+    tolerance: float,
+    omitted: dict[_Slot, str],
+) -> dict[_Slot, _Point]:
+    points: dict[_Slot, _Point] = {}
+    for position, frame in enumerate(frames):
+        seen: set[tuple[str, int]] = set()
+        for i, entity in enumerate(entities[position]):
+            point = exported_position(entity.x_metres, entity.y_metres, tolerance)
+            if point is None:
+                omitted[position, i] = OUTSIDE_FIELD
+                continue
+            key = _identity(entity)
+            if key in seen:
+                raise ValueError(f"Frame {frame.frame_index}: identity {key} is duplicated")
+            seen.add(key)
+            points[position, i] = point
+    return points
+
+
+def _omit_short_trails(
+    entities: list[tuple[EntityObservation, ...]],
+    points: Mapping[_Slot, _Point],
+    minimum: int,
+    omitted: dict[_Slot, str],
+) -> None:
+    trails: dict[int, list[_Slot]] = {}
+    for position, i in points:
+        entity = entities[position][i]
+        if entity.entity_type == "player":
+            trails.setdefault(entity.tracker_id, []).append((position, i))
+    for slots in trails.values():
+        if len(slots) < minimum:
+            omitted.update(dict.fromkeys(slots, SHORT_TRAIL))
+
+
+def _reachable(start: tuple[int, _Point], end: tuple[int, _Point], frame_rate: float) -> bool:
     # Same expression as the validator, divided by the number of elapsed frames.
-    distance = hypot(end.x - start.x, end.y - start.y)
-    speed_kmh = distance * frame_rate * 3.6 / (end.frame_index - start.frame_index)
-    return speed_kmh <= MAX_SPEED_KMH
+    (start_index, (start_x, start_y)), (end_index, (end_x, end_y)) = start, end
+    distance = hypot(end_x - start_x, end_y - start_y)
+    return distance * frame_rate * 3.6 / (end_index - start_index) <= MAX_SPEED_KMH
 
 
-def _speed_omissions(trail: list[_Sample], frame_rate: float) -> dict[tuple[int, int], str]:
-    first = next(
-        (
-            index
-            for index, sample in enumerate(trail)
-            if any(
-                _reachable(sample, later, frame_rate)
-                for later in trail[index + 1 : index + 1 + _CONFIRMATION_WINDOW]
+def _trail_starts(
+    frames: tuple[FrameResult, ...],
+    entities: list[tuple[EntityObservation, ...]],
+    points: Mapping[_Slot, _Point],
+    omitted: Mapping[_Slot, str],
+    confidence: Mapping[tuple[int, int], float],
+    frame_rate: float,
+) -> dict[tuple[str, int], int]:
+    """Frame position of the first reference of each player and referee."""
+    trails: dict[tuple[str, int], list[tuple[int, tuple[int, _Point]]]] = {}
+    for position, frame in enumerate(frames):
+        usable = [
+            i
+            for i, e in enumerate(entities[position])
+            if e.entity_type != "ball" and (position, i) not in omitted
+        ]
+        players = [i for i in usable if entities[position][i].entity_type == "player"]
+        if len(players) > MAX_PLAYERS_PER_FRAME:
+            ranked = _ranked(frame.frame_index, players, entities[position], confidence)
+            excess = set(ranked[MAX_PLAYERS_PER_FRAME:])
+            usable = [i for i in usable if i not in excess]
+        for i in usable:
+            trails.setdefault(_identity(entities[position][i]), []).append(
+                (position, (frame.frame_index, points[position, i]))
             )
-        ),
-        0,
-    )
-    omitted = {sample.slot: UNCONFIRMED_START for sample in trail[:first]}
-    reference = trail[first]
-    for sample in trail[first + 1 :]:
-        if _reachable(reference, sample, frame_rate):
-            reference = sample
-        else:
-            omitted[sample.slot] = SPEED_JUMP
-    return omitted
+
+    starts = {}
+    for key, trail in trails.items():
+        starts[key] = next(
+            (
+                position
+                for index, (position, sample) in enumerate(trail)
+                if any(
+                    _reachable(sample, later, frame_rate)
+                    for _, later in trail[index + 1 : index + 1 + _CONFIRMATION_WINDOW]
+                )
+            ),
+            trail[0][0],
+        )
+    return starts
 
 
-def _over_limit(
+def _ranked(
     frame_index: int,
     players: list[int],
-    kept: Mapping[int, EntityObservation],
+    entities: tuple[EntityObservation, ...],
     confidence: Mapping[tuple[int, int], float],
 ) -> list[int]:
-    if len(players) <= MAX_PLAYERS_PER_FRAME:
-        return []
-
     def rank(i: int) -> tuple[float, int]:
-        tracker_id = kept[i].tracker_id
+        tracker_id = entities[i].tracker_id
         value = confidence.get((frame_index, tracker_id))
-        if value is None or not 0.0 <= value <= 1.0:
+        if not (_is_finite(value) and 0.0 <= value <= 1.0):
             raise ValueError(
                 f"Frame {frame_index}: player {tracker_id} needs a confidence in [0, 1]"
             )
         return -value, tracker_id
 
-    return sorted(players, key=rank)[MAX_PLAYERS_PER_FRAME:]
+    return sorted(players, key=rank)

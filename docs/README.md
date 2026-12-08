@@ -708,19 +708,35 @@ Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [C
 
 ### Producer export rules (TA-122)
 
-`cv_pipeline/src/export_rules.py` runs before the exporter so that its output satisfies the v1 limits. The contract and the validator are unchanged, nothing is interpolated, and the limits are read from `validate_output.py`.
+`cv_pipeline/src/export_rules.py` runs before the exporter so that its output satisfies the v1 limits. The contract and the validator are unchanged, nothing is interpolated, and the limits are read from `validate_output.py`. Frames must be numbered 1, 2, 3, ..., and invalid arguments or tracker ids raise `ValueError`.
+
+The rules apply in this order:
 
 | Case | Rule |
 |---|---|
+| A person alternates between player and referee | One type for the whole sequence: the majority of that tracker id's observations (tie: player). A referee observation turned into a player takes the track's most frequent team. |
 | Outside the field beyond the clamp tolerance | The position is omitted and never used as a reference. |
-| Faster than 40 km/h (ball, players, referees) | The position is omitted. Each one is compared with the last accepted position of the same identity over the elapsed time, so one error does not remove the trail. |
-| Wrong first observation | The first reference is the earliest position that one of the next two observations agrees with; earlier ones are omitted. If none is confirmed, the first is kept. |
+| Short player track | Player tracks with fewer than `export.min_player_trail_frames` positions inside the field (default 15) are omitted and get no id. Referees and the ball are not filtered. |
+| Ball faster than 40 km/h | Compared only with the ball detected in the immediately previous frame, whether or not that one was exported. Without a detection there, the position is accepted. |
+| Player or referee faster than 40 km/h | The position is omitted. Each one is compared with the last exported position of the same identity over the elapsed time, so one error does not remove the trail. |
+| Wrong first observation (players, referees) | The first reference is the earliest position that one of the next two observations agrees with; earlier ones are omitted. If none is confirmed, the first is kept. Players below the 22 most confident of their frame take no part in this choice. |
 | More than 22 players in a frame | The lowest confidence players are omitted (ties: higher tracker id). |
-| Player ids | Renumbered from 1 by first export. A tracker id keeps its number, also when it returns after a gap. Ids are never recycled: after 999 identities, new players are omitted. Referees keep their tracker id and are exported from 1000. |
+| Player ids | Renumbered from 1 by first export. A tracker id keeps its number, also when it returns after a gap. Ids are never recycled: needing a 1000th player id raises `PlayerIdRangeError` and nothing is returned. Referees keep their tracker id and are exported from 1000. |
 
-Omissions are listed per frame in `FrameResult.discarded` (original tracker id and reason) and counted by reason and entity type in `ExportRulesReport`.
+Omissions are listed per frame in `FrameResult.discarded` (original tracker id, reason and entity type) and counted by reason and entity type in `ExportRulesReport`, whose `retyped` counts the observations whose type changed.
 
-Known limits: two or more consecutive wrong positions that agree with each other at the start of a trail are taken as the reference, and a tracker id that moves to a distant person is omitted until the elapsed time makes the distance possible.
+#### Why 15 frames
+
+In the TA-55 BoT-SORT run on the 41.6 s clip, 59 of 331 person tracks lasted one or two frames, and the tracker already withholds unconfirmed ones. Of the 272 confirmed tracks, 216 were seen in at least 15 frames, and those under 15 held about 2% of the person observations (3.7% with ByteTrack). The threshold counts positions that reach this step, which excludes the tentative frames, so it omits somewhat more tracks than these figures show.
+
+#### Known limits
+
+- Ball flights above 40 km/h are missing from the output; the ball returns as soon as it slows down. One wrong ball detection also costs the following frame. A ball seen after a frame without detection is accepted anywhere on the field.
+- Two wrong positions that agree with each other within the first three observations of a player or referee are taken as the reference, even with a correct one between them.
+- A tracker id that moves to a distant person is omitted until the elapsed time makes the distance possible. One reused for a person of the other type is merged into the majority type.
+- Tracks that the tracker splits into pieces shorter than the threshold disappear, and a clip shorter than the threshold exports no players.
+- The id range is still too small for a full match: at the confirmed-track rate measured in TA-55, a clip of about 3 minutes would reach it and fail. This is an estimate from one clip, not a measured export.
+- The type vote does not cover a tracker id that alternates between person and ball.
 
 ### Coordinate units (TA-43)
 
