@@ -100,6 +100,7 @@ class Discard:
 
     track_id: int | None
     reason: str
+    entity_type: str | None = None  # player and referee may share a tracker id
 
 
 @dataclass(frozen=True, slots=True)

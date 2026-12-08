@@ -1,0 +1,339 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
+
+import numpy as np
+
+from calibration import CalibrationResult
+from export_rules import (
+    OUTSIDE_FIELD,
+    PLAYER_LIMIT,
+    SHORT_TRAIL,
+    SPEED_JUMP,
+    UNCONFIRMED_START,
+    PlayerIdRangeError,
+    apply_export_rules,
+)
+from exporter import EntityObservation, export_tracking_json
+from models import Discard, FrameResult
+from validate_output import MAX_PLAYERS_PER_FRAME, validate_file
+
+FPS = 30
+RELIABLE = CalibrationResult(np.eye(3), (), (0.0,) * 8, (True,) * 8, 1.0)
+
+
+def player(tracker_id, x, y=10.0):
+    return EntityObservation(tracker_id, "player", 1, x, y)
+
+
+def sequence(*frames):
+    return [FrameResult(i, RELIABLE, tuple(f)) for i, f in enumerate(frames, start=1)]
+
+
+def trail(*xs):
+    """One player per frame at the given x; None means not detected."""
+    return sequence(*([] if x is None else [player(7, x)] for x in xs))
+
+
+def ball(x):
+    return EntityObservation(3, "ball", None, x, 30.0)
+
+
+def referee(tracker_id, x):
+    return EntityObservation(tracker_id, "referee", None, x, 40.0)
+
+
+def exported_x(frames):
+    return [frame.entities[0].x_metres if frame.entities else None for frame in frames]
+
+
+class ExportRulesTest(unittest.TestCase):
+    def apply(self, frames, **kwargs):
+        kwargs.setdefault("min_player_trail_frames", 1)
+        kwargs.setdefault("frame_rate", FPS)
+        return apply_export_rules(frames, **kwargs)
+
+    def validate(self, frames):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "tracking.json"
+            export_tracking_json(
+                output_path=output,
+                video_name="clip.mp4",
+                frame_rate=FPS,
+                resolution=(1920, 1080),
+                frames=[frame.to_frame_observation() for frame in frames],
+            )
+            return validate_file(output)
+
+    def test_jumps_and_excess_players_pass_the_validator(self):
+        frames = []
+        confidence = {}
+        for index in range(1, 7):
+            entities = [player(2000 + n, 2.0 + n * 3, 20.0) for n in range(25)]
+            entities.append(EntityObservation(5, "ball", None, 50.0, 30.0))
+            entities.append(referee(3000, 40.0))
+            if index == 3:
+                entities[0] = player(2000, 90.0, 60.0)
+                entities[-2] = EntityObservation(9, "ball", None, 90.0, 5.0)
+                entities[-1] = EntityObservation(3000, "referee", None, 5.0, 5.0)
+            confidence.update({(index, 2000 + n): 0.9 - n * 0.01 for n in range(25)})
+            frames.append(FrameResult(index, RELIABLE, tuple(entities)))
+
+        results, report = self.apply(frames, player_confidence=confidence)
+
+        validation = self.validate(results)
+        self.assertEqual([], validation.errors)
+        self.assertEqual(MAX_PLAYERS_PER_FRAME, validation.metrics["maximum_players_per_frame"])
+        # The ball also loses the frame after its jump, compared with the wrong detection.
+        self.assertEqual({"player": 1, "ball": 2, "referee": 1}, dict(report.omitted[SPEED_JUMP]))
+        # Frame 3 loses one player to the jump, so it only exceeds the limit by two.
+        self.assertEqual(5 * 3 + 2, report.count(PLAYER_LIMIT))
+        self.assertEqual(report.total_omitted, sum(len(f.discarded) for f in results))
+        self.assertIn(Discard(2000, SPEED_JUMP, "player"), results[2].discarded)
+        # The lowest confidence ones go, and a continuous player keeps one id.
+        self.assertNotIn(2024, report.player_ids)
+        self.assertEqual(1, report.player_ids[2000])
+        for result in results[:2] + results[3:]:
+            self.assertEqual(1, result.entities[0].tracker_id)
+
+    def test_one_jump_does_not_remove_the_rest_of_the_trail(self):
+        results, report = self.apply(trail(10.0, 10.2, 60.0, 10.6, 10.8))
+
+        self.assertEqual([10.0, 10.2, None, 10.6, 10.8], exported_x(results))
+        self.assertEqual(1, report.total_omitted)
+
+    def test_wrong_first_observation_is_the_one_omitted(self):
+        results, report = self.apply(trail(60.0, 10.0, 10.2, 10.4))
+
+        self.assertEqual([None, 10.0, 10.2, 10.4], exported_x(results))
+        self.assertEqual(1, report.count(UNCONFIRMED_START))
+        self.assertEqual(1, report.total_omitted)
+
+    def test_wrong_second_observation_keeps_the_first(self):
+        results, _ = self.apply(trail(10.0, 60.0, 10.4))
+
+        self.assertEqual([10.0, None, 10.4], exported_x(results))
+
+    def test_unconfirmed_trails_keep_the_first_observation(self):
+        results, _ = self.apply(trail(10.0, 60.0))
+
+        self.assertEqual([10.0, None], exported_x(results))
+
+    def test_reused_id_after_a_gap_uses_the_elapsed_time(self):
+        # 40 km/h at 30 fps is about 0.37 m per frame.
+        results, _ = self.apply(trail(10.0, 10.1, *[None] * 28, 20.0))
+        self.assertEqual(20.0, exported_x(results)[-1])
+        self.assertEqual(1, results[-1].entities[0].tracker_id)
+
+        results, report = self.apply(trail(10.0, 10.1, None, 20.0))
+        self.assertIsNone(exported_x(results)[-1])
+        self.assertEqual(1, report.count(SPEED_JUMP))
+
+    def test_speed_is_measured_on_exported_coordinates(self):
+        # Both clamp to x=0, so the exported movement is zero.
+        results, report = self.apply(trail(-0.9, 0.0))
+        self.assertEqual(0, report.total_omitted)
+        self.assertEqual([], self.validate(results).errors)
+
+        results, report = self.apply(trail(10.0, 500.0, 10.2))
+        self.assertEqual([10.0, None, 10.2], exported_x(results))
+        self.assertEqual(1, report.count(OUTSIDE_FIELD))
+
+    def test_unreliable_frames_come_out_empty_and_still_count_as_time(self):
+        frames = trail(10.0, 80.0, 10.5)
+        frames[1] = FrameResult(2, None, frames[1].entities)
+
+        results, report = self.apply(frames)
+
+        self.assertEqual([10.0, None, 10.5], exported_x(results))
+        self.assertEqual(0, report.total_omitted)
+
+    def test_ball_is_compared_only_with_the_previous_frame(self):
+        # 70 km/h flight, then the ball rests at the receiver.
+        flight = [10.0 + 0.65 * n for n in range(1, 21)]
+        frames = sequence(*([ball(x)] for x in [10.0, *flight, *[flight[-1]] * 10]))
+
+        results, report = self.apply(frames)
+
+        # The flight is omitted and the resting ball is back at once.
+        self.assertEqual([10.0, *[None] * 20, *[flight[-1]] * 10], exported_x(results))
+        self.assertEqual(20, report.count(SPEED_JUMP))
+        self.assertEqual([], self.validate(results).errors)
+
+    def test_ball_after_a_frame_without_it_is_accepted(self):
+        results, _ = self.apply(sequence([ball(10.0)], [], [ball(60.0)]))
+
+        self.assertEqual([10.0, None, 60.0], exported_x(results))
+
+    def test_player_limit_omissions_are_never_a_reference(self):
+        others = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+
+        def run(xs, crowded):
+            frames, confidence = [], {}
+            for index, x in enumerate(xs, start=1):
+                entities = [player(99, x), *(others if index in crowded else [])]
+                confidence.update({(index, e.tracker_id): 0.9 for e in entities})
+                confidence[index, 99] = 0.1
+                frames.append(entities)
+            results, _ = self.apply(sequence(*frames), player_confidence=confidence)
+            self.assertEqual([], self.validate(results).errors)
+            # Player 99 is the only one on y=10.
+            return [
+                next((e.x_metres for e in f.entities if e.y_metres == 10), None) for f in results
+            ]
+
+        self.assertEqual([10.0, None, 9.95, 9.60, 9.55], run([10.0, 10.37, 9.95, 9.60, 9.55], {2}))
+        self.assertEqual(
+            [None, None, 10.0, 10.1, 10.2], run([80.0, 80.1, 10.0, 10.1, 10.2], {1, 2})
+        )
+        # A position that never gets exported cannot confirm a start either.
+        self.assertEqual([None, None, 10.0, 10.1], run([80.0, 80.1, 10.0, 10.1], {2}))
+
+    def reasons_of(self, results, tracker_id):
+        return [
+            next((d.reason for d in f.discarded if d.track_id == tracker_id), None) for f in results
+        ]
+
+    def test_place_freed_by_a_jump_goes_to_a_consistent_player(self):
+        frames, confidence = [], {}
+        for index in range(1, 7):
+            entities = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+            if index in (3, 4):
+                entities[0] = player(1, 90.0, 60.0)
+            frames.append([*entities, player(99, 10.0)])
+            confidence.update({(index, n): 0.9 for n in range(1, 23)})
+            # Player 99 also outranks player 2 from frame 5 on.
+            confidence[index, 99] = 0.1
+            if index >= 5:
+                confidence[index, 2] = 0.05
+
+        results, report = self.apply(sequence(*frames), player_confidence=confidence)
+
+        self.assertEqual([22] * 6, [len(f.entities) for f in results])
+        self.assertEqual([PLAYER_LIMIT] * 2 + [None] * 4, self.reasons_of(results, 99))
+        self.assertEqual({PLAYER_LIMIT, SPEED_JUMP}, set(report.omitted))
+        self.assertEqual([], self.validate(results).errors)
+
+    def test_out_by_the_limit_is_not_reported_as_unconfirmed_start(self):
+        others = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+        confidence = {(i, n): 0.9 for i in (1, 2) for n in range(1, 23)}
+        confidence.update({(1, 99): 0.1, (2, 99): 0.1})
+        extra = [player(99, 10.0)]
+        frames = sequence([*others, *extra], [*others, *extra], extra, extra)
+
+        results, report = self.apply(frames, player_confidence=confidence)
+
+        self.assertEqual([PLAYER_LIMIT, PLAYER_LIMIT, None, None], self.reasons_of(results, 99))
+        self.assertEqual({PLAYER_LIMIT: {"player": 2}}, dict(report.omitted))
+
+    def test_start_that_only_the_limit_could_confirm_is_not_confirmed(self):
+        # Confirming x=10 with frame 3 would put frame 3 out by the limit, so it cannot.
+        others = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+        confidence = {(3, n): 0.9 for n in range(1, 23)}
+        confidence[3, 99] = 0.1
+        frames = sequence([player(99, 90.0)], [player(99, 10.0)], [*others, player(99, 10.0)])
+
+        results, _ = self.apply(frames, player_confidence=confidence)
+
+        self.assertEqual([None, SPEED_JUMP, SPEED_JUMP], self.reasons_of(results, 99))
+
+    def test_unrated_referee_turned_player_has_the_lowest_priority(self):
+        others = [player(n, n * 3.0, 40.0) for n in range(1, 23)]
+        frames = sequence(
+            [player(50, 10.0)],
+            [player(50, 10.0)],
+            [*others, EntityObservation(50, "referee", None, 10.0, 10.0)],
+        )
+        confidence = {(3, n): 0.1 for n in range(1, 23)}
+
+        results, _ = self.apply(frames, player_confidence=confidence)
+
+        self.assertIn(Discard(50, PLAYER_LIMIT, "player"), results[2].discarded)
+        for bad in (None, 1.5, float("nan")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "player 50 needs"):
+                self.apply(frames, player_confidence={**confidence, (3, 50): bad})
+
+    def test_short_player_trails_get_no_id(self):
+        frames = sequence(
+            *([player(5, 10.0), *([player(8, 30.0)] if n < 2 else [])] for n in range(3)),
+        )
+
+        results, report = self.apply(frames, min_player_trail_frames=3)
+
+        self.assertEqual({5: 1}, dict(report.player_ids))
+        self.assertEqual(2, report.count(SHORT_TRAIL))
+        self.assertIn(Discard(8, SHORT_TRAIL, "player"), results[0].discarded)
+
+    def test_default_short_trail_threshold_is_the_configured_one(self):
+        for length, exported in ((14, 0), (15, 15)):
+            results, _ = apply_export_rules(trail(*[10.0] * length), frame_rate=FPS)
+            self.assertEqual(exported, sum(len(f.entities) for f in results))
+
+    def test_running_out_of_player_ids_is_an_error(self):
+        frames = sequence(*([player(5000 + n, 10.0)] for n in range(999)), [player(5000, 10.0)])
+        _, report = self.apply(frames)
+        self.assertEqual(999, max(report.player_ids.values()))
+
+        frames = sequence(*([player(5000 + n, 10.0)] for n in range(1000)))
+        with self.assertRaisesRegex(PlayerIdRangeError, "Frame 1000: more than 999"):
+            self.apply(frames)
+
+    def test_track_type_is_the_majority_of_its_observations(self):
+        frames = sequence(
+            [player(7, 10.0), referee(9, 50.0)],
+            [EntityObservation(7, "referee", None, 10.0, 10.0), referee(9, 50.0)],
+            [player(7, 10.0), EntityObservation(9, "player", 2, 50.0, 40.0)],
+        )
+
+        results, report = self.apply(frames)
+
+        for result in results:
+            self.assertEqual(
+                [("player", 1, 1), ("referee", 9, None)],
+                [(e.entity_type, e.tracker_id, e.team_id) for e in result.entities],
+            )
+        self.assertEqual(2, report.retyped)
+        self.assertEqual([], self.validate(results).errors)
+
+    def test_track_type_tie_is_a_player(self):
+        results, _ = self.apply(sequence([referee(7, 10.0)], [player(7, 10.0, 40.0)]))
+
+        self.assertEqual(["player", "player"], [f.entities[0].entity_type for f in results])
+        self.assertEqual(1, results[0].entities[0].team_id)
+
+    def test_second_ball_outside_the_field_is_dropped_like_in_the_exporter(self):
+        results, report = self.apply(sequence([ball(500.0), ball(10.0)]))
+
+        self.assertEqual([10.0], exported_x(results))
+        self.assertEqual(1, report.count(OUTSIDE_FIELD))
+
+    def test_rejects_invalid_input(self):
+        crowd = [player(n, n * 3.0) for n in range(1, 24)]
+        one = sequence([player(7, 10.0)])
+        cases = [
+            ("confidence", sequence(crowd), {}),
+            (
+                "confidence",
+                sequence(crowd),
+                {"player_confidence": {(1, n): True for n in range(1, 24)}},
+            ),
+            ("duplicated", sequence([ball(5.0), ball(6.0)]), {}),
+            ("consecutive", [FrameResult(1, RELIABLE), FrameResult(5, RELIABLE)], {}),
+            *(("tracker_id", sequence([player(bad, 10.0)]), {}) for bad in (0, -5, True, 1.5)),
+            *(("frame_rate", one, {"frame_rate": bad}) for bad in (True, 0, float("nan"))),
+            *(
+                ("clamp_tolerance", one, {"clamp_tolerance_metres": bad})
+                for bad in (float("nan"), -5.0, True)
+            ),
+            *(("min_player_trail", one, {"min_player_trail_frames": bad}) for bad in (0, True)),
+        ]
+        for message, frames, kwargs in cases:
+            with self.subTest(message, **kwargs), self.assertRaisesRegex(ValueError, message):
+                self.apply(frames, **kwargs)
+
+
+if __name__ == "__main__":
+    unittest.main()
