@@ -6,7 +6,7 @@ frame calibration is ``M_ref @ inv(H_rc)``. All of this happens in pixels with
 the lens distortion removed (one radial term ``k1``, estimated from the scenery
 matches between keyframes, without clicks), so every matrix here maps
 *undistorted* pixels to metres: use ``CameraCalibration``. The estimates of the previous and
-next keyframes are blended linearly in time, so switching keyframes never jumps.
+next keyframes are blended linearly in time; temporal checks reject inconsistent steps.
 A single keyframe is trusted only near in time and with many inliers, and the
 correction of the neighbouring blended frames fades out over it
 (``fade_single_source``). A frame without a reliable estimate has no matrix: callers must omit its
@@ -31,7 +31,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from calibration import load_calibration
+from calibration import _valid_matrix, load_calibration
 from config import CameraMotionConfig, load_config
 from field_model import FIELD_LENGTH, FIELD_POINTS, FIELD_POLYLINES, FIELD_WIDTH
 from keyframes import load_manifest, sha256_file, sha256_frame
@@ -270,9 +270,14 @@ class MotionEstimator:
         pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(
             source.descriptors, target.descriptors, k=2
         )
-        good = [
+        candidates = [
             p[0] for p in pairs if len(p) == 2 and p[0].distance < self.config.ratio * p[1].distance
         ]
+        # Repeated structures must not count the same target feature many times.
+        unique = {}
+        for match in sorted(candidates, key=lambda m: m.distance):
+            unique.setdefault(match.trainIdx, match)
+        good = list(unique.values())
         return (
             source.points[[m.queryIdx for m in good]].reshape(-1, 2),
             target.points[[m.trainIdx for m in good]].reshape(-1, 2),
@@ -323,15 +328,26 @@ class MotionEstimator:
         )
         if homography is None or inlier_mask is None or not np.isfinite(homography).all():
             return None, matches, 0
-        inside = dst[inlier_mask.ravel() > 0]
+        accepted = inlier_mask.ravel() > 0
+        inside = dst[accepted]
         inliers = len(inside)
         width, height = self.image_size
-        if inliers < self.config.min_inliers:
+        if inliers < self.config.min_inliers or inliers / matches < self.config.min_inlier_ratio:
             return None, matches, inliers
         # Inliers packed in one corner cannot constrain the rest of the frame.
         hull = cv2.contourArea(cv2.convexHull(inside.astype(np.float32)))
-        determinant = float(np.linalg.det(homography))
-        if hull < self.config.min_inlier_area_ratio * width * height or determinant <= 0:
+        source_hull = cv2.contourArea(cv2.convexHull(src[accepted].astype(np.float32)))
+        if min(hull, source_hull) < self.config.min_inlier_area_ratio * width * height:
+            return None, matches, inliers
+        if abs(homography[2, 2]) < 1e-12:
+            return None, matches, inliers
+        homography = homography / homography[2, 2]
+        if (
+            np.linalg.det(homography) <= 0
+            or np.linalg.cond(homography) > 1e12
+            or not len(self._grid)
+            or (_depth(homography, self.lens.undistort(self._grid)) <= 1e-6).any()
+        ):
             return None, matches, inliers
         return homography, matches, inliers
 
@@ -429,7 +445,9 @@ class MotionEstimator:
                     if not 0 <= other < len(results):
                         break
                     blended = results[other]
-                    if blended.matrix is None or blended.next_weight is None:
+                    if blended.matrix is None:
+                        break  # Never carry a correction across an uncalibrated gap.
+                    if blended.next_weight is None:
                         continue
                     side = next((s for s in blended.sides if s.keyframe_index == keyframe), None)
                     if side is None or side.matrix is None:
@@ -482,6 +500,8 @@ def load_keyframes(
         if image is None or sha256_frame(image) != entry["frame_sha256"]:
             raise ValueError(f"Quadro-chave {entry['frame_index']} ausente ou alterado")
         result = load_calibration(manifest_path.parent / entry["calibration"])
+        if not result.is_reliable():
+            raise ValueError(f"Quadro-chave {entry['frame_index']} sem calibração confiável")
         features = estimator.detect(image, result.matrix)
         loaded.append((entry["frame_index"], result, features, estimator.detect(image)))
     if not loaded:
@@ -495,7 +515,7 @@ def load_keyframes(
         pixels = np.asarray([p.pixel for p in result.points], dtype=np.float64)
         metres = np.asarray([p.metre for p in result.points], dtype=np.float64)
         inliers = np.asarray(result.inliers, dtype=bool)
-        matrix = _fit_clicks(estimator.lens, pixels, metres, inliers)
+        matrix = _valid_matrix(_fit_clicks(estimator.lens, pixels, metres, inliers))
         keyframes.append(Keyframe(index, matrix, features, pixels, metres, inliers, target))
     return manifest, estimator, keyframes
 
@@ -598,6 +618,107 @@ def continuity_error(
     return float(np.median(np.linalg.norm(after - before[on_pitch], axis=1)))
 
 
+def reject_temporal_inconsistency(
+    estimator: MotionEstimator,
+    results: Sequence[FrameCalibration],
+    motions: Sequence[np.ndarray | None],
+) -> tuple[list[FrameCalibration], list[float | None]]:
+    """Reject both ends of an inconsistent edge without guessing which end is wrong.
+
+    Compute all checks against the original estimates, so rejecting one frame
+    cannot cascade through the clip. No matrix is copied or interpolated into a
+    rejected frame. A propagated single-source estimate also needs at least one
+    measurable, consistent neighbour; hand-calibrated keyframes are not fallback
+    estimates. Missing temporal evidence is never reported as zero error.
+    """
+    if len(results) != len(motions):
+        raise ValueError("Cada quadro precisa de uma entrada de movimento")
+    errors: list[float | None] = [None] * len(results)
+    reasons: dict[int, str] = {}
+    for i in range(1, len(results)):
+        before, current, motion = results[i - 1].matrix, results[i].matrix, motions[i]
+        if before is None or current is None or motion is None:
+            continue
+        value = continuity_error(estimator, before, current, motion)
+        if not isfinite(value):
+            continue
+        errors[i] = value
+        if value > estimator.config.max_continuity_metres:
+            reason = f"inconsistência temporal ({value:.3f} m entre quadros "
+            reason += f"{results[i - 1].frame_index} e {results[i].frame_index})"
+            reasons[i - 1] = reasons[i] = reason
+
+    for i, result in enumerate(results):
+        single = result.matrix is not None and result.next_weight is None
+        manual = any(s.keyframe_index == result.frame_index for s in result.sides)
+        if single and not manual:
+            neighbours = errors[i : min(i + 2, len(errors))]
+            if not any(e is not None for e in neighbours):
+                reasons.setdefault(i, "fonte única sem verificação temporal")
+    return (
+        [
+            replace(r, matrix=None, reason=reasons[i]) if i in reasons else r
+            for i, r in enumerate(results)
+        ],
+        errors,
+    )
+
+
+def evaluate_validation(
+    estimator: MotionEstimator,
+    results: Sequence[FrameCalibration],
+    keyframes: Sequence[Keyframe],
+    validation_dir: str | Path,
+    video_hash: str,
+) -> dict:
+    """Score independent clicks against the final matrices, after temporal rejection.
+
+    Validation frames never enter feature matching, lens estimation, blending or
+    calibration fitting. The TA-121 folder is just a reusable click collector.
+    Only the raw clicks and their known field coordinates are used as truth.
+    """
+    path, manifest = load_manifest(validation_dir)
+    if manifest["video"]["sha256"] != video_hash:
+        raise ValueError("A validação pertence a outro vídeo")
+    reference_indices = {k.frame_index for k in keyframes}
+    if reference_indices.intersection(e["frame_index"] for e in manifest["keyframes"]):
+        raise ValueError("Quadros de validação não podem ser quadros-chave de calibração")
+    by_index = {r.frame_index: r for r in results}
+    rows, errors = [], []
+    for entry in manifest["keyframes"]:
+        index = entry["frame_index"]
+        if entry["status"] != "feito":
+            rows.append({"frame_index": index, "clicked": None, "reason": "cliques pendentes"})
+            continue
+        image = cv2.imread(str(path.parent / entry["image"]))
+        if image is None or sha256_frame(image) != entry["frame_sha256"]:
+            raise ValueError(f"Quadro de validação {index} ausente ou alterado")
+        truth = load_calibration(path.parent / entry["calibration"])
+        result = by_index[index]
+        if result.matrix is None:
+            rows.append({"frame_index": index, "clicked": None, "reason": result.reason})
+            continue
+        pixels = np.array([p.pixel for p in truth.points])
+        metres = np.array([p.metre for p in truth.points])
+        # Include every click, even those excluded by the validation frame's own fit.
+        error = np.linalg.norm(
+            project(result.matrix, estimator.lens.undistort(pixels)) - metres, axis=1
+        )
+        errors.extend(error)
+        rows.append({"frame_index": index, "clicked": _stats(error), "reason": None})
+    stats = _stats(errors)
+    complete = bool(rows) and all(row["clicked"] is not None for row in rows)
+    return {
+        "truth": "independent_manual_clicks",
+        "frames": rows,
+        "clicked": stats,
+        "complete": complete,
+        "meets_error_targets": bool(
+            complete and len(errors) and np.median(errors) <= 1.0 and np.max(errors) <= 2.0
+        ),
+    }
+
+
 def load_camera_calibration(
     path: str | Path, video_path: str | Path | None = None
 ) -> CameraCalibration:
@@ -613,8 +734,27 @@ def load_camera_calibration(
     matrices = {}
     for item in payload["frames"]:
         matrix = item["matrix_undistorted_pixel_to_metre"]
-        matrices[item["frame_index"]] = None if matrix is None else np.asarray(matrix)
+        index = item["frame_index"]
+        if isinstance(index, bool) or not isinstance(index, int) or index != len(matrices) + 1:
+            raise ValueError("Calibration frames must be consecutive, starting at 1")
+        matrices[index] = None if matrix is None else _valid_matrix(np.asarray(matrix))
     return CameraCalibration(Lens(**payload["lens"]), matrices)
+
+
+def uncalibrated_ranges(results: Sequence[FrameCalibration], fps: float) -> list[dict]:
+    """Consecutive invalid ranges and clip-relative times for manual review."""
+    ranges: list[dict] = []
+    for result in results:
+        if result.matrix is not None:
+            continue
+        if ranges and ranges[-1]["last_frame"] == result.frame_index - 1:
+            ranges[-1]["last_frame"] = result.frame_index
+        else:
+            ranges.append({"first_frame": result.frame_index, "last_frame": result.frame_index})
+    for item in ranges:
+        item["start_seconds"] = round((item["first_frame"] - 1) / fps, 3)
+        item["end_seconds"] = round(item["last_frame"] / fps, 3)
+    return ranges
 
 
 def _frame_record(result: FrameCalibration, continuity: float | None) -> dict:
@@ -644,6 +784,20 @@ def _annotate(frame: np.ndarray, result: FrameCalibration, lens: Lens) -> np.nda
     weight = "" if result.next_weight is None else f" peso={result.next_weight:.2f}"
     label = f"quadro {result.frame_index} | {text} | {sources}{weight}"
     cv2.putText(output, label, (110, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2, cv2.LINE_AA)
+    if result.reason:
+        # OpenCV's built-in font is ASCII-only.
+        from calibrate_click import ascii_text
+
+        cv2.putText(
+            output,
+            ascii_text(result.reason),
+            (110, 75),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            color,
+            2,
+            cv2.LINE_AA,
+        )
     return output
 
 
@@ -678,12 +832,20 @@ def process_video(
     frame_mask: FrameMask | None = None,
     config: CameraMotionConfig | None = None,
     write_video: bool = True,
+    validation_dir: str | Path | None = None,
 ) -> dict:
     """Calibrate every frame, measure drift, and write the report and verification video."""
     video_path, output = Path(video_path), Path(output_dir).expanduser()
     source = Path(calibration_dir).expanduser().resolve()
     if output.resolve().is_relative_to(source if source.is_dir() else source.parent):
         raise ValueError("A saída não pode ficar dentro da pasta de calibração (somente leitura)")
+    if validation_dir is not None:
+        validation_source = Path(validation_dir).expanduser().resolve()
+        validation_base = (
+            validation_source if validation_source.is_dir() else validation_source.parent
+        )
+        if output.resolve().is_relative_to(validation_base):
+            raise ValueError("A saída não pode ficar dentro da pasta de validação")
     mask = frame_mask or FrameMask()
     manifest, estimator, keyframes = load_keyframes(source, mask, config or CameraMotionConfig())
     if sha256_file(video_path) != manifest["video"]["sha256"]:
@@ -703,19 +865,19 @@ def process_video(
             if index % 100 == 0:
                 print(f"quadro {index}/{manifest['video']['frame_count']}", flush=True)
     results = estimator.fade_single_source(results)
-
-    records: list[dict] = []
-    for position, (result, homography) in enumerate(zip(results, motions, strict=True)):
-        before = results[position - 1].matrix if position else None
-        continuity = None
-        if before is not None and result.matrix is not None and homography is not None:
-            value = continuity_error(estimator, before, result.matrix, homography)
-            continuity = value if isfinite(value) else None
-        records.append(_frame_record(result, continuity))
+    results, continuity = reject_temporal_inconsistency(estimator, results, motions)
+    records = [_frame_record(r, e) for r, e in zip(results, continuity, strict=True)]
+    validation = (
+        None
+        if validation_dir is None
+        else evaluate_validation(
+            estimator, results, keyframes, validation_dir, manifest["video"]["sha256"]
+        )
+    )
     if write_video:
         _write_verification(video_path, output, manifest, estimator, results)
 
-    steps = [r["continuity_error_metres"] for r in records if r["continuity_error_metres"]]
+    steps = [e for e in continuity if e is not None]
     uncalibrated = [
         r["frame_index"] for r in records if r["matrix_undistorted_pixel_to_metre"] is None
     ]
@@ -724,8 +886,15 @@ def process_video(
         "calibrated_frames": len(records) - len(uncalibrated),
         "uncalibrated_frames": len(uncalibrated),
         "uncalibrated_frame_indices": uncalibrated,
+        "uncalibrated_ranges": uncalibrated_ranges(results, manifest["video"]["fps"]),
+        "temporal_rejected_frames": sum(bool(r.reason and "temporal" in r.reason) for r in results),
+        "pending_keyframes": [
+            e["frame_index"] for e in manifest["keyframes"] if e["status"] != "feito"
+        ],
         "single_source_frames": sum(
-            r["matrix_undistorted_pixel_to_metre"] is not None and r["next_keyframe_weight"] is None
+            r["matrix_undistorted_pixel_to_metre"] is not None
+            and r["next_keyframe_weight"] is None
+            and r["frame_index"] not in {k.frame_index for k in keyframes}
             for r in records
         ),
         "keyframes": [k.frame_index for k in keyframes],
@@ -736,9 +905,14 @@ def process_video(
     report = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "video_sha256": manifest["video"]["sha256"],
+        "video": manifest["video"],
+        "config": asdict(estimator.config),
+        "frame_mask": asdict(mask),
         "lens": asdict(estimator.lens),
         "summary": summary,
         "drift": drift,
+        "drift_truth": "clicked landmarks; visible landmarks use the held-out fitted matrix",
+        "independent_validation": validation,
         "frames": records,
     }
     (output / REPORT_FILENAME).write_text(
@@ -760,6 +934,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--video", required=True)
     parser.add_argument("--calibration", required=True, help="Pasta com o manifest.json (TA-121)")
+    parser.add_argument("--validation", help="Pasta TA-121 com cliques de validação independentes")
     parser.add_argument("--output", help="Padrão: ~/.taticanalytics/camera_motion/<clipe>")
     parser.add_argument("--roi", type=_parse_rect, help="Área útil: left,top,right,bottom")
     parser.add_argument(
@@ -788,6 +963,7 @@ def main(argv: list[str] | None = None) -> int:
             frame_mask=FrameMask.from_rects(args.roi, args.ignore),
             config=config,
             write_video=not args.no_video,
+            validation_dir=args.validation,
         )
     except (OSError, ValueError, RuntimeError) as error:
         print(f"ERRO: {error}", file=sys.stderr)
@@ -800,6 +976,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     for name, result in report["drift"].items():
         print(f"{name}: cliques {result['clicked']} | visíveis {result['visible']}")
+    validation = report["independent_validation"]
+    if validation is None:
+        print("Validação independente pendente: forneça --validation com novos cliques.")
+    else:
+        print(f"Validação independente: {validation['clicked']}")
+        print(f"Completa: {validation['complete']} | metas: {validation['meets_error_targets']}")
+    if summary["uncalibrated_ranges"]:
+        print(f"Trechos para revisar: {summary['uncalibrated_ranges']}")
     print(f"Saída em: {output}")
     return 0
 

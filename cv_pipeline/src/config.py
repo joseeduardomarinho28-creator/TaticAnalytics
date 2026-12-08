@@ -113,12 +113,14 @@ class CameraMotionConfig:
     ratio: float = 0.75  # Lowe ratio test between the two best matches
     ransac_threshold_px: float = 2.0  # reprojection tolerance of the frame homography
     min_inliers: int = 30  # fewer agreeing matches: the keyframe cannot be trusted
+    min_inlier_ratio: float = 0.25  # reject matches dominated by moving/repeated content
     min_inlier_area_ratio: float = 0.05  # inliers must cover this share of the frame
     max_disagreement_metres: float = 2.0  # median distance between the two keyframes
     max_corner_disagreement_metres: float = 4.0  # largest distance, usually at the edges
     max_single_source_frames: int = 150  # one keyframe alone: farthest it is trusted
     min_single_source_inliers: int = 100  # one keyframe alone: agreeing matches needed
     single_source_fade_frames: int = 25  # fade of the blend correction into a single source
+    max_continuity_metres: float = 0.2  # apparent static-ground step between adjacent frames
 
     def __post_init__(self) -> None:
         if self.lens_k1 is not None:
@@ -127,6 +129,7 @@ class CameraMotionConfig:
         _check_range("camera_motion.ratio", self.ratio, 0, 1)
         _check_range("camera_motion.ransac_threshold_px", self.ransac_threshold_px, 0.1, None)
         _check_count("camera_motion.min_inliers", self.min_inliers, 4)
+        _check_range("camera_motion.min_inlier_ratio", self.min_inlier_ratio, 0, 1)
         _check_range("camera_motion.min_inlier_area_ratio", self.min_inlier_area_ratio, 0, 1)
         _check_range("camera_motion.max_disagreement_metres", self.max_disagreement_metres, 0, None)
         _check_range(
@@ -138,6 +141,7 @@ class CameraMotionConfig:
         _check_count("camera_motion.max_single_source_frames", self.max_single_source_frames, 0)
         _check_count("camera_motion.min_single_source_inliers", self.min_single_source_inliers, 4)
         _check_count("camera_motion.single_source_fade_frames", self.single_source_fade_frames, 0)
+        _check_range("camera_motion.max_continuity_metres", self.max_continuity_metres, 0, None)
 
 
 @dataclass(frozen=True, slots=True)

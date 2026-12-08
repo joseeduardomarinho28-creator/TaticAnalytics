@@ -673,7 +673,11 @@ ficam em `camera_motion` na configuração. Uma fonte única não tem segunda op
 um quadro-chave clicado errado, mas com boas correspondências, passa dentro
 desses limites.
 
-### Medição em `teste_partida.mp4` (12 quadros-chave, k1 = −0,04)
+### Medição histórica do PR #173 em `teste_partida.mp4`
+
+Os números abaixo pertencem à implementação anterior às verificações temporais,
+com 12 quadros-chave e k1 = −0,04. Não são uma validação da gravação enviada em
+08/12/2026. O procedimento atual está em [TA-109: sessão e aceite](../docs/camera-motion-ta109.md).
 
 Deriva em quadros calibrados à mão e retirados do conjunto (meta: mediana ≤ 1 m,
 máximo ≤ 2 m), nos pontos clicados e em todos os pontos de referência visíveis.
@@ -699,12 +703,40 @@ gramado entre quadros consecutivos teve mediana 0,02 m, p99 0,13 m e máximo
 - A lateral inferior é a linha com maior folga (cerca de 0,4 m).
 - O salto de 0,33 m nos quadros 1106–1107 é ruído do estimador: a câmera está
   parada (o 1106 é quase idêntico ao 1105) e a calibração vai e volta. Um jogador
-  parado ganharia cerca de 10 m/s falsos; é preciso suavizar antes de calcular
-  velocidade (TA-64, não implementada aqui).
+  parado ganharia cerca de 10 m/s falsos. A verificação temporal agora rejeita
+  os dois lados de uma transição acima de `max_continuity_metres` (0,20 m por
+  padrão), sem preencher a lacuna. Ainda é necessário repetir essa medição no
+  arquivo original; suavização das trajetórias permanece na TA-64.
 - Obstrução parcial pode passar: num teste forçado com as 450 linhas de cima
   pretas (quadro 625), o quadro foi aceito com desvio mediano de 0,42 m e máximo
   de 1,86 m em relação ao quadro íntegro.
 - A exportação do JSON ainda não consome este módulo.
+
+### Verificações e validação independente
+
+Correspondências precisam ser únicas no destino e ter pelo menos 25% de
+inliers, com cobertura geométrica nos dois quadros. Depois da mistura e do
+desvanecimento, a continuidade é medida compensando o movimento da câmera.
+Os dois quadros de uma transição inconsistente ficam sem matriz, pois essa
+medição sozinha não identifica qual deles está errado. Os testes usam as
+estimativas originais, sem propagar rejeições pelo vídeo. Uma fonte única
+propagada precisa de ao menos uma comparação temporal mensurável. A correção
+da mistura não atravessa lacunas sem calibração.
+
+O parâmetro `--validation <pasta-TA-121>` mede os cliques de quadros separados
+contra as matrizes finais. Esses quadros não entram na estimativa da lente nem
+nas referências. Um quadro de validação não pode também ser uma referência;
+os dois manifestos precisam pertencer ao mesmo vídeo. Todos os cliques são
+avaliados, incluindo os rejeitados pelo ajuste da própria imagem de validação.
+Cliques pendentes ou quadros inválidos impedem `meets_error_targets=true`.
+
+`camera_calibration.json` mantém a interface anterior e acrescenta configuração,
+máscaras, metadados, validação independente e intervalos inválidos para revisão.
+Os erros de continuidade incluem transições rejeitadas e valores zero; `null`
+significa ausência de medição. As métricas `drift.*.visible` são comparações
+contra uma matriz ajustada aos cliques do quadro retirado, sem constituir novas
+marcações independentes. O cumprimento das metas numéricas ainda precisa ser
+complementado pela inspeção visual do vídeo.
 
 ## Testes
 

@@ -11,6 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from calibration import CalibrationPoint, calculate_homography, save_calibration
 from camera_motion import (
     CameraCalibration,
     Features,
@@ -20,11 +21,14 @@ from camera_motion import (
     MotionEstimator,
     SideEstimate,
     evaluate_held_out,
+    evaluate_validation,
     load_camera_calibration,
     process_video,
     project,
+    reject_temporal_inconsistency,
 )
 from config import CameraMotionConfig
+from keyframes import extract_keyframes, load_manifest, save_manifest
 from video_io import FrameMask, PixelRect
 
 SIZE = (640, 360)
@@ -222,6 +226,157 @@ class CameraMotionTest(unittest.TestCase):
     def test_refuses_to_write_inside_the_calibration_folder(self) -> None:
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(ValueError):
             process_video("clip.mp4", folder, Path(folder) / "out")
+
+    def test_static_ground_jump_is_rejected_without_cascading_or_filling(self) -> None:
+        offset = np.array([[1, 0, 0.33], [0, 1, 0], [0, 0, 1]])
+        matrices = [REFERENCE, REFERENCE, offset @ REFERENCE, REFERENCE, REFERENCE]
+        results = [FrameCalibration(i, m, (), 0.5, 0.0) for i, m in enumerate(matrices, 1)]
+        checked, errors = reject_temporal_inconsistency(
+            self.estimator, results, [None] + [np.eye(3)] * 4
+        )
+        self.assertEqual([r.matrix is None for r in checked], [False, True, True, True, False])
+        self.assertAlmostEqual(errors[2], 0.33)
+        self.assertAlmostEqual(errors[1], 0.0)
+        self.assertIn("temporal", checked[2].reason)
+        self.assertIsNotNone(results[2].matrix)  # Diagnostics use the unchanged input.
+
+    def test_pan_is_compensated_before_testing_temporal_continuity(self) -> None:
+        moved = pan(30, 1.08)
+        results = [
+            FrameCalibration(1, REFERENCE, (), 0.5, 0.0),
+            FrameCalibration(2, REFERENCE @ np.linalg.inv(moved), (), 0.5, 0.0),
+        ]
+        checked, errors = reject_temporal_inconsistency(self.estimator, results, [None, moved])
+        self.assertTrue(all(r.matrix is not None for r in checked))
+        self.assertAlmostEqual(errors[1], 0, places=5)
+
+    def test_single_source_requires_temporal_evidence_but_manual_anchor_does_not(self) -> None:
+        side = SideEstimate(1, REFERENCE, 500, 500)
+        results = [
+            FrameCalibration(1, REFERENCE, (side,), None, None),
+            FrameCalibration(2, REFERENCE, (side,), None, None),
+        ]
+        checked, errors = reject_temporal_inconsistency(self.estimator, results, [None, None])
+        self.assertIsNotNone(checked[0].matrix)
+        self.assertIsNone(checked[1].matrix)
+        self.assertEqual(errors, [None, None])
+        checked, _ = reject_temporal_inconsistency(self.estimator, results, [None, np.eye(3)])
+        self.assertTrue(all(r.matrix is not None for r in checked))
+
+    def test_fade_does_not_cross_an_uncalibrated_gap(self) -> None:
+        a = SideEstimate(1, REFERENCE, 500, 500)
+        results = [
+            FrameCalibration(2, pan(1) @ REFERENCE, (a,), 0.5, 1),
+            FrameCalibration(3, None, (), None, None),
+            FrameCalibration(4, REFERENCE, (a,), None, None),
+        ]
+        faded = self.estimator.fade_single_source(results)
+        np.testing.assert_array_equal(faded[2].matrix, REFERENCE)
+
+    def test_motion_rejects_many_inliers_when_most_matches_disagree(self) -> None:
+        points = np.stack(
+            np.meshgrid(np.linspace(20, 620, 10), np.linspace(20, 340, 10)), axis=-1
+        ).reshape(-1, 2)
+        mask = np.r_[np.ones(30), np.zeros(70)].astype(np.uint8)
+        estimator = MotionEstimator(SIZE, config=CameraMotionConfig(min_inlier_ratio=0.5))
+        empty = Features(points, None)
+        with (
+            mock.patch.object(estimator, "_matches", return_value=(points, points)),
+            mock.patch("camera_motion.cv2.findHomography", return_value=(np.eye(3), mask)),
+        ):
+            matrix, matches, inliers = estimator.motion(empty, empty)
+        self.assertIsNone(matrix)
+        self.assertEqual((matches, inliers), (100, 30))
+
+
+class CameraMotionIntegrationTest(unittest.TestCase):
+    def test_video_report_validation_and_reload_use_final_matrices(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            video = root / "synthetic.avi"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 10, SIZE)
+            self.assertTrue(writer.isOpened())
+            try:
+                for index in range(1, 13):
+                    writer.write(view(pan(index - 1)))
+            finally:
+                writer.release()
+            reference_dir, validation_dir = root / "calibration", root / "validation"
+            extract_keyframes(video, reference_dir, frames=[1, 12])
+            extract_keyframes(video, validation_dir, frames=[4, 9])
+            for directory in (reference_dir, validation_dir):
+                path, manifest = load_manifest(directory)
+                for entry in manifest["keyframes"]:
+                    index = entry["frame_index"]
+                    metres = np.array([[20, 15], [80, 15], [80, 50], [20, 50]])
+                    matrix = REFERENCE @ np.linalg.inv(pan(index - 1))
+                    pixels = project(np.linalg.inv(matrix), metres)
+                    points = [
+                        CalibrationPoint(str(i), tuple(p), tuple(m))
+                        for i, (p, m) in enumerate(zip(pixels, metres, strict=True))
+                    ]
+                    calibration = calculate_homography(points)
+                    destination = directory / f"calibration-{index}.json"
+                    save_calibration(
+                        destination,
+                        calibration,
+                        frame_source=entry["image"],
+                        frame_index=index,
+                        image_size=SIZE,
+                    )
+                    entry.update(status="feito", calibration=destination.name)
+                save_manifest(path, manifest)
+            original = (reference_dir / "manifest.json").read_bytes()
+            report = process_video(
+                video,
+                reference_dir,
+                root / "output",
+                config=CameraMotionConfig(lens_k1=0.0),
+                validation_dir=validation_dir,
+            )
+            self.assertEqual(report["summary"]["frames"], 12)
+            self.assertEqual(report["summary"]["uncalibrated_frames"], 0)
+            validation = report["independent_validation"]
+            self.assertTrue(validation["complete"])
+            self.assertTrue(validation["meets_error_targets"])
+            self.assertLess(validation["clicked"]["max_metres"], 0.2)
+            self.assertEqual(original, (reference_dir / "manifest.json").read_bytes())
+            self.assertEqual(report["frame_mask"], {"roi": None, "ignored": ()})
+            loaded = load_camera_calibration(root / "output" / "camera_calibration.json", video)
+            self.assertEqual(len(loaded.entities_to_metre(5, [(100, 50, 120, 80)])), 1)
+            capture = cv2.VideoCapture(str(root / "output" / "verification.mp4"))
+            try:
+                self.assertTrue(capture.isOpened())
+                self.assertEqual(round(capture.get(cv2.CAP_PROP_FRAME_COUNT)), 12)
+            finally:
+                capture.release()
+            # Final rejection must not be bypassed by the independent evaluation.
+            estimator = MotionEstimator(SIZE, config=CameraMotionConfig(lens_k1=0.0))
+            refs = [
+                Keyframe(
+                    i,
+                    REFERENCE,
+                    Features(np.empty((0, 2)), None),
+                    np.empty((0, 2)),
+                    np.empty((0, 2)),
+                )
+                for i in (1, 12)
+            ]
+            rejected = [
+                FrameCalibration(i, None, (), None, None, "rejeitado") for i in range(1, 13)
+            ]
+            failed = evaluate_validation(
+                estimator, rejected, refs, validation_dir, report["video_sha256"]
+            )
+            self.assertFalse(failed["complete"])
+            self.assertFalse(failed["meets_error_targets"])
+            self.assertIsNone(failed["clicked"])
+            with self.assertRaisesRegex(ValueError, "quadros-chave"):
+                evaluate_validation(
+                    estimator, rejected, refs, reference_dir, report["video_sha256"]
+                )
+            with self.assertRaisesRegex(ValueError, "outro vídeo"):
+                evaluate_validation(estimator, rejected, refs, validation_dir, "wrong")
 
 
 if __name__ == "__main__":
