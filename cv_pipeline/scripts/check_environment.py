@@ -9,6 +9,7 @@ from importlib import metadata
 from pathlib import Path
 
 REQUIRED_PACKAGES = {
+    "lap": "lap",
     "numpy": "numpy",
     "opencv-python": "cv2",
     "torch": "torch",

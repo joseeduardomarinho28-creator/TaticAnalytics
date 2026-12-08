@@ -1,0 +1,853 @@
+"""Track people and ball across a full video with persistent IDs.
+
+Uses Ultralytics tracking (ByteTrack or BoT-SORT) through an injected detector
+so unit tests run without PyTorch, weights, or network access. Draws confirmed
+track IDs on every frame and writes an annotated video plus a tracking summary.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import statistics
+import sys
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+from config import ConfigError, PipelineConfig, load_config
+from main import VideoInspectionError, inspect_video
+from models import BALL_CLASSES, PERSON_CLASSES, Detection, Track, TrackState
+from video_io import FrameMask, PixelRect, open_frames
+
+DEFAULT_TRACKER = "botsort.yaml"
+DEFAULT_TRACK_CONF = 0.1
+DEFAULT_SHORT_TRACK_FRAMES = 15
+_BUNDLED_TRACKERS = frozenset({"botsort.yaml", "bytetrack.yaml"})
+_BALL_COLOR = (0, 140, 255)
+_WIN_RESERVED_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+@dataclass
+class TrackTrackerState:
+    seen_counts: dict[int, int] = field(default_factory=dict)
+    streaks: dict[int, int] = field(default_factory=dict)
+    first_frame: dict[int, int] = field(default_factory=dict)
+    last_frame: dict[int, int] = field(default_factory=dict)
+    classes: dict[int, Counter[str]] = field(default_factory=dict)
+    confirmed: set[int] = field(default_factory=set)
+
+
+@dataclass(frozen=True, slots=True)
+class TrackStats:
+    track_id: int
+    class_name: str
+    first_frame: int
+    last_frame: int
+    frames_seen: int
+    confirmed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TrackingSummary:
+    video_path: str
+    output_path: str
+    tracker: str
+    total_frames: int
+    fps: float
+    resolution: tuple[int, int]
+    frames_with_none_id: int
+    total_observations: int
+    median_tracks_per_frame: float
+    max_tracks_per_frame: int
+    mixed_class_ids: int
+    elapsed_seconds: float
+    tracks: tuple[TrackStats, ...]
+
+    @property
+    def confirmed_ids(self) -> int:
+        return sum(t.confirmed for t in self.tracks)
+
+    @property
+    def unique_ids_by_class(self) -> dict[str, int]:
+        return dict(Counter(t.class_name for t in self.tracks))
+
+    @property
+    def confirmed_ids_by_class(self) -> dict[str, int]:
+        return dict(Counter(t.class_name for t in self.tracks if t.confirmed))
+
+    def to_dict(self) -> dict[str, Any]:
+        lengths = [t.frames_seen for t in self.tracks]
+        return {
+            **asdict(self),
+            "resolution": {"width": self.resolution[0], "height": self.resolution[1]},
+            "unique_ids": len(self.tracks),
+            "confirmed_ids": self.confirmed_ids,
+            "short_tracks": sum(n < DEFAULT_SHORT_TRACK_FRAMES for n in lengths),
+            "median_track_frames": float(statistics.median(lengths)) if lengths else 0.0,
+            "max_track_frames": max(lengths, default=0),
+            "unique_ids_by_class": self.unique_ids_by_class,
+            "confirmed_ids_by_class": self.confirmed_ids_by_class,
+            "elapsed_seconds": round(self.elapsed_seconds, 3),
+            "tracks": [asdict(t) for t in self.tracks],
+        }
+
+    def format(self) -> str:
+        d = self.to_dict()
+        mean_ms = (self.elapsed_seconds / self.total_frames * 1000) if self.total_frames else 0.0
+        by_cls = ", ".join(f"{k}={v}" for k, v in sorted(self.unique_ids_by_class.items()))
+        w, h = self.resolution
+        return "\n".join(
+            [
+                "TaticAnalytics — video tracking",
+                f"Video: {self.video_path} ({self.total_frames}f, {w}x{h} @ {self.fps:.3f} fps)",
+                f"Output: {self.output_path} | Tracker: {self.tracker}",
+                f"IDs: {d['unique_ids']} (confirmed={d['confirmed_ids']}, "
+                f"short<{DEFAULT_SHORT_TRACK_FRAMES}f={d['short_tracks']}, "
+                f"mixed_class={self.mixed_class_ids})",
+                f"By class: {by_cls or 'none'} | boxes.id None: {self.frames_with_none_id}",
+                f"Length: median={d['median_track_frames']:.1f}f, max={d['max_track_frames']}f | "
+                f"Tracks/f: median={self.median_tracks_per_frame:.1f}, "
+                f"max={self.max_tracks_per_frame}, obs={self.total_observations}",
+                f"Elapsed: {self.elapsed_seconds:.2f} s ({mean_ms:.1f} ms/frame)",
+            ]
+        )
+
+
+def _to_list(values: Any) -> list[Any]:
+    if values is None:
+        return []
+    values = values.cpu() if hasattr(values, "cpu") else values
+    return list(values.tolist()) if hasattr(values, "tolist") else list(values)
+
+
+def _is_person(class_name: str) -> bool:
+    return class_name in PERSON_CLASSES
+
+
+def _is_ball(class_name: str) -> bool:
+    return class_name in BALL_CLASSES
+
+
+def _extract_class_names(source: Any) -> dict[int, str]:
+    if isinstance(source, Mapping):
+        names: dict[int, str] = {}
+        for key, value in source.items():
+            if isinstance(key, bool):
+                continue
+            try:
+                cls_id = int(key)
+            except (TypeError, ValueError):
+                continue
+            names[cls_id] = str(value)
+        return names
+    if isinstance(source, Sequence) and not isinstance(source, (str, bytes, bytearray)):
+        return {index: str(value) for index, value in enumerate(source)}
+    return {}
+
+
+def _detector_class_names(detector: Any) -> dict[int, str]:
+    names = _extract_class_names(getattr(detector, "names", None))
+    if names:
+        return names
+    inner = getattr(detector, "model", None)
+    return _extract_class_names(getattr(inner, "names", None))
+
+
+def resolve_tracked_classes(detector: Any) -> tuple[int, ...]:
+    """Derive tracked class IDs from the loaded model's class names."""
+    names = _detector_class_names(detector)
+    expected = ", ".join(sorted(PERSON_CLASSES))
+    if not names:
+        raise ValueError(
+            f"Model exposes no class names (expected at least one person class: {expected})"
+        )
+    person_ids = [cls_id for cls_id, name in sorted(names.items()) if _is_person(name)]
+    if not person_ids:
+        listed = ", ".join(f"{cls_id}: {name!r}" for cls_id, name in sorted(names.items()))
+        raise ValueError(
+            f"Model has no supported person class (expected one of: {expected}); "
+            f"model classes: {listed}"
+        )
+    ball_ids = [cls_id for cls_id, name in sorted(names.items()) if _is_ball(name)]
+    return tuple(sorted((*person_ids, *ball_ids)))
+
+
+def _majority_class(counts: Counter[str]) -> str:
+    person_total = sum(n for name, n in counts.items() if _is_person(name))
+    ball_total = sum(n for name, n in counts.items() if _is_ball(name))
+    if person_total > ball_total:
+        return next(name for name, _ in counts.most_common() if _is_person(name))
+    if ball_total > person_total:
+        return next(name for name, _ in counts.most_common() if _is_ball(name))
+    return counts.most_common(1)[0][0]
+
+
+def _is_usable_anchor(
+    xyxy: tuple[float, float, float, float], class_name: str, w: int, h: int, mask: FrameMask
+) -> bool:
+    x1, y1, x2, y2 = xyxy
+    x, y = (x1 + x2) / 2, (y1 + y2) / 2 if _is_ball(class_name) else y2
+    return (
+        math.isfinite(x)
+        and math.isfinite(y)
+        and 0 <= x <= w
+        and 0 <= y <= h
+        and mask.is_usable(min(x, w - 1e-6), min(y, h - 1e-6))
+    )
+
+
+def _looks_like_url(value: str | Path) -> bool:
+    return isinstance(value, str) and "://" in value
+
+
+def _strip_win_extended_prefix(text: str) -> str:
+    if os.name != "nt":
+        return text
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
+def _normalize_component(part: str) -> str:
+    if os.name == "nt":
+        stripped = part.rstrip(". ")
+        return os.path.normcase(stripped if stripped else part)
+    return part
+
+
+def _normalize_path_key(path: Path) -> str:
+    resolved = Path(_strip_win_extended_prefix(str(path.expanduser().resolve())))
+    if os.name != "nt":
+        return str(resolved)
+    parts = list(resolved.parts)
+    if not parts:
+        return os.path.normcase(str(resolved))
+    normalized = [os.path.normcase(parts[0])] + [_normalize_component(p) for p in parts[1:]]
+    return os.path.normcase(str(Path(*normalized)))
+
+
+def _split_existing_ancestor(path: Path) -> tuple[Path, tuple[str, ...]]:
+    cur = path.expanduser().resolve()
+    tail: list[str] = []
+    while not cur.exists():
+        parent = cur.parent
+        if parent == cur:
+            break
+        tail.append(_normalize_component(cur.name))
+        cur = parent
+    tail.reverse()
+    return cur, tuple(tail)
+
+
+def _paths_refer_to_same_target(first: Path, second: Path) -> bool:
+    left, right = first.expanduser().resolve(), second.expanduser().resolve()
+    if _normalize_path_key(left) == _normalize_path_key(right):
+        return True
+    try:
+        if left.exists() and right.exists() and os.path.samefile(left, right):
+            return True
+    except OSError:
+        pass
+    left_anc, left_tail = _split_existing_ancestor(left)
+    right_anc, right_tail = _split_existing_ancestor(right)
+    if left_tail == right_tail and left_anc.exists() and right_anc.exists():
+        try:
+            if os.path.samefile(left_anc, right_anc):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _validate_output_target(raw: str | Path, label: str) -> Path:
+    if isinstance(raw, str) and not raw.strip():
+        raise ValueError(f"{label} path must not be empty")
+    dst = Path(raw).expanduser().resolve()
+    if os.name == "nt":
+        if str(dst).startswith("\\\\.\\"):
+            raise ValueError(f"{label} path must be a regular file, not a device: {raw}")
+        for part in dst.parts[1:]:
+            if ":" in part:
+                raise ValueError(f"{label} path must not use an alternate data stream: {raw}")
+            stem = part.rstrip(". ").split(".", 1)[0].upper()
+            if stem in _WIN_RESERVED_DEVICE_NAMES:
+                raise ValueError(f"{label} path uses a reserved Windows device name: {raw}")
+    if dst.exists() and dst.is_dir():
+        raise ValueError(f"{label} path must be a file, not a directory: {dst}")
+    if dst.exists() and not dst.is_file():
+        raise ValueError(f"{label} path must be a regular file: {dst}")
+    for parent in dst.parents:
+        if parent.exists() and not parent.is_dir():
+            raise ValueError(f"{label} parent path is not a directory: {parent}")
+    return dst
+
+
+def _find_tracker_source(tracker: str) -> Path | None:
+    if _looks_like_url(tracker):
+        return None
+    candidate = Path(tracker)
+    if candidate.is_file():
+        return candidate
+    try:
+        from ultralytics.utils.checks import check_yaml
+
+        resolved = Path(check_yaml(tracker))
+    except (ImportError, OSError, ValueError, FileNotFoundError):
+        return None
+    return resolved if resolved.is_file() else None
+
+
+def _collect_input_paths(
+    *,
+    video_path: str | Path,
+    resolved_video_path: Path | None = None,
+    config_path: str | Path | None = None,
+    model_path: str | Path | None = None,
+    config: PipelineConfig | None = None,
+    tracker: str | None = None,
+    resolved_tracker_path: Path | None = None,
+) -> list[tuple[str, Path]]:
+    inputs: list[tuple[str, Path]] = [("input video", Path(video_path))]
+    if resolved_video_path is not None:
+        inputs.append(("input video", resolved_video_path))
+    if config_path is not None:
+        inputs.append(("configuration file", Path(config_path)))
+    if model_path is not None and not _looks_like_url(model_path):
+        inputs.append(("model weights", Path(model_path)))
+    if config is not None:
+        if not _looks_like_url(config.weights.person):
+            inputs.append(("model weights", Path(config.weights.person)))
+        if config.weights.ball is not None and not _looks_like_url(config.weights.ball):
+            inputs.append(("ball model weights", Path(config.weights.ball)))
+    if tracker is not None and not _looks_like_url(tracker):
+        inputs.append(("tracker config", Path(tracker)))
+    if resolved_tracker_path is not None:
+        inputs.append(("tracker config", resolved_tracker_path))
+    return inputs
+
+
+def _validate_io_paths(
+    *,
+    video_path: str | Path,
+    output_path: str | Path,
+    summary_json: str | Path | None = None,
+    resolved_video_path: Path | None = None,
+    config_path: str | Path | None = None,
+    model_path: str | Path | None = None,
+    config: PipelineConfig | None = None,
+    tracker: str | None = None,
+    resolved_tracker_path: Path | None = None,
+) -> tuple[Path, Path | None]:
+    out_dst = _validate_output_target(output_path, "Output video")
+    summary_dst = (
+        _validate_output_target(summary_json, "Summary JSON") if summary_json is not None else None
+    )
+    inputs = _collect_input_paths(
+        video_path=video_path,
+        resolved_video_path=resolved_video_path,
+        config_path=config_path,
+        model_path=model_path,
+        config=config,
+        tracker=tracker,
+        resolved_tracker_path=resolved_tracker_path,
+    )
+    outputs: list[tuple[str, str | Path, Path]] = [("Output video", output_path, out_dst)]
+    if summary_json is not None and summary_dst is not None:
+        outputs.append(("Summary JSON", summary_json, summary_dst))
+
+    for out_label, out_raw, dst in outputs:
+        for in_label, in_path in inputs:
+            if _paths_refer_to_same_target(in_path, Path(out_raw)):
+                raise ValueError(f"{out_label} path must differ from {in_label}: {dst}")
+
+    if summary_json is not None and summary_dst is not None:
+        if _paths_refer_to_same_target(Path(output_path), Path(summary_json)):
+            raise ValueError(f"Summary JSON path must differ from output video: {summary_dst}")
+        if any(
+            _paths_refer_to_same_target(Path(output_path), parent) for parent in summary_dst.parents
+        ):
+            raise ValueError(
+                f"Summary JSON path cannot be nested inside output video path: {summary_dst}"
+            )
+        if any(
+            _paths_refer_to_same_target(Path(summary_json), parent) for parent in out_dst.parents
+        ):
+            raise ValueError(
+                f"Output video path cannot be nested inside summary JSON path: {out_dst}"
+            )
+
+    return out_dst, summary_dst
+
+
+def _apply_default_permissions(path: Path) -> None:
+    if os.name != "posix":
+        return
+    umask = os.umask(0o022)
+    os.umask(umask)
+    os.chmod(path, 0o666 & ~umask)
+
+
+def _write_json_atomic(destination: Path, payload: dict[str, Any]) -> None:
+    text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _apply_default_permissions(tmp_path)
+        os.replace(tmp_path, destination)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _reset_detector_tracker(detector: Any) -> None:
+    predictor = getattr(detector, "predictor", None)
+    for attr in ("trackers", "vid_path"):
+        if predictor is not None and hasattr(predictor, attr):
+            delattr(predictor, attr)
+
+
+def extract_tracks(
+    result: Any,
+    *,
+    frame_index: int,
+    frame_width: int,
+    frame_height: int,
+    frame_mask: FrameMask,
+    state: TrackTrackerState,
+    min_confirmed_frames: int,
+    person_confidence: float = 0.0,
+    ball_confidence: float = 0.0,
+    source: str = "yolo",
+    class_names: Mapping[int, str] | None = None,
+) -> tuple[list[Track], bool]:
+    """Convert one Ultralytics result into validated ``Track`` instances."""
+    boxes = getattr(result, "boxes", None) if result is not None else None
+    raw_ids = getattr(boxes, "id", None) if boxes is not None else None
+    if raw_ids is None:
+        return [], True
+
+    names = _extract_class_names(getattr(result, "names", None))
+    if not names and class_names is not None:
+        names = _extract_class_names(class_names)
+    tracks: list[Track] = []
+    frame_ids: set[int] = set()
+    rows = zip(
+        _to_list(getattr(boxes, "xyxy", None)),
+        _to_list(getattr(boxes, "cls", None)),
+        _to_list(getattr(boxes, "conf", None)),
+        _to_list(raw_ids),
+        strict=False,
+    )
+    for box, cls_val, conf_val, id_val in rows:
+        if id_val is None or not math.isfinite(float(id_val)):
+            continue
+        tid = round(float(id_val))
+        cls_id = round(float(cls_val))
+        cls_name = names.get(cls_id)
+        if cls_name is None or not (_is_person(cls_name) or _is_ball(cls_name)):
+            continue
+        try:
+            det = Detection(tuple(float(v) for v in box), cls_name, float(conf_val), source)
+        except (TypeError, ValueError):
+            continue
+        if not _is_usable_anchor(det.xyxy_px, cls_name, frame_width, frame_height, frame_mask):
+            continue
+        min_conf = ball_confidence if _is_ball(cls_name) else person_confidence
+        if (tid not in state.seen_counts and det.confidence < min_conf) or tid in frame_ids:
+            continue
+        frame_ids.add(tid)
+        state.first_frame.setdefault(tid, frame_index)
+        state.seen_counts[tid] = state.seen_counts.get(tid, 0) + 1
+        state.streaks[tid] = (
+            state.streaks.get(tid, 0) + 1 if state.last_frame.get(tid) == frame_index - 1 else 1
+        )
+        state.last_frame[tid] = frame_index
+        state.classes.setdefault(tid, Counter())[cls_name] += 1
+        if state.streaks[tid] >= min_confirmed_frames:
+            state.confirmed.add(tid)
+        tstate = TrackState.CONFIRMED if tid in state.confirmed else TrackState.TENTATIVE
+        tracks.append(Track(tid, det, tstate))
+    return tracks, False
+
+
+def track_color(track_id: int, class_name: str) -> tuple[int, int, int]:
+    if _is_ball(class_name):
+        return _BALL_COLOR
+    bgr = cv2.cvtColor(np.uint8([[[(track_id * 47) % 180, 220, 235]]]), cv2.COLOR_HSV2BGR)[0, 0]
+    return int(bgr[0]), int(bgr[1]), int(bgr[2])
+
+
+def annotate_frame(
+    frame: np.ndarray, tracks: Sequence[Track], *, frame_index: int, tracker_name: str
+) -> np.ndarray:
+    """Draw confirmed tracks, ID badges, and a compact frame HUD."""
+    image = frame.copy()
+    h, w = image.shape[:2]
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    confirmed = [t for t in tracks if t.state is TrackState.CONFIRMED]
+    for track in confirmed:
+        x1, y1, x2, y2 = (round(v) for v in track.detection.xyxy_px)
+        x1, x2 = max(0, min(w - 1, x1)), max(0, min(w - 1, x2))
+        y1, y2 = max(0, min(h - 1, y1)), max(0, min(h - 1, y2))
+        color = track_color(track.track_id, track.detection.class_name)
+        cv2.rectangle(image, (x1, y1), (x2, y2), color, 2)
+        label = f"{'B#' if _is_ball(track.detection.class_name) else '#'}{track.track_id}"
+        (tw, th), base = cv2.getTextSize(label, font, 0.55, 2)
+        top = y1 - th - base - 4 if y1 - th - base - 4 >= 0 else y1 + 2
+        bot = min(h - 1, top + th + base + 4)
+        cv2.rectangle(image, (x1, top), (min(w - 1, x1 + tw + 6), bot), color, -1)
+        fg = (
+            (0, 0, 0)
+            if 0.114 * color[0] + 0.587 * color[1] + 0.299 * color[2] > 140
+            else (255, 255, 255)
+        )
+        cv2.putText(image, label, (x1 + 3, bot - base - 2), font, 0.55, fg, 2, cv2.LINE_AA)
+
+    hud = f"Frame {frame_index} | {Path(tracker_name).stem} | Tracks: {len(confirmed)}"
+    (hw, hh), hb = cv2.getTextSize(hud, font, 0.6, 2)
+    cv2.rectangle(image, (8, 8), (min(w - 1, 20 + hw), min(h - 1, 18 + hh + hb)), (20, 20, 20), -1)
+    cv2.putText(image, hud, (14, 14 + hh), font, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+    return image
+
+
+def load_ultralytics_detector(weights: str) -> Any:
+    """Lazy-load an Ultralytics YOLO model so tests never import torch."""
+    from ultralytics import YOLO
+
+    return YOLO(weights)
+
+
+def _update_yaml_lines(text: str, overrides: dict[str, int | float]) -> str:
+    seen: set[str] = set()
+    lines: list[str] = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        key = s.split(":", 1)[0].strip() if s and not s.startswith("#") and ":" in s else None
+        if key in overrides:
+            lines.append(f"{key}: {overrides[key]}")
+            seen.add(key)
+        else:
+            lines.append(raw)
+    lines.extend(f"{k}: {v}" for k, v in overrides.items() if k not in seen)
+    return "\n".join(lines) + "\n"
+
+
+def _effective_conf(config: PipelineConfig, conf: float | None) -> float:
+    return (
+        min(
+            DEFAULT_TRACK_CONF,
+            config.detection.person_confidence,
+            config.detection.ball_confidence,
+        )
+        if conf is None
+        else conf
+    )
+
+
+def _prepare_tracker_config(
+    tracker: str, config: PipelineConfig, effective_conf: float
+) -> tuple[Path | None, str | None]:
+    person_conf = config.detection.person_confidence
+    low_thresh = min(DEFAULT_TRACK_CONF, effective_conf, person_conf)
+    overrides: dict[str, int | float] = {
+        "track_buffer": config.tracking.max_lost_frames,
+        "track_high_thresh": person_conf,
+        "new_track_thresh": person_conf,
+        "track_low_thresh": low_thresh,
+    }
+    candidate = Path(tracker)
+    if candidate.is_file():
+        source_path = candidate
+    else:
+        try:
+            from ultralytics.utils.checks import check_yaml
+
+            source_path = Path(check_yaml(tracker))
+        except ImportError as error:
+            if tracker not in _BUNDLED_TRACKERS:
+                raise FileNotFoundError(f"Tracker config not found: {tracker}") from error
+            if (
+                config.tracking.max_lost_frames == 30
+                and person_conf == 0.25
+                and low_thresh == DEFAULT_TRACK_CONF
+            ):
+                return None, None
+            raise ImportError(
+                f"Cannot override bundled tracker '{tracker}' without ultralytics"
+            ) from error
+    return source_path, _update_yaml_lines(source_path.read_text(encoding="utf-8"), overrides)
+
+
+def track_video(
+    video_path: str | Path,
+    output_path: str | Path,
+    *,
+    detector: Any,
+    config: PipelineConfig | None = None,
+    tracker: str = DEFAULT_TRACKER,
+    imgsz: int = 1280,
+    conf: float | None = None,
+    device: str = "cpu",
+    frame_mask: FrameMask | None = None,
+    progress_every: int = 0,
+    summary_json: str | Path | None = None,
+    config_path: str | Path | None = None,
+    model_path: str | Path | None = None,
+) -> TrackingSummary:
+    """Run persistent multi-object tracking across every frame of a video."""
+    cfg = config or PipelineConfig()
+    mask = frame_mask or FrameMask()
+    metadata = inspect_video(video_path)
+    mask.validate(metadata.width, metadata.height)
+    effective_conf = _effective_conf(cfg, conf)
+    resolved_tracker = _find_tracker_source(tracker)
+    out_path, summary_path = _validate_io_paths(
+        video_path=video_path,
+        output_path=output_path,
+        summary_json=summary_json,
+        resolved_video_path=metadata.path,
+        config_path=config_path,
+        model_path=model_path,
+        config=cfg,
+        tracker=tracker,
+        resolved_tracker_path=resolved_tracker,
+    )
+    tracker_source, tracker_yaml_text = _prepare_tracker_config(tracker, cfg, effective_conf)
+    if tracker_source is not None and tracker_source != resolved_tracker:
+        _validate_io_paths(
+            video_path=video_path,
+            output_path=output_path,
+            summary_json=summary_json,
+            resolved_video_path=metadata.path,
+            config_path=config_path,
+            model_path=model_path,
+            config=cfg,
+            tracker=tracker,
+            resolved_tracker_path=tracker_source,
+        )
+    tracked_classes = resolve_tracked_classes(detector)
+    model_names = _detector_class_names(detector)
+    _reset_detector_tracker(detector)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=out_path.parent, prefix=f".{out_path.stem}-", suffix=out_path.suffix
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+
+    fourcc = cv2.VideoWriter_fourcc(*("MJPG" if out_path.suffix.lower() == ".avi" else "mp4v"))
+    writer = cv2.VideoWriter(str(tmp_path), fourcc, metadata.fps, (metadata.width, metadata.height))
+    if not writer.isOpened():
+        tmp_path.unlink(missing_ok=True)
+        raise OSError(f"OpenCV could not create output video: {out_path}")
+
+    state = TrackTrackerState()
+    counts: list[int] = []
+    frames_with_none_id = total_observations = total_frames = 0
+    apply_mask = mask.roi is not None or bool(mask.ignored)
+    start = time.perf_counter()
+    succeeded = False
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            if tracker_source is not None and tracker_yaml_text is not None:
+                custom = Path(tmp_dir) / f"ta55-{tracker_source.name}"
+                custom.write_text(tracker_yaml_text, encoding="utf-8")
+                tracker_arg = str(custom)
+            else:
+                tracker_arg = tracker
+            with open_frames(metadata.path) as frames:
+                for frame_index, frame in frames:
+                    total_frames = frame_index
+                    results = detector.track(
+                        mask.apply(frame) if apply_mask else frame,
+                        persist=True,
+                        tracker=tracker_arg,
+                        imgsz=imgsz,
+                        conf=effective_conf,
+                        classes=list(tracked_classes),
+                        device=device,
+                        verbose=False,
+                    )
+                    tracks, had_none_id = extract_tracks(
+                        results[0] if results else None,
+                        frame_index=frame_index,
+                        frame_width=metadata.width,
+                        frame_height=metadata.height,
+                        frame_mask=mask,
+                        state=state,
+                        min_confirmed_frames=cfg.tracking.min_confirmed_frames,
+                        person_confidence=cfg.detection.person_confidence,
+                        ball_confidence=cfg.detection.ball_confidence,
+                        class_names=model_names,
+                    )
+                    frames_with_none_id += int(had_none_id)
+                    counts.append(len(tracks))
+                    total_observations += len(tracks)
+                    writer.write(
+                        annotate_frame(frame, tracks, frame_index=frame_index, tracker_name=tracker)
+                    )
+                    if progress_every and frame_index % progress_every == 0:
+                        elapsed = time.perf_counter() - start
+                        print(
+                            f"[{frame_index}/{metadata.reported_frame_count}] {elapsed:.1f}s "
+                            f"tracks={len(tracks)} unique={len(state.seen_counts)}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+        succeeded = True
+    finally:
+        writer.release()
+        if succeeded:
+            try:
+                _apply_default_permissions(tmp_path)
+                os.replace(tmp_path, out_path)
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+        else:
+            tmp_path.unlink(missing_ok=True)
+
+    track_stats = tuple(
+        TrackStats(
+            tid,
+            _majority_class(state.classes[tid]),
+            state.first_frame[tid],
+            state.last_frame[tid],
+            state.seen_counts[tid],
+            tid in state.confirmed,
+        )
+        for tid in sorted(state.seen_counts)
+    )
+    summary = TrackingSummary(
+        str(metadata.path),
+        str(out_path),
+        tracker,
+        total_frames,
+        metadata.fps,
+        (metadata.width, metadata.height),
+        frames_with_none_id,
+        total_observations,
+        float(statistics.median(counts)) if counts else 0.0,
+        max(counts, default=0),
+        sum(len(c) > 1 for c in state.classes.values()),
+        time.perf_counter() - start,
+        track_stats,
+    )
+    if summary_path is not None:
+        _write_json_atomic(summary_path, summary.to_dict())
+    return summary
+
+
+def _parse_ignore_rect(raw: str) -> PixelRect:
+    parts = [part.strip() for part in raw.split(",")]
+    if len(parts) != 4:
+        raise ValueError(f"Expected LEFT,TOP,RIGHT,BOTTOM for --ignore-rect, got {raw!r}")
+    return PixelRect(*(int(part) for part in parts))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--video", required=True, type=Path)
+    parser.add_argument("--output", type=Path, default=Path("output/tracked.mp4"))
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--model")
+    parser.add_argument("--tracker", default=DEFAULT_TRACKER)
+    parser.add_argument("--imgsz", type=int, default=1280)
+    parser.add_argument("--conf", type=float)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--ignore-rect", action="append", default=[], help="LEFT,TOP,RIGHT,BOTTOM")
+    parser.add_argument("--summary-json", type=Path)
+    parser.add_argument("--progress-every", type=int, default=100)
+    return parser
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    detector_factory: Callable[[str], Any] = load_ultralytics_detector,
+) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config) if args.config else PipelineConfig()
+    except ConfigError as error:
+        parser.error(str(error))
+
+    if not str(args.tracker).strip() or args.imgsz <= 0 or args.progress_every < 0:
+        parser.error("Invalid --tracker, --imgsz, or --progress-every")
+    if args.conf is not None and (not math.isfinite(args.conf) or not 0.0 <= args.conf <= 1.0):
+        parser.error("--conf must be finite and in [0, 1]")
+
+    try:
+        frame_mask = FrameMask(ignored=tuple(_parse_ignore_rect(raw) for raw in args.ignore_rect))
+        metadata = inspect_video(args.video)
+        frame_mask.validate(metadata.width, metadata.height)
+        effective_conf = _effective_conf(config, args.conf)
+        resolved_tracker = _find_tracker_source(args.tracker)
+        _validate_io_paths(
+            video_path=args.video,
+            output_path=args.output,
+            summary_json=args.summary_json,
+            resolved_video_path=metadata.path,
+            config_path=args.config,
+            model_path=args.model,
+            config=config,
+            tracker=args.tracker,
+            resolved_tracker_path=resolved_tracker,
+        )
+        _prepare_tracker_config(args.tracker, config, effective_conf)
+        summary = track_video(
+            args.video,
+            args.output,
+            detector=detector_factory(args.model or config.weights.person),
+            config=config,
+            tracker=args.tracker,
+            imgsz=args.imgsz,
+            conf=args.conf,
+            device=args.device,
+            frame_mask=frame_mask,
+            progress_every=args.progress_every,
+            summary_json=args.summary_json,
+            config_path=args.config,
+            model_path=args.model,
+        )
+        print(summary.format())
+    except (VideoInspectionError, ValueError, OSError, RuntimeError, ImportError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
