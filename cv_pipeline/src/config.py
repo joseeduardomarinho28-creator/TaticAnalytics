@@ -52,6 +52,14 @@ class PitchConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ExportConfig:
+    min_player_trail_frames: int = 15  # shorter player tracks get no id (0.5 s at 30 fps)
+
+    def __post_init__(self) -> None:
+        _check_count("export.min_player_trail_frames", self.min_player_trail_frames, 1)
+
+
+@dataclass(frozen=True, slots=True)
 class WeightsConfig:
     person: str = "yolo26n.pt"
     ball: str | None = None  # optional dedicated ball model
@@ -104,6 +112,7 @@ class PipelineConfig:
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
     pitch: PitchConfig = field(default_factory=PitchConfig)
     weights: WeightsConfig = field(default_factory=WeightsConfig)
+    export: ExportConfig = field(default_factory=ExportConfig)
     team: TeamConfig = field(default_factory=TeamConfig)
 
     def __post_init__(self) -> None:
