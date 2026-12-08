@@ -11,6 +11,7 @@ import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.MatchUploadController;
 import com.taticanalytics.frontend.controller.PlayerAnalysisController;
 import com.taticanalytics.frontend.controller.PlayerPossessionScreenController;
+import com.taticanalytics.frontend.controller.TeamPossessionScreenController;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.fxml.FXMLLoader;
@@ -79,6 +80,10 @@ public class SceneManager {
         show("/fxml/player-possession-screen.fxml", selectedPlayerId, List.of(), selectedMatchId);
     }
 
+    public void showTeamPossession() throws IOException {
+        show("/fxml/team-possession-screen.fxml");
+    }
+
     private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId)
             throws IOException {
         if (fxmlPath == null || fxmlPath.isBlank()) {
@@ -110,6 +115,8 @@ public class SceneManager {
             analysis.configure(this, playerId, players, matchId);
         } else if (loader.getController() instanceof PlayerPossessionScreenController possession) {
             possession.configure(this, matchId, playerId);
+        } else if (loader.getController() instanceof TeamPossessionScreenController teamPossession) {
+            teamPossession.configure(this, matchId);
         }
 
         Scene scene = stage.getScene();

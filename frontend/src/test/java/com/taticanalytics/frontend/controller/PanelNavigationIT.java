@@ -67,7 +67,8 @@ class PanelNavigationIT {
                 String query = exchange.getRequestURI().getRawQuery();
                 requests.add(query == null ? path : path + "?" + query);
                 boolean scoped = query != null && List.of(query.split("&")).contains("matchId=" + MATCH_ID);
-                if (holdStarted != null && path.endsWith("/possession/players")) {
+                if (holdStarted != null && (path.equals("/api/v1/analytics/possession/players")
+                        || path.equals("/api/v1/analytics/possession/teams"))) {
                     holdStarted.countDown();
                     try {
                         releaseHold.await(WAIT.toSeconds(), TimeUnit.SECONDS);
@@ -86,6 +87,9 @@ class PanelNavigationIT {
                 } else if (path.equals("/api/v1/analytics/possession/players")) {
                     status = 200;
                     json = scoped ? "{\"81\":42.0}" : "{\"17\":18.0}";
+                } else if (path.equals("/api/v1/analytics/possession/teams")) {
+                    status = 200;
+                    json = scoped ? "{\"1\":25.0,\"2\":75.0}" : "{\"1\":60.0,\"2\":40.0}";
                 } else if (path.equals("/api/v1/analytics/players")) {
                     status = 200;
                     json = scoped
@@ -114,7 +118,8 @@ class PanelNavigationIT {
             var client = new AnalyticsApiClient(new AnalyticsApiConfig(base, WAIT, WAIT));
             SceneManager scenes = openStage(client, 800, 600);
             verifyPlayerPossessionNavigation(scenes);
-            verifyPlayerPossessionSmallWindows(client);
+            verifyTeamPossessionNavigation(scenes);
+            verifySmallWindows(client);
         } finally {
             server.stop(0);
             executor.shutdownNow();
@@ -208,7 +213,84 @@ class PanelNavigationIT {
                 && playerIds().equals(List.of(17)));
     }
 
-    private void verifyPlayerPossessionSmallWindows(AnalyticsApiClient client) throws Exception {
+    private void verifyTeamPossessionNavigation(SceneManager scenes) throws Exception {
+        // 1. Sample match: navigate to Posse por time and return.
+        fx(() -> {
+            scenes.showDashboard(null);
+            return null;
+        });
+        await("sample home for team possession", () -> playerIds().equals(List.of(17)));
+        requests.clear();
+        fire("#teamPossessionButton");
+        await("sample team possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+                && "60,0%".equals(label("#team1PercentageLabel").getText()));
+        fx(() -> {
+            assertEquals(text("match.sample"), label("#matchLabel").getText());
+            assertFalse(button("#sampleButton").isVisible());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-team-possession-sample");
+            return null;
+        });
+        assertTrue(requests.stream().noneMatch(req -> req.contains("matchId=")), requests.toString());
+        fire("#backButton");
+        await("back to sample home from team possession", () -> playerIds().equals(List.of(17)));
+
+        // 2. Uploaded match: matchId propagated, 503 local retry, cancellation on back, and 404 recovery.
+        fx(() -> {
+            scenes.showDashboard(MATCH_ID);
+            return null;
+        });
+        await("uploaded home for team possession", () -> playerIds().equals(List.of(81)));
+        requests.clear();
+        failServer.set(true);
+        fire("#teamPossessionButton");
+        await("team possession 503", () -> state("#possessionState") == DataStateView.State.ERROR
+                && button("#possessionState .data-state-retry").isVisible());
+        assertTrue(requests.stream().allMatch(req -> req.contains("matchId=" + MATCH_ID)), requests.toString());
+
+        failServer.set(false);
+        fire("#possessionState .data-state-retry");
+        await("uploaded team possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+                && "25,0%".equals(label("#team1PercentageLabel").getText()));
+        fx(() -> {
+            assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertTrue(button("#sampleButton").isVisible());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-team-possession-uploaded");
+            return null;
+        });
+        assertTrue(requests.stream().allMatch(req -> req.contains("matchId=" + MATCH_ID)), requests.toString());
+
+        holdStarted = new CountDownLatch(1);
+        releaseHold = new CountDownLatch(1);
+        try {
+            fire("#refreshButton");
+            assertTrue(holdStarted.await(WAIT.toSeconds(), TimeUnit.SECONDS));
+            fire("#backButton");
+            await("home after cancelling team possession", () -> playerIds().equals(List.of(81)));
+            assertEquals(MATCH_LABEL, fx(() -> label("#matchLabel").getText()));
+        } finally {
+            releaseHold.countDown();
+            holdStarted = null;
+            releaseHold = null;
+        }
+
+        expired.set(true);
+        fire("#teamPossessionButton");
+        await("team possession 404", () -> state("#possessionState") == DataStateView.State.ERROR
+                && label("#possessionState .data-state-message").getText().equals(EXPIRED));
+        fx(() -> {
+            assertFalse(button("#possessionState .data-state-retry").isVisible());
+            assertTrue(button("#refreshButton").isDisabled());
+            assertTrue(button("#sampleButton").isVisible());
+            QueryStateEvidence.capture(stage.getScene(), "ta120-team-possession-404");
+            button("#sampleButton").fire();
+            return null;
+        });
+        expired.set(false);
+        await("sample home after team possession 404", () -> text("match.sample").equals(label("#matchLabel").getText())
+                && playerIds().equals(List.of(17)));
+    }
+
+    private void verifySmallWindows(AnalyticsApiClient client) throws Exception {
         for (int[] size : List.of(new int[] {360, 300}, new int[] {320, 240})) {
             expired.set(true);
             SceneManager scenes = openStage(client, size[0], size[1]);
@@ -229,6 +311,23 @@ class PanelNavigationIT {
                 assertScrollableReachable(scroll, "#possessionState .data-state-message", 1);
                 QueryStateEvidence.capture(stage.getScene(),
                         "ta120-player-possession-404-" + size[0] + "x" + size[1]);
+                button("#backButton").fire();
+                return null;
+            });
+            await("home 404 before team possession at " + size[0] + "x" + size[1],
+                    () -> state("#playersState") == DataStateView.State.ERROR);
+            fire("#teamPossessionButton");
+            await("team possession 404 at " + size[0] + "x" + size[1],
+                    () -> state("#possessionState") == DataStateView.State.ERROR
+                            && label("#possessionState .data-state-message").getText().equals(EXPIRED));
+            fx(() -> {
+                ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
+                assertScrollableReachable(scroll, "#matchLabel", 0);
+                assertScrollableReachable(scroll, "#backButton", 0);
+                assertScrollableReachable(scroll, "#sampleButton", 0);
+                assertScrollableReachable(scroll, "#possessionState .data-state-message", 0.7);
+                QueryStateEvidence.capture(stage.getScene(),
+                        "ta120-team-possession-404-" + size[0] + "x" + size[1]);
                 return null;
             });
             expired.set(false);

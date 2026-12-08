@@ -228,6 +228,16 @@ public class HomeController {
     }
 
     @FXML
+    private void handleTeamPossession() {
+        try {
+            sceneManager.showTeamPossession();
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.ERROR, "Failed to open team possession.", error);
+            navigationError.setText(text("navigation.teamPossession.error"));
+        }
+    }
+
+    @FXML
     private void handleAnalyze() {
         TrackedEntitySummary player = playerSelector.getValue();
         if (player == null) {
