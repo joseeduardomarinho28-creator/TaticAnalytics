@@ -646,7 +646,7 @@ LED dos quadros-chave e a interface do gravador ficam fora das correspondências
 
 ```powershell
 python src/camera_motion.py --video <clipe.mp4> `
-  --calibration "$env:USERPROFILE\.taticanalytics\calibration	este_partida" `
+  --calibration "$env:USERPROFILE\.taticanalytics\calibration\teste_partida" `
   --roi 100,58,1820,1022 --ignore 1510,955,1800,1035 --ignore 1795,860,1824,940
 ```
 
