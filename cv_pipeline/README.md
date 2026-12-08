@@ -634,6 +634,57 @@ $pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
 - **Pule quadros ruins**: se o quadro estiver muito borrado por movimento rápido ou sem 6 referências nítidas, pressione `P` para marcar como `pulado` (retomável depois com `--include-skipped`).
 - **Sempre valide o visual**: confira o alinhamento das linhas amarelas, os rótulos `#número nome` sobre cada ponto clicado e a posição do marcador `(0,0)` antes de pressionar `Enter`.
 
+## Calibração com a câmera em movimento (TA-109)
+
+`src/camera_motion.py` leva a calibração dos quadros-chave (TA-121) a todos os
+quadros. Para cada quadro, casa o cenário fixo (ORB + RANSAC) com os
+quadros-chave anterior e seguinte, compõe `M_ref · inv(H_rc)` e mistura as duas
+estimativas linearmente no tempo. A distorção de lente (um termo radial `k1`) é
+estimada pelas correspondências entre quadros-chave, sem usar cliques, e pode ser
+fixada em `camera_motion.lens_k1`. Jogadores (blobs sobre o gramado), painéis de
+LED dos quadros-chave e a interface do gravador ficam fora das correspondências.
+
+```powershell
+python src/camera_motion.py --video <clipe.mp4> `
+  --calibration "$env:USERPROFILE\.taticanalytics\calibration	este_partida" `
+  --roi 100,58,1820,1022 --ignore 1510,955,1800,1035 --ignore 1795,860,1824,940
+```
+
+`--roi` e `--ignore` acima valem para a gravação `teste_partida.mp4`. A saída vai
+para `~/.taticanalytics/camera_motion/<clipe>/` (fora do Git): `verification.mp4`
+(linhas do campo e marcador `(0,0)`) e `camera_calibration.json` (matriz,
+correspondências e motivo por quadro, resumo e deriva). As matrizes valem para
+pixels **sem distorção**: leia com `load_camera_calibration()` e use
+`entities_to_metre()`, que devolve lista vazia nos quadros sem calibração. Um
+quadro fica sem calibração quando nenhum quadro-chave tem correspondências
+suficientes ou quando os dois discordam em mais de 2 m.
+
+### Medição em `teste_partida.mp4` (12 quadros-chave, k1 = −0,04)
+
+Deriva em quadros calibrados à mão e retirados do conjunto (meta: mediana ≤ 1 m,
+máximo ≤ 2 m), nos pontos clicados e em todos os pontos de referência visíveis:
+
+| Quadros retirados | Cliques: mediana / média / máx. | Visíveis: mediana / média / máx. |
+|---|---|---|
+| Um de cada vez | 0,18 / 0,20 / 0,56 m | 0,11 / 0,14 / 0,96 m |
+| Alternados (posições pares) | 0,17 / 0,19 / 0,50 m | 0,09 / 0,13 / 0,96 m |
+| Alternados (posições ímpares) | 0,20 / 0,21 / 0,56 m | 0,13 / 0,15 / 0,70 m |
+
+Os 1.248 quadros foram calibrados (0 sem calibração). O deslocamento aparente do
+gramado entre quadros consecutivos teve mediana 0,02 m, p99 0,13 m e máximo
+0,33 m (quadros 1106–1107). Nas trocas de quadro-chave o máximo foi 0,04 m.
+
+### Limitações
+
+- Todos os cliques estão da linha do meio para a esquerda. O lado direito é
+  extrapolação: só dois pontos foram conferidos à mão (quadro 284, área direita:
+  0,15 m e 0,44 m). Sem `k1`, o erro ali passava de 2 m.
+- O primeiro e o último quadro-chave são medidos por extrapolação de um lado só.
+- A lateral inferior é a linha com maior folga (cerca de 0,4 m).
+- O valor de até 0,33 m entre quadros vira velocidade falsa se não houver
+  suavização (TA-64).
+- A exportação do JSON ainda não consome este módulo.
+
 ## Testes
 
 Os testes criam vídeos e dados sintéticos temporários; nenhum vídeo do projeto
