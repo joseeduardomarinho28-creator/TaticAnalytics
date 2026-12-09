@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import time
 from dataclasses import asdict
@@ -22,10 +21,11 @@ from camera_motion import (
     process_video,
 )
 from config import PipelineConfig
+from keyframes import MANIFEST_FILENAME, resolve_manifest_path, sha256_file
 from track_video import _paths_refer_to_same_target, _write_json_atomic
 from video_io import FrameMask
 
-CHECKPOINT_SCHEMA_VERSION = 1
+CHECKPOINT_SCHEMA_VERSION = 2
 DEFAULT_BATCH_SIZE = 100
 DEFAULT_DEVICE = "auto"
 META_FILENAME = "checkpoint_meta.json"
@@ -57,7 +57,7 @@ def detect_calibration_kind(path: Path) -> str:
     if not path.exists():
         raise ValueError(f"Calibration path not found: {path}")
     if path.is_dir():
-        if not (path / "manifest.json").is_file():
+        if not (path / MANIFEST_FILENAME).is_file():
             raise ValueError(f"Calibration directory must contain manifest.json (TA-121): {path}")
         return "keyframes"
     if not path.is_file():
@@ -89,6 +89,7 @@ def _cached_camera_calibration_matches(
     report_path: Path,
     *,
     video_sha256: str,
+    manifest_sha256: str,
     config: PipelineConfig,
     frame_mask: FrameMask,
 ) -> bool:
@@ -102,6 +103,7 @@ def _cached_camera_calibration_matches(
         isinstance(payload, dict)
         and payload.get("schema_version") == CAMERA_SCHEMA_VERSION
         and payload.get("video_sha256") == video_sha256
+        and payload.get("calibration_manifest_sha256") == manifest_sha256
         and payload.get("config") == asdict(config.camera_motion)
         and payload.get("frame_mask") == _mask_dict(frame_mask)
     )
@@ -130,6 +132,7 @@ def resolve_calibration(
         if resume and _cached_camera_calibration_matches(
             cached,
             video_sha256=video_sha256,
+            manifest_sha256=sha256_file(resolve_manifest_path(calibration_path)),
             config=config,
             frame_mask=frame_mask,
         ):
@@ -174,9 +177,11 @@ def _weight_fingerprint(weight: str | None) -> dict[str, Any] | None:
 def build_checkpoint_meta(
     *,
     video_sha256: str,
+    calibration_path: Path,
     target_frames: int,
     batch_size: int,
     tracker: str,
+    tracker_source: Path | None,
     imgsz: int,
     effective_conf: float,
     person_model: str,
@@ -187,12 +192,17 @@ def build_checkpoint_meta(
     config: PipelineConfig,
 ) -> dict[str, Any]:
     """Build a deterministic fingerprint to verify compatibility on ``--resume``."""
+    calibration_file = resolve_manifest_path(calibration_path)
+    if not calibration_file.is_file():
+        raise FileNotFoundError(f"Calibration file not found: {calibration_file}")
     return {
         "schema_version": CHECKPOINT_SCHEMA_VERSION,
         "video_sha256": video_sha256,
+        "calibration_sha256": sha256_file(calibration_file),
         "target_frames": target_frames,
         "batch_size": batch_size,
         "tracker": tracker,
+        "tracker_sha256": sha256_file(tracker_source) if tracker_source is not None else None,
         "imgsz": imgsz,
         "effective_conf": effective_conf,
         "person_model": _weight_fingerprint(person_model),
@@ -203,6 +213,8 @@ def build_checkpoint_meta(
         "detection": asdict(config.detection),
         "tracking": asdict(config.tracking),
         "pitch": asdict(config.pitch),
+        "team": asdict(config.team),
+        "camera_motion": asdict(config.camera_motion),
     }
 
 
@@ -229,8 +241,10 @@ def prepare_work_dir(
             target_frames=target_frames,
             batch_size=batch_size,
         )
-    elif batches_dir.exists():
-        shutil.rmtree(batches_dir)
+    elif batches_dir.is_dir() and any(batches_dir.iterdir()):
+        raise ValueError(
+            f"Existing batch checkpoints in {batches_dir}. Use --resume or a new --work-dir."
+        )
     batches_dir.mkdir(parents=True, exist_ok=True)
     if not (work_dir / META_FILENAME).is_file() or not resume:
         _write_json_atomic(work_dir / META_FILENAME, checkpoint_meta)
@@ -247,20 +261,27 @@ def load_resumed_batches(
     """Verify checkpoint metadata and load all contiguous completed batches."""
     meta_path = work_dir / META_FILENAME
     if not meta_path.is_file():
+        batches_dir = work_dir / BATCHES_DIRNAME
+        if batches_dir.is_dir() and any(batches_dir.iterdir()):
+            raise ValueError(f"Missing checkpoint metadata at {meta_path}. Use a new --work-dir.")
         return []
     try:
         stored_meta = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"Corrupted checkpoint metadata at {meta_path}: {error}") from error
+    if not isinstance(stored_meta, dict):
+        raise ValueError(f"Corrupted checkpoint metadata at {meta_path}: expected a JSON object")
     if stored_meta != expected_meta:
         diff_keys = sorted(
             key
             for key in set(expected_meta) | set(stored_meta)
-            if expected_meta.get(key) != stored_meta.get(key)
+            if key not in expected_meta
+            or key not in stored_meta
+            or expected_meta[key] != stored_meta[key]
         )
         raise ValueError(
             f"Existing checkpoint in {work_dir} does not match current run parameters "
-            f"(changed: {', '.join(diff_keys)}). Use a new --work-dir or run without --resume."
+            f"(changed: {', '.join(diff_keys)}). Use a new --work-dir."
         )
 
     batches_dir = work_dir / BATCHES_DIRNAME

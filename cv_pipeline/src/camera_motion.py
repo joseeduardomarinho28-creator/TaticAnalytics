@@ -34,7 +34,7 @@ import numpy as np
 from calibration import _valid_matrix, load_calibration
 from config import CameraMotionConfig, load_config
 from field_model import FIELD_LENGTH, FIELD_POINTS, FIELD_POLYLINES, FIELD_WIDTH
-from keyframes import load_manifest, sha256_file, sha256_frame
+from keyframes import load_manifest, resolve_manifest_path, sha256_file, sha256_frame
 from video_io import FrameMask, PixelRect, open_frames
 
 REPORT_SCHEMA_VERSION = 1
@@ -1207,6 +1207,7 @@ def process_video(
         raise ValueError("A saída não pode ficar dentro da pasta de validação")
 
     mask = frame_mask or FrameMask()
+    manifest_hash = sha256_file(resolve_manifest_path(source))
     manifest, estimator, keyframes = load_keyframes(source, mask, config or CameraMotionConfig())
     if sha256_file(video_path) != manifest["video"]["sha256"]:
         raise ValueError("O vídeo não é o mesmo usado para extrair os quadros-chave")
@@ -1292,6 +1293,7 @@ def process_video(
     report = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "video_sha256": manifest["video"]["sha256"],
+        "calibration_manifest_sha256": manifest_hash,
         "video": manifest["video"],
         "config": asdict(estimator.config),
         "frame_mask": asdict(mask),

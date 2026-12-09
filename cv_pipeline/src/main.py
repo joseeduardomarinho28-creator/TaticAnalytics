@@ -138,6 +138,8 @@ def main(
     if args.output is not None or args.calibration is not None:
         if args.output is None:
             parser.error("--output is required when --calibration is set")
+        if args.verify_frame_count:
+            parser.error("--verify-frame-count is only available in video inspection mode")
         from pipeline_cli import run_from_args
 
         kwargs: dict[str, Any] = {}

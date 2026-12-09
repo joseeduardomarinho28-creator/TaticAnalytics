@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -204,7 +205,7 @@ class PipelineEndToEndTest(unittest.TestCase):
         self.assertEqual(self.frame_count - 1, summary.calibrated_frames)
         self.assertEqual(1, summary.uncalibrated_frames)
         self.assertTrue(summary.team_fitted)
-        self.assertEqual(0, summary.team_fallback_tracks)
+        self.assertEqual(0, summary.team_omitted_tracks)
         # Ball omitted on uncalibrated frame 10 (never invoked) and on call 5 (no detection).
         self.assertEqual(self.frame_count - 1, ball_det.calls)
         self.assertEqual(self.frame_count - 2, summary.ball_frames)
@@ -304,7 +305,7 @@ class PipelineEndToEndTest(unittest.TestCase):
             )
 
         self.assertTrue(summary.team_fitted)
-        self.assertEqual(1, summary.to_dict()["team_classification"]["fallback_tracks"])
+        self.assertEqual(1, summary.to_dict()["team_classification"]["omitted_tracks"])
         confirmed_frames = summary.calibrated_frames - self.config.tracking.min_confirmed_frames + 1
         self.assertEqual({"player": confirmed_frames}, summary.export_rules.omitted["missing_team"])
         self.assertTrue(validate_file(out_json).is_valid)
@@ -385,6 +386,162 @@ class PipelineEndToEndTest(unittest.TestCase):
                 progress_every=0,
             )
 
+    def test_resume_rejects_changed_calibration_team_and_tracker_before_calibration(self) -> None:
+        tracker = self.root / "tracker.yaml"
+        tracker.write_text("tracker_type: botsort\nmatch_thresh: 0.8\n", encoding="utf-8")
+        config = self.config
+        work_dir = self.root / "work"
+        out_json = self.root / "tracking.json"
+        kwargs = {
+            "tracker": str(tracker),
+            "device": "cpu",
+            "work_dir": work_dir,
+            "batch_size": 5,
+            "progress_every": 0,
+        }
+        with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+            run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                config=config,
+                detector=_FakeFootballDetector(self.frame_count, fail_on_call=6),
+                **kwargs,
+            )
+        meta = json.loads((work_dir / "checkpoint_meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(sha256_file(self.calib), meta["calibration_sha256"])
+        self.assertEqual(asdict(config.team), meta["team"])
+        self.assertEqual(sha256_file(tracker), meta["tracker_sha256"])
+
+        changed_calib = self.root / "changed_calibration.json"
+        changed_calib.write_bytes(self.calib.read_bytes() + b"\n")
+        changed_team = replace(config, team=replace(config.team, crop_top_ratio=0.25))
+        changes = [
+            ("calibration_sha256", changed_calib, config),
+            ("team", self.calib, changed_team),
+            ("tracker_sha256", self.calib, config),
+        ]
+        with mock.patch("pipeline.resolve_calibration") as calibrate:
+            for field, calibration, current_config in changes:
+                with self.subTest(field=field):
+                    if field == "tracker_sha256":
+                        tracker.write_text(
+                            "tracker_type: botsort\nmatch_thresh: 0.7\n", encoding="utf-8"
+                        )
+                    with self.assertRaisesRegex(ValueError, rf"changed: {field}"):
+                        run_pipeline(
+                            self.video,
+                            calibration,
+                            out_json,
+                            config=current_config,
+                            detector=_FakeFootballDetector(self.frame_count),
+                            resume=True,
+                            **kwargs,
+                        )
+            calibrate.assert_not_called()
+
+    def test_checkpoint_batches_survive_run_without_resume(self) -> None:
+        work_dir = self.root / "work"
+        out_json = self.root / "tracking.json"
+        kwargs = {
+            "config": self.config,
+            "device": "cpu",
+            "work_dir": work_dir,
+            "batch_size": 5,
+            "progress_every": 0,
+        }
+        with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+            run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count, fail_on_call=6),
+                **kwargs,
+            )
+        batch = work_dir / "batches" / "batch_000001_000005.json"
+        saved_batch = batch.read_bytes()
+        with (
+            mock.patch("pipeline.resolve_calibration") as calibrate,
+            self.assertRaisesRegex(ValueError, "Existing batch checkpoints.*--resume"),
+        ):
+            run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count),
+                **kwargs,
+            )
+        calibrate.assert_not_called()
+        self.assertEqual(saved_batch, batch.read_bytes())
+
+    def test_missing_default_person_or_ball_weights_fail_before_calibration(self) -> None:
+        person = self.root / "person.pt"
+        ball = self.root / "ball.pt"
+        config = replace(
+            self.config, weights=replace(self.config.weights, person=str(person), ball=str(ball))
+        )
+        with mock.patch("pipeline.resolve_calibration") as calibrate:
+            with self.assertRaisesRegex(FileNotFoundError, "Person model weights not found"):
+                run_pipeline(
+                    self.video, self.calib, self.root / "out.json", config=config, device="cpu"
+                )
+            person.touch()
+            with self.assertRaisesRegex(FileNotFoundError, "Ball model weights not found"):
+                run_pipeline(
+                    self.video, self.calib, self.root / "out.json", config=config, device="cpu"
+                )
+        calibrate.assert_not_called()
+
+    def test_ball_model_without_ball_class_fails_before_calibration(self) -> None:
+        with (
+            mock.patch("pipeline.resolve_calibration") as calibrate,
+            self.assertRaisesRegex(ValueError, "Ball model has no ball class"),
+        ):
+            run_pipeline(
+                self.video,
+                self.calib,
+                self.root / "out.json",
+                detector=_FakeFootballDetector(self.frame_count),
+                ball_detector=SimpleNamespace(names={0: "player"}),
+                config=self.config,
+                device="cpu",
+            )
+        calibrate.assert_not_called()
+
+    def test_ball_rate_counts_only_frames_with_exported_balls(self) -> None:
+        out_json = self.root / "tracking.json"
+        ball_detector = _FakeBallDetector()
+        predict = ball_detector.predict
+
+        def predict_with_jump(*args, **kwargs):
+            results = predict(*args, **kwargs)
+            if ball_detector.calls == 2:
+                results[0].boxes.xyxy[1, [0, 2]] += 50
+            return results
+
+        with mock.patch.object(ball_detector, "predict", side_effect=predict_with_jump):
+            summary = run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count),
+                ball_detector=ball_detector,
+                config=self.config,
+                device="cpu",
+                progress_every=0,
+            )
+
+        payload = json.loads(out_json.read_text(encoding="utf-8"))
+        exported_balls = sum(
+            any(entity["type"] == "ball" for entity in frame["entities"])
+            for frame in payload["frames"]
+        )
+        self.assertGreater(ball_detector.calls, exported_balls)
+        self.assertEqual(exported_balls, summary.ball_frames)
+        self.assertEqual(
+            round(exported_balls / self.frame_count, 4), summary.to_dict()["ball_detection_rate"]
+        )
+
     def test_keyframe_calibration_dir_runs_camera_motion_and_caches_on_resume(self) -> None:
         kf_dir = self.root / "keyframes"
         kf_dir.mkdir()
@@ -404,9 +561,8 @@ class PipelineEndToEndTest(unittest.TestCase):
             report_path = out / "camera_calibration.json"
             _write_camera_calibration(report_path, Path(video_path), self.frame_count)
             payload = json.loads(report_path.read_text(encoding="utf-8"))
-            from dataclasses import asdict
-
             payload["config"] = asdict(self.config.camera_motion)
+            payload["calibration_manifest_sha256"] = sha256_file(kf_dir / "manifest.json")
             report_path.write_text(json.dumps(payload), encoding="utf-8")
             return payload
 
@@ -437,6 +593,8 @@ class PipelineEndToEndTest(unittest.TestCase):
         self.assertEqual(1, call_count)
         self.assertEqual("keyframes", first.calibration_kind)
         self.assertEqual("keyframes_cached", second.calibration_kind)
+        meta = json.loads((work_dir / "checkpoint_meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(sha256_file(kf_dir / "manifest.json"), meta["calibration_sha256"])
 
     def test_resolve_device_auto_prefers_cuda_then_mps_then_cpu(self) -> None:
         self.assertEqual("cpu", resolve_device("cpu"))
@@ -529,6 +687,25 @@ class PipelineEndToEndTest(unittest.TestCase):
             )
         self.assertEqual(2, cm.exception.code)
         self.assertIn("--resume requires --work-dir", stderr.getvalue())
+
+    def test_verify_frame_count_is_only_available_in_inspection_mode(self) -> None:
+        stderr = io.StringIO()
+        with mock.patch("sys.stderr", stderr), self.assertRaises(SystemExit) as cm:
+            main_cli.main(
+                [
+                    "--video",
+                    str(self.video),
+                    "--calibration",
+                    str(self.calib),
+                    "--output",
+                    str(self.root / "out.json"),
+                    "--verify-frame-count",
+                ]
+            )
+        self.assertEqual(2, cm.exception.code)
+        self.assertIn(
+            "--verify-frame-count is only available in video inspection mode", stderr.getvalue()
+        )
 
     def test_pipeline_cli_defaults_to_the_ta54_models(self) -> None:
         factory = mock.Mock(

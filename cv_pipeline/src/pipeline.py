@@ -103,7 +103,7 @@ class PipelineSummary:
     ball_frames: int
     team_fitted: bool
     team_fit_warning: str | None
-    team_fallback_tracks: int
+    team_omitted_tracks: int
     team_centroids: TeamCentroids | None
     export_rules: ExportRulesReport
     export_summary: ExportSummary
@@ -137,7 +137,7 @@ class PipelineSummary:
             "team_classification": {
                 "fitted": self.team_fitted,
                 "fit_warning": self.team_fit_warning,
-                "fallback_tracks": self.team_fallback_tracks,
+                "omitted_tracks": self.team_omitted_tracks,
                 "centroids": (
                     None if self.team_centroids is None else self.team_centroids.to_dict()
                 ),
@@ -175,8 +175,8 @@ class PipelineSummary:
             f"Calibration ({self.calibration_kind}): "
             f"{self.calibrated_frames}/{self.total_frames} calibrated "
             f"({self.uncalibrated_frames} uncalibrated)",
-            f"Ball: {self.ball_frames}/{self.total_frames} calibrated frames ({ball_rate:.1%})",
-            f"Teams: fitted (fallback_tracks={self.team_fallback_tracks} omitted)",
+            f"Ball exported in {self.ball_frames}/{self.total_frames} frames ({ball_rate:.1%})",
+            f"Teams: fitted (omitted_tracks={self.team_omitted_tracks})",
             f"Export rules: players={len(self.export_rules.player_ids)}, "
             f"referees={len(self.export_rules.referee_ids)}, "
             f"omitted={self.export_rules.total_omitted}, retyped={self.export_rules.retyped}",
@@ -244,7 +244,6 @@ def _run_tracking_batches(
     tracked_classes = resolve_tracked_classes(person_det)
     model_names = _detector_class_names(person_det)
     if ball_det is not None:
-        ball_class_ids(ball_det)
         tracked_classes = tuple(i for i in tracked_classes if not _is_ball(model_names[i]))
     _reset_detector_tracker(person_det)
 
@@ -402,7 +401,6 @@ def _classify_and_build_frames(
     list[FrameResult],
     dict[tuple[int, int], float],
     int,
-    int,
 ]:
     classifier = TeamClassifier(config.team)
     for record in frame_records:
@@ -428,7 +426,6 @@ def _classify_and_build_frames(
     frame_results: list[FrameResult] = []
     player_confidence: dict[tuple[int, int], float] = {}
     calibrated_count = 0
-    ball_frames = 0
     for record in frame_records:
         frame_index = int(record["frame_index"])
         matrix = calibration.matrices[frame_index]
@@ -437,14 +434,12 @@ def _classify_and_build_frames(
             continue
         calibrated_count += 1
         entities: list[EntityObservation] = []
-        has_ball = False
         for item in record["tracks"]:
             if not item["confirmed"]:
                 continue
             entity_type = resolve_entity_type(item["class_name"])
             tid = int(item["track_id"])
             if entity_type == "ball":
-                has_ball = True
                 team_id: int | None = None
             elif entity_type == "player":
                 team_id = locked_teams.get(tid)
@@ -461,7 +456,6 @@ def _classify_and_build_frames(
                     y_metres=float(item["y_metres"]),
                 )
             )
-        ball_frames += int(has_ball)
         frame_results.append(
             FrameResult(
                 frame_index,
@@ -470,7 +464,17 @@ def _classify_and_build_frames(
                 pitch_config=config.pitch,
             )
         )
-    return classifier, frame_results, player_confidence, calibrated_count, ball_frames
+    return classifier, frame_results, player_confidence, calibrated_count
+
+
+def _local_weights(weights: str, label: str, flag: str) -> str:
+    """Require a local file for the Ultralytics loader to avoid implicit downloads."""
+    path = Path(weights).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"{label} model weights not found: {path}. Pass a local file with {flag}."
+        )
+    return str(path)
 
 
 def run_pipeline(
@@ -532,6 +536,12 @@ def run_pipeline(
 
     person_weights = model_path or cfg.weights.person
     ball_weights = ball_model_path if ball_model_path is not None else cfg.weights.ball
+    person_load_path, ball_load_path = person_weights, ball_weights
+    if detector_factory is load_ultralytics_detector:
+        if detector is None:
+            person_load_path = _local_weights(person_weights, "Person", "--model")
+        if ball_detector is None and ball_weights:
+            ball_load_path = _local_weights(ball_weights, "Ball", "--ball-model")
     calib_source = Path(calibration_path).expanduser().resolve()
     resolved_tracker = _find_tracker_source(tracker)
     out_path, summary_path = _validate_io_paths(
@@ -575,6 +585,44 @@ def run_pipeline(
     overall_start = time.perf_counter()
     video_hash = sha256_file(metadata.path)
 
+    frame_records: list[dict[str, Any]] = []
+    if resolved_work_dir is not None:
+        checkpoint_meta = build_checkpoint_meta(
+            video_sha256=video_hash,
+            calibration_path=calib_source,
+            target_frames=target_frames,
+            batch_size=batch_size,
+            tracker=tracker,
+            tracker_source=tracker_source,
+            imgsz=imgsz,
+            effective_conf=effective_conf,
+            person_model=person_load_path,
+            ball_model=ball_load_path,
+            frame_mask=mask,
+            pitch_margin=effective_margin,
+            ball_policy=ball_policy,
+            config=cfg,
+        )
+        frame_records = prepare_work_dir(
+            resolved_work_dir,
+            checkpoint_meta,
+            target_frames=target_frames,
+            batch_size=batch_size,
+            resume=resume,
+        )
+    resumed_frames = len(frame_records)
+
+    model_load_start = time.perf_counter()
+    person_det, ball_det = detector, ball_detector
+    if resumed_frames < target_frames:
+        if person_det is None:
+            person_det = detector_factory(person_load_path)
+        if ball_det is None and ball_load_path:
+            ball_det = detector_factory(ball_load_path)
+        if ball_det is not None:
+            ball_class_ids(ball_det)
+    model_load_seconds = time.perf_counter() - model_load_start
+
     # Stage 1: Per-frame camera calibration (TA-109).
     calib_start = time.perf_counter()
     write_progress(
@@ -610,41 +658,9 @@ def run_pipeline(
             )
     calib_seconds = time.perf_counter() - calib_start
 
-    # Prepare optional batch checkpoints.
-    frame_records: list[dict[str, Any]] = []
-    if resolved_work_dir is not None:
-        checkpoint_meta = build_checkpoint_meta(
-            video_sha256=video_hash,
-            target_frames=target_frames,
-            batch_size=batch_size,
-            tracker=tracker,
-            imgsz=imgsz,
-            effective_conf=effective_conf,
-            person_model=person_weights,
-            ball_model=ball_weights,
-            frame_mask=mask,
-            pitch_margin=effective_margin,
-            ball_policy=ball_policy,
-            config=cfg,
-        )
-        frame_records = prepare_work_dir(
-            resolved_work_dir,
-            checkpoint_meta,
-            target_frames=target_frames,
-            batch_size=batch_size,
-            resume=resume,
-        )
-    resumed_frames = len(frame_records)
-
     # Stage 2: Detection, BoT-SORT tracking, dedicated ball, pitch filter, jersey features.
     track_start = time.perf_counter()
     if resumed_frames < target_frames:
-        person_det = detector if detector is not None else detector_factory(person_weights)
-        ball_det = (
-            ball_detector
-            if ball_detector is not None
-            else (detector_factory(ball_weights) if ball_weights else None)
-        )
         _run_tracking_batches(
             video_path=metadata.path,
             width=metadata.width,
@@ -669,7 +685,7 @@ def run_pipeline(
             batch_size=batch_size,
             progress_every=progress_every,
         )
-    track_seconds = time.perf_counter() - track_start
+    track_seconds = model_load_seconds + time.perf_counter() - track_start
 
     # Stages 3-5: Team classification, export rules, JSON v1 export, validation.
     export_start = time.perf_counter()
@@ -681,8 +697,8 @@ def run_pipeline(
         started_at=overall_start,
         resumed_frames=resumed_frames,
     )
-    classifier, frame_results, player_confidence, calibrated_count, ball_frames = (
-        _classify_and_build_frames(frame_records, calibration, cfg)
+    classifier, frame_results, player_confidence, calibrated_count = _classify_and_build_frames(
+        frame_records, calibration, cfg
     )
     ruled_frames, rules_report = apply_export_rules(
         frame_results,
@@ -691,6 +707,9 @@ def run_pipeline(
         clamp_tolerance_metres=effective_margin,
         min_player_trail_frames=effective_min_trail,
         require_player_teams=True,
+    )
+    ball_frames = sum(
+        any(entity.entity_type == "ball" for entity in frame.entities) for frame in ruled_frames
     )
     omitted_team_tracks = {
         discard.track_id
@@ -730,7 +749,7 @@ def run_pipeline(
         ball_frames=ball_frames,
         team_fitted=classifier.is_fitted,
         team_fit_warning=classifier.fit_warning,
-        team_fallback_tracks=len(omitted_team_tracks),
+        team_omitted_tracks=len(omitted_team_tracks),
         team_centroids=classifier.centroids,
         export_rules=rules_report,
         export_summary=export_summary,
