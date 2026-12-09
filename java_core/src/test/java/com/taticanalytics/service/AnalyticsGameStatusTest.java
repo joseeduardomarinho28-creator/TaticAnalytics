@@ -39,7 +39,7 @@ class AnalyticsGameStatusTest {
         assertEquals(7.0, stats.getTotalDistance());
         assertEquals(8.0, stats.getMaxSpeed());
         assertEquals(1.75, analytics.generatePlayerHeatmap(frames, 7, 1, 1, 105, 68).getGrid()[0][0]);
-        // Default 0.5 s confirmation: frames 1-2 (0.5 s) and 5-6 (0.5 s) confirm; frames 8 (single) and 11-12 (0.25 s) do not.
+        // Default 0.3 s confirmation: frames 1-2 (0.5 s) and 5-6 (0.5 s) confirm; frames 8 (single) and 11-12 (0.25 s) do not.
         assertEquals(Map.of(7, 1.0), analytics.calculatePossessionTimePerPlayer(frames, 2.0, timeline));
         assertEquals(Map.of(1, 1.0), analytics.calculatePossessionTimePerTeam(frames));
         assertEquals(1.75, analytics.calculateBallInPlaySeconds(frames));

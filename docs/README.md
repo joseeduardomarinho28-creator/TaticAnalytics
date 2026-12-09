@@ -656,7 +656,7 @@ Each query parameter is optional and uses its own default when omitted. [TA-68 i
 | --- | --- | --- |
 | `matchId` (all analytics `GET` endpoints) | UUID returned by `POST /api/v1/analytics/matches` | Bundled sample (`tracking_sample.json`) |
 | `radius` (both possession endpoints) | Finite number in meters, strictly between 0 and 50 | 2 m |
-| `confirmationSeconds` (both possession endpoints) | Finite number in seconds, greater than or equal to 0 (`0` = immediate switch) | 0.5 s |
+| `confirmationSeconds` (both possession endpoints) | Finite number in seconds, greater than or equal to 0 (`0` = immediate switch) | 0.3 s |
 | `rows` | Integer from 1 through 100, inclusive | 10 |
 | `cols` | Integer from 1 through 100, inclusive | 15 |
 | `fieldWidth` (x-axis extent) | Finite number in meters, strictly greater than 0 | 105 m |
@@ -874,7 +874,7 @@ mvn clean compile
 mvn compile exec:java "-Dexec.mainClass=com.taticanalytics.Main"
 ```
 
-`Main` loads the sample tracking data and prints the analytics results and possession changes to the console. In the 0.967 s bundled sample, player 1 stays within radius for 0.434 s (frames 1–14, before the loose ball at frame 15) and player 5 for 0.467 s (frames 16–30), so with the provisional `0.5 s` default confirmation time both stints stay unconfirmed (`{}` and no timeline events); passing `confirmationSeconds = 0` reproduces the immediate timeline (player 1 at frame 1, clear at frame 15, player 5 at frame 16).
+`Main` loads the sample tracking data and prints the analytics results and possession changes to the console. In the 0.967 s bundled sample, player 1 stays within radius for 0.434 s (frames 1–14, before the loose ball at frame 15) and player 5 for 0.467 s (frames 16–30). With the provisional `0.3 s` default confirmation time, player 1 confirms at frame 10 (`0.333 s`), possession clears at frame 15 (`0.500 s`), and player 5 confirms at frame 25 (`0.833 s`), preserving `0.467 s` for each player and team; passing `confirmationSeconds = 0` reproduces the immediate timeline (frames 1, 15, and 16).
 
 **Export the stats of all players to CSV:**
 
@@ -955,7 +955,7 @@ The strategy considers instantaneous speeds only for positive elapsed time. Dist
 
 Implemented once, in `PossessionStrategy`; the per-player and per-team results differ only in the key function (`Player::getId` or `Player::getTeamId`). For every `IN_PLAY` frame with a visible ball, the system identifies which player is closest to the ball within `radiusMeters`. On an exact distance tie, the first equally close player in the frame wins.
 
-**Minimum confirmation time (TA-127).** To filter out deflections and grazing passes, a candidate key (player id in per-player mode, team id in per-team mode) only acquires or takes over confirmed possession after remaining continuously within `radiusMeters` across consecutive `IN_PLAY` frames (`frameId - previousFrameId == 1`, `Δt > 0`) for at least `confirmationSeconds` (provisional default `MatchConstants.POSSESSION_CONFIRMATION_SECONDS = 0.5 s`, to be tuned on the real clip; a `1e-9` s rounding tolerance applies on exact boundaries). Setting `confirmationSeconds = 0` disables confirmation and reproduces immediate single-frame switching.
+**Minimum confirmation time (TA-127).** To filter out deflections and grazing passes, a candidate key (player id in per-player mode, team id in per-team mode) only acquires or takes over confirmed possession after remaining continuously within `radiusMeters` across consecutive `IN_PLAY` frames (`frameId - previousFrameId == 1`, `Δt > 0`) for at least `confirmationSeconds` (provisional default `MatchConstants.POSSESSION_CONFIRMATION_SECONDS = 0.3 s`, to be tuned on the real clip; a `1e-9` s rounding tolerance applies on exact boundaries). Setting `confirmationSeconds = 0` disables confirmation and reproduces immediate single-frame switching.
 
 - **Time during confirmation:** while a candidate is pending, elapsed intervals are buffered rather than credited to the previous possessor or immediately to the candidate. Once the candidate reaches `confirmationSeconds`, possession transfers, the buffered window is credited to the newly confirmed key, and a `PossessionChangeEvent` is emitted at the confirmation frame/timestamp. If the candidate loses the ball before reaching `confirmationSeconds`, the buffered time is discarded so possession is never invented; if the previous confirmed possessor regains the ball directly, it continues holding possession without interruption or spurious events.
 - **Teammate passes in per-team mode:** because confirmation tracks `keyExtractor.apply(player)` (`teamId` in `perTeam()`), a direct pass between teammates neither resets a pending team confirmation nor interrupts an already-confirmed team possession.

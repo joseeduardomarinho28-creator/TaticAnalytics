@@ -34,7 +34,7 @@ public final class MatchConstants {
     // the ball within BALL_CONTROL_RADIUS across consecutive IN_PLAY frames before possession is
     // confirmed. Zero reproduces immediate single-frame switching. Provisional default, to be tuned
     // with the real match clip.
-    public static final double POSSESSION_CONFIRMATION_SECONDS = 0.5;
+    public static final double POSSESSION_CONFIRMATION_SECONDS = 0.3;
 
     // Default resolution/granularity for spatial heatmaps (10 rows, 15 columns of grid cells)
     public static final int DEFAULT_GRID_ROWS = 10;

@@ -227,15 +227,31 @@ class PossessionConfirmationTest {
     }
 
     @Test
-    void zeroConfirmationReproducesLegacyImmediateSwitchingOnSampleAndDeflections() throws IOException {
+    void zeroConfirmationReproducesLegacyImmediateSwitchingOnSampleAndDefaultPreservesSamplePossession()
+            throws IOException {
         List<FrameData> sampleFrames = new JsonFrameParser().loadSampleData();
         AnalyticsService service = new AnalyticsService();
 
-        // With default 0.5 s confirmation, neither stint in the 0.967 s bundled sample reaches 0.5 s.
+        // With the default 0.3 s confirmation threshold, both stints in tracking_sample.json confirm
+        // (P1 at frame 10 / 0.333 s, P5 at frame 25 / 0.833 s) and keep full totals for players and teams.
         PossessionTimelineObserver defaultTimeline = new PossessionTimelineObserver();
-        assertTrue(service.calculatePossessionTimePerPlayer(sampleFrames, RADIUS, defaultTimeline).isEmpty());
-        assertTrue(service.calculatePossessionTimePerTeam(sampleFrames).isEmpty());
-        assertTrue(defaultTimeline.getEvents().isEmpty());
+        Map<Integer, Double> defaultPerPlayer = service.calculatePossessionTimePerPlayer(
+                sampleFrames, RADIUS, defaultTimeline);
+        Map<Integer, Double> defaultPerTeam = service.calculatePossessionTimePerTeam(sampleFrames);
+        assertEquals(0.467, defaultPerPlayer.get(1), DELTA);
+        assertEquals(0.467, defaultPerPlayer.get(5), DELTA);
+        assertEquals(0.467, defaultPerTeam.get(1), DELTA);
+        assertEquals(0.467, defaultPerTeam.get(2), DELTA);
+        assertEquals(List.of(
+                new PossessionChangeEvent(10, 0.333, null, 1, 1),
+                new PossessionChangeEvent(15, 0.5, 1, null, null),
+                new PossessionChangeEvent(25, 0.833, null, 5, 2)), defaultTimeline.getEvents());
+
+        // With a stricter 0.5 s threshold, neither stint in the 0.967 s sample reaches 0.5 s.
+        PossessionTimelineObserver strictTimeline = new PossessionTimelineObserver();
+        assertTrue(service.calculatePossessionTimePerPlayer(sampleFrames, RADIUS, 0.5, strictTimeline).isEmpty());
+        assertTrue(service.calculatePossessionTimePerTeam(sampleFrames, RADIUS, 0.5).isEmpty());
+        assertTrue(strictTimeline.getEvents().isEmpty());
 
         // With 0.0 (and -0.0), legacy single-frame switching is reproduced identically.
         for (double zero : new double[] {0.0, -0.0}) {
@@ -253,6 +269,40 @@ class PossessionConfirmationTest {
                     new PossessionChangeEvent(15, 0.5, 1, null, null),
                     new PossessionChangeEvent(16, 0.533, null, 5, 2)), zeroTimeline.getEvents());
         }
+    }
+
+    @Test
+    void defaultThresholdFiltersShortDeflectionAndConfirmsAtThreeTenthsOfASecond() {
+        // Default 0.3 s: P1 confirms at t = 0.3, P5 deflects for 0.1 s (t = 0.4..0.5), P1 holds to 0.7,
+        // then P5 holds for 0.3 s (t = 0.8..1.1) and confirms at frame 12 (t = 1.1).
+        List<FrameData> frames = List.of(
+                ballAtPlayer(1, 0.0, 1),
+                ballAtPlayer(2, 0.1, 1),
+                ballAtPlayer(3, 0.2, 1),
+                ballAtPlayer(4, 0.3, 1),
+                ballAtPlayer(5, 0.4, 5),
+                ballAtPlayer(6, 0.5, 5),
+                ballAtPlayer(7, 0.6, 1),
+                ballAtPlayer(8, 0.7, 1),
+                ballAtPlayer(9, 0.8, 5),
+                ballAtPlayer(10, 0.9, 5),
+                ballAtPlayer(11, 1.0, 5),
+                ballAtPlayer(12, 1.1, 5));
+
+        AnalyticsService service = new AnalyticsService();
+        PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+
+        Map<Integer, Double> perPlayer = service.calculatePossessionTimePerPlayer(frames, RADIUS, timeline);
+        Map<Integer, Double> perTeam = service.calculatePossessionTimePerTeam(frames);
+
+        // P1: [0.0..0.4] (0.4 s) + [0.6..0.8] (0.2 s) = 0.6 s; [0.4..0.6] deflection discarded; P5: [0.8..1.1] = 0.3 s.
+        assertEquals(0.6, perPlayer.get(1), DELTA);
+        assertEquals(0.3, perPlayer.get(5), DELTA);
+        assertEquals(0.6, perTeam.get(1), DELTA);
+        assertEquals(0.3, perTeam.get(2), DELTA);
+        assertEquals(List.of(
+                new PossessionChangeEvent(4, 0.3, null, 1, 1),
+                new PossessionChangeEvent(12, 1.1, 1, 5, 2)), timeline.getEvents());
     }
 
     @Test

@@ -22,7 +22,7 @@ import com.taticanalytics.util.MatchConstants;
 // A record has one big constructor with 7 values, and it would be easy to mix up their order.
 // The `forPlayer`, `forPossession` and `forHeatmap` methods build the object for a specific use and fill the
 // fields that the use does not need with harmless defaults. The name of the method tells WHAT is being built,
-// which is much clearer than `new MetricParams(7, 2.0, 0.5, 10, 15, 105.0, 68.0)`.
+// which is much clearer than `new MetricParams(7, 2.0, 0.3, 10, 15, 105.0, 68.0)`.
 public record MetricParams(
     int entityId,
     double radiusMeters,

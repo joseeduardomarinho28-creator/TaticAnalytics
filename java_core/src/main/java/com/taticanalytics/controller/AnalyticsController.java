@@ -85,7 +85,7 @@ public class AnalyticsController {
     @GetMapping("/possession/players")
     public Map<Integer, Double> getPossessionPerPlayer(
             // SPRING ANNOTATION: `@RequestParam`
-            // Extracts values from the URL query string (e.g., /possession/players?radius=2.5&confirmationSeconds=0.5).
+            // Extracts values from the URL query string (e.g., /possession/players?radius=2.5&confirmationSeconds=0.3).
             // `required = false` means the user doesn't HAVE to provide it.
             // LEARNING NOTE: Wrapper Class (`Double`)
             // We use `Double` instead of the primitive `double` here. If the user doesn't provide the parameter,

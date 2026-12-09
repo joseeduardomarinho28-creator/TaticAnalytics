@@ -697,18 +697,17 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.totalDistance").value(expectedStats.getTotalDistance()))
                 .andExpect(jsonPath("$.maxSpeed").value(expectedStats.getMaxSpeed()));
 
-        // Each stint in tracking_sample.json is shorter than the 0.5 s default confirmation window,
-        // so both CLI and REST return an empty map by default and the full totals at confirmationSeconds=0.
-        assertTrue(expectedPlayerPossession.isEmpty());
-        assertTrue(expectedTeamPossession.isEmpty());
-
+        // With the 0.3 s default confirmation threshold, both stints in tracking_sample.json confirm
+        // (0.434 s for player 1 and 0.467 s for player 5), matching the CLI totals under both default and 0 s.
         realMvc.perform(get("/api/v1/analytics/possession/players"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$['1']").value(expectedPlayerPossession.get(1)))
+                .andExpect(jsonPath("$['5']").value(expectedPlayerPossession.get(5)));
 
         realMvc.perform(get("/api/v1/analytics/possession/teams"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$['1']").value(expectedTeamPossession.get(1)))
+                .andExpect(jsonPath("$['2']").value(expectedTeamPossession.get(2)));
 
         realMvc.perform(get("/api/v1/analytics/possession/players").queryParam("confirmationSeconds", "0"))
                 .andExpect(status().isOk())
