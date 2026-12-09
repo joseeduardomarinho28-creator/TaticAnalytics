@@ -13,8 +13,8 @@
         <padding>
             <Insets top="12.0" right="16.0" bottom="4.0" left="16.0"/>
         </padding>
-        <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" maxWidth="440.0" wrapText="true"
-               textAlignment="CENTER" minHeight="-Infinity"/>
+        <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" minWidth="0.0" maxWidth="440.0"
+               textOverrun="ELLIPSIS" minHeight="-Infinity"/>
         <FlowPane alignment="CENTER" hgap="8.0" vgap="6.0" minHeight="-Infinity">
             <Button fx:id="backButton" text="%action.back" onAction="#handleBack"/>
             <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample"

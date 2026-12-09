@@ -36,8 +36,12 @@ public class PlayerPossessionScreenController {
     }
 
     public void configure(SceneManager sceneManager, String matchId, Integer selectedPlayerId) {
+        configure(sceneManager, matchId, null, selectedPlayerId);
+    }
+
+    public void configure(SceneManager sceneManager, String matchId, String matchName, Integer selectedPlayerId) {
         this.sceneManager = sceneManager;
-        matchLabel.setText(HomeController.formatMatch(matchId));
+        HomeController.applyMatchLabel(matchLabel, matchId, matchName);
         sampleButton.setVisible(matchId != null);
         playerPossessionController.setSelectedPlayerId(selectedPlayerId);
         playerPossessionController.setClientSupplier(() -> sceneManager.apiClient().forMatch(matchId));

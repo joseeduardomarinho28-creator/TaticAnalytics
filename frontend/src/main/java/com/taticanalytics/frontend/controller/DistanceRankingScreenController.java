@@ -13,6 +13,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
@@ -39,6 +40,7 @@ public class DistanceRankingScreenController {
 
     @FXML
     private void initialize() {
+        matchLabel.accessibleTextProperty().bind(matchLabel.textProperty());
         navigationError.visibleProperty().bind(navigationError.textProperty().isNotEmpty());
         navigationError.managedProperty().bind(navigationError.visibleProperty());
         sampleButton.managedProperty().bind(sampleButton.visibleProperty());
@@ -57,10 +59,25 @@ public class DistanceRankingScreenController {
     }
 
     public void configure(SceneManager sceneManager, String matchId) {
+        configure(sceneManager, matchId, null);
+    }
+
+    public void configure(SceneManager sceneManager, String matchId, String matchName) {
         this.sceneManager = sceneManager;
         this.configured = true;
         this.initialLoadStarted = false;
-        matchLabel.setText(HomeController.formatMatch(matchId));
+        HomeController.applyMatchLabel(matchLabel, matchId, matchName);
+        if (matchId != null) {
+            Tooltip tooltip = matchLabel.getTooltip();
+            if (tooltip == null) {
+                tooltip = new Tooltip(matchLabel.getText());
+                matchLabel.setTooltip(tooltip);
+            } else {
+                tooltip.setText(matchLabel.getText() + "\n" + tooltip.getText());
+            }
+            tooltip.setWrapText(true);
+            tooltip.setMaxWidth(360);
+        }
         sampleButton.setVisible(matchId != null);
         distanceRankingController.setApiClientSupplier(() -> sceneManager.apiClient().forMatch(matchId));
         if (showing.getValue()) {

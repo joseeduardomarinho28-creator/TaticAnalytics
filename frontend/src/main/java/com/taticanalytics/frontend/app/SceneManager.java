@@ -25,6 +25,7 @@ public class SceneManager {
     private final Object apiClientLock = new Object();
     private volatile AnalyticsApiClient apiClient;
     private String selectedMatchId;
+    private String selectedMatchName;
 
     public SceneManager(Stage stage) {
         if (stage == null) {
@@ -48,7 +49,7 @@ public class SceneManager {
     }
 
     public void show(String fxmlPath) throws IOException {
-        show(fxmlPath, null, List.of(), selectedMatchId);
+        show(fxmlPath, null, List.of(), selectedMatchId, selectedMatchName);
     }
 
     public void showHome() throws IOException {
@@ -57,8 +58,15 @@ public class SceneManager {
 
     /** Opens the dashboard for an uploaded match, or for the sample when matchId is null. */
     public void showDashboard(String matchId) throws IOException {
-        show("/fxml/home.fxml", null, List.of(), matchId);
+        showDashboard(matchId, null);
+    }
+
+    /** Opens the dashboard for an uploaded match identified by its file name, or the sample when matchId is null. */
+    public void showDashboard(String matchId, String matchName) throws IOException {
+        String normalizedName = normalizeMatchName(matchId, matchName);
+        show("/fxml/home.fxml", null, List.of(), matchId, normalizedName);
         selectedMatchId = matchId;
+        selectedMatchName = normalizedName;
     }
 
     public void showMatchUpload() throws IOException {
@@ -70,7 +78,7 @@ public class SceneManager {
     }
 
     public void showPlayerAnalysis(int playerId, List<TrackedEntitySummary> players) throws IOException {
-        show("/fxml/player-analysis.fxml", playerId, players, selectedMatchId);
+        show("/fxml/player-analysis.fxml", playerId, players, selectedMatchId, selectedMatchName);
     }
 
     public void showPlayerPossession() throws IOException {
@@ -78,7 +86,7 @@ public class SceneManager {
     }
 
     public void showPlayerPossession(Integer selectedPlayerId) throws IOException {
-        show("/fxml/player-possession-screen.fxml", selectedPlayerId, List.of(), selectedMatchId);
+        show("/fxml/player-possession-screen.fxml", selectedPlayerId, List.of(), selectedMatchId, selectedMatchName);
     }
 
     public void showTeamPossession() throws IOException {
@@ -89,8 +97,8 @@ public class SceneManager {
         show("/fxml/distance-ranking-screen.fxml");
     }
 
-    private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId)
-            throws IOException {
+    private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId,
+            String matchName) throws IOException {
         if (fxmlPath == null || fxmlPath.isBlank()) {
             throw new IllegalArgumentException("O caminho do FXML não pode ser nulo ou vazio.");
         }
@@ -110,20 +118,20 @@ public class SceneManager {
         }
 
         if (loader.getController() instanceof HomeController home) {
-            home.configure(this, matchId);
+            home.configure(this, matchId, matchName);
         } else if (loader.getController() instanceof MatchUploadController upload) {
             upload.setSceneManager(this);
         } else if (loader.getController() instanceof PlayerAnalysisController analysis) {
             if (playerId == null) {
                 throw new IllegalArgumentException("Informe o ID do jogador para abrir a análise.");
             }
-            analysis.configure(this, playerId, players, matchId);
+            analysis.configure(this, playerId, players, matchId, matchName);
         } else if (loader.getController() instanceof PlayerPossessionScreenController possession) {
-            possession.configure(this, matchId, playerId);
+            possession.configure(this, matchId, matchName, playerId);
         } else if (loader.getController() instanceof TeamPossessionScreenController teamPossession) {
-            teamPossession.configure(this, matchId);
+            teamPossession.configure(this, matchId, matchName);
         } else if (loader.getController() instanceof DistanceRankingScreenController ranking) {
-            ranking.configure(this, matchId);
+            ranking.configure(this, matchId, matchName);
         }
 
         Scene scene = stage.getScene();
@@ -137,5 +145,12 @@ public class SceneManager {
             stage.show();
         }
         root.applyCss();
+    }
+
+    private static String normalizeMatchName(String matchId, String matchName) {
+        if (matchId == null || matchName == null || matchName.isBlank()) {
+            return null;
+        }
+        return matchName.strip();
     }
 }

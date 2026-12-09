@@ -23,6 +23,7 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Tooltip;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 
@@ -41,6 +42,8 @@ public class HomeController {
     private Label navigationError;
     @FXML
     private Label matchLabel;
+    @FXML
+    private Label matchCodeLabel;
     @FXML
     private Button sampleButton;
 
@@ -77,6 +80,7 @@ public class HomeController {
         navigationError.visibleProperty().bind(navigationError.textProperty().isNotEmpty());
         navigationError.managedProperty().bind(navigationError.visibleProperty());
         playersState.setEmptyMessage(text("home.players.empty"));
+        matchCodeLabel.managedProperty().bind(matchCodeLabel.visibleProperty());
         sampleButton.managedProperty().bind(sampleButton.visibleProperty());
 
         showing = root.sceneProperty()
@@ -105,9 +109,17 @@ public class HomeController {
     }
 
     public void configure(SceneManager sceneManager, String matchId) {
+        configure(sceneManager, matchId, null);
+    }
+
+    public void configure(SceneManager sceneManager, String matchId, String matchName) {
         this.sceneManager = sceneManager;
         this.matchId = matchId;
-        matchLabel.setText(formatMatch(matchId));
+        applyMatchLabel(matchLabel, matchId, matchName);
+        boolean showCode = matchId != null && hasMatchName(matchName);
+        matchCodeLabel.setText(showCode ? text("match.code", matchId) : "");
+        matchCodeLabel.setVisible(showCode);
+        matchLabel.setFocusTraversable(matchId != null && !showCode);
         sampleButton.setVisible(matchId != null);
     }
 
@@ -159,7 +171,31 @@ public class HomeController {
     }
 
     static String formatMatch(String matchId) {
-        return matchId == null ? text("match.sample") : text("match.uploaded", matchId);
+        return formatMatch(matchId, null);
+    }
+
+    static String formatMatch(String matchId, String matchName) {
+        if (matchId == null) {
+            return text("match.sample");
+        }
+        String identifier = hasMatchName(matchName) ? matchName.strip() : matchId;
+        return text("match.uploaded", identifier);
+    }
+
+    static void applyMatchLabel(Label label, String matchId, String matchName) {
+        label.setText(formatMatch(matchId, matchName));
+        if (matchId != null && hasMatchName(matchName)) {
+            String code = text("match.code", matchId);
+            label.setTooltip(new Tooltip(code));
+            label.setAccessibleHelp(code);
+        } else {
+            label.setTooltip(null);
+            label.setAccessibleHelp(null);
+        }
+    }
+
+    private static boolean hasMatchName(String matchName) {
+        return matchName != null && !matchName.isBlank();
     }
 
     private void showPlayers(long version, List<TrackedEntitySummary> players) {
