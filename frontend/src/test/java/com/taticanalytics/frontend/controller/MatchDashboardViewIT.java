@@ -43,6 +43,7 @@ import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -315,7 +316,10 @@ class MatchDashboardViewIT {
         for (int i = 0; i < 4; i++) {
             client.uploadMatch(file, (bytes, total) -> { });
         }
-        fire("#heatmapRefresh");
+        fx(() -> {
+            ((ToggleButton) stage.getScene().lookup("#heatmapDetailZones")).fire();
+            return null;
+        });
         await("evicted heatmap error", () -> heatmap().getState() == DataStateView.State.ERROR
                 && ((Label) heatmap().lookup(".data-state-message")).getText().startsWith(EXPIRED_MESSAGE));
         fire("#backButton");

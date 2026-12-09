@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -40,14 +41,18 @@ import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.concurrent.Task;
 import javafx.css.PseudoClass;
+import javafx.event.Event;
 import javafx.geometry.Rectangle2D;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ChoiceBox;
-import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.image.PixelFormat;
 import javafx.scene.image.PixelReader;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.stage.Stage;
@@ -59,10 +64,10 @@ import org.junit.jupiter.api.Test;
 class PlayerHeatmapViewIT {
     private static final int WAIT_SECONDS = 10;
     private static final String ASYMMETRIC = """
-            {"rows":2,"cols":3,"grid":[[0,0,4],[1,0,0]]}
+            {"rows":4,"cols":6,"grid":[[0,0,0,0,0,4],[0,0,0,0,0,0],[0,0,0,0,0,0],[1,0,0,0,0,0]]}
             """;
     private static final String ZERO = """
-            {"rows":2,"cols":3,"grid":[[0,0,0],[0,0,0]]}
+            {"rows":4,"cols":6,"grid":[[0,0,0,0,0,0],[0,0,0,0,0,0],[0,0,0,0,0,0],[0,0,0,0,0,0]]}
             """;
     private static final String INVALID =
             text("api.deserialization");
@@ -159,9 +164,9 @@ class PlayerHeatmapViewIT {
                     awaitStatus(stage, text("heatmap.loaded", 8), () -> respond(current, 200, grid(10, 15, 2)));
                 }
                 assertEquals("2 s", onFx(() -> ((Label) stage.getScene().lookup("#heatmapMaximum")).getText()));
-                runOnFx(() -> ((Button) stage.getScene().lookup("#heatmapRefresh")).fire());
+                runOnFx(() -> detailToggle(stage, "#heatmapDetailDetailed").fire());
                 try (Socket current = server.accept()) {
-                    var request = readRequest(current, 8, 10, 15);
+                    var request = readRequest(current, 8, 20, 30);
                     runOnFx(() -> {
                         Button back = (Button) stage.getScene().lookup("#backButton");
                         stage.getScene().getRoot().layout();
@@ -193,35 +198,55 @@ class PlayerHeatmapViewIT {
             server.setSoTimeout(WAIT_SECONDS * 1000);
             Stage stage = openView(client("http://127.0.0.1:" + server.getLocalPort()));
             try {
-                runOnFx(() -> view(stage).setPlayerId(7));
+                runOnFx(() -> {
+                    assertNull(stage.getScene().lookup("#heatmapRows"));
+                    assertNull(stage.getScene().lookup("#heatmapCols"));
+                    assertNull(stage.getScene().lookup("#heatmapRefresh"));
+                    assertTrue(detailToggle(stage, "#heatmapDetailMedium").isSelected());
+                    assertEquals(PlayerHeatmapView.DetailLevel.MEDIUM, view(stage).getDetailLevel());
+                    view(stage).setPlayerId(7);
+                });
                 try (Socket previous = server.accept()) {
                     var request = readRequest(previous, 7, 10, 15);
                     runOnFx(() -> {
                         assertEquals(State.LOADING, state(view(stage)).getState());
                         assertEquals(text("heatmap.loading", 7), message(view(stage)));
-                        assertFalse(control(stage, "#heatmapRows").isDisabled());
-                        assertFalse(control(stage, "#heatmapCols").isDisabled());
-                        control(stage, "#heatmapRows").getSelectionModel().select(1);
+                        assertFalse(detailToggle(stage, "#heatmapDetailZones").isDisabled());
+                        assertFalse(detailToggle(stage, "#heatmapDetailMedium").isDisabled());
+                        assertFalse(detailToggle(stage, "#heatmapDetailDetailed").isDisabled());
+                        detailToggle(stage, "#heatmapDetailDetailed").fire();
                     });
                     assertEquals(-1, request.read(), "The superseded request should be disconnected");
                 }
                 try (Socket previous = server.accept()) {
-                    var request = readRequest(previous, 7, 2, 15);
-                    runOnFx(() -> control(stage, "#heatmapCols").getSelectionModel().select(2));
-                    assertEquals(-1, request.read(), "The column change should supersede the row-only request");
+                    var request = readRequest(previous, 7, 20, 30);
+                    runOnFx(() -> {
+                        ToggleButton zones = detailToggle(stage, "#heatmapDetailZones");
+                        zones.requestFocus();
+                        pressKey(zones, KeyCode.SPACE);
+                    });
+                    assertEquals(-1, request.read(), "Switching to Zones should supersede the Detailed request");
                 }
                 try (Socket current = server.accept()) {
-                    readRequest(current, 7, 2, 3);
+                    readRequest(current, 7, 4, 6);
                     saveEvidence(stage, "01-carregando");
                     awaitStatus(stage, text("heatmap.loaded", 7), () -> respond(current, 200, ASYMMETRIC));
                 }
                 saveEvidence(stage, "02-conteudo");
                 runOnFx(() -> {
                     assertEquals(State.CONTENT, state(view(stage)).getState());
+                    assertEquals(PlayerHeatmapView.DetailLevel.ZONES, view(stage).getDetailLevel());
                     assertEquals("4 s", ((Label) stage.getScene().lookup("#heatmapMaximum")).getText());
                     assertTrue(stage.getScene().lookup("#heatmapLegend").isVisible());
                     verifyAsymmetricRendering(stage);
+                    // Clicking the already selected detail keeps it active without reloading.
+                    detailToggle(stage, "#heatmapDetailZones").fire();
+                    assertTrue(detailToggle(stage, "#heatmapDetailZones").isSelected());
                 });
+                server.setSoTimeout(250);
+                assertThrows(SocketTimeoutException.class, () -> server.accept().close(),
+                        "Re-selecting the active detail level must not trigger another request");
+                server.setSoTimeout(WAIT_SECONDS * 1000);
 
                 CountDownLatch resized = new CountDownLatch(1);
                 double previousScale = onFx(() -> field(stage).fieldTransform().orElseThrow().scale());
@@ -238,7 +263,7 @@ class PlayerHeatmapViewIT {
 
                 runOnFx(() -> view(stage).setPlayerId(8));
                 try (Socket current = server.accept()) {
-                    readRequest(current, 8, 2, 3);
+                    readRequest(current, 8, 4, 6);
                     awaitStatus(stage, text("heatmap.empty", 8),
                             () -> respond(current, 200, ZERO));
                 }
@@ -246,23 +271,30 @@ class PlayerHeatmapViewIT {
                     assertEquals(State.EMPTY, state(view(stage)).getState());
                     assertFalse(stage.getScene().lookup("#heatmapLegend").isVisible());
                     CanvasSample sample = sample(stage);
-                    for (int row = 0; row < 2; row++) {
-                        for (int col = 0; col < 3; col++) {
-                            assertColor(FieldCanvas.GRASS, sample.cell(2, 3, row, col));
+                    for (int row = 0; row < 4; row++) {
+                        for (int col = 0; col < 6; col++) {
+                            assertColor(FieldCanvas.GRASS, sample.cell(4, 6, row, col));
                         }
                     }
                 });
                 saveEvidence(stage, "03-vazio");
 
-                Button refresh = onFx(() -> (Button) stage.getScene().lookup("#heatmapRefresh"));
-                runOnFx(refresh::fire);
+                runOnFx(() -> {
+                    ToggleButton zones = detailToggle(stage, "#heatmapDetailZones");
+                    ToggleButton medium = detailToggle(stage, "#heatmapDetailMedium");
+                    zones.requestFocus();
+                    pressKey(zones, KeyCode.RIGHT);
+                    assertSame(medium, stage.getScene().getFocusOwner(),
+                            "Right arrow should move to the Medium detail toggle");
+                    pressKey(medium, KeyCode.SPACE);
+                });
                 try (Socket current = server.accept()) {
-                    readRequest(current, 8, 2, 3);
+                    readRequest(current, 8, 10, 15);
                     awaitStatus(stage, UNAVAILABLE, () -> respond(current, 503, "{}"));
                 }
                 runOnFx(() -> {
                     assertEquals(State.ERROR, state(view(stage)).getState());
-                    assertFalse(refresh.isDisabled());
+                    assertFalse(detailToggle(stage, "#heatmapDetailMedium").isDisabled());
                     assertFalse(stage.getScene().lookup("#heatmapLegend").isVisible());
                     assertTrue(retry(stage).isVisible());
                     resizeView(stage, 220, 300);
@@ -272,17 +304,17 @@ class PlayerHeatmapViewIT {
                 saveEvidence(stage, "04-erro-estreito");
                 runOnFx(() -> retry(stage).fire());
                 try (Socket current = server.accept()) {
-                    readRequest(current, 8, 2, 3);
+                    readRequest(current, 8, 10, 15);
                     runOnFx(() -> {
                         assertEquals(State.LOADING, state(view(stage)).getState());
                         assertFalse(retry(stage).isVisible());
                     });
-                    awaitStatus(stage, text("heatmap.loaded", 8), () -> respond(current, 200, ASYMMETRIC));
+                    awaitStatus(stage, text("heatmap.loaded", 8), () -> respond(current, 200, grid(10, 15, 4)));
                 }
                 saveEvidence(stage, "05-recuperado");
-                runOnFx(refresh::fire);
+                runOnFx(() -> detailToggle(stage, "#heatmapDetailZones").fire());
                 try (Socket current = server.accept()) {
-                    var request = readRequest(current, 8, 2, 3);
+                    var request = readRequest(current, 8, 4, 6);
                     runOnFx(() -> view(stage).setPlayerId(null));
                     assertEquals(-1, request.read(), "Clearing the selection should disconnect the request");
                     assertEquals(text("heatmap.noPlayer"), onFx(() -> message(view(stage))));
@@ -398,14 +430,14 @@ class PlayerHeatmapViewIT {
                     awaitStatus(stage, INVALID, () -> respond(current, 200, ASYMMETRIC));
                 }
 
-                Button refresh = onFx(() -> (Button) stage.getScene().lookup("#heatmapRefresh"));
-                runOnFx(refresh::fire);
+                runOnFx(() -> detailToggle(stage, "#heatmapDetailZones").fire());
                 try (Socket current = server.accept()) {
-                    readRequest(current, 9, 10, 15);
-                    awaitStatus(stage, INVALID, () -> respond(current, 200, grid(10, 15, -1)));
+                    readRequest(current, 9, 4, 6);
+                    awaitStatus(stage, INVALID, () -> respond(current, 200, grid(4, 6, -1)));
                 }
                 runOnFx(() -> {
-                    assertFalse(refresh.isDisabled());
+                    assertFalse(detailToggle(stage, "#heatmapDetailZones").isDisabled());
+                    assertTrue(retry(stage).isVisible());
                     assertFalse(stage.getScene().lookup("#heatmapLegend").isVisible());
                 });
             } finally {
@@ -530,11 +562,11 @@ class PlayerHeatmapViewIT {
 
     private static void verifyAsymmetricRendering(Stage stage) {
         CanvasSample sample = sample(stage);
-        assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.65), sample.cell(2, 3, 0, 2));
+        assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.65), sample.cell(4, 6, 0, 5));
         // A quarter of the maximum: 0.25 + (0.65 - 0.25) / 4.
-        assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.35), sample.cell(2, 3, 1, 0));
-        assertColor(FieldCanvas.GRASS, sample.cell(2, 3, 0, 0));
-        assertColor(FieldCanvas.GRASS, sample.cell(2, 3, 1, 2));
+        assertColor(FieldCanvas.GRASS.interpolate(HOT, 0.35), sample.cell(4, 6, 3, 0));
+        assertColor(FieldCanvas.GRASS, sample.cell(4, 6, 0, 0));
+        assertColor(FieldCanvas.GRASS, sample.cell(4, 6, 3, 5));
         assertColor(FieldCanvas.GRASS, sample.pixels().getColor(3, 3));
     }
 
@@ -549,9 +581,9 @@ class PlayerHeatmapViewIT {
     private record CanvasSample(PixelReader pixels, FieldTransform transform) {
         Color cell(int rows, int cols, int row, int col) {
             Rectangle2D cell = transform.heatmapCell(rows, cols, row, col);
-            // The offset avoids the halfway line through the centre column of the 2 x 3 grid.
-            int x = (int) (cell.getMinX() + 0.3 * cell.getWidth());
-            int y = (int) (cell.getMinY() + 0.3 * cell.getHeight());
+            // The offset avoids pitch markings (halfway line, penalty and goal areas) across preset grids.
+            int x = (int) (cell.getMinX() + 0.45 * cell.getWidth());
+            int y = (int) (cell.getMinY() + 0.38 * cell.getHeight());
             return pixels.getColor(x, y);
         }
     }
@@ -626,8 +658,13 @@ class PlayerHeatmapViewIT {
         return (FieldCanvas) stage.getScene().lookup("#heatmapField");
     }
 
-    private static ComboBox<?> control(Stage stage, String selector) {
-        return (ComboBox<?>) stage.getScene().lookup(selector);
+    private static ToggleButton detailToggle(Stage stage, String selector) {
+        return (ToggleButton) stage.getScene().lookup(selector);
+    }
+
+    private static void pressKey(Node target, KeyCode key) {
+        Event.fireEvent(target, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", key, false, false, false, false));
+        Event.fireEvent(target, new KeyEvent(KeyEvent.KEY_RELEASED, "", "", key, false, false, false, false));
     }
 
     private static AnalyticsApiClient client(String url) {
