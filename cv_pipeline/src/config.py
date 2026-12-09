@@ -1,13 +1,14 @@
 """Single validated configuration for the pipeline.
 
-Every default below is the documented starting value; ``configs/pipeline.default.json``
-repeats them. A file only needs the keys it overrides.
+The full pipeline uses the football-specific weights in ``configs/pipeline.default.json``.
+Standalone commands use the defaults of ``PipelineConfig``. A file only needs the keys
+it overrides.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import MISSING, dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -177,10 +178,10 @@ class PipelineConfig:
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> PipelineConfig:
-        return _build(cls, data, "")
+        return _build(cls(), data, "")
 
 
-def load_config(path: str | Path) -> PipelineConfig:
+def load_config(path: str | Path, *, defaults: PipelineConfig | None = None) -> PipelineConfig:
     config_path = Path(path)
     try:
         content = config_path.read_text(encoding="utf-8")
@@ -190,7 +191,7 @@ def load_config(path: str | Path) -> PipelineConfig:
         data = json.loads(content, object_pairs_hook=_unique_keys)
         if not isinstance(data, dict):
             raise ConfigError("Configuration must be a JSON object")
-        return PipelineConfig.from_mapping(data)
+        return _build(defaults or PipelineConfig(), data, "")
     except json.JSONDecodeError as error:
         raise ConfigError(f"Configuration {config_path} is not valid JSON: {error}") from error
     except (ValueError, RecursionError) as error:
@@ -206,10 +207,10 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return data
 
 
-def _build(cls: type, data: dict[str, Any], prefix: str) -> Any:
+def _build(defaults: Any, data: dict[str, Any], prefix: str) -> Any:
     if not isinstance(data, dict):
         raise ConfigError(f"{prefix.rstrip('.') or 'Configuration'} must be an object")
-    known = {item.name: item for item in fields(cls)}
+    known = {item.name for item in fields(defaults)}
     if any(not isinstance(key, str) for key in data):
         raise ConfigError(f"{prefix.rstrip('.') or 'Configuration'} keys must be strings")
     unknown = sorted(set(data) - set(known))
@@ -218,12 +219,12 @@ def _build(cls: type, data: dict[str, Any], prefix: str) -> Any:
         raise ConfigError(f"Unknown configuration key(s): {names}")
     values: dict[str, Any] = {}
     for name, value in data.items():
-        item = known[name]
-        if item.default_factory is not MISSING and is_dataclass(item.default_factory):
-            values[name] = _build(item.default_factory, value, f"{prefix}{name}.")
+        default = getattr(defaults, name)
+        if is_dataclass(default):
+            values[name] = _build(default, value, f"{prefix}{name}.")
         else:
             values[name] = value
-    return cls(**values)
+    return replace(defaults, **values)
 
 
 def _check_count(name: str, value: int, low: int) -> None:
@@ -252,3 +253,11 @@ def _check_range(name: str, value: float, low: float, high: float | None) -> Non
     if value < low or (high is not None and value > high):
         bound = f"between {low} and {high}" if high is not None else f"at least {low}"
         raise ConfigError(f"{name} must be {bound}, got {value}")
+
+
+FULL_PIPELINE_CONFIG = PipelineConfig(
+    weights=WeightsConfig(
+        person="football-player-detection-v9.pt",
+        ball="football-ball-detection-v2.pt",
+    )
+)

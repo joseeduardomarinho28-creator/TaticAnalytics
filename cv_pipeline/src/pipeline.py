@@ -25,8 +25,8 @@ import numpy as np
 from ball_detector import ball_class_ids, detect_ball_candidates, select_ball
 from calibration import DEFAULT_RANSAC_THRESHOLD_METRES, CalibrationResult
 from camera_motion import CameraCalibration
-from config import PipelineConfig, PitchConfig
-from export_rules import ExportRulesReport, apply_export_rules
+from config import FULL_PIPELINE_CONFIG, PipelineConfig, PitchConfig
+from export_rules import MISSING_TEAM, ExportRulesReport, apply_export_rules
 from exporter import (
     EntityObservation,
     ExportContractError,
@@ -166,7 +166,6 @@ class PipelineSummary:
 
     def format(self) -> str:
         ball_rate = (self.ball_frames / self.total_frames) if self.total_frames else 0.0
-        team_status = "fitted" if self.team_fitted else "fallback"
         validation_status = "VALID" if self.validation_valid else "INVALID"
         lines = [
             "TaticAnalytics — end-to-end CV pipeline",
@@ -177,7 +176,7 @@ class PipelineSummary:
             f"{self.calibrated_frames}/{self.total_frames} calibrated "
             f"({self.uncalibrated_frames} uncalibrated)",
             f"Ball: {self.ball_frames}/{self.total_frames} calibrated frames ({ball_rate:.1%})",
-            f"Teams: {team_status} (fallback_tracks={self.team_fallback_tracks})",
+            f"Teams: fitted (fallback_tracks={self.team_fallback_tracks} omitted)",
             f"Export rules: players={len(self.export_rules.player_ids)}, "
             f"referees={len(self.export_rules.referee_ids)}, "
             f"omitted={self.export_rules.total_omitted}, retyped={self.export_rules.retyped}",
@@ -422,10 +421,9 @@ def _classify_and_build_frames(
             classifier.observe_track_feature(
                 item["track_id"], item["class_name"], item["color_feature"]
             )
-    classifier.finalize_fit()
-    if classifier.fit_warning:
-        print(f"WARNING: {classifier.fit_warning}", file=sys.stderr, flush=True)
-    locked_teams = classifier.resolve_track_teams()
+    if classifier.finalize_fit() is None:
+        raise ValueError(f"Could not fit two team color clusters: {classifier.fit_warning}")
+    locked_teams = classifier.resolve_track_teams(allow_fallback=False)
 
     frame_results: list[FrameResult] = []
     player_confidence: dict[tuple[int, int], float] = {}
@@ -449,7 +447,7 @@ def _classify_and_build_frames(
                 has_ball = True
                 team_id: int | None = None
             elif entity_type == "player":
-                team_id = locked_teams.get(tid, 1)
+                team_id = locked_teams.get(tid)
                 player_confidence[(frame_index, tid)] = float(item["confidence"])
             else:
                 team_id = None
@@ -515,7 +513,7 @@ def run_pipeline(
     ):
         raise ValueError("min_player_trail_frames must be a positive integer")
 
-    cfg = config or PipelineConfig()
+    cfg = config or FULL_PIPELINE_CONFIG
     mask = frame_mask or FrameMask()
     metadata = inspect_video(video_path)
     mask.validate(metadata.width, metadata.height)
@@ -692,7 +690,14 @@ def run_pipeline(
         player_confidence=player_confidence,
         clamp_tolerance_metres=effective_margin,
         min_player_trail_frames=effective_min_trail,
+        require_player_teams=True,
     )
+    omitted_team_tracks = {
+        discard.track_id
+        for frame in ruled_frames
+        for discard in frame.discarded
+        if discard.reason == MISSING_TEAM
+    }
     export_summary = export_tracking_json(
         output_path=out_path,
         video_name=metadata.path.name,
@@ -725,7 +730,7 @@ def run_pipeline(
         ball_frames=ball_frames,
         team_fitted=classifier.is_fitted,
         team_fit_warning=classifier.fit_warning,
-        team_fallback_tracks=len(classifier.fallback_tracks),
+        team_fallback_tracks=len(omitted_team_tracks),
         team_centroids=classifier.centroids,
         export_rules=rules_report,
         export_summary=export_summary,

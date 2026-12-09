@@ -670,7 +670,7 @@ class TeamClassifier:
         if self._fit_sample_count < 2:
             self._fit_warning = (
                 "Insufficient confirmed player color samples to fit team clusters "
-                f"(need at least 2, got {self._fit_sample_count}); falling back to team_id=1"
+                f"(need at least 2, got {self._fit_sample_count})"
             )
             return None
         candidate, warning = self._evaluate_candidate_fit(self._collect_window_samples())
@@ -727,14 +727,15 @@ class TeamClassifier:
             track.track_id, track.detection.class_name, feature, entity_type=entity_type
         )
 
-    def resolve_track_teams(self) -> dict[int, int]:
-        """Assign and lock one stable ``team_id`` (1 or 2) per observed player ``tracker_id``."""
+    def resolve_track_teams(self, *, allow_fallback: bool = True) -> dict[int, int]:
+        """Lock one stable team per player, optionally leaving unclassified tracks unlocked."""
         for track_id, features in sorted(self._track_features.items()):
             if track_id in self._locked_teams:
                 continue
             if self._centroids is None or not features:
-                self._locked_teams[track_id] = 1
                 self._fallback_tracks.add(track_id)
+                if allow_fallback:
+                    self._locked_teams[track_id] = 1
                 continue
             median_feature = np.median(np.vstack(features), axis=0)
             self._locked_teams[track_id] = self.predict_feature(median_feature)

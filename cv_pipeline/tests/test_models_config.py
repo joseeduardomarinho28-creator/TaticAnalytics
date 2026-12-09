@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from calibration import CalibrationPoint, CalibrationResult
 from config import (
+    FULL_PIPELINE_CONFIG,
     ConfigError,
     DetectionConfig,
     PipelineConfig,
@@ -190,12 +191,30 @@ class FrameResultTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def test_defaults_match_the_documented_file(self):
-        self.assertEqual(PipelineConfig(), load_config(DEFAULT_CONFIG))
+        self.assertEqual(FULL_PIPELINE_CONFIG, load_config(DEFAULT_CONFIG))
+        self.assertEqual("yolo26n.pt", PipelineConfig().weights.person)
+        self.assertIsNone(PipelineConfig().weights.ball)
 
     def test_partial_override_keeps_other_defaults(self):
         config = PipelineConfig.from_mapping({"tracking": {"max_lost_frames": 10}})
         self.assertEqual(10, config.tracking.max_lost_frames)
         self.assertEqual(0.25, config.detection.person_confidence)
+
+    def test_partial_file_respects_command_defaults_and_explicit_null(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text('{"weights": {"person": "custom.pt"}}', encoding="utf-8")
+            self.assertEqual(WeightsConfig("custom.pt"), load_config(path).weights)
+            self.assertEqual(
+                WeightsConfig("custom.pt", "football-ball-detection-v2.pt"),
+                load_config(path, defaults=FULL_PIPELINE_CONFIG).weights,
+            )
+
+            path.write_text('{"weights": {"ball": null}}', encoding="utf-8")
+            self.assertEqual(
+                WeightsConfig("football-player-detection-v9.pt"),
+                load_config(path, defaults=FULL_PIPELINE_CONFIG).weights,
+            )
 
     def test_mapping_and_direct_construction_reject_the_same_invalid_values(self):
         cases = (

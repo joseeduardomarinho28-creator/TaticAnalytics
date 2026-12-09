@@ -6,10 +6,11 @@ import argparse
 import math
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from config import ConfigError, PipelineConfig, load_config
+from config import FULL_PIPELINE_CONFIG, ConfigError, load_config
 from exporter import ExportContractError
 from main import VideoInspectionError
 from pipeline import DEFAULT_IMGSZ, run_pipeline
@@ -36,8 +37,20 @@ def add_pipeline_arguments(
         help="TA-121 keyframe calibration folder/manifest.json or TA-109 camera_calibration.json",
     )
     parser.add_argument("--config", type=Path, help="Pipeline configuration JSON")
-    parser.add_argument("--model", help="Person/football weights (overrides weights.person)")
-    parser.add_argument("--ball-model", help="Dedicated ball weights (overrides weights.ball)")
+    parser.add_argument(
+        "--model",
+        help=f"Person weights (default: {FULL_PIPELINE_CONFIG.weights.person})",
+    )
+    ball_model = parser.add_mutually_exclusive_group()
+    ball_model.add_argument(
+        "--ball-model",
+        help=f"Dedicated ball weights (default: {FULL_PIPELINE_CONFIG.weights.ball})",
+    )
+    ball_model.add_argument(
+        "--no-ball-model",
+        action="store_true",
+        help="Use the primary model's ball detections only",
+    )
     parser.add_argument(
         "--tracker", default=DEFAULT_TRACKER, help="Tracker YAML (default BoT-SORT)"
     )
@@ -123,9 +136,15 @@ def run_from_args(
     detector_factory: Callable[[str], Any] = load_ultralytics_detector,
 ) -> int:
     try:
-        config = load_config(args.config) if args.config else PipelineConfig()
+        config = (
+            load_config(args.config, defaults=FULL_PIPELINE_CONFIG)
+            if args.config
+            else FULL_PIPELINE_CONFIG
+        )
     except ConfigError as error:
         parser.error(str(error))
+    if args.no_ball_model:
+        config = replace(config, weights=replace(config.weights, ball=None))
 
     if args.calibration is None:
         parser.error("--calibration is required when running the end-to-end pipeline (--output)")

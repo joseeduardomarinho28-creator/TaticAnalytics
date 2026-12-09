@@ -21,6 +21,7 @@ from config import DetectionConfig, ExportConfig, PipelineConfig, PitchConfig, T
 from keyframes import sha256_file
 from pipeline import run_pipeline
 from pipeline_checkpoint import resolve_device
+from team_classifier import TeamClassifier
 from validate_output import validate_file
 
 # 640x360 synthetic frame mapped to a 105x68m pitch with margin:
@@ -235,7 +236,7 @@ class PipelineEndToEndTest(unittest.TestCase):
         self.assertTrue(summary_json.is_file())
         self.assertIn("Validation: VALID", summary.format())
 
-    def test_single_team_falls_back_to_team_1_with_warning_and_valid_json(self) -> None:
+    def test_single_team_fails_before_export(self) -> None:
         same_color_video = _write_synthetic_video(
             self.root / "same_color.avi",
             self.frame_count,
@@ -246,27 +247,68 @@ class PipelineEndToEndTest(unittest.TestCase):
             self.root / "same_calib.json", same_color_video, self.frame_count
         )
         out_json = self.root / "fallback.json"
-        stderr = io.StringIO()
-        with mock.patch("sys.stderr", stderr):
-            summary = run_pipeline(
+        summary_json = self.root / "summary.json"
+        with self.assertRaisesRegex(ValueError, "Could not fit two team color clusters"):
+            run_pipeline(
                 same_color_video,
                 same_calib,
                 out_json,
                 detector=_FakeFootballDetector(self.frame_count),
                 config=self.config,
                 device="cpu",
+                summary_json=summary_json,
                 progress_every=0,
             )
-        self.assertFalse(summary.team_fitted)
-        self.assertIsNotNone(summary.team_fit_warning)
-        self.assertGreater(summary.team_fallback_tracks, 0)
-        self.assertIn("WARNING:", stderr.getvalue())
+        self.assertFalse(out_json.exists())
+        self.assertFalse(summary_json.exists())
+
+    def test_player_track_without_a_jersey_crop_is_omitted_and_counted(self) -> None:
+        out_json = self.root / "tracking.json"
+        original_extract = TeamClassifier.extract_feature
+
+        def extract_feature(classifier, frame, box):
+            if box[0] == 500:
+                return None
+            return original_extract(classifier, frame, box)
+
+        # Add one more player with no crop throughout the clip.
+        detector = _FakeFootballDetector(self.frame_count)
+        original_track = detector.track
+
+        def track(frame, **kwargs):
+            result = original_track(frame, **kwargs)
+            boxes = result[0].boxes
+            boxes.xyxy.append([500.0, 100.0, 540.0, 180.0])
+            boxes.cls.append(2)
+            boxes.conf.append(0.9)
+            boxes.id.append(40)
+            return result
+
+        with (
+            mock.patch.object(detector, "track", side_effect=track),
+            mock.patch.object(
+                TeamClassifier,
+                "extract_feature",
+                autospec=True,
+                side_effect=extract_feature,
+            ),
+        ):
+            summary = run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                detector=detector,
+                config=self.config,
+                device="cpu",
+                progress_every=0,
+            )
+
+        self.assertTrue(summary.team_fitted)
+        self.assertEqual(1, summary.to_dict()["team_classification"]["fallback_tracks"])
+        confirmed_frames = summary.calibrated_frames - self.config.tracking.min_confirmed_frames + 1
+        self.assertEqual({"player": confirmed_frames}, summary.export_rules.omitted["missing_team"])
         self.assertTrue(validate_file(out_json).is_valid)
-        payload = json.loads(out_json.read_text(encoding="utf-8"))
-        player_teams = {
-            e["team_id"] for f in payload["frames"] for e in f["entities"] if e["type"] == "player"
-        }
-        self.assertEqual({1}, player_teams)
+        self.assertEqual({10, 20}, set(summary.export_rules.player_ids))
 
     def test_batch_checkpoint_resume_recovers_after_interruption_and_skips_completed(self) -> None:
         work_dir = self.root / "work"
@@ -454,6 +496,9 @@ class PipelineEndToEndTest(unittest.TestCase):
                     str(self.calib),
                     "--output",
                     str(out_json),
+                    "--model",
+                    "yolo26n.pt",
+                    "--no-ball-model",
                     "--device",
                     "cpu",
                     "--min-player-trail-frames",
@@ -465,6 +510,7 @@ class PipelineEndToEndTest(unittest.TestCase):
             )
         self.assertEqual(0, rc)
         self.assertIn("Validation: VALID", stdout.getvalue())
+        self.assertIn("person=yolo26n.pt | ball=person_model", stdout.getvalue())
         self.assertTrue(validate_file(out_json).is_valid)
 
         # pipeline_cli rejects --resume without --work-dir
@@ -483,6 +529,35 @@ class PipelineEndToEndTest(unittest.TestCase):
             )
         self.assertEqual(2, cm.exception.code)
         self.assertIn("--resume requires --work-dir", stderr.getvalue())
+
+    def test_pipeline_cli_defaults_to_the_ta54_models(self) -> None:
+        factory = mock.Mock(
+            side_effect=[_FakeFootballDetector(self.frame_count), _FakeBallDetector()]
+        )
+        with mock.patch("sys.stdout", io.StringIO()):
+            status = pipeline_cli.main(
+                [
+                    "--video",
+                    str(self.video),
+                    "--calibration",
+                    str(self.calib),
+                    "--output",
+                    str(self.root / "tracking.json"),
+                    "--device",
+                    "cpu",
+                    "--progress-every",
+                    "0",
+                ],
+                detector_factory=factory,
+            )
+        self.assertEqual(0, status)
+        self.assertEqual(
+            [
+                mock.call("football-player-detection-v9.pt"),
+                mock.call("football-ball-detection-v2.pt"),
+            ],
+            factory.call_args_list,
+        )
 
 
 if __name__ == "__main__":
