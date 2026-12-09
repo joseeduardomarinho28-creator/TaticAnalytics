@@ -1207,8 +1207,8 @@ def process_video(
         raise ValueError("A saída não pode ficar dentro da pasta de validação")
 
     mask = frame_mask or FrameMask()
-    manifest_hash = sha256_file(resolve_manifest_path(source))
     manifest, estimator, keyframes = load_keyframes(source, mask, config or CameraMotionConfig())
+    manifest_hash = sha256_file(resolve_manifest_path(source))
     if sha256_file(video_path) != manifest["video"]["sha256"]:
         raise ValueError("O vídeo não é o mesmo usado para extrair os quadros-chave")
     preloaded_validation = (
