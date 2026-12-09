@@ -1,0 +1,5 @@
+{
+  "camera_motion": {
+    "propagation_method": "ground_flow"
+  }
+}

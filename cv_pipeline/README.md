@@ -1166,6 +1166,28 @@ banco):
 
 ## Validação da calibração por distâncias conhecidas (TA-59)
 
+### Gravação Argentina–Argélia de 30 s: entrega complementar (09/12/2026)
+
+A propagação opcional `ground_flow` usa fluxo óptico no gramado, referências
+manuais nos dois sentidos e verificação temporal em pontos separados do ajuste.
+Ative com `--config configs/camera.ground_flow.json`; `orb_keyframe` continua
+sendo o padrão, inclusive para `teste_partida.mp4`.
+
+O ensaio desta gravação atingiu **892/900 quadros válidos (99,11%)**, com 16
+referências manuais. O aceite permanece **pendente**: 3 dos 6 quadros independentes
+falharam nas metas por quadro, 1 das 9 distâncias excedeu 5% (5,594%) e há um pico
+bruto de 41,52 km/h inconclusivo. As oito omissões continuam explícitas.
+Isso não altera o resultado já documentado abaixo para o clipe canônico.
+
+As tabelas de distância, deriva por quadro, procedência, limites e comandos estão
+em [docs/ta59-ground-flow.md](docs/ta59-ground-flow.md). Os números consolidados
+estão em [docs/ta59-ground-flow-results.json](docs/ta59-ground-flow-results.json).
+`validate_calibration.py evaluate --annotations ... --require-session-pass`
+salva os relatórios e retorna **2** quando os critérios da sessão falham; uma
+mediana global boa não aprova quadros ou pares ruins. Sem essa opção, o
+comportamento anterior de `evaluate` é preservado.
+
+
 `src/validate_calibration.py` valida a calibração pixel → metro comparando distâncias
 oficiais do campo (`105 × 68 m`, derivadas de `src/field_model.py`: raio do círculo
 central `9,15 m` e diâmetro `18,30 m`, grande área `16,5 × 40,32 m`, pequena área

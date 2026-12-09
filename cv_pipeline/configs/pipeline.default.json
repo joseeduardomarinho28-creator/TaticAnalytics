@@ -15,6 +15,7 @@
     "min_centroid_distance": 0.15
   },
   "camera_motion": {
+    "propagation_method": "orb_keyframe",
     "lens_k1": null,
     "features": 8000,
     "ratio": 0.75,
