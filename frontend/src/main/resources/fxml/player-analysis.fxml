@@ -14,28 +14,28 @@
             xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.taticanalytics.frontend.controller.PlayerAnalysisController">
     <content>
-        <VBox alignment="CENTER" minHeight="-Infinity" spacing="16.0">
+        <VBox alignment="TOP_CENTER" spacing="8.0">
             <padding>
-                <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
+                <Insets top="12.0" right="20.0" bottom="12.0" left="20.0"/>
             </padding>
             <Label text="%analysis.title" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
-                   style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
-            <Label fx:id="matchLabel" text="%match.sample" maxWidth="440.0" wrapText="true"
+                   style="-fx-font-size: 22px; -fx-font-weight: bold;"/>
+            <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" maxWidth="640.0" wrapText="true"
                    textAlignment="CENTER" minHeight="-Infinity"/>
-            <Label fx:id="playerLabel" minHeight="-Infinity"/>
+            <FlowPane alignment="CENTER" hgap="10.0" vgap="6.0" minHeight="-Infinity">
+                <Button fx:id="backButton" text="%action.back" onAction="#handleBack"/>
+                <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample"
+                        visible="false" wrapText="true" minHeight="-Infinity"/>
+                <Label fx:id="playerLabel" minHeight="-Infinity" style="-fx-font-weight: bold;"/>
+            </FlowPane>
             <FlowPane fx:id="analysisPlayerSelection" alignment="CENTER" hgap="8.0" vgap="6.0"
                       prefWrapLength="440.0" minHeight="-Infinity">
                 <Label text="%analysis.changePlayer"/>
                 <ChoiceBox fx:id="analysisPlayerSelector" accessibleText="%analysis.changePlayer"/>
             </FlowPane>
-            <FlowPane alignment="CENTER" hgap="8.0" vgap="6.0" minHeight="-Infinity">
-                <Button fx:id="backButton" text="%action.back" onAction="#handleBack"/>
-                <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample"
-                        visible="false" wrapText="true" minHeight="-Infinity"/>
-            </FlowPane>
             <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
             <fx:include fx:id="playerStats" source="player-stats.fxml"/>
-            <PlayerHeatmapView fx:id="playerHeatmap"/>
+            <PlayerHeatmapView fx:id="playerHeatmap" minHeight="240.0" VBox.vgrow="ALWAYS"/>
         </VBox>
     </content>
 </ScrollPane>
