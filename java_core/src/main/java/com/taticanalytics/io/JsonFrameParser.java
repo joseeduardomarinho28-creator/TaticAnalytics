@@ -4,7 +4,9 @@ package com.taticanalytics.io;
 // Jackson core tools for converting JSON into Java objects.
 import com.fasterxml.jackson.core.JsonLocation;
 import com.fasterxml.jackson.core.JsonParseException;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -65,9 +67,8 @@ import org.springframework.stereotype.Component;
 // PURPOSE (TA-80):
 // Single unified tracking JSON reader used by both the REST API (`AnalyticsController`) and the
 // standalone console entry point (`Main`), as well as Java callers reading from disk or raw strings.
-// It performs two distinct steps through one shared pipeline:
-// 1. Deserialization: JSON (String, Path, or classpath resource) -> DTOs (using Jackson)
-// 2. Validation & Mapping: DTOs -> Domain Models (enforcing v1 contract fields and TA-76 rules)
+// Jackson reads one frame DTO at a time. Validation maps it to domain objects before the
+// parser advances to the next frame.
 //
 // LOGGING BOUNDARY:
 // This parser logs entity-level warnings (such as unknown entity types) and debug/summary lines,
@@ -93,7 +94,7 @@ public class JsonFrameParser {
     // The Jackson engine that does the heavy lifting of reading JSON.
     // ObjectMapper is thread-safe after configuration, so a single final instance is reused.
     private final ObjectMapper objectMapper;
-    private final ObjectReader uploadReader;
+    private final ObjectReader frameReader;
     private final boolean gameStatusInferenceEnabled;
 
     public JsonFrameParser() {
@@ -105,15 +106,13 @@ public class JsonFrameParser {
         this.gameStatusInferenceEnabled = gameStatusInferenceEnabled;
         this.objectMapper = new ObjectMapper();
         // TA-50 / v1 contract: reject unexpected extra fields at root, frame, and entity levels.
-        // (`match_info` stays as optional JsonNode metadata on the root DTO.)
         this.objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
-        this.uploadReader = objectMapper.readerFor(TrackingFileDTO.class)
-                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        this.frameReader = objectMapper.readerFor(FrameDataDTO.class);
     }
 
     /** Parses a complete uploaded tracking document through the same validation as the sample. */
     public List<FrameData> parseUpload(InputStream inputStream) throws IOException {
-        return parseInputStream(inputStream, uploadReader, "Failed to parse uploaded tracking JSON", null);
+        return parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true);
     }
 
     // PURPOSE:
@@ -141,7 +140,7 @@ public class JsonFrameParser {
 
         String sourcePrefix = "Failed to load tracking data from classpath resource '" + resourceName + "'";
         try (InputStream inputStream = openClasspathStream(resource, resourceName)) {
-            return parseInputStream(inputStream, sourcePrefix, resourceName);
+            return parseInputStream(inputStream, sourcePrefix, resourceName, false);
         }
     }
 
@@ -158,7 +157,7 @@ public class JsonFrameParser {
 
         String sourcePrefix = "Failed to load tracking data from " + filePath;
         try (InputStream inputStream = openFileStream(filePath)) {
-            return parseInputStream(inputStream, sourcePrefix, filePath.toString());
+            return parseInputStream(inputStream, sourcePrefix, filePath.toString(), false);
         }
     }
 
@@ -171,13 +170,11 @@ public class JsonFrameParser {
             throw new InvalidTrackingDataException("Tracking JSON content must not be null or blank");
         }
 
-        TrackingFileDTO trackingFile;
-        try {
-            trackingFile = objectMapper.readValue(jsonContent, TrackingFileDTO.class);
+        try (JsonParser json = objectMapper.createParser(jsonContent)) {
+            return readFrames(json, false);
         } catch (JsonProcessingException e) {
             throw new InvalidTrackingDataException("Invalid tracking JSON: " + formatJacksonError(e), e);
         }
-        return convertToDomain(trackingFile);
     }
 
     private InputStream openFileStream(Path filePath) throws IOException {
@@ -214,29 +211,71 @@ public class JsonFrameParser {
         }
     }
 
-    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken)
-            throws IOException {
-        return parseInputStream(inputStream, objectMapper.readerFor(TrackingFileDTO.class), sourcePrefix, sourceToken);
-    }
-
-    private List<FrameData> parseInputStream(InputStream inputStream, ObjectReader reader,
-                                             String sourcePrefix, String sourceToken) throws IOException {
-        TrackingFileDTO trackingFile;
-        try {
-            trackingFile = reader.readValue(inputStream);
+    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
+                                             boolean requireEndOfInput) throws IOException {
+        try (JsonParser json = objectMapper.createParser(inputStream)) {
+            return readFrames(json, requireEndOfInput);
         } catch (JsonProcessingException e) {
             throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
         } catch (CharConversionException | CharacterCodingException e) {
             throw new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
+        } catch (InvalidTrackingDataException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
         } catch (IOException e) {
             throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
         }
+    }
 
-        try {
-            return convertToDomain(trackingFile);
-        } catch (InvalidTrackingDataException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
+    private List<FrameData> readFrames(JsonParser json, boolean requireEndOfInput) throws IOException {
+        JsonToken root = json.nextToken();
+        if (root == null) {
+            throw MismatchedInputException.from(json, TrackingFileDTO.class, "No content to map");
         }
+        if (root == JsonToken.VALUE_NULL) {
+            throw missingFrames();
+        }
+        if (root != JsonToken.START_OBJECT) {
+            throw MismatchedInputException.from(json, TrackingFileDTO.class, "Expected a tracking JSON object");
+        }
+
+        List<FrameData> frames = null;
+        while (json.nextToken() != JsonToken.END_OBJECT) {
+            String field = json.currentName();
+            JsonToken value = json.nextToken();
+            switch (field) {
+                case "match_info" -> json.skipChildren();
+                case "frames" -> {
+                    if (frames != null) {
+                        throw new InvalidTrackingDataException("duplicate \"frames\" field");
+                    }
+                    if (value == JsonToken.VALUE_NULL) {
+                        throw missingFrames();
+                    }
+                    if (value != JsonToken.START_ARRAY) {
+                        var error = MismatchedInputException.from(json, List.class, "Expected a frames array");
+                        error.prependPath(TrackingFileDTO.class, "frames");
+                        throw error;
+                    }
+                    frames = readFrameArray(json);
+                }
+                default -> throw UnrecognizedPropertyException.from(
+                        json, TrackingFileDTO.class, field, List.of("match_info", "frames"));
+            }
+        }
+        if (requireEndOfInput && json.nextToken() != null) {
+            throw new InvalidTrackingDataException("unexpected content after the tracking JSON object"
+                    + formatLocation(json.currentTokenLocation()));
+        }
+        if (frames == null) {
+            throw missingFrames();
+        }
+        return frames;
+    }
+
+    private static InvalidTrackingDataException missingFrames() {
+        return new InvalidTrackingDataException(
+                "Tracking file is missing the required \"frames\" array "
+                        + "(expected root object: { \"match_info\": {...}, \"frames\": [ ... ] })");
     }
 
     private static boolean isClasspathDirectory(ClassPathResource resource, String resourceName) throws IOException {
@@ -430,96 +469,93 @@ public class JsonFrameParser {
         return detail.isEmpty() || detail.equals(sourceToken) ? "" : ": " + detail;
     }
 
-    // OOP CONCEPT: Private Helper Method
-    // Every input path (String, Path, classpath) converges here so validation, logging, and
-    // domain mapping are guaranteed to behave identically across console and REST API.
-    private List<FrameData> convertToDomain(TrackingFileDTO trackingFile) throws InvalidTrackingDataException {
-        if (trackingFile == null || trackingFile.frames() == null) {
-            throw new InvalidTrackingDataException(
-                "Tracking file is missing the required \"frames\" array "
-                    + "(expected root object: { \"match_info\": {...}, \"frames\": [ ... ] })"
-            );
-        }
-
-        List<FrameDataDTO> dtos = trackingFile.frames();
+    private List<FrameData> readFrameArray(JsonParser json) throws IOException {
         List<FrameData> frames = new ArrayList<>();
         Set<FrameData> framesWithAdjustedBall = new HashSet<>();
 
-        // TA-76: one sanitizer, one integrity checker, and one unknown-type warning tracker PER CALL.
-        // All hold per-load state, so they must be local variables, not fields on this Spring singleton.
         CoordinateSanitizer sanitizer = new CoordinateSanitizer();
         FrameIntegrityChecker checker = new FrameIntegrityChecker();
         UnknownTypeWarningTracker unknownTypes = new UnknownTypeWarningTracker();
 
         try {
-            int framePosition = 0;
-            for (FrameDataDTO dto : dtos) {
-                framePosition++;
-
-                if (dto == null) {
-                    throw new InvalidTrackingDataException("Frame entry at position " + framePosition + " must not be null");
+            while (json.nextToken() != JsonToken.END_ARRAY) {
+                FrameDataDTO dto;
+                try {
+                    dto = frameReader.readValue(json);
+                } catch (JsonMappingException e) {
+                    e.prependPath(List.class, frames.size());
+                    e.prependPath(TrackingFileDTO.class, "frames");
+                    throw e;
                 }
-                if (dto.frameId() == null) {
-                    throw new InvalidTrackingDataException(
-                        "Frame entry at position " + framePosition + " is missing the required field \"frame_id\""
-                    );
-                }
-                int frameId = dto.frameId();
-
-                if (dto.timestamp() == null) {
-                    throw new InvalidTrackingDataException("Frame (frame_id=" + frameId + ") is missing the required field \"timestamp\"");
-                }
-                double timestamp = dto.timestamp();
-                if (!Double.isFinite(timestamp)) {
-                    throw new InvalidTrackingDataException("Frame (frame_id=" + frameId + ") has a non-finite \"timestamp\"");
-                }
-
-                logger.debug("Processing Frame ID {} | Time: {}s", frameId, timestamp);
-
-                FrameData frame = new FrameData(frameId, timestamp);
-
-                // TA-76: the "ids seen" and "ball seen" memory of the checker is per frame.
-                checker.startFrame();
-
-                // Preserve tolerance for omitted/null `entities` as an empty frame, matching both legacy loaders.
-                if (dto.entities() != null) {
-                    int entityPosition = 0;
-                    for (EntityDTO entityDTO : dto.entities()) {
-                        entityPosition++;
-
-                        if (entityDTO == null) {
-                            throw new InvalidTrackingDataException(
-                                "Entity at position " + entityPosition + " of frame (frame_id=" + frameId
-                                    + ") must not be null"
-                            );
-                        }
-
-                        Entity entity = mapEntity(entityDTO, sanitizer, unknownTypes, frameId, entityPosition);
-
-                        // Only add if mapped (unknown types and discarded positions give null)
-                        // AND frame integrity checks accept it (valid team_id, at most one ball, unique id).
-                        if (entity != null && checker.accept(frameId, entity)) {
-                            frame.addEntity(entity);
-                            if (gameStatusInferenceEnabled && entity instanceof Ball
-                                    && (entity.getX() != entityDTO.x() || entity.getY() != entityDTO.y())) {
-                                framesWithAdjustedBall.add(frame);
-                            }
-                        }
-                    }
-                }
-                frames.add(frame);
+                frames.add(mapFrame(dto, frames.size() + 1, sanitizer, checker, unknownTypes, framesWithAdjustedBall));
             }
         } finally {
             unknownTypes.logSummaryIfSuppressed();
         }
 
-        // TA-76: one summary line per parse (and an ALERT when more than 5% of the readings needed fixing).
         sanitizer.logSummary();
         checker.logSummary();
         if (gameStatusInferenceEnabled) {
             GameStatusClassifier.classify(frames, framesWithAdjustedBall);
         }
         return frames;
+    }
+
+    private FrameData mapFrame(FrameDataDTO dto, int framePosition, CoordinateSanitizer sanitizer,
+                               FrameIntegrityChecker checker, UnknownTypeWarningTracker unknownTypes,
+                               Set<FrameData> framesWithAdjustedBall) throws InvalidTrackingDataException {
+        if (dto == null) {
+            throw new InvalidTrackingDataException("Frame entry at position " + framePosition + " must not be null");
+        }
+        if (dto.frameId() == null) {
+            throw new InvalidTrackingDataException(
+                "Frame entry at position " + framePosition + " is missing the required field \"frame_id\""
+            );
+        }
+        int frameId = dto.frameId();
+
+        if (dto.timestamp() == null) {
+            throw new InvalidTrackingDataException("Frame (frame_id=" + frameId + ") is missing the required field \"timestamp\"");
+        }
+        double timestamp = dto.timestamp();
+        if (!Double.isFinite(timestamp)) {
+            throw new InvalidTrackingDataException("Frame (frame_id=" + frameId + ") has a non-finite \"timestamp\"");
+        }
+
+        logger.debug("Processing Frame ID {} | Time: {}s", frameId, timestamp);
+
+        FrameData frame = new FrameData(frameId, timestamp);
+
+        // TA-76: the "ids seen" and "ball seen" memory of the checker is per frame.
+        checker.startFrame();
+
+        // Preserve tolerance for omitted/null `entities` as an empty frame, matching both legacy loaders.
+        if (dto.entities() != null) {
+            int entityPosition = 0;
+            for (EntityDTO entityDTO : dto.entities()) {
+                entityPosition++;
+
+                if (entityDTO == null) {
+                    throw new InvalidTrackingDataException(
+                        "Entity at position " + entityPosition + " of frame (frame_id=" + frameId
+                            + ") must not be null"
+                    );
+                }
+
+                Entity entity = mapEntity(entityDTO, sanitizer, unknownTypes, frameId, entityPosition);
+
+                // Only add if mapped (unknown types and discarded positions give null)
+                // AND frame integrity checks accept it (valid team_id, at most one ball, unique id).
+                if (entity != null && checker.accept(frameId, entity)) {
+                    frame.addEntity(entity);
+                    if (gameStatusInferenceEnabled && entity instanceof Ball
+                            && (entity.getX() != entityDTO.x() || entity.getY() != entityDTO.y())) {
+                        framesWithAdjustedBall.add(frame);
+                    }
+                }
+            }
+        }
+        return frame;
     }
 
     // PURPOSE (TA-76):
@@ -556,7 +592,7 @@ public class JsonFrameParser {
         }
 
         // TA-76: validate the position. An empty Optional means "too far outside the pitch" (or NaN):
-        // return null so `convertToDomain` skips only this entity and keeps the frame.
+        // return null so the frame mapping skips only this entity and keeps the frame.
         Optional<CoordinateSanitizer.Position> position = sanitizer.sanitize(dto.id(), dto.x(), dto.y());
         if (position.isEmpty()) {
             return null;
