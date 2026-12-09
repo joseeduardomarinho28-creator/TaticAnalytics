@@ -67,10 +67,10 @@ public class AnalyticsServicePossessionObserverTest {
         AnalyticsService service = new AnalyticsService();
         service.addPossessionObserver(fakeObserver);
 
-        // ACT
-        Map<Integer, Double> possession = service.calculatePossessionTimePerPlayer(frames);
+        // ACT (confirmationSeconds = 0.0 reproduces immediate single-frame switching)
+        Map<Integer, Double> possession = service.calculatePossessionTimePerPlayer(frames, 2.0, 0.0);
         assertEquals(Map.of(128, 1.0, 2, 0.5), possession);
-        assertEquals(Map.of(1, 1.0, 2, 0.5), service.calculatePossessionTimePerTeam(frames));
+        assertEquals(Map.of(1, 1.0, 2, 0.5), service.calculatePossessionTimePerTeam(frames, 2.0, 0.0));
 
         assertEquals(List.of(
                 new PossessionChangeEvent(1, 0.5, null, 128, 1),
@@ -125,7 +125,7 @@ public class AnalyticsServicePossessionObserverTest {
         List<PossessionChangeEvent> received = new ArrayList<>();
         strategy.addObserver(received::add);
 
-        assertEquals(Map.of(1, 0.5), strategy.calculate(List.of(first, second), MetricParams.forPossession(2.0)));
+        assertEquals(Map.of(1, 0.5), strategy.calculate(List.of(first, second), MetricParams.forPossession(2.0, 0.0)));
         assertEquals(List.of(
                 new PossessionChangeEvent(1, 0.5, null, 128, 1),
                 new PossessionChangeEvent(2, 1.0, 128, 129, 1)), received);
@@ -176,12 +176,12 @@ public class AnalyticsServicePossessionObserverTest {
         service.addPossessionObserver(subscribed);
         service.addPossessionObserver(other);
 
-        service.calculatePossessionTimePerPlayer(frames, 2.0, subscribed);
+        service.calculatePossessionTimePerPlayer(frames, 2.0, 0.0, subscribed);
 
         assertEquals(2, subscribed.getEvents().size());
         assertEquals(subscribed.getEvents(), other.getEvents());
         // The subscription is still there for calculations without a local observer.
-        service.calculatePossessionTimePerPlayer(frames);
+        service.calculatePossessionTimePerPlayer(frames, 2.0, 0.0);
         assertEquals(4, subscribed.getEvents().size());
     }
 
@@ -201,7 +201,7 @@ public class AnalyticsServicePossessionObserverTest {
         };
         service.addPossessionObserver(leaving);
 
-        service.calculatePossessionTimePerPlayer(frames, 2.0, leaving);
+        service.calculatePossessionTimePerPlayer(frames, 2.0, 0.0, leaving);
 
         // Once per event: the first through the subscription, the second as the local observer.
         assertEquals(List.of(1, 2), deliveredFrames);

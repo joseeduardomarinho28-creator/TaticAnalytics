@@ -46,8 +46,17 @@ class GameStatusIntegrationTest {
             assertEquals(maxSpeed, stats.path("maxSpeed").asDouble());
             assertEquals(seconds, getOk(http, api + "/player/81/heatmap" + selection + "&rows=1&cols=1")
                     .path("grid").path(0).path(0).asDouble());
-            assertEquals(seconds, getOk(http, api + "/possession/players" + selection + "&radius=9").path("81").asDouble());
-            assertEquals(seconds, getOk(http, api + "/possession/teams" + selection + "&radius=9").path("1").asDouble());
+            // With inference enabled, each remaining in-play window is 0.25 s (< 0.3 s default), so default
+            // possession confirms only when inference is disabled; confirmationSeconds=0 reproduces immediate totals.
+            double expectedDefaultPossession = enabled ? 0.0 : seconds;
+            assertEquals(expectedDefaultPossession,
+                    getOk(http, api + "/possession/players" + selection + "&radius=9").path("81").asDouble());
+            assertEquals(expectedDefaultPossession,
+                    getOk(http, api + "/possession/teams" + selection + "&radius=9").path("1").asDouble());
+            assertEquals(seconds, getOk(http, api + "/possession/players" + selection + "&radius=9&confirmationSeconds=0")
+                    .path("81").asDouble());
+            assertEquals(seconds, getOk(http, api + "/possession/teams" + selection + "&radius=9&confirmationSeconds=0")
+                    .path("1").asDouble());
         }
     }
 
