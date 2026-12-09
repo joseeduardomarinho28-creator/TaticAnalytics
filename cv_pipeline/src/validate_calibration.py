@@ -731,6 +731,15 @@ def _summarize_evaluation(
     target_max: float = DEFAULT_TARGET_MAX_METRES,
     worst_limit: int = 10,
 ) -> dict[str, Any]:
+    tangent_names = {name for name, point in FIELD_POINTS.items() if point.is_tangency}
+    tangent_points = [row for row in point_rows if row["name"] in tangent_names]
+    tangent_distances = [
+        row for row in distance_rows if tangent_names.intersection(row["required_points"])
+    ]
+    point_rows = [row for row in point_rows if row["name"] not in tangent_names]
+    distance_rows = [
+        row for row in distance_rows if not tangent_names.intersection(row["required_points"])
+    ]
     dist_overall = _distance_stats(distance_rows)
     pt_overall = _stats_metres([float(r["error_metres"]) for r in point_rows])
     worst_distances = sorted(
@@ -740,6 +749,16 @@ def _summarize_evaluation(
         :worst_limit
     ]
     return {
+        "tangency": {
+            "distances": {
+                "overall": _distance_stats(tangent_distances),
+                "measurements": tangent_distances,
+            },
+            "points": {
+                "overall": _stats_metres([float(row["error_metres"]) for row in tangent_points]),
+                "measurements": tangent_points,
+            },
+        },
         "distances": {
             "overall": dist_overall,
             "meets_targets": _meets_targets(
@@ -1780,6 +1799,18 @@ def format_markdown_report(report: Mapping[str, Any]) -> str:
                 f"**{_fmt_metres(pov['max_metres'])}** — "
                 f"meta atingida: {_fmt_pass(pts['meets_targets'])}."
             )
+        tangency = section.get("tangency", {})
+        for key, label in (
+            ("points", "Pontos de tangência"),
+            ("distances", "Distâncias com tangência"),
+        ):
+            if stats := tangency.get(key, {}).get("overall"):
+                lines.append(
+                    f"- **{label} ({stats['count']}, fora do veredito):** mediana "
+                    f"{_fmt_metres(stats['median_metres'])}, média "
+                    f"{_fmt_metres(stats['mean_metres'])}, máximo "
+                    f"{_fmt_metres(stats['max_metres'])}."
+                )
         lines.append("")
         lines.extend(
             _render_distance_table("Por tipo de distância", dist["by_category"], CATEGORY_LABELS)
@@ -1954,7 +1985,12 @@ def _parse_frame_points_arg(entries: Sequence[str]) -> dict[int, list[str]]:
                 f"Use o formato QUADRO:p1,p2,... em --frame-points (recebido: {raw!r})"
             )
         frame_raw, pts_raw = raw.split(":", 1)
-        frame_index = int(frame_raw.strip())
+        try:
+            frame_index = int(frame_raw)
+        except ValueError as error:
+            raise ValueError(f"Quadro inválido em --frame-points: {frame_raw!r}") from error
+        if frame_index < 1 or frame_index in parsed:
+            raise ValueError(f"Quadro inválido ou repetido em --frame-points: {frame_index}")
         parsed[frame_index] = _parse_validation_points_input(pts_raw)
     return parsed
 
@@ -2038,6 +2074,14 @@ def collect_validation_clicks(
     (>= 2) per frame and does not fit or display any calibration homography, so
     validation clicks remain strictly independent of the model being evaluated.
     """
+    dest_dir = Path(output_dir).expanduser()
+    json_path = dest_dir / VALIDATION_FILENAME
+    if (dest_dir / "manifest.json").exists():
+        raise ValueError(f"Pasta de saída contém manifest.json de calibração: {dest_dir}")
+    _ensure_no_output_collision(
+        [json_path],
+        [Path(video_path), Path(calibration_dir) if calibration_dir is not None else None],
+    )
     metadata = inspect_video(video_path)
     indices = select_keyframe_indices(metadata.reported_frame_count, frames=frames)
     video_hash = sha256_file(metadata.path)
@@ -2048,9 +2092,7 @@ def collect_validation_clicks(
         for fi, cal in kf_cals.items():
             excluded_by_frame[fi] = {pt.name for pt in cal.points}
 
-    dest_dir = Path(output_dir).expanduser()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    json_path = dest_dir / VALIDATION_FILENAME
     existing_by_frame: dict[int, dict[str, Any]] = {}
     if json_path.is_file():
         existing_payload = json.loads(json_path.read_text(encoding="utf-8"))
@@ -2298,6 +2340,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_col.add_argument(
         "--calibration",
+        required=True,
         help="Pasta TA-121 de quadros-chave (impede selecionar pontos usados no ajuste do quadro)",
     )
     p_col.add_argument(
@@ -2351,14 +2394,11 @@ def main(argv: list[str] | None = None) -> int:
             output = args.output or (
                 Path.home() / ".taticanalytics" / "validation" / Path(args.video).stem
             )
-            _ensure_no_output_collision(
-                [Path(output) / VALIDATION_FILENAME],
-                [
-                    Path(args.video),
-                    Path(args.calibration) if args.calibration else None,
-                ],
-            )
             frame_points = _parse_frame_points_arg(args.frame_points)
+            if unknown_frames := sorted(frame_points.keys() - set(args.frames)):
+                raise ValueError(
+                    f"Quadros em --frame-points ausentes de --frames: {unknown_frames}"
+                )
             collect_validation_clicks(
                 args.video,
                 output,
@@ -2402,6 +2442,12 @@ def main(argv: list[str] | None = None) -> int:
                 md_path = Path(args.markdown_output).expanduser()
                 md_path.parent.mkdir(parents=True, exist_ok=True)
                 md_path.write_text(md, encoding="utf-8")
+            if encoding := sys.stdout.encoding:
+                try:
+                    md.encode(encoding)
+                except UnicodeEncodeError:
+                    console_md = md.replace("≤", "<=").replace("≥", ">=")
+                    md = console_md.encode(encoding, errors="backslashreplace").decode(encoding)
             print(md)
             return 0
     except (OSError, ValueError, RuntimeError) as error:

@@ -1,9 +1,11 @@
 import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -18,6 +20,7 @@ from validate_calibration import (
     KNOWN_DISTANCES,
     VALIDATION_FILENAME,
     ValidationPoint,
+    _write_json_atomic,
     classify_clip_phase,
     classify_point_depth,
     classify_point_side,
@@ -316,6 +319,150 @@ class PlayerSpeedCheckTest(unittest.TestCase):
 
 
 class CollectAndEndToEndCliTest(unittest.TestCase):
+    def test_atomic_json_preserves_previous_version_on_replace_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / VALIDATION_FILENAME
+            _write_json_atomic(path, {"frames": [1]})
+            before = path.read_bytes()
+            with (
+                patch("validate_calibration.os.replace", side_effect=OSError("replace failed")),
+                self.assertRaisesRegex(OSError, "replace failed"),
+            ):
+                _write_json_atomic(path, {"frames": [1, 2]})
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            _write_json_atomic(path, {"frames": [1, 2]})
+            self.assertEqual(json.loads(path.read_bytes()), {"frames": [1, 2]})
+
+    def test_collect_rejects_calibration_outputs_before_inspecting_video(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            root = Path(tmp)
+            cal_dir = root / "calibration"
+            cal_dir.mkdir()
+            other_cal_dir = root / "other_calibration"
+            other_cal_dir.mkdir()
+            (other_cal_dir / "manifest.json").write_text("{}", encoding="utf-8")
+            protected_points = other_cal_dir / VALIDATION_FILENAME
+            protected_points.write_bytes(b"original dataset")
+            args = ["collect", "--video", str(root / "clip.avi"), "--frames", "1"]
+
+            with patch("validate_calibration.inspect_video") as inspect:
+                with self.assertRaises(SystemExit) as error:
+                    main([*args, "--output", str(other_cal_dir)])
+                self.assertEqual(error.exception.code, 2)
+                for dest in (cal_dir, cal_dir / "nested", other_cal_dir):
+                    with self.subTest(dest=dest):
+                        self.assertEqual(
+                            main([*args, "--calibration", str(cal_dir), "--output", str(dest)]),
+                            1,
+                        )
+                inspect.assert_not_called()
+
+            self.assertEqual(protected_points.read_bytes(), b"original dataset")
+            self.assertEqual(list(cal_dir.iterdir()), [])
+
+    def test_collect_rejects_invalid_frame_points_before_opening_video(self):
+        base_args = [
+            "collect",
+            "--video",
+            "clip.avi",
+            "--calibration",
+            "calibration",
+            "--frames",
+            "1,2",
+        ]
+        for presets in (
+            ["1,5,8"],
+            ["x:5,8"],
+            ["0:5,8"],
+            ["3:5,8"],
+            ["1:5,5"],
+            ["1:5"],
+            ["1:5,unknown"],
+            ["1:5,8", "1:5,8"],
+        ):
+            with (
+                self.subTest(presets=presets),
+                patch("validate_calibration.collect_validation_clicks") as collect,
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+            ):
+                args = [arg for preset in presets for arg in ("--frame-points", preset)]
+                self.assertEqual(main([*base_args, *args]), 1)
+                self.assertTrue(stderr.getvalue().startswith("ERRO:"))
+                collect.assert_not_called()
+
+    def test_noisy_tangency_is_reported_while_noisy_intersection_fails(self):
+        frames = [
+            {
+                "frame_index": 1,
+                "matrix_undistorted_pixel_to_metre": np.eye(3).tolist(),
+            },
+        ]
+        names = ["center_circle_left", "center_mark", "center_circle_top"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cam_path = root / "camera_calibration.json"
+            cam_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "lens": {"width": 105, "height": 68, "k1": 0.0},
+                        "frames": frames,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            val_path = root / VALIDATION_FILENAME
+            for noise, expected_pass in ((0.1, True), (5.0, False)):
+                with self.subTest(intersection_noise=noise):
+                    clicks = []
+                    for name, offset in zip(names, (-8.0, 0.0, noise), strict=True):
+                        x, y = FIELD_POINTS[name].metre
+                        clicks.append({"name": name, "pixel": [x + offset, y - abs(offset)]})
+                    val_path.write_text(
+                        json.dumps(
+                            {
+                                "schema_version": 1,
+                                "frames": [{"frame_index": 1, "points": clicks}],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    report = evaluate_calibration(
+                        camera_calibration_path=cam_path, validation_path=val_path
+                    )
+                    summary = report["camera_motion_independent"]
+                    for kind, count in (("points", 2), ("distances", 1)):
+                        self.assertEqual(summary[kind]["overall"]["count"], count)
+                        self.assertIs(summary[kind]["meets_targets"], expected_pass)
+                        tangent = summary["tangency"][kind]
+                        self.assertGreater(tangent["overall"]["max_metres"], 2)
+                        self.assertNotIn("meets_targets", tangent)
+
+            md_path = root / "report.md"
+            buffer = io.BytesIO()
+            with (
+                io.TextIOWrapper(buffer, encoding="cp1252") as stdout,
+                contextlib.redirect_stdout(stdout),
+            ):
+                self.assertEqual(
+                    main(
+                        [
+                            "evaluate",
+                            "--camera-calibration",
+                            str(cam_path),
+                            "--validation",
+                            str(val_path),
+                            "--markdown-output",
+                            str(md_path),
+                        ]
+                    ),
+                    0,
+                )
+                stdout.flush()
+                self.assertIn(b"mediana <= 1,0 m", buffer.getvalue())
+            self.assertIn("mediana ≤ 1,0 m", md_path.read_text(encoding="utf-8"))
+
     def test_collect_resume_and_evaluate_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
