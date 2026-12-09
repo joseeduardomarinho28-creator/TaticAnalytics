@@ -1000,6 +1000,36 @@ public class JsonFrameParserTest {
             "Mid-stream I/O failure must remain a plain IOException, not InvalidTrackingDataException");
     }
 
+    @Test
+    void validatesEachFrameBeforeReadingTheRestOfTheUpload() {
+        byte[] prefix = "{\"frames\":[{\"frame_id\":1},".getBytes(StandardCharsets.UTF_8);
+        InputStream input = new InputStream() {
+            private int offset;
+
+            @Override
+            public int read() {
+                if (offset == prefix.length) {
+                    throw new AssertionError("The parser should reject frame 1 before reading the next frame");
+                }
+                return prefix[offset++] & 0xFF;
+            }
+
+            @Override
+            public int read(byte[] bytes, int start, int length) {
+                int count = Math.min(length, prefix.length - offset);
+                if (count == 0) {
+                    throw new AssertionError("The parser should reject frame 1 before reading the next frame");
+                }
+                System.arraycopy(prefix, offset, bytes, start, count);
+                offset += count;
+                return count;
+            }
+        };
+
+        var failure = assertThrows(InvalidTrackingDataException.class, () -> new JsonFrameParser().parseUpload(input));
+        assertTrue(failure.getMessage().contains("\"timestamp\""), failure::getMessage);
+    }
+
     private static void writeJarEntry(JarOutputStream jos, String name, String content) throws IOException {
         jos.putNextEntry(new JarEntry(name));
         jos.write(content.getBytes(StandardCharsets.UTF_8));

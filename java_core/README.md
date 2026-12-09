@@ -27,7 +27,7 @@ CORS atua sobre requisições com origem de navegador. O bind restringe quais in
 
 ## Enviar e selecionar uma partida
 
-A TA-81 usa upload multipart para receber o JSON de rastreamento v1. O cliente pode trocar de partida sem reiniciar a API nem compartilhar um diretório com o produtor do arquivo. O Java Core reutiliza o `JsonFrameParser` e guarda os frames processados em memória para as consultas seguintes. Veja o [contrato de rastreamento v1](../docs/README.md#tracking-json-v1-contract).
+A API recebe o [JSON de rastreamento v1](../docs/README.md#tracking-json-v1-contract) no campo multipart `file`. O cliente pode trocar de partida sem reiniciar a API nem compartilhar um diretório com o produtor do arquivo. O servidor grava o arquivo multipart em disco temporário e o `JsonFrameParser` converte um quadro por vez em objetos de domínio. O `MatchStore` publica a partida após validar o documento inteiro e guarda os quadros para as consultas seguintes.
 
 Em outro terminal PowerShell, ainda na pasta `java_core`, envie um arquivo no campo `file`. O exemplo usa uma partida sintética de dois frames.
 
@@ -55,9 +55,11 @@ curl.exe "$api/ball-in-play?matchId=$matchId"
 | `415 Unsupported Media Type` | O tipo de conteúdo do envio difere de `multipart/form-data`. |
 | `500 Internal Server Error` | Ocorre falha interna de I/O ao ler o upload ou outro erro inesperado no servidor (registrado em `ERROR`). |
 
-O limite padrão é de 20 MiB por arquivo e 21 MiB por requisição multipart. As propriedades `spring.servlet.multipart.max-file-size` e `spring.servlet.multipart.max-request-size` permitem ajustar esses limites. A API mantém as quatro partidas enviadas mais recentemente por instância, além da amostra. Ao atingir a capacidade, o próximo upload válido remove a partida registrada há mais tempo. Um upload rejeitado preserva as partidas já registradas. Os IDs de uploads duram até a remoção da partida ou a reinicialização da instância.
+O limite padrão é de **640 MiB por arquivo** e **641 MiB por requisição multipart**. Para ajustar esses limites, configure `spring.servlet.multipart.max-file-size` e `spring.servlet.multipart.max-request-size` (por exemplo, `640MB` e `641MB` nas propriedades do Spring Boot). Reserve espaço para os cabeçalhos e demais campos no limite da requisição. O diretório temporário, configurável por `spring.servlet.multipart.location`, precisa comportar os uploads simultâneos. O limiar `spring.servlet.multipart.file-size-threshold=0B` mantém o arquivo multipart em disco durante a leitura.
 
-**Decisão atual.** Manter o limite de quatro partidas enviadas por instância para limitar a quantidade de dados de tracking em memória. Revisar essa capacidade quando houver medições do consumo de memória com partidas reais ou necessidade de manter mais partidas disponíveis. Se os IDs precisarem sobreviver a reinícios, avaliar a persistência na mesma revisão.
+A API mantém as quatro partidas enviadas mais recentemente por instância, além da amostra. Ao atingir a capacidade, o próximo upload válido remove a partida registrada há mais tempo. Durante a leitura de um novo arquivo, os quadros em construção coexistem com as partidas já publicadas. Consultas em andamento também podem manter uma referência a uma partida removida. Um upload rejeitado preserva as partidas já registradas. Os IDs de uploads duram até a remoção da partida ou a reinicialização da instância.
+
+O cliente JavaFX ainda seleciona arquivos `.json` de até 20 MiB. Seu progresso conta os bytes do arquivo entregues ao cliente HTTP, e o prazo de upload padrão de 60 s inclui o envio e a resposta do servidor. Para enviar uma partida maior hoje, use diretamente o endpoint multipart, por exemplo `curl.exe --fail-with-body -F "file=@partida.json;type=application/json" "$api/matches"`. Para disponibilizar o mesmo upload no JavaFX, é preciso alinhar a validação local e os textos da interface aos limites do servidor e revisar o prazo para a velocidade da conexão.
 
 ### Limites de upload e clientes HTTP/1.1 (Java 17)
 
@@ -65,8 +67,29 @@ O servidor mantém os limites de multipart e o descarte limitado padrão do Tomc
 
 Clientes HTTP — especialmente clientes Java 17 — devem:
 
-1. **Validar o tamanho do arquivo antes do envio**, rejeitando localmente arquivos acima do limite configurado (20 MiB por padrão) com mensagem clara ao usuário.
+1. **Validar o tamanho do arquivo antes do envio**, rejeitando localmente arquivos acima do limite configurado no servidor com mensagem clara ao usuário.
 2. **Tratar `IOException` durante o upload** considerando que um encerramento antecipado da conexão pode representar rejeição por tamanho no servidor, evitando depender exclusivamente de receber o status `413` ou usar `expectContinue(true)` como contorno.
+
+### Partida de 90 minutos (TA-126)
+
+O teste local usou 162.000 quadros a 30 fps, 22 jogadores e uma bola por quadro. Onze trilhas da equipe 2 foram substituídas a cada minuto, exercitando IDs densos até 1001 no intervalo da TA-125. O validador do pipeline aprovou o arquivo v1 sem erros ou avisos. O JSON indentado ocupou 486,84 MiB (510.492.334 bytes).
+
+| Operação | Tempo anterior | Pico anterior | Tempo com leitura em fluxo | Pico com leitura em fluxo |
+| --- | ---: | ---: | ---: | ---: |
+| Leitura, validação e registro | 9,34 s | 776 MiB | 8,28 s | 279 MiB |
+| Posse por jogador | 0,250 s | 207 MiB | 0,243 s | 208 MiB |
+| Distância do jogador 1 | 0,106 s | 195 MiB | 0,103 s | 195 MiB |
+| Mapa de calor do jogador 1 | 0,103 s | 195 MiB | 0,107 s | 195 MiB |
+
+Essas medições usaram `MatchStore.register` e `AnalyticsService` diretamente, sem transferência HTTP, com JDK 17.0.20.1 no Windows, G1, `-Xms128m -Xmx2g` e inferência de paradas desativada. Cada versão foi medida em uma JVM nova. O pico absoluto de heap foi amostrado com `Runtime.totalMemory() - Runtime.freeMemory()` em intervalos de 1 ms. Com a partida carregada, o heap usado após GC foi de cerca de 186 MiB nas duas versões. Posse e mapa de calor totalizaram 5.399,967 s e a distância foi de 1.619,99 m nas duas versões.
+
+Em loopback, com os limites multipart padrão e `-Xmx2g`, cinco uploads sequenciais desse arquivo retornaram `201` em 17,81 a 19,56 s cada, incluindo a transferência e o registro. O primeiro ID retornou `404` após o quinto upload. As quatro partidas restantes devolveram os mesmos resultados nas consultas HTTP, com 737 MiB de heap em uso após GC no processo do servidor.
+
+- **Limite maior e leitura em fluxo.** Mantém o JSON v1 e o multipart existente. Evita manter os DTOs de todos os quadros simultaneamente e comporta a partida sintética com folga no limite de 640 MiB.
+- **Gzip.** O arquivo sintético caiu para 13,69 MiB com gzip nível 6. O ganho varia conforme os dados e se limita ao armazenamento e à transferência. Aceitar gzip na API também exigiria um limite de bytes após descompactar, além do limite multipart, e suporte ao formato no cliente. A API atual recebe JSON simples.
+- **JSON menos verboso.** Remover espaços e quebras de linha preserva o v1 e reduziu este arquivo para 203,34 MiB. O arquivo ainda excede o limite original de 20 MiB. Remover campos ou representar os quadros de outra forma exigiria revisar o contrato com o produtor e os consumidores.
+
+O limite em bytes controla o tamanho do upload. O heap necessário varia com a densidade de quadros e de entidades. Se a retenção dos quadros se tornar um problema em máquinas com menos memória ou em instâncias com mais partidas, a alternativa é armazenar os quadros em disco em blocos e calcular as consultas sob demanda, preservando o estado entre blocos para posse e distância.
 
 ### Confirmação de posse (TA-127)
 
