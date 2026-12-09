@@ -1,0 +1,489 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest import mock
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
+
+import main as main_cli
+import pipeline_cli
+from config import DetectionConfig, ExportConfig, PipelineConfig, PitchConfig, TeamConfig
+from keyframes import sha256_file
+from pipeline import run_pipeline
+from pipeline_checkpoint import resolve_device
+from validate_output import validate_file
+
+# 640x360 synthetic frame mapped to a 105x68m pitch with margin:
+# x_m = (u - 70) / 5.0  => u in [70, 595] covers [0, 105] m
+# y_m = (v - 10) / 5.0  => v in [10, 350] covers [0, 68] m
+_SCALE_MATRIX = np.array(
+    [
+        [0.2, 0.0, -14.0],
+        [0.0, 0.2, -2.0],
+        [0.0, 0.0, 1.0],
+    ],
+    dtype=np.float64,
+)
+_WIDTH = 640
+_HEIGHT = 360
+_FPS = 30.0
+
+
+def _write_synthetic_video(
+    path: Path,
+    frame_count: int,
+    *,
+    t1_bgr: tuple[int, int, int] = (230, 40, 20),
+    t2_bgr: tuple[int, int, int] = (20, 220, 230),
+    ref_bgr: tuple[int, int, int] = (30, 30, 30),
+) -> Path:
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), _FPS, (_WIDTH, _HEIGHT))
+    if not writer.isOpened():
+        raise unittest.SkipTest("OpenCV MJPG codec unavailable")
+    for idx in range(frame_count):
+        frame = np.full((_HEIGHT, _WIDTH, 3), (40, 120, 40), dtype=np.uint8)
+        shift = idx
+        # Team 1 player (id 10): box moves slowly right (~21.6 km/h)
+        cv2.rectangle(frame, (150 + shift, 100), (190 + shift, 180), t1_bgr, -1)
+        # Team 2 player (id 20): box moves slowly left (~21.6 km/h)
+        cv2.rectangle(frame, (400 - shift, 160), (440 - shift, 240), t2_bgr, -1)
+        # Referee (id 30)
+        cv2.rectangle(frame, (280, 120), (316, 200), ref_bgr, -1)
+        # Off-field spectator (id 99) at u=10..40 => x_m=-9m (outside pitch)
+        cv2.rectangle(frame, (10, 100), (40, 180), (200, 200, 200), -1)
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+def _write_camera_calibration(
+    path: Path, video_path: Path, frame_count: int, *, uncalibrated: set[int] = frozenset()
+) -> Path:
+    frames = []
+    for idx in range(1, frame_count + 1):
+        frames.append(
+            {
+                "frame_index": idx,
+                "matrix_undistorted_pixel_to_metre": (
+                    None if idx in uncalibrated else _SCALE_MATRIX.tolist()
+                ),
+                "sources": [],
+                "next_keyframe_weight": None,
+                "disagreement_metres": None,
+                "continuity_error_metres": None,
+                "reason": "test_gap" if idx in uncalibrated else None,
+            }
+        )
+    payload = {
+        "schema_version": 1,
+        "video_sha256": sha256_file(video_path),
+        "video": {"fps": _FPS, "frame_count": frame_count},
+        "config": {},
+        "frame_mask": {"roi": None, "ignored": []},
+        "lens": {"width": _WIDTH, "height": _HEIGHT, "k1": 0.0},
+        "frames": frames,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _make_boxes(
+    rows: list[tuple[tuple[float, float, float, float], int, float, int | None]],
+) -> SimpleNamespace:
+    if not rows:
+        return SimpleNamespace(xyxy=[], cls=[], conf=[], id=None)
+    return SimpleNamespace(
+        xyxy=[list(r[0]) for r in rows],
+        cls=[r[1] for r in rows],
+        conf=[r[2] for r in rows],
+        id=None if rows[0][3] is None else [r[3] for r in rows],
+    )
+
+
+class _FakeFootballDetector:
+    names: ClassVar[dict[int, str]] = {0: "ball", 1: "goalkeeper", 2: "player", 3: "referee"}
+
+    def __init__(self, frame_count: int, *, fail_on_call: int | None = None) -> None:
+        self.frame_count = frame_count
+        self.fail_on_call = fail_on_call
+        self.calls = 0
+        self.devices: list[str] = []
+
+    def track(self, frame, **kwargs):
+        self.calls += 1
+        self.devices.append(kwargs.get("device", ""))
+        if self.fail_on_call is not None and self.calls == self.fail_on_call:
+            raise RuntimeError("simulated interruption")
+        # Use call index as frame offset; caller may resume from any frame.
+        idx = self.calls - 1
+        shift = min(idx, self.frame_count - 1)
+        rows = [
+            ((150.0 + shift, 100.0, 190.0 + shift, 180.0), 2, 0.92, 10),
+            ((400.0 - shift, 160.0, 440.0 - shift, 240.0), 2, 0.89, 20),
+            ((280.0, 120.0, 316.0, 200.0), 3, 0.85, 30),
+            ((10.0, 100.0, 40.0, 180.0), 2, 0.95, 99),  # off-field, must be filtered
+        ]
+        return [SimpleNamespace(boxes=_make_boxes(rows), names=self.names)]
+
+
+class _FakeBallDetector:
+    names: ClassVar[dict[int, str]] = {0: "ball"}
+
+    def __init__(self, *, omit_calls: set[int] = frozenset()) -> None:
+        self.calls = 0
+        self.omit_calls = omit_calls
+
+    def predict(self, crop, **kwargs):
+        self.calls += 1
+        if self.calls in self.omit_calls:
+            return [SimpleNamespace(boxes=SimpleNamespace(xyxy=np.empty((0, 4)), conf=np.empty(0)))]
+        # Emit a higher-conf OFF-FIELD false positive (x=5..10 => x_m=-12.5m) AND a valid
+        # on-field ball (x=250..254 => x_m=36.4m). PitchFilter must reject the off-field one
+        # BEFORE select_ball chooses the winner.
+        xyxy = np.array(
+            [
+                [5.0, 100.0, 9.0, 104.0],
+                [250.0, 180.0, 254.0, 184.0],
+            ],
+            dtype=np.float64,
+        )
+        conf = np.array([0.95, 0.72], dtype=np.float64)
+        return [SimpleNamespace(boxes=SimpleNamespace(xyxy=xyxy, conf=conf))]
+
+
+class PipelineEndToEndTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.frame_count = 20
+        self.video = _write_synthetic_video(self.root / "clip.avi", self.frame_count)
+        self.calib = _write_camera_calibration(
+            self.root / "camera_calibration.json",
+            self.video,
+            self.frame_count,
+            uncalibrated={10},
+        )
+        self.config = PipelineConfig(
+            detection=DetectionConfig(ball_tile_size=0, ball_max_box_ratio=0.05),
+            pitch=PitchConfig(margin_metres=1.0),
+            export=ExportConfig(min_player_trail_frames=5),
+            team=TeamConfig(fit_frames=5, min_samples_to_fit=4),
+        )
+
+    def test_end_to_end_connects_all_stages_and_respects_v1_contract(self) -> None:
+        out_json = self.root / "tracking.json"
+        summary_json = self.root / "summary.json"
+        ball_det = _FakeBallDetector(omit_calls={5})
+        summary = run_pipeline(
+            self.video,
+            self.calib,
+            out_json,
+            detector=_FakeFootballDetector(self.frame_count),
+            ball_detector=ball_det,
+            config=self.config,
+            device="cpu",
+            summary_json=summary_json,
+            progress_every=0,
+        )
+
+        self.assertTrue(summary.validation_valid)
+        self.assertEqual(0, summary.validation_errors)
+        self.assertEqual(self.frame_count, summary.total_frames)
+        self.assertEqual(self.frame_count - 1, summary.calibrated_frames)
+        self.assertEqual(1, summary.uncalibrated_frames)
+        self.assertTrue(summary.team_fitted)
+        self.assertEqual(0, summary.team_fallback_tracks)
+        # Ball omitted on uncalibrated frame 10 (never invoked) and on call 5 (no detection).
+        self.assertEqual(self.frame_count - 1, ball_det.calls)
+        self.assertEqual(self.frame_count - 2, summary.ball_frames)
+
+        report = validate_file(out_json)
+        self.assertTrue(report.is_valid, report.format())
+        payload = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertEqual(self.frame_count, len(payload["frames"]))
+        # Frame 10 was uncalibrated => entities must be empty.
+        self.assertEqual([], payload["frames"][9]["entities"])
+        # Frame 5 had no ball => ball id 0 must be omitted.
+        self.assertFalse(any(e["type"] == "ball" for e in payload["frames"][4]["entities"]))
+        # Frame 15 must have 2 players (distinct teams 1 & 2, dense ids 1..2), 1 referee
+        # (id >= 1_000_000, team_id null), and 1 ball (id 0, team_id null, on-field ~36.4m).
+        entities_f15 = payload["frames"][14]["entities"]
+        players = [e for e in entities_f15 if e["type"] == "player"]
+        refs = [e for e in entities_f15 if e["type"] == "referee"]
+        balls = [e for e in entities_f15 if e["type"] == "ball"]
+        self.assertEqual(2, len(players))
+        self.assertEqual({1, 2}, {p["id"] for p in players})
+        self.assertEqual({1, 2}, {p["team_id"] for p in players})
+        self.assertEqual(1, len(refs))
+        self.assertGreaterEqual(refs[0]["id"], 1_000_000)
+        self.assertIsNone(refs[0]["team_id"])
+        self.assertEqual(1, len(balls))
+        self.assertEqual(0, balls[0]["id"])
+        self.assertIsNone(balls[0]["team_id"])
+        self.assertAlmostEqual(36.4, balls[0]["x"], places=1)
+        self.assertTrue(summary_json.is_file())
+        self.assertIn("Validation: VALID", summary.format())
+
+    def test_single_team_falls_back_to_team_1_with_warning_and_valid_json(self) -> None:
+        same_color_video = _write_synthetic_video(
+            self.root / "same_color.avi",
+            self.frame_count,
+            t1_bgr=(230, 40, 20),
+            t2_bgr=(230, 40, 20),
+        )
+        same_calib = _write_camera_calibration(
+            self.root / "same_calib.json", same_color_video, self.frame_count
+        )
+        out_json = self.root / "fallback.json"
+        stderr = io.StringIO()
+        with mock.patch("sys.stderr", stderr):
+            summary = run_pipeline(
+                same_color_video,
+                same_calib,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count),
+                config=self.config,
+                device="cpu",
+                progress_every=0,
+            )
+        self.assertFalse(summary.team_fitted)
+        self.assertIsNotNone(summary.team_fit_warning)
+        self.assertGreater(summary.team_fallback_tracks, 0)
+        self.assertIn("WARNING:", stderr.getvalue())
+        self.assertTrue(validate_file(out_json).is_valid)
+        payload = json.loads(out_json.read_text(encoding="utf-8"))
+        player_teams = {
+            e["team_id"] for f in payload["frames"] for e in f["entities"] if e["type"] == "player"
+        }
+        self.assertEqual({1}, player_teams)
+
+    def test_batch_checkpoint_resume_recovers_after_interruption_and_skips_completed(self) -> None:
+        work_dir = self.root / "work"
+        out_json = self.root / "resumed.json"
+
+        # Run 1: fails on frame 11 after batches 1..5 and 6..10 have been persisted.
+        with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+            run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count, fail_on_call=11),
+                config=self.config,
+                device="cpu",
+                work_dir=work_dir,
+                batch_size=5,
+                progress_every=0,
+            )
+        self.assertFalse(out_json.exists())
+        self.assertTrue((work_dir / "batches" / "batch_000001_000005.json").is_file())
+        self.assertTrue((work_dir / "batches" / "batch_000006_000010.json").is_file())
+
+        # Run 2: resume finishes frames 11..20 without re-running 1..10.
+        det_resume = _FakeFootballDetector(self.frame_count)
+        summary = run_pipeline(
+            self.video,
+            self.calib,
+            out_json,
+            detector=det_resume,
+            config=self.config,
+            device="cpu",
+            work_dir=work_dir,
+            batch_size=5,
+            resume=True,
+            progress_every=0,
+        )
+        self.assertEqual(10, summary.resumed_frames)
+        self.assertEqual(10, det_resume.calls)
+        self.assertTrue(validate_file(out_json).is_valid)
+        progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
+        self.assertEqual("completed", progress["stage"])
+        self.assertEqual(100.0, progress["progress_percent"])
+
+        # Run 3: re-running with --resume when all batches exist makes 0 detector calls.
+        det_zero = _FakeFootballDetector(self.frame_count)
+        summary_cached = run_pipeline(
+            self.video,
+            self.calib,
+            out_json,
+            detector=det_zero,
+            config=self.config,
+            device="cpu",
+            work_dir=work_dir,
+            batch_size=5,
+            resume=True,
+            progress_every=0,
+        )
+        self.assertEqual(self.frame_count, summary_cached.resumed_frames)
+        self.assertEqual(0, det_zero.calls)
+
+        # Incompatible parameter change on --resume must fail fast.
+        with self.assertRaisesRegex(ValueError, "does not match current run parameters"):
+            run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                detector=det_zero,
+                config=self.config,
+                imgsz=640,
+                device="cpu",
+                work_dir=work_dir,
+                batch_size=5,
+                resume=True,
+                progress_every=0,
+            )
+
+    def test_keyframe_calibration_dir_runs_camera_motion_and_caches_on_resume(self) -> None:
+        kf_dir = self.root / "keyframes"
+        kf_dir.mkdir()
+        (kf_dir / "manifest.json").write_text(
+            json.dumps({"keyframes": [], "video": {"sha256": sha256_file(self.video)}}),
+            encoding="utf-8",
+        )
+        work_dir = self.root / "kf_work"
+        out_json = self.root / "kf_tracking.json"
+        call_count = 0
+
+        def fake_process_video(video_path, calib_dir, output_dir, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            out = Path(output_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            report_path = out / "camera_calibration.json"
+            _write_camera_calibration(report_path, Path(video_path), self.frame_count)
+            payload = json.loads(report_path.read_text(encoding="utf-8"))
+            from dataclasses import asdict
+
+            payload["config"] = asdict(self.config.camera_motion)
+            report_path.write_text(json.dumps(payload), encoding="utf-8")
+            return payload
+
+        with mock.patch("pipeline_checkpoint.process_video", side_effect=fake_process_video):
+            first = run_pipeline(
+                self.video,
+                kf_dir,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count),
+                config=self.config,
+                device="cpu",
+                work_dir=work_dir,
+                batch_size=10,
+                progress_every=0,
+            )
+            second = run_pipeline(
+                self.video,
+                kf_dir,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count),
+                config=self.config,
+                device="cpu",
+                work_dir=work_dir,
+                batch_size=10,
+                resume=True,
+                progress_every=0,
+            )
+        self.assertEqual(1, call_count)
+        self.assertEqual("keyframes", first.calibration_kind)
+        self.assertEqual("keyframes_cached", second.calibration_kind)
+
+    def test_resolve_device_auto_prefers_cuda_then_mps_then_cpu(self) -> None:
+        self.assertEqual("cpu", resolve_device("cpu"))
+        self.assertEqual("cuda:1", resolve_device("cuda:1"))
+
+        fake_cuda = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: True),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        with mock.patch.dict(sys.modules, {"torch": fake_cuda}):
+            self.assertEqual("cuda:0", resolve_device("auto"))
+
+        fake_mps = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+        )
+        with mock.patch.dict(sys.modules, {"torch": fake_mps}):
+            self.assertEqual("mps", resolve_device("auto"))
+
+        fake_cpu = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        with mock.patch.dict(sys.modules, {"torch": fake_cpu}):
+            self.assertEqual("cpu", resolve_device("auto"))
+
+    def test_rejects_output_and_work_dir_collisions(self) -> None:
+        with self.assertRaisesRegex(ValueError, "must differ from"):
+            run_pipeline(
+                self.video,
+                self.calib,
+                self.video,
+                detector=_FakeFootballDetector(self.frame_count),
+                config=self.config,
+                device="cpu",
+            )
+        with self.assertRaisesRegex(ValueError, "Work directory"):
+            run_pipeline(
+                self.video,
+                self.calib,
+                self.root / "out.json",
+                detector=_FakeFootballDetector(self.frame_count),
+                config=self.config,
+                device="cpu",
+                work_dir=self.root,
+            )
+
+    def test_main_and_pipeline_cli_entrypoints(self) -> None:
+        out_json = self.root / "cli_out.json"
+        stdout = io.StringIO()
+        with mock.patch("sys.stdout", stdout):
+            rc = main_cli.main(
+                [
+                    "--video",
+                    str(self.video),
+                    "--calibration",
+                    str(self.calib),
+                    "--output",
+                    str(out_json),
+                    "--device",
+                    "cpu",
+                    "--min-player-trail-frames",
+                    "5",
+                    "--progress-every",
+                    "0",
+                ],
+                detector_factory=lambda _w: _FakeFootballDetector(self.frame_count),
+            )
+        self.assertEqual(0, rc)
+        self.assertIn("Validation: VALID", stdout.getvalue())
+        self.assertTrue(validate_file(out_json).is_valid)
+
+        # pipeline_cli rejects --resume without --work-dir
+        stderr = io.StringIO()
+        with mock.patch("sys.stderr", stderr), self.assertRaises(SystemExit) as cm:
+            pipeline_cli.main(
+                [
+                    "--video",
+                    str(self.video),
+                    "--calibration",
+                    str(self.calib),
+                    "--output",
+                    str(out_json),
+                    "--resume",
+                ]
+            )
+        self.assertEqual(2, cm.exception.code)
+        self.assertIn("--resume requires --work-dir", stderr.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
