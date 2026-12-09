@@ -54,18 +54,29 @@ obtidos manualmente (links no [README](../README.md#comparação-supervisionada-
 
 ## Licenças dos pesos
 
-Verificadas em 06/12/2026 nas fontes oficiais.
+Verificadas em 06/12/2026 e atualizadas em 09/12/2026 nas fontes oficiais e nos metadados
+dos checkpoints (inspecionados sem desserializar).
 
-| Peso | Licença | Fonte / ressalva |
+| Peso | Licença | Fonte / integridade / ressalva |
 |---|---|---|
 | `yolo26n.pt` (Ultralytics) | AGPL-3.0 (há licença Enterprise à parte) | O próprio checkpoint registra `license: AGPL-3.0` (inspecionado sem desserializar), e os repositórios `ultralytics/ultralytics` e `ultralytics/assets` trazem `LICENSE` AGPL-3.0. A Ultralytics oferece licença Enterprise para uso proprietário (https://www.ultralytics.com/license). |
-| `football-player-detection.pt`, `football-ball-detection.pt` (Roboflow Sports) | **Não confirmada** | O código de `roboflow/sports` é MIT, mas os pesos estão em Google Drive (`setup.sh`) sem licença declarada; derivam de modelos Ultralytics (possível AGPL-3.0) e de datasets do Roboflow Universe. A linhagem e a licença efetiva dos binários não foram confirmadas; não tratar como liberados para nenhum uso até confirmar com o autor. |
+| `football-ball-detection-v2.pt` (Roboflow Sports, detector dedicado de bola da TA-56) | **AGPL-3.0** | **Fonte:** Google Drive ID `1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V`, referenciado em `roboflow/sports` (`examples/soccer/setup.sh`, onde o nome de destino é `football-ball-detection.pt` e o nome real do arquivo é `football-ball-detection-v2.pt`). **Tamanho:** 136.786.099 bytes. **SHA-256:** `678fbad05134f19c5094cb8d273812ec9c6691228180d46832551ecf99ed2912`. **Metadados (inspecionados com `pickletools`, sem desserializar):** `license: AGPL-3.0 (https://ultralytics.com/license)`, data `2024-07-25`, Ultralytics `8.2.64`, base `yolov8x.pt`, `football-ball-detection-2/data.yaml` (a página pública do dataset v2 no Roboflow Universe exibe CC BY 4.0). A licença MIT de `roboflow/sports` cobre apenas o código do repositório, não os pesos; confirmar linhagem exata com o publicador antes de qualquer uso fora do escopo acadêmico. |
+| `football-player-detection.pt` (Roboflow Sports) | **Não confirmada** | O código de `roboflow/sports` é MIT, mas os pesos estão em Google Drive (`setup.sh`) sem licença confirmada para o binário; derivam de modelos Ultralytics (provável AGPL-3.0) e de datasets do Roboflow Universe. Não tratar como liberados para distribuição até confirmar com o autor. |
 | `yolo-football-ball-detection.pt` (martinjolif, Hugging Face) | AGPL-3.0 | Model card; base YOLO11 (Ultralytics). Resultados publicados não medem nosso vídeo. |
 
-Consequência prática: a cláusula 13 da AGPL-3.0 prevê oferecer o código correspondente
-a quem interage remotamente com uma versão modificada
-(https://opensource.org/license/agpl-3.0); a Ultralytics publica sua posição sobre
-modelos e usos proprietários. Decidir licenciamento antes de qualquer distribuição.
+Consequência prática (vale para `football-ball-detection-v2.pt`, `yolo26n.pt` e a biblioteca
+`ultralytics`):
+
+- **Uso acadêmico e interno (local):** adequado no escopo atual da disciplina/pesquisa, sem
+  redistribuição externa; os pesos permanecem fora do Git.
+- **Distribuição do pipeline ou operação como serviço em rede:** exige cumprir a AGPL-3.0
+  (inclusive a cláusula 13, que obriga a disponibilizar o código-fonte correspondente a quem
+  interage remotamente com o serviço, além de preservar avisos e termos da licença:
+  https://opensource.org/license/agpl-3.0) ou obter licença comercial alternativa junto à
+  Ultralytics (https://www.ultralytics.com/license) e confirmação do publicador dos pesos.
+  Como o repositório adota licença MIT para o código próprio, decidir o licenciamento (e a
+  compatibilidade com a AGPL-3.0) antes de qualquer distribuição ou publicação como serviço.
+
 Isto não é parecer jurídico.
 
 ## Medição do detector A em CPU (06/12/2026, repetida)
