@@ -29,6 +29,8 @@ CORS atua sobre requisições com origem de navegador. O bind restringe quais in
 
 A API recebe o [JSON de rastreamento v1](../docs/README.md#tracking-json-v1-contract) no campo multipart `file`. O cliente pode trocar de partida sem reiniciar a API nem compartilhar um diretório com o produtor do arquivo. O servidor grava o arquivo multipart em disco temporário e o `JsonFrameParser` converte um quadro por vez em objetos de domínio. O `MatchStore` publica a partida após validar o documento inteiro e guarda os quadros para as consultas seguintes.
 
+O parser rejeita um segundo campo `frames` no objeto raiz, mesmo se os dois arrays forem válidos. Cada quadro é desserializado e validado antes de avançar para o próximo, e o diagnóstico registra o primeiro erro fatal detectado nessa ordem de leitura. Por exemplo, um timestamp ausente num quadro é reportado antes de uma propriedade inválida no quadro seguinte. A API mantém o mesmo `400 Bad Request` e registra o diagnóstico no servidor.
+
 Em outro terminal PowerShell, ainda na pasta `java_core`, envie um arquivo no campo `file`. O exemplo usa uma partida sintética de dois frames.
 
 ```powershell
@@ -55,13 +57,19 @@ curl.exe "$api/ball-in-play?matchId=$matchId"
 | `415 Unsupported Media Type` | O tipo de conteúdo do envio difere de `multipart/form-data`. |
 | `500 Internal Server Error` | Ocorre falha interna de I/O ao ler o upload ou outro erro inesperado no servidor (registrado em `ERROR`). |
 
-O limite padrão é de **640 MiB por arquivo** e **641 MiB por requisição multipart**. Para ajustar esses limites, configure `spring.servlet.multipart.max-file-size` e `spring.servlet.multipart.max-request-size` (por exemplo, `640MB` e `641MB` nas propriedades do Spring Boot). Reserve espaço para os cabeçalhos e demais campos no limite da requisição. O diretório temporário, configurável por `spring.servlet.multipart.location`, precisa comportar os uploads simultâneos. O limiar `spring.servlet.multipart.file-size-threshold=0B` mantém o arquivo multipart em disco durante a leitura.
+O limite padrão é de **640 MiB por arquivo** e **641 MiB por requisição multipart**. Para ajustar esses limites, configure `spring.servlet.multipart.max-file-size` e `spring.servlet.multipart.max-request-size` (por exemplo, `640MB` e `641MB` nas propriedades do Spring Boot). Reserve espaço para os cabeçalhos e demais campos no limite da requisição. Com `spring.servlet.multipart.file-size-threshold=0B`, o servidor grava as partes em disco durante a recepção do multipart, antes de o `MatchStore` iniciar a leitura do JSON.
+
+O `MatchStore` processa um JSON por vez, mas o servidor pode receber vários uploads multipart ao mesmo tempo. Dimensione o diretório temporário (`spring.servlet.multipart.location`) para os arquivos em recepção e os que aguardam processamento. Seis uploads da partida sintética de 486,84 MiB ocupam cerca de 2,85 GiB só em arquivos. Reserve cerca de 3,1 GiB para esse cenário com folga, ou mais de 3,75 GiB para seis arquivos no limite de 640 MiB.
 
 A API mantém as quatro partidas enviadas mais recentemente por instância, além da amostra. Ao atingir a capacidade, o próximo upload válido remove a partida registrada há mais tempo. Durante a leitura de um novo arquivo, os quadros em construção coexistem com as partidas já publicadas. Consultas em andamento também podem manter uma referência a uma partida removida. Um upload rejeitado preserva as partidas já registradas. Os IDs de uploads duram até a remoção da partida ou a reinicialização da instância.
+
+Para manter quatro partidas de 90 minutos com perfil semelhante ao do teste abaixo, configure pelo menos **1,5 GiB de heap** (`-Xmx1536m`). Use **2 GiB** (`-Xmx2g`) para ter folga durante novos uploads e consultas. Os limites multipart restringem bytes recebidos e o `MatchStore` limita a quantidade de partidas, sem um teto de heap para os objetos em construção ou mantidos por consultas. Arquivos com mais quadros ou entidades podem exigir mais heap. A opção `-XX:+ExitOnOutOfMemoryError` encerra a JVM se a memória se esgotar. Ao reiniciar, a API começa sem os uploads anteriores.
 
 O cliente JavaFX ainda seleciona arquivos `.json` de até 20 MiB. Seu progresso conta os bytes do arquivo entregues ao cliente HTTP, e o prazo de upload padrão de 60 s inclui o envio e a resposta do servidor. Para enviar uma partida maior hoje, use diretamente o endpoint multipart, por exemplo `curl.exe --fail-with-body -F "file=@partida.json;type=application/json" "$api/matches"`. Para disponibilizar o mesmo upload no JavaFX, é preciso alinhar a validação local e os textos da interface aos limites do servidor e revisar o prazo para a velocidade da conexão.
 
 ### Limites de upload e clientes HTTP/1.1 (Java 17)
+
+Quando a requisição usa `Transfer-Encoding: chunked`, o tamanho total é desconhecido de início. O servidor só detecta o excesso durante a leitura, ao ultrapassar o limite do arquivo ou da requisição. Até esse ponto, o upload pode consumir banda e ocupar espaço temporário próximo ao limite.
 
 O servidor mantém os limites de multipart e o descarte limitado padrão do Tomcat (`max-swallow-size`) para não drenar corpos ilimitados após rejeitar um upload grande. Por isso, ao rejeitar um arquivo muito acima do limite em HTTP/1.1, o servidor pode encerrar a conexão logo após enviar `413 Payload Too Large`. Em testes locais em loopback, `curl.exe` e `http.client` (Python) leem `413` de forma consistente, mas o `java.net.http.HttpClient` do JDK 17 pode receber `IOException` (com ou sem `expectContinue(true)`) antes de ler o status `413`.
 

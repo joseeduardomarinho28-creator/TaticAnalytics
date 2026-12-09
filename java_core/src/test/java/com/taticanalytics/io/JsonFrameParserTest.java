@@ -1001,6 +1001,40 @@ public class JsonFrameParserTest {
     }
 
     @Test
+    void rejectsDuplicateRootFramesEvenWhenBothArraysAreValid() {
+        String json = """
+            {"frames": [], "frames": [{"frame_id": 1, "timestamp": 0.04}]}
+            """;
+        var failure = assertThrows(InvalidTrackingDataException.class,
+            () -> new JsonFrameParser().parseUpload(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8))));
+
+        assertTrue(failure.getMessage().contains("duplicate \"frames\" field"), failure::getMessage);
+    }
+
+    @Test
+    void reportsTheFirstFatalErrorEncounteredAcrossFrames() {
+        JsonFrameParser parser = new JsonFrameParser();
+        String missingTimestamp = """
+            {"frame_id": 1}
+            """;
+        String unexpectedField = """
+            {"frame_id": 2, "timestamp": 0.08, "unexpected": true}
+            """;
+        String missingFirst = "{\"frames\": [" + missingTimestamp + ", " + unexpectedField + "]}";
+        String unexpectedFirst = "{\"frames\": [" + unexpectedField + ", " + missingTimestamp + "]}";
+
+        var missingTimestampFailure = assertThrows(InvalidTrackingDataException.class,
+            () -> parser.parseUpload(new ByteArrayInputStream(missingFirst.getBytes(StandardCharsets.UTF_8))));
+        var unexpectedFieldFailure = assertThrows(InvalidTrackingDataException.class,
+            () -> parser.parseUpload(new ByteArrayInputStream(unexpectedFirst.getBytes(StandardCharsets.UTF_8))));
+
+        assertTrue(missingTimestampFailure.getMessage().contains("missing the required field \"timestamp\""),
+            missingTimestampFailure::getMessage);
+        assertTrue(unexpectedFieldFailure.getMessage().contains("unexpected"), unexpectedFieldFailure::getMessage);
+        assertInstanceOf(UnrecognizedPropertyException.class, unexpectedFieldFailure.getCause());
+    }
+
+    @Test
     void validatesEachFrameBeforeReadingTheRestOfTheUpload() {
         byte[] prefix = "{\"frames\":[{\"frame_id\":1},".getBytes(StandardCharsets.UTF_8);
         InputStream input = new InputStream() {

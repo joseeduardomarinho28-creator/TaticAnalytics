@@ -83,6 +83,7 @@ class MatchUploadIntegrationTest {
     void reportsMalformedUploadsAndUnknownMatchIds() throws IOException {
         assertError(upload("{"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload("{\"frames\":[{\"frame_id\":1}]}"), HttpStatus.BAD_REQUEST, "JSON");
+        assertError(upload("{\"frames\":[],\"frames\":[]}"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload(fixture() + " {}"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload(""), HttpStatus.BAD_REQUEST, "JSON");
         assertError(uploadBytes(new byte[] {'{', (byte) 0xFF, (byte) 0xFE, '}'}), HttpStatus.BAD_REQUEST, "JSON");
