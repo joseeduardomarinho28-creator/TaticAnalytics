@@ -472,9 +472,8 @@ class _PreTrackerPitchHook:
 
     Inserts a callback at index 0 of ``detector.callbacks['on_predict_postprocess_end']``
     so off-field detections and uncalibrated frames are removed before Ultralytics'
-    ``on_predict_postprocess_end`` invokes BoT-SORT or ByteTrack. Detectors that do not
-    expose Ultralytics ``callbacks`` (e.g. unit-test fakes) fall back cleanly to
-    filtering inside ``extract_tracks``.
+    ``on_predict_postprocess_end`` invokes BoT-SORT or ByteTrack. Frames where the
+    callback does not run fall back to filtering inside ``extract_tracks``.
     """
 
     def __init__(
@@ -497,7 +496,6 @@ class _PreTrackerPitchHook:
         self.ball_confidence = ball_confidence
         self.class_names = class_names
         self.source = source
-        self.supported = False
         self.ran_on_frame = False
         self._frame_index: int | None = None
         self._attached_lists: list[list[Any]] = []
@@ -520,8 +518,6 @@ class _PreTrackerPitchHook:
             if isinstance(pred_list, list) and pred_list is not event_list:
                 pred_list.insert(0, self._callback)
                 self._attached_lists.append(pred_list)
-        self.supported = True
-        self.pitch_filter.stage = "pre_tracker"
         return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -538,6 +534,7 @@ class _PreTrackerPitchHook:
         if self.pitch_filter is None or self._frame_index is None:
             return
         self.ran_on_frame = True
+        self.pitch_filter.stage = "pre_tracker"
         frame_index = self._frame_index
         calibrated = self.pitch_filter.record_frame(frame_index)
         results = getattr(predictor, "results", None)

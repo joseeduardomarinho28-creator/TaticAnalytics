@@ -545,6 +545,46 @@ class PitchFilterUnitTest(unittest.TestCase):
 
 
 class TrackVideoPitchFilterIntegrationTest(unittest.TestCase):
+    def test_reports_post_tracker_when_registered_callback_never_runs(self) -> None:
+        eye = np.eye(3, dtype=np.float64)
+        calibration = CameraCalibration(Lens(160, 120, k1=0.0), {1: eye})
+        boxes = _boxes([[10, 10, 30, 40], [10, 50, 30, 85]], [0, 0], [0.9, 0.9], [1.0, 2.0])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = _write_video(root / "clip.avi", frames=1)
+            for run in (track_video, classify_video):
+                with self.subTest(pipeline=run.__name__):
+                    detector = _FakeDetector([boxes])
+                    detector.callbacks = {"on_predict_postprocess_end": []}
+                    summary = run(
+                        video,
+                        root / f"{run.__name__}.avi",
+                        detector=detector,
+                        calibration=calibration,
+                        config=PipelineConfig(tracking=TrackingConfig(min_confirmed_frames=1)),
+                    )
+
+                    self.assertEqual([1], [track.track_id for track in summary.tracks])
+                    assert summary.pitch_filter is not None
+                    self.assertEqual("post_tracker", summary.pitch_filter.stage)
+                    self.assertEqual(1, summary.pitch_filter.discarded_outside_field)
+
+    def test_reports_pre_tracker_when_callback_runs_with_zero_detections(self) -> None:
+        detector = _CallbackFakeDetector([[]])
+        calibration = CameraCalibration(Lens(160, 120, k1=0.0), {1: np.eye(3, dtype=np.float64)})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = _write_video(root / "clip.avi", frames=1)
+            summary = track_video(
+                video, root / "out.avi", detector=detector, calibration=calibration
+            )
+
+        self.assertEqual([[]], detector.tracker_inputs)
+        assert summary.pitch_filter is not None
+        self.assertEqual("pre_tracker", summary.pitch_filter.stage)
+        self.assertEqual(0, summary.pitch_filter.total_detections)
+
     def test_track_video_filters_off_field_and_omits_uncalibrated_frames_end_to_end(self) -> None:
         # Video 160x120; 1 px = 1 m -> field [0..105] x [0..68] sits at u in [0..105], v in [0..68].
         eye = np.eye(3, dtype=np.float64)

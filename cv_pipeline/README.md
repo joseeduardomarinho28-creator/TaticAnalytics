@@ -361,9 +361,12 @@ da faixa geram `ConfigError`.
 de sobreposição. O padrão de confiança da bola é `0.15`. Os argumentos explícitos
 `--model`, `--ball-model`, `--conf` e `--ball-conf` têm precedência.
 `exporter.py --config caminho.json` aplica `pitch.margin_metres`, com precedência
-para `--clamp-tolerance-metres`. Ao usar a API, passe essa margem como
-`clamp_tolerance_metres` ao exportador. `track_video.py --config caminho.json`
-aplica `tracking.max_lost_frames` (via `track_buffer` no YAML),
+para `--clamp-tolerance-metres`. O padrão de `pitch.margin_metres` é `1,0 m`.
+Sem `--config`, a CLI usa `2,0 m` por padrão, assim como a API. Para aplicar
+uma margem de configuração via API, passe `clamp_tolerance_metres` ao exportador.
+
+`track_video.py --config caminho.json` aplica `tracking.max_lost_frames` (via
+`track_buffer` no YAML),
 `tracking.min_confirmed_frames` (confirmação consecutiva e desenho no vídeo),
 `detection.person_confidence` (`track_high_thresh`/`new_track_thresh` e admissão
 de novas trilhas), `detection.ball_confidence` (piso mínimo e admissão de bola,
@@ -985,13 +988,17 @@ margem configurável `pitch.margin_metres` (`src/config.py` e
   torcedores na arquibancada projetem de volta para dentro de `[0, 105] × [0, 68]`.
 - **Ordem no pipeline (pré-tracker e pré-seleção de bola):** em `track_video.py`
   e `team_classifier.py`, detectores Ultralytics recebem um gancho no início de
-  `on_predict_postprocess_end` (`stage = "pre_tracker"`) que remove detecções
-  fora do campo e esvazia quadros sem calibração **antes** da associação do
-  BoT-SORT/ByteTrack e antes do ajuste de cores/classificação de times (detectores
-  injetados sem `callbacks`, como dublês de teste, usam o fallback
-  `stage = "post_tracker"` em `extract_tracks`). Para a bola dedicada (TA-56), o
-  filtro é ligado ao gancho `ball_candidate_filter(frame_index, candidate)` na
-  ordem: **detectar → filtrar todos os candidatos pelo campo → escolher o maior
+  `on_predict_postprocess_end` que remove detecções fora do campo e esvazia
+  quadros sem calibração **antes** da associação do
+  BoT-SORT/ByteTrack e antes do ajuste de cores/classificação de times. Quadros
+  em que o gancho não dispara usam o fallback em `extract_tracks`. O resumo
+  passa de `stage = "post_tracker"` para `stage = "pre_tracker"` no primeiro
+  disparo, inclusive se o quadro tem zero detecções. O gancho depende do
+  Ultralytics `8.4.163`, fixado em `requirements.txt`. Ao atualizar a versão,
+  meça novamente o comportamento com zero detecções e com ReID ativado.
+  Para a bola dedicada (TA-56), o filtro usa
+  `ball_candidate_filter(frame_index, candidate)` na ordem:
+  **detectar → filtrar todos os candidatos pelo campo → escolher o maior
   escore restante → registrar com id fixo `0`**.
 - **Margem, limitação (*clamp*) e compatibilidade com a exportação:** o filtro
   aceita `-m ≤ x ≤ 105 + m` e `-m ≤ y ≤ 68 + m`, com padrão **`pitch.margin_metres
@@ -1239,12 +1246,16 @@ Input positions must already be calibrated in field metres. The exporter:
 - converts every ball id to `0` and referee tracker ids to `1_000_000 + tracker_id`
   (`EXPORT_REFEREE_ID_BASE`, TA-125);
 - optionally converts zero-based team classes with `team_ids_zero_based=True`;
-- rounds positions to 2 decimals, clamps deviations up to `pitch.margin_metres`
-  (default 1 metre) to the 105 × 68 metre field, and discards entities farther
-  outside it;
+- rounds positions to 2 decimals, clamps deviations within the tolerance to the
+  105 × 68 metre field, and discards entities farther outside it;
 - rejects duplicate ids, multiple balls, invalid teams, unknown types and
   unexpected input fields;
 - validates the complete payload before replacing the output atomically.
+
+The CLI with `--config` uses `pitch.margin_metres` (1.0 m by default). The API
+and the CLI without `--config` default to 2.0 m. With these defaults, a referee
+more than 1.0 m and at most 2.0 m beyond a field boundary is discarded only by
+the CLI with `--config`.
 
 For a command-line integration, prepare an intermediate observation JSON with
 exactly `video_name`, `frame_rate`, `resolution` and `frames`. Each frame accepts
