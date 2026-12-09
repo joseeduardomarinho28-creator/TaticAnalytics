@@ -24,7 +24,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from ball_detector import ball_class_ids, detect_ball
+from ball_detector import ball_class_ids, detect_ball_candidates, select_ball
 from config import ConfigError, PipelineConfig, load_config
 from main import VideoInspectionError, inspect_video
 from models import BALL_CLASSES, PERSON_CLASSES, Detection, Track, TrackState
@@ -489,6 +489,7 @@ def extract_tracks(
     ball_confidence: float = 0.0,
     source: str = "yolo",
     class_names: Mapping[int, str] | None = None,
+    ball_candidate_filter: Callable[[int, Detection], bool] | None = None,
 ) -> tuple[list[Track], bool]:
     """Convert one Ultralytics result into validated ``Track`` instances.
 
@@ -528,8 +529,10 @@ def extract_tracks(
         if not _is_usable_anchor(det.xyxy_px, cls_name, frame_width, frame_height, frame_mask):
             continue
         if _is_ball(cls_name):
-            if det.confidence >= ball_confidence and (
-                ball is None or det.confidence > ball.confidence
+            if (
+                det.confidence >= ball_confidence
+                and (ball_candidate_filter is None or ball_candidate_filter(frame_index, det))
+                and (ball is None or det.confidence > ball.confidence)
             ):
                 ball = det
             continue
@@ -668,11 +671,15 @@ def track_video(
     config_path: str | Path | None = None,
     model_path: str | Path | None = None,
     ball_detector: Any = None,
+    ball_model_path: str | Path | None = None,
+    ball_candidate_filter: Callable[[int, Detection], bool] | None = None,
 ) -> TrackingSummary:
     """Run persistent multi-object tracking across every frame of a video.
 
     With ``ball_detector``, the ball comes only from it (see ``ball_detector``) and the
-    ball classes of ``detector`` are not tracked.
+    ball classes of ``detector`` are not tracked. ``ball_candidate_filter`` is an optional
+    ``(frame_index, candidate) -> bool`` hook evaluated after frame-mask validation and
+    before choosing the highest-confidence ball (e.g., for pitch-bounds filtering in TA-108).
     """
     cfg = config or PipelineConfig()
     mask = frame_mask or FrameMask()
@@ -687,6 +694,7 @@ def track_video(
         resolved_video_path=metadata.path,
         config_path=config_path,
         model_path=model_path,
+        ball_model_path=ball_model_path,
         config=cfg,
         tracker=tracker,
         resolved_tracker_path=resolved_tracker,
@@ -700,6 +708,7 @@ def track_video(
             resolved_video_path=metadata.path,
             config_path=config_path,
             model_path=model_path,
+            ball_model_path=ball_model_path,
             config=cfg,
             tracker=tracker,
             resolved_tracker_path=tracker_source,
@@ -763,18 +772,28 @@ def track_video(
                         person_confidence=cfg.detection.person_confidence,
                         ball_confidence=cfg.detection.ball_confidence,
                         class_names=model_names,
+                        ball_candidate_filter=ball_candidate_filter,
                     )
                     frames_with_none_id += int(had_none_id)
                     if ball_detector is not None:
-                        ball = detect_ball(
+                        candidates = detect_ball_candidates(
                             ball_detector,
                             mask.apply(frame) if apply_mask else frame,
                             cfg.detection,
                             device=device,
                         )
-                        if ball is not None and _is_usable_anchor(
-                            ball.xyxy_px, "ball", metadata.width, metadata.height, mask
-                        ):
+                        ball = select_ball(
+                            candidates,
+                            candidate_filter=lambda det, fi=frame_index: (
+                                _is_usable_anchor(
+                                    det.xyxy_px, "ball", metadata.width, metadata.height, mask
+                                )
+                                and (
+                                    ball_candidate_filter is None or ball_candidate_filter(fi, det)
+                                )
+                            ),
+                        )
+                        if ball is not None:
                             tracks.append(_register(state, BALL_TRACK_ID, ball, frame_index, 1))
                     ball_frames += any(_is_ball(t.detection.class_name) for t in tracks)
                     counts.append(len(tracks))
@@ -913,6 +932,7 @@ def main(
             config_path=args.config,
             model_path=args.model,
             ball_detector=detector_factory(ball_weights) if ball_weights else None,
+            ball_model_path=ball_weights,
         )
         print(summary.format())
     except (VideoInspectionError, ValueError, OSError, RuntimeError, ImportError) as error:

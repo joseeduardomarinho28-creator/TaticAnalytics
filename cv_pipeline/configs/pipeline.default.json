@@ -1,5 +1,5 @@
 {
-  "detection": {"person_confidence": 0.25, "ball_confidence": 0.15, "nms_iou": 0.4, "dedicated_ball_confidence": 0.4, "ball_imgsz": 640, "ball_tile_size": 640, "ball_max_box_ratio": 0.009},
+  "detection": {"person_confidence": 0.25, "ball_confidence": 0.15, "nms_iou": 0.4, "dedicated_ball_confidence": 0.4, "ball_imgsz": 640, "ball_tile_size": 640, "ball_tile_overlap": 64, "ball_max_box_ratio": 0.009},
   "tracking": {"max_lost_frames": 30, "min_confirmed_frames": 3},
   "pitch": {"margin_metres": 2.0, "max_rmse_metres": 1.0, "min_inliers": 4},
   "weights": {"person": "yolo26n.pt", "ball": null},

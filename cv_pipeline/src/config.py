@@ -25,6 +25,7 @@ class DetectionConfig:
     dedicated_ball_confidence: float = 0.4  # threshold of weights.ball, when it is set
     ball_imgsz: int = 640  # inference size of weights.ball, per tile
     ball_tile_size: int = 640  # ball search tiles in pixels; 0 uses the whole frame
+    ball_tile_overlap: int = 64  # minimum overlap in pixels between adjacent tiles
     ball_max_box_ratio: float = 0.009  # longest ball box side over the frame width
 
     def __post_init__(self) -> None:
@@ -34,6 +35,12 @@ class DetectionConfig:
         _check_range("detection.dedicated_ball_confidence", self.dedicated_ball_confidence, 0, 1)
         _check_count("detection.ball_imgsz", self.ball_imgsz, 32)
         _check_count("detection.ball_tile_size", self.ball_tile_size, 0)
+        _check_count("detection.ball_tile_overlap", self.ball_tile_overlap, 0)
+        if self.ball_tile_size > 0 and self.ball_tile_overlap >= self.ball_tile_size:
+            raise ConfigError(
+                "detection.ball_tile_overlap must be less than detection.ball_tile_size, "
+                f"got {self.ball_tile_overlap} >= {self.ball_tile_size}"
+            )
         _check_range("detection.ball_max_box_ratio", self.ball_max_box_ratio, 0, 1)
 
 
