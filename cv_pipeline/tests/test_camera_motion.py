@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import sys
 import tempfile
 import unittest
@@ -166,6 +167,75 @@ class CameraMotionTest(unittest.TestCase):
         self.assertAlmostEqual(estimate.k1, -0.06, delta=0.02)
         self.assertEqual(estimate.qualified_pairs, 1)
         self.assertEqual(estimate.folds_total, 4)
+        self.assertEqual(estimate.folds_improved, 4)
+
+    def test_single_pair_lens_requires_all_four_folds_to_improve(self) -> None:
+        source = np.stack(
+            np.meshgrid(np.linspace(20, 620, 20), np.linspace(20, 340, 20)), axis=-1
+        ).reshape(-1, 2)
+        descriptors = np.random.default_rng(11).integers(0, 256, (len(source), 32), dtype=np.uint8)
+        features = [Features(project(pan(s), source), descriptors) for s in (0, 30)]
+        calls = 0
+
+        def scores(lens, _fold):
+            nonlocal calls
+            group = calls % 4
+            calls += 1
+            if lens.k1 == 0:
+                return 1.0
+            if lens.k1 == -0.06:
+                return 0.2 if group < 3 else 1.05
+            return 1.5
+
+        with mock.patch.object(self.estimator, "_lens_fold_mse", side_effect=scores):
+            estimate = self.estimator.estimate_lens(features)
+        self.assertEqual((estimate.k1, estimate.status), (0.0, "inconclusive"))
+        self.assertEqual(estimate.qualified_pairs, 1)
+        self.assertEqual((estimate.folds_improved, estimate.folds_total), (3, 4))
+        self.assertIn("inconsistente", estimate.reason)
+
+    def test_single_pair_estimated_lens_warns_on_stderr(self) -> None:
+        from camera_motion import LensEstimate
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            video = root / "clip.avi"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 10, SIZE)
+            self.assertTrue(writer.isOpened())
+            try:
+                for i in range(4):
+                    writer.write(view(pan(i)))
+            finally:
+                writer.release()
+            calib = root / "calibration"
+            calib.mkdir()
+            video_sha = hashlib.sha256(video.read_bytes()).hexdigest()
+            manifest = {
+                "video": {
+                    "sha256": video_sha,
+                    "width": SIZE[0],
+                    "height": SIZE[1],
+                    "fps": 10.0,
+                    "frame_count": 4,
+                },
+                "keyframes": [],
+            }
+            estimator = MotionEstimator(SIZE)
+            estimator.lens = Lens(*SIZE, -0.04)
+            estimator.lens_estimation = LensEstimate(
+                -0.04, "estimated", None, qualified_pairs=1, folds_total=4, folds_improved=4
+            )
+            keyframes = [self.keyframe(1, np.eye(3)), self.keyframe(4, pan(3))]
+            stderr = io.StringIO()
+            with (
+                mock.patch(
+                    "camera_motion.load_keyframes", return_value=(manifest, estimator, keyframes)
+                ),
+                mock.patch("camera_motion.drift_report", return_value={}),
+                contextlib.redirect_stderr(stderr),
+            ):
+                process_video(video, calib, root / "out", write_video=False)
+            self.assertIn("apenas 1 par qualificado", stderr.getvalue())
 
     def test_two_undistorted_keyframes_do_not_produce_an_accepted_lens(self) -> None:
         for shifts in ((0, 16), (0, 30)):
@@ -447,14 +517,156 @@ class CameraMotionTest(unittest.TestCase):
         )
         self.assertEqual([r.matrix is None for r in checked], [False, True, True, False])
 
-    def test_alternating_spikes_reject_only_the_spiking_frames(self) -> None:
+    def test_uncorroborated_alternating_jumps_are_all_rejected(self) -> None:
         offset = np.array([[1, 0, 0.33], [0, 1, 0], [0, 0, 1]])
         matrices = [REFERENCE, offset @ REFERENCE, REFERENCE, offset @ REFERENCE, REFERENCE]
         results = [FrameCalibration(i, m, (), 0.5, 0.0) for i, m in enumerate(matrices, 1)]
         checked, _ = reject_temporal_inconsistency(
             self.estimator, results, [None] + [np.eye(3)] * 4
         )
-        self.assertEqual([r.matrix is None for r in checked], [False, True, False, True, False])
+        self.assertEqual([r.matrix is None for r in checked], [True, True, True, True, True])
+
+    def test_isolated_short_spikes_reject_only_the_spike_frames(self) -> None:
+        def shift(dx: float) -> np.ndarray:
+            return np.array([[1, 0, dx], [0, 1, 0], [0, 0, 1]]) @ REFERENCE
+
+        cases = (
+            ([0.0, 0.0, 1.0, 1.0, 0.0, 0.0], [False, False, True, True, False, False]),
+            ([0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0], [False, False, True, True, True, False, False]),
+            ([0.0, 0.0, 1.0, -1.0, 2.0, 0.0, 0.0], [False, False, True, True, True, False, False]),
+        )
+        for offsets, expected_rejected in cases:
+            with self.subTest(offsets=offsets):
+                results = [
+                    FrameCalibration(i, shift(dx), (), 0.5, 0.0) for i, dx in enumerate(offsets, 1)
+                ]
+                checked, _ = reject_temporal_inconsistency(
+                    self.estimator, results, [None] + [np.eye(3)] * (len(offsets) - 1)
+                )
+                self.assertEqual([r.matrix is None for r in checked], expected_rejected)
+
+    def test_repeated_jumps_never_keep_displaced_frames(self) -> None:
+        def shift(dx: float | None) -> np.ndarray | None:
+            if dx is None:
+                return None
+            return np.array([[1, 0, dx], [0, 1, 0], [0, 0, 1]]) @ REFERENCE
+
+        limit = self.estimator.config.max_continuity_metres
+        for offsets in (
+            [0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, None, 1.0, 1.0, 0.0, 1.0, 1.0, None, 0.0, 0.0],
+        ):
+            with self.subTest(offsets=offsets):
+                results = [
+                    FrameCalibration(i, shift(dx), (), 0.5, 0.0) for i, dx in enumerate(offsets, 1)
+                ]
+                checked, _ = reject_temporal_inconsistency(
+                    self.estimator, results, [None] + [np.eye(3)] * (len(offsets) - 1)
+                )
+                for index, (dx, result) in enumerate(zip(offsets, checked, strict=True)):
+                    if dx is not None and abs(dx) > limit:
+                        self.assertIsNone(
+                            result.matrix,
+                            f"displaced frame {index} (offset={dx}) survived in {offsets}",
+                        )
+
+        # A clean segment bounded only by None gaps (no bad edge) must not be dropped.
+        gap_offsets: list[float | None] = [
+            0.0,
+            0.0,
+            None,
+            0.0,
+            0.0,
+            0.0,
+            None,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+        ]
+        gap_results = [
+            FrameCalibration(i, shift(dx), (), 0.5, 0.0) for i, dx in enumerate(gap_offsets, 1)
+        ]
+        gap_checked, _ = reject_temporal_inconsistency(
+            self.estimator, gap_results, [None] + [np.eye(3)] * (len(gap_offsets) - 1)
+        )
+        self.assertTrue(all(gap_checked[i].matrix is not None for i in (3, 4, 5)))
+        self.assertIsNone(gap_checked[9].matrix)
+
+    def test_random_displaced_sequences_never_keep_frames_above_limit(self) -> None:
+        limit = self.estimator.config.max_continuity_metres
+        rng = random.Random(2026109)
+        matrices_by_offset = {
+            dx: np.array([[1, 0, dx], [0, 1, 0], [0, 0, 1]], dtype=np.float64) @ REFERENCE
+            for dx in (0.0, 0.15, 0.25, -0.25, 0.5, -0.5, 1.0, -1.0, 2.0)
+        }
+
+        for mode in ("isolated_runs", "random"):
+            for trial in range(250):
+                length = rng.randint(8, 16)
+                offsets = [0.0] * length
+                if mode == "random":
+                    for i in range(2, length - 2):
+                        if rng.random() < 0.35:
+                            offsets[i] = rng.choice((1.0, -1.0, 0.5, 2.0, 0.25, -0.25))
+                else:
+                    for _ in range(rng.randint(1, 2)):
+                        start = rng.randint(2, length - 4)
+                        width = rng.randint(1, 4)
+                        value = rng.choice((1.0, -1.0, 0.5, 0.25))
+                        for i in range(start, min(start + width, length - 2)):
+                            offsets[i] = value
+                results = [
+                    FrameCalibration(i, matrices_by_offset[dx], (), 0.5, 0.0)
+                    for i, dx in enumerate(offsets, 1)
+                ]
+                checked, _ = reject_temporal_inconsistency(
+                    self.estimator, results, [None] + [np.eye(3)] * (length - 1)
+                )
+                surviving_bad = [
+                    i
+                    for i, (dx, r) in enumerate(zip(offsets, checked, strict=True))
+                    if r.matrix is not None and abs(dx) > limit
+                ]
+                self.assertEqual(
+                    surviving_bad,
+                    [],
+                    f"{mode} trial {trial}: bad frames {surviving_bad} survived in {offsets}",
+                )
+
+        # Mixed gaps + manual keyframes: manual anchors stay and bad non-manual edges drop.
+        for trial in range(250):
+            length = rng.randint(3, 16)
+            offsets_opt: list[float | None] = [
+                None if rng.random() < 0.08 else rng.choice((0.0, 0.0, 0.0, 0.15, 0.25, 1.0, -1.0))
+                for _ in range(length)
+            ]
+            manual = {
+                i for i, dx in enumerate(offsets_opt) if dx is not None and rng.random() < 0.15
+            }
+            results = []
+            for i, dx in enumerate(offsets_opt):
+                mat = None if dx is None else matrices_by_offset[dx]
+                sides = (SideEstimate(i + 1, mat, 0, 0),) if i in manual else ()
+                results.append(FrameCalibration(i + 1, mat, sides, 0.5, 0.0))
+            checked, _ = reject_temporal_inconsistency(
+                self.estimator, results, [None] + [np.eye(3)] * (length - 1)
+            )
+            for i in manual:
+                self.assertIsNotNone(checked[i].matrix, f"trial {trial}: manual kf {i} nullified")
+            for i in range(1, length):
+                if (
+                    checked[i - 1].matrix is not None
+                    and checked[i].matrix is not None
+                    and not (i - 1 in manual and i in manual)
+                ):
+                    self.assertLessEqual(
+                        abs(offsets_opt[i] - offsets_opt[i - 1]),
+                        limit + 1e-9,
+                        f"trial {trial}: bad edge {i - 1}->{i} survived in {offsets_opt}",
+                    )
 
     def test_temporal_rejection_never_nullifies_a_manual_keyframe(self) -> None:
         offset = np.array([[1, 0, 0.33], [0, 1, 0], [0, 0, 1]])

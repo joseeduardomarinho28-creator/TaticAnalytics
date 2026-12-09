@@ -22,7 +22,7 @@ import argparse
 import copy
 import json
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
 from math import isfinite
@@ -44,12 +44,14 @@ _LENS_MIN_PAIRS = 1
 _LENS_MIN_GAIN_PX2 = 0.05
 _LENS_MIN_RELATIVE_GAIN = 0.05
 _LENS_MIN_IMPROVING_FOLDS = 0.75
+_LENS_SINGLE_PAIR_MIN_IMPROVING_FOLDS = 1.0
 _LENS_MIN_TRAIN_MATCHES = 30
 _LENS_MIN_TEST_MATCHES = 10
 _LENS_TIE_TOLERANCE_PX2 = 0.01
 _LENS_TIE_RELATIVE_TOLERANCE = 0.01
 _LENS_MAX_NEAR_MINIMUM_SPAN = 0.04
 _TEMPORAL_MAX_BRIDGE_FRAMES = 4
+_TEMPORAL_MIN_TRUSTED_RUN_FRAMES = 10
 REPORT_FILENAME = "camera_calibration.json"
 VIDEO_FILENAME = "verification.mp4"
 _FIELD_METRES = np.asarray([point.metre for point in FIELD_POINTS.values()], dtype=np.float64)
@@ -411,12 +413,17 @@ class MotionEstimator:
         gain = baseline - best
         relative_gain = gain / baseline if baseline > 0 else 0.0
         improved = int(np.count_nonzero(fold_scores[best_index] < fold_scores[zero_index] - 1e-12))
+        min_improving_ratio = (
+            _LENS_SINGLE_PAIR_MIN_IMPROVING_FOLDS
+            if qualified_pairs == 1
+            else _LENS_MIN_IMPROVING_FOLDS
+        )
         reason = None
         if best_index in (0, len(scores) - 1):
             reason = "mínimo no limite da busca"
         elif gain < max(_LENS_MIN_GAIN_PX2, _LENS_MIN_RELATIVE_GAIN * baseline):
             reason = "melhoria insuficiente em relação a k1=0"
-        elif improved / len(folds) < _LENS_MIN_IMPROVING_FOLDS:
+        elif improved / len(folds) < min_improving_ratio:
             reason = "melhoria inconsistente entre partições espaciais"
         else:
             tolerance = max(_LENS_TIE_TOLERANCE_PX2, _LENS_TIE_RELATIVE_TOLERANCE * best)
@@ -746,116 +753,47 @@ def _is_manual_keyframe(result: FrameCalibration) -> bool:
     return any(side.keyframe_index == result.frame_index for side in result.sides)
 
 
-def _solve_temporal_cluster(
-    cluster_start: int,
-    cluster_end: int,
-    bad_set: set[int],
-    manual: Sequence[bool],
-    errors: Sequence[float | None],
-    results: Sequence[FrameCalibration],
-    bridged_error: Callable[[int, int], float | None],
-    limit: float,
-) -> set[int]:
-    """Return the subset of frames in ``[cluster_start - 1 .. cluster_end]`` that can be kept.
-
-    Never drops a manual keyframe and never leaves an unresolved bad edge between two
-    non-manual frames. Keeps a neighbour of a bad edge only when corroborated by a valid
-    adjacent edge or a verified multi-frame bridge within ``limit``; on tied optimal covers,
-    keeps only frames present in every tied solution instead of guessing.
-    """
+def _clean_runs(
+    results: Sequence[FrameCalibration], errors: Sequence[float | None], limit: float
+) -> list[tuple[int, int]]:
+    """Maximal contiguous runs of calibrated frames linked by errors within ``limit``."""
     n = len(results)
-    left_v, right_v = cluster_start - 1, cluster_end
-    left_anchor = left_v - 1 if left_v - 1 >= 0 and results[left_v - 1].matrix is not None else None
-    right_anchor = (
-        right_v + 1 if right_v + 1 < n and results[right_v + 1].matrix is not None else None
-    )
+    runs: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if results[i].matrix is None:
+            i += 1
+            continue
+        start = i
+        while (
+            i + 1 < n
+            and results[i + 1].matrix is not None
+            and errors[i + 1] is not None
+            and errors[i + 1] <= limit
+        ):
+            i += 1
+        runs.append((start, i))
+        i += 1
+    return runs
 
-    nodes: list[int] = []
-    if left_anchor is not None:
-        nodes.append(left_anchor)
-    nodes.extend(range(left_v, right_v + 1))
-    if right_anchor is not None:
-        nodes.append(right_anchor)
 
-    def step_info(u: int, v: int) -> tuple[bool, int] | None:
-        if any(manual[m] for m in range(u + 1, v)):
-            return None
-        if v == u + 1:
-            if v in bad_set:
-                return (False, 0) if (manual[u] and manual[v]) else None
-            return (errors[v] is not None and errors[v] <= limit, 0)
-        err = bridged_error(u, v)
-        if err is not None and err <= limit:
-            return (True, 0)
-        # An unbridged break drops all non-manual endpoints of every bad edge across the gap.
-        if (u + 1 not in bad_set or manual[u]) and (v not in bad_set or manual[v]):
-            return (False, 1)
-        return None
+def _is_trusted_run(start: int, end: int, n: int, manual: Sequence[bool]) -> bool:
+    """Return whether a clean run is corroborated enough to anchor selective rescue.
 
-    dp: dict[tuple[int, bool], tuple[tuple[int, int], frozenset[int]]] = {}
-
-    def update(state: tuple[int, bool], score: tuple[int, int], kept_set: frozenset[int]) -> None:
-        if state not in dp or score > dp[state][0]:
-            dp[state] = (score, kept_set)
-        elif score == dp[state][0]:
-            dp[state] = (score, dp[state][1] & kept_set)
-
-    if left_anchor is not None:
-        dp[(left_anchor, True)] = ((0, 0), frozenset())
-    else:
-        for v in nodes:
-            if any(manual[m] for m in range(left_v, v)):
-                break
-            if v > left_v and v in bad_set and not manual[v]:
-                continue
-            in_run = left_v <= v <= right_v
-            breaks = 1 if v > left_v else 0
-            update(
-                (v, manual[v] or not in_run),
-                (1 if in_run else 0, -breaks),
-                frozenset({v}) if in_run else frozenset(),
-            )
-
-    for u in nodes:
-        for corr_u in (False, True):
-            if (u, corr_u) not in dp:
-                continue
-            (cnt_u, neg_brk_u), common_u = dp[(u, corr_u)]
-            for v in nodes:
-                if v <= u:
-                    continue
-                info = step_info(u, v)
-                if info is None:
-                    continue
-                good_link, brk = info
-                if not corr_u and not good_link:
-                    continue
-                in_run_v = left_v <= v <= right_v
-                corr_v = good_link or manual[v] or not in_run_v
-                new_score = (cnt_u + (1 if in_run_v else 0), neg_brk_u - brk)
-                new_common = common_u | (frozenset({v}) if in_run_v else frozenset())
-                update((v, corr_v), new_score, new_common)
-
-    best_score: tuple[int, int] | None = None
-    best_common: frozenset[int] | None = None
-    if right_anchor is not None:
-        if (right_anchor, True) in dp:
-            best_score, best_common = dp[(right_anchor, True)]
-    else:
-        for u in nodes:
-            if any(manual[m] for m in range(u + 1, right_v + 1)):
-                continue
-            if u < right_v and (u + 1) in bad_set and not manual[u]:
-                continue
-            if (u, True) in dp:
-                (cnt_u, neg_brk_u), kept_set = dp[(u, True)]
-                score = (cnt_u, neg_brk_u - (1 if u < right_v else 0))
-                if best_score is None or score > best_score:
-                    best_score, best_common = score, kept_set
-                elif score == best_score:
-                    best_common = best_common & kept_set
-
-    return set(best_common or ()) | {v for v in range(left_v, right_v + 1) if manual[v]}
+    Runs containing a manual keyframe are always trusted. A run bounded on both
+    sides by temporal faults (bad transitions or missing frames/motions) must
+    span at least ``_TEMPORAL_MIN_TRUSTED_RUN_FRAMES`` frames so short bad
+    plateaus cannot masquerade as good anchors. Runs reaching a clip boundary
+    need at least one corroborating good edge (length >= 2).
+    """
+    if any(manual[k] for k in range(start, end + 1)):
+        return True
+    length = end - start + 1
+    if start == 0 and end == n - 1:
+        return True
+    if start == 0 or end == n - 1:
+        return length >= 2
+    return length >= _TEMPORAL_MIN_TRUSTED_RUN_FRAMES
 
 
 def reject_temporal_inconsistency(
@@ -863,17 +801,19 @@ def reject_temporal_inconsistency(
     results: Sequence[FrameCalibration],
     motions: Sequence[np.ndarray | None],
 ) -> tuple[list[FrameCalibration], list[float | None]]:
-    """Reject inconsistent frames without discarding corroborated good neighbours.
+    """Reject inconsistent frames, rescuing neighbours only on isolated unambiguous spikes.
 
     Compute all checks against the original estimates, so rejecting one frame
     cannot cascade through the clip. Hand-calibrated keyframes are never
-    nullified. When flanking frames agree across a bad frame within
-    ``max_continuity_metres``, only the inconsistent frame is rejected; when
-    neither side can be identified (such as a step change or symmetric tie),
-    both non-manual endpoints are rejected. No matrix is copied or interpolated
-    into a rejected frame. A propagated single-source estimate also needs at
-    least one measurable, consistent neighbour. Missing temporal evidence is
-    never reported as zero error.
+    nullified. By default every non-manual endpoint of a bad transition and any
+    short untrusted run touching a bad transition are rejected. Neighbours are
+    rescued only when two trusted clean runs corroborate each other across an
+    isolated short disturbance (within ``_TEMPORAL_MAX_BRIDGE_FRAMES``) or when
+    a single bad edge between trusted runs has strictly one valid single-frame
+    bridge. Ambiguous ties, step changes, and repeated-jump bursts reject
+    conservatively. No matrix is copied or interpolated into a rejected frame.
+    A propagated single-source estimate also needs at least one measurable,
+    consistent neighbour. Missing temporal evidence is never reported as zero error.
     """
     if len(results) != len(motions):
         raise ValueError("Cada quadro precisa de uma entrada de movimento")
@@ -919,28 +859,53 @@ def reject_temporal_inconsistency(
         bridge_cache[key] = result_val
         return result_val
 
-    clusters: list[list[int]] = []
-    for edge in bad_edges:
-        if (
-            clusters
-            and edge - clusters[-1][1] <= 2
-            and all(results[k].matrix is not None for k in range(clusters[-1][1], edge))
-        ):
-            clusters[-1][1] = edge
-        else:
-            clusters.append([edge, edge])
-
     reasons: dict[int, str] = {}
-    for start, end in clusters:
-        kept = _solve_temporal_cluster(
-            start, end, bad_set, manual, errors, results, bridged_error, limit
-        )
-        for v in range(start - 1, end + 1):
-            if v in kept or manual[v]:
+    if bad_edges:
+        runs = _clean_runs(results, errors, limit)
+        run_of: dict[int, tuple[int, int]] = {}
+        trusted_runs: list[tuple[int, int]] = []
+        rejected: set[int] = {v for e in bad_edges for v in (e - 1, e) if not manual[v]}
+
+        for start, end in runs:
+            for v in range(start, end + 1):
+                run_of[v] = (start, end)
+            if _is_trusted_run(start, end, n, manual):
+                trusted_runs.append((start, end))
+            elif start in bad_set or (end + 1) in bad_set:
+                for v in range(start, end + 1):
+                    if not manual[v]:
+                        rejected.add(v)
+
+        for (l_start, a), (b, r_end) in pairwise(trusted_runs):
+            if any(results[k].matrix is None for k in range(a, b + 1)):
+                continue
+            if not any(e in bad_set for e in range(a + 1, b + 1)):
+                continue
+            if b == a + 1:
+                err_l = bridged_error(a - 1, b) if a - 1 >= 0 else None
+                err_r = bridged_error(a, b + 1) if b + 1 < n else None
+                ok_l = err_l is not None and err_l <= limit
+                ok_r = err_r is not None and err_r <= limit
+                if ok_l and not ok_r and not manual[a] and a - 1 >= l_start:
+                    rejected.discard(b)
+                elif ok_r and not ok_l and not manual[b] and b + 1 <= r_end:
+                    rejected.discard(a)
+            elif b - a <= _TEMPORAL_MAX_BRIDGE_FRAMES:
+                err = bridged_error(a, b)
+                if err is not None and err <= limit:
+                    rejected.discard(a)
+                    rejected.discard(b)
+                    for v in range(a + 1, b):
+                        if not manual[v]:
+                            rejected.add(v)
+
+        for v in sorted(rejected):
+            if manual[v]:
                 continue
             touching = [e for e in (v, v + 1) if e in bad_set]
-            if not touching:
-                touching = [e for e in range(start, end + 1) if e in bad_set]
+            if not touching and v in run_of:
+                r_start, r_end = run_of[v]
+                touching = [e for e in (r_start, r_end + 1) if e in bad_set]
             worst_e = max(touching, key=lambda e: errors[e] or 0.0)
             value = errors[worst_e]
             reason = f"inconsistência temporal ({value:.3f} m entre quadros "
@@ -1251,6 +1216,16 @@ def process_video(
         print(
             f"AVISO: estimação da lente inconclusiva ({estimator.lens_estimation.reason}); "
             "usando k1=0 como hipótese. Valide com cliques independentes.",
+            file=sys.stderr,
+        )
+    elif (
+        estimator.lens_estimation.status == "estimated"
+        and estimator.lens_estimation.qualified_pairs == 1
+    ):
+        print(
+            "AVISO: lente estimada com apenas 1 par qualificado de quadros-chave "
+            "(todas as 4 partições vêm do mesmo par; menos robusta que >=3 quadros-chave). "
+            "Valide com cliques independentes ou fixe camera_motion.lens_k1.",
             file=sys.stderr,
         )
     output.mkdir(parents=True, exist_ok=True)

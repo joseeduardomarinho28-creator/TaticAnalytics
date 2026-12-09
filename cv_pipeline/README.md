@@ -718,12 +718,22 @@ cliques independentes (`--validation`) ainda está pendente.
 - A lateral inferior é a linha com maior folga (cerca de 0,4 m).
 - Ruído pontual do estimador com a câmera parada (como o pico no quadro 1106,
   com salto de 0,288 m para 1107) criaria velocidades falsas para jogadores
-  parados. A verificação temporal descarta apenas o quadro ruim quando os
-  vizinhos concordam dentro de `max_continuity_metres` (0,20 m por padrão),
-  como nos quadros 1079 e 1106, e descarta ambos os lados não manuais quando a
-  transição não identifica um único quadro culpado (como em 26–27, 124–125 e
-  139–140), sem preencher a lacuna e sem nunca anular um quadro-chave calibrado
-  à mão. A suavização das trajetórias permanece na TA-64.
+  parados. A verificação temporal descarta apenas o trecho ruim quando dois
+  trechos limpos corroborados concordam na ponte dentro de
+  `max_continuity_metres` (0,20 m por padrão), como nos picos isolados dos
+  quadros 1079 e 1106, e descarta de forma conservadora (ambas as pontas não
+  manuais e ilhas curtas não corroboradas) em degraus reais, empates simétricos
+  ou rajadas de saltos repetidos (como em 26–27, 124–125 e 139–140), sem
+  preencher a lacuna e sem nunca anular um quadro-chave calibrado à mão. A
+  suavização das trajetórias permanece na TA-64.
+- Lente automática com apenas dois quadros-chave (um único par qualificado) é
+  menos robusta do que com três ou mais quadros-chave: todas as quatro partições
+  espaciais vêm do mesmo par de imagens. Embora exija melhoria em 4/4 partições
+  e emita aviso no `stderr`, pares individuais de `teste_partida.mp4` variam
+  entre `k1 = −0,04` e `−0,05` (`[341, 454]`, `[568, 681]`, `[795, 908]`) frente
+  a `−0,03` com os 12 quadros-chave, enquanto pares com pouco movimento ou baixa
+  sobreposição ficam inconclusivos (`k1 = 0`). Prefira ao menos três
+  quadros-chave com movimento de câmera ou fixe `camera_motion.lens_k1`.
 - Obstrução parcial pode passar: num teste forçado com as 450 linhas de cima
   pretas (quadro 625), o quadro foi aceito com desvio mediano de 0,42 m e máximo
   de 1,86 m em relação ao quadro íntegro.
@@ -743,7 +753,9 @@ diagonal, no mínimo 30 correspondências de ajuste e 10 de avaliação em cada
 partição. Um par sem as quatro partições válidas é descartado. O erro agregado
 é ponderado pela quantidade de pontos avaliados. O melhor candidato precisa
 melhorar esse erro quadrático médio limitado em pelo menos **0,05 pixel² e 5%**
-em relação a `k1=0`, com melhoria em pelo menos **75% das partições**.
+em relação a `k1=0`, com melhoria em pelo menos **75% das partições** (ou
+**100% — 4/4 partições — quando há apenas um par qualificado**, caso em que o
+módulo também emite aviso de menor robustez no `stderr`).
 Um mínimo na extremidade da busca
 (`−0,12` ou `+0,12`) é inconclusivo. Também são inconclusivos mínimos com
 candidatos praticamente empatados: tolerância de `max(0,01 pixel², 1% do melhor
@@ -770,10 +782,11 @@ diretas.
 Correspondências precisam ser únicas no destino e ter pelo menos 25% de
 inliers, com cobertura geométrica nos dois quadros. Depois da mistura e do
 desvanecimento, a continuidade é medida compensando o movimento da câmera.
-Quando os vizinhos concordam dentro de `max_continuity_metres` ao saltar um
-quadro ruim, apenas o quadro inconsistente fica sem matriz; quando não há como
-identificar o lado culpado (degrau real ou empate simétrico), ambos os lados
-não manuais ficam sem matriz. Quadros-chave calibrados à mão nunca são
+O resgate de vizinhos ocorre apenas em picos isolados flanqueados por trechos
+limpos corroborados (ou ancorados em quadros-chave manuais) que concordam na
+ponte dentro de `max_continuity_metres`; em degraus reais, empates simétricos
+ou rajadas de saltos repetidos, ambas as pontas não manuais e ilhas curtas não
+corroboradas ficam sem matriz. Quadros-chave calibrados à mão nunca são
 anulados. Os testes usam as estimativas originais, sem propagar rejeições pelo
 vídeo. Uma fonte única propagada precisa de ao menos uma comparação temporal
 mensurável. A correção da mistura não atravessa lacunas sem calibração.

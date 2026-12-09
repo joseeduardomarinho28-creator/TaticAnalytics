@@ -92,7 +92,13 @@ espaciais de correspondências e mede o erro na quarta, mantendo esses conjuntos
 separados, a partir de pelo menos um par qualificado (quatro partições espaciais
 completas, permitindo estimar também com dois quadros-chave). Para aceitar uma
 lente, exige ganho de pelo menos 5% e 0,05 pixel² sobre zero e melhoria em pelo
-menos 75% das partições. Os ganhos e contagens ficam no diagnóstico. Essas
+menos 75% das partições — ou 4/4 partições (100%) quando há apenas um par
+qualificado, caso em que todas as partições vêm do mesmo par de imagens e o
+módulo emite aviso no `stderr` por ser menos robusto (em `teste_partida.mp4`,
+pares isolados com movimento variam entre `-0,04` e `-0,05` contra `-0,03` com
+12 quadros-chave, enquanto pares de baixo movimento ficam inconclusivos em
+`k1=0`; preferir ≥3 quadros-chave com movimento de câmera ou `lens_k1`
+explícito). Os ganhos e contagens ficam no diagnóstico. Essas
 correspondências são características de imagem; não substituem os pontos do campo
 marcados independentemente em metros. Prosseguir com os cliques independentes;
 não declarar o aceite somente porque o processamento terminou. Valores explícitos
@@ -109,9 +115,11 @@ vídeo. Escolher uma pasta de resultados separada como nos exemplos acima.
 
 A verificação temporal compara a continuidade entre quadros consecutivos sem
 afrouxar `max_continuity_metres` (0,20 m por padrão) e **nunca** anula um
-quadro-chave calibrado à mão. Quando os vizinhos concordam entre si dentro do
-limite ao saltar um quadro ruim, apenas o quadro inconsistente é descartado; em
-transições ambíguas ou degraus reais, ambos os lados não manuais são descartados.
+quadro-chave calibrado à mão. O resgate de vizinhos vale apenas em picos
+isolados flanqueados por trechos limpos corroborados (ou ancorados em
+quadros-chave manuais) que concordam na ponte dentro do limite; em transições
+ambíguas, degraus reais ou rajadas de saltos repetidos, ambas as pontas não
+manuais e ilhas curtas não corroboradas são descartadas.
 
 Se houver lacunas, rever primeiro os cliques das referências próximas. Para
 refazer uma referência, usar `calibrate ... --frames <indice>`; a ferramenta faz
