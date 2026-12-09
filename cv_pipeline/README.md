@@ -475,9 +475,10 @@ máximo `2508`. O mecanismo foi verificado no código do `ultralytics==8.4.163`:
 toda detecção não associada com `conf >= new_track_thresh` (`0,25`) incrementa o
 contador global `BaseTrack._count`, inclusive trilhas não ativadas descartadas no
 quadro seguinte (~84% dos ~2.217 IDs internos nunca aparecem na saída). Como o
-contrato v1 reserva `>= 1000` para árbitros (`src/exporter.py`), há colisão de
-faixa — a renumeração densa é feita pela **TA-122** (`src/export_rules.py`), não
-pelo tracking.
+contrato v1 original reservava `>= 1000` para árbitros, os IDs brutos do tracker
+colidiam com essa faixa — a renumeração densa é feita pela **TA-122** e ampliada
+pela **TA-125** (`src/export_rules.py` e `src/exporter.py`, com jogadores em
+`1..999_999` e árbitros a partir de `1_000_000`), não pelo tracking.
 
 **Causas prováveis (hipóteses a isolar com detector C e filtro de campo):**
 (1) câmera em movimento e *motion blur* intenso (medido em `240–360`, quando a
@@ -856,7 +857,8 @@ Input positions must already be calibrated in field metres. The exporter:
 - optionally verifies the final count against `expected_total_frames`, catching
   accidental frame sampling before writing;
 - emits `entities: []` for empty or unreliably calibrated frames;
-- converts every ball id to `0` and referee tracker ids to `1000 + tracker_id`;
+- converts every ball id to `0` and referee tracker ids to `1_000_000 + tracker_id`
+  (`EXPORT_REFEREE_ID_BASE`, TA-125);
 - optionally converts zero-based team classes with `team_ids_zero_based=True`;
 - rounds positions to 2 decimals, clamps deviations up to 2 metres to the
   105 × 68 metre field, and discards entities farther outside it;
@@ -888,7 +890,9 @@ Run the independent contract validator on every generated file:
 python src/validate_output.py output/tracking.json
 ```
 
-It checks the exact schema, time sequence, ids, teams, field bounds, coordinate
+It checks the exact schema, time sequence, ids (keeping v1 backwards compatibility
+with referee ids `>= 1000` while rejecting any id used with more than one entity
+type anywhere in the file), teams, field bounds, coordinate
 precision, maximum player and ball counts, physically implausible movement,
 repeated positions and empty-frame percentage. Errors produce exit code `1`;
 warnings are reported but keep exit code `0`, making the command suitable for
@@ -904,10 +908,11 @@ expected few-megabyte range. Full matches may require a future contract change;
 do not change the v1 root shape or fields without coordinating with the Java
 side.
 
-## Regras de exportação (TA-122)
+## Regras de exportação (TA-122, TA-125)
 
 `src/export_rules.py` roda depois da calibração e antes do `exporter`. Nada é
-interpolado nem inventado; contrato v1 e validador não mudam.
+interpolado nem inventado; o contrato v1 permanece retrocompatível no validador
+(que passa a garantir que um mesmo `id` nunca muda de `type` no arquivo inteiro).
 
 ```python
 frames, report = apply_export_rules(frame_results, frame_rate=30, player_confidence={(1, 7): 0.91})
@@ -930,19 +935,25 @@ Na ordem em que são aplicadas:
 - Com mais de 22 jogadores que passam nos limites acima, saem os de menor
   confiança; posições assim descartadas não viram referência nem confirmam início,
   e contam como `player_limit`. Árbitro convertido em jogador sem confiança vale 0.
-- Jogadores são renumerados a partir de 1; o id se mantém após lacunas e não é
-  reciclado. Se forem necessários mais de 999, a etapa **falha** com
-  `PlayerIdRangeError`, sem omitir ninguém em silêncio.
+- Jogadores são renumerados densamente a partir de `1` até `999_999` (TA-125); o
+  id se mantém após lacunas e não é reciclado. Se forem necessários mais de
+  `999_999`, a etapa **falha** com `PlayerIdRangeError`, sem omitir ninguém em
+  silêncio.
+- Árbitros são renumerados densamente a partir de `0` em `FrameResult` (também
+  sem reciclar) e exportados pelo `exporter` a partir de `1_000_000`
+  (`EXPORT_REFEREE_ID_BASE`).
 - `report` conta as omissões por motivo e tipo (`retyped` conta as trocas de
-  tipo); cada quadro as lista em `discarded`.
+  tipo) e registra `player_ids` (`1..999_999`) e `referee_ids` (`1_000_000+`);
+  cada quadro lista as omissões em `discarded`.
 
 Limitações: voos de bola acima de 40 km/h não aparecem; um falso positivo de bola
-custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e a
-faixa de ids não comporta uma partida inteira (pela taxa medida na TA-55, cerca de
-3 minutos já a esgotariam; é estimativa). Use no `exporter` a mesma tolerância
-passada em `clamp_tolerance_metres`. A etapa ainda não está ligada a um comando do
-pipeline. Justificativa do limiar e demais limitações em
-[`docs/README.md`](../docs/README.md#producer-export-rules-ta-122).
+custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e,
+embora a faixa ampliada pela TA-125 (`1..999_999` para jogadores, `1_000_000+`
+para árbitros) comporte uma partida inteira de 90 minutos sem `PlayerIdRangeError`,
+trilhas quebradas continuam separadas (sem união de trilhas nesta etapa). Use no
+`exporter` a mesma tolerância passada em `clamp_tolerance_metres`. A etapa ainda
+não está ligada a um comando do pipeline. Justificativa do limiar e demais
+limitações em [`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
 
 ## Solução de problemas
 

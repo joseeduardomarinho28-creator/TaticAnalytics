@@ -694,9 +694,9 @@ The [Python exporter](../cv_pipeline/src/exporter.py) writes files for the Java 
 | Root | `match_info` and `frames`. The validator requires a non-empty array of frames. |
 | `match_info` | Non-empty `video_name`, positive finite `frame_rate` in frames per second, and `resolution` with positive integer `width` and `height` in pixels. The Java analytics use the timestamps in the frames. |
 | Frame | `frame_id` starts at 1 and increases by one for every decoded frame. `timestamp` is in seconds, increases strictly, and is written as `round(frame_id / frame_rate, 3)`. The validator checks it within 0.002 seconds. Use `entities: []` for a frame with no usable observations. |
-| Entity | `id`, `type`, `team_id`, `x`, and `y`. Ids are integers unique within a frame. Players have `id >= 1` and `team_id` 1 or 2. The ball uses id 0 and referees use ids from 1000 upward. Ball and referee team ids are `null`. The corresponding types are `player`, `ball`, and `referee`. |
+| Entity | `id`, `type`, `team_id`, `x`, and `y`. Ids are integers unique within a frame and must keep a single `type` across the entire file. Players have `id >= 1` and `team_id` 1 or 2. The ball uses id 0. The producer emits dense player ids in `1..999_999` and dense referee ids from `1_000_000` upward (TA-125); for v1 backwards compatibility, the validator still accepts referee ids from `1000` upward as long as no id is used for two different types anywhere in the file. Ball and referee team ids are `null`. The corresponding types are `player`, `ball`, and `referee`. |
 
-A frame can contain up to 22 players and one ball. Coordinates are finite, in meters and within the pitch bounds. The exporter rounds them to two decimal places. The validator warns about excess precision, empty frames, and repeated positions. It rejects schema violations, a change in entity type for the same id in consecutive frames, and movement exceeding 40 km/h for an entity observed in adjacent frames.
+A frame can contain up to 22 players and one ball. Coordinates are finite, in meters and within the pitch bounds. The exporter rounds them to two decimal places. The validator warns about excess precision, empty frames, and repeated positions. It rejects schema violations, a change in entity type for the same id anywhere in the file, and movement exceeding 40 km/h for an entity observed in adjacent frames.
 
 From the repository root, validate the bundled sample with:
 
@@ -706,9 +706,9 @@ python cv_pipeline/src/validate_output.py java_core/src/main/resources/tracking_
 
 Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [CV export instructions](../cv_pipeline/README.md#exportação-e-validação-do-json-ta-61-e-ta-62) for exporting prepared observations. `JsonFrameParser` applies the ingestion checks below.
 
-### Producer export rules (TA-122)
+### Producer export rules (TA-122, TA-125)
 
-`cv_pipeline/src/export_rules.py` runs before the exporter so that its output satisfies the v1 limits. The contract and the validator are unchanged, nothing is interpolated, and the limits are read from `validate_output.py`. Frames must be numbered 1, 2, 3, ..., and invalid arguments or tracker ids raise `ValueError`.
+`cv_pipeline/src/export_rules.py` runs before the exporter so that its output satisfies the v1 limits. The v1 contract stays backwards-compatible, nothing is interpolated, movement and per-frame limits come from `validate_output.py`, and the producer id ranges (`1..999_999` for players, `1_000_000+` for referees) come from `exporter.EXPORT_REFEREE_ID_BASE`. Frames must be numbered 1, 2, 3, ..., and invalid arguments or tracker ids raise `ValueError`.
 
 The rules apply in this order:
 
@@ -721,9 +721,9 @@ The rules apply in this order:
 | Player or referee faster than 40 km/h | The position is omitted. Each one is compared with the last exported position of the same identity over the elapsed time, so one error does not remove the trail. |
 | Wrong first observation (players, referees) | The first reference is the earliest position that one of the next two observations agrees with; earlier ones are omitted. If none is confirmed, the first is kept. Positions out by the player limit take no part in this choice. |
 | More than 22 players in a frame | The limit applies to the players that pass the speed and start rules: the lowest confidence ones are omitted (ties: higher tracker id). Such a position is never a reference and is counted as `player_limit`, even if it also precedes the start. A referee observation turned into a player may lack a confidence, which counts as 0; an invalid value still raises `ValueError`. |
-| Player ids | Renumbered from 1 by first export. A tracker id keeps its number, also when it returns after a gap. Ids are never recycled: needing a 1000th player id raises `PlayerIdRangeError` and nothing is returned. Referees keep their tracker id and are exported from 1000. |
+| Player and referee ids | Players are renumbered densely from `1` by first export, up to `999_999` (`MAX_PLAYER_ID`, TA-125). A tracker id keeps its number, also when it returns after a gap. Ids are never recycled: needing a 1,000,000th player id raises `PlayerIdRangeError` and nothing is returned. Referees are renumbered densely from `0` by first export (also never recycled) and exported from `1_000_000` upward (`EXPORT_REFEREE_ID_BASE`). |
 
-Omissions are listed per frame in `FrameResult.discarded` (original tracker id, reason and entity type) and counted by reason and entity type in `ExportRulesReport`, whose `retyped` counts the observations whose type changed.
+Omissions are listed per frame in `FrameResult.discarded` (original tracker id, reason and entity type) and counted by reason and entity type in `ExportRulesReport`, which also records `player_ids` (original tracker id to `1..999_999`), `referee_ids` (original tracker id to exported referee id from `1_000_000`), and `retyped` (observations whose type changed).
 
 #### Why 15 frames
 
@@ -735,7 +735,7 @@ In the TA-55 BoT-SORT run on the 41.6 s clip, 59 of 331 person tracks lasted one
 - Two wrong positions that agree with each other within the first three observations of a player or referee are taken as the reference, even with a correct one between them.
 - A tracker id that moves to a distant person is omitted until the elapsed time makes the distance possible. One reused for a person of the other type is merged into the majority type.
 - Tracks that the tracker splits into pieces shorter than the threshold disappear, and a clip shorter than the threshold exports no players.
-- The id range is still too small for a full match: at the confirmed-track rate measured in TA-55, a clip of about 3 minutes would reach it and fail. This is an estimate from one clip, not a measured export.
+- The `1..999_999` player id range (TA-125) holds a full 90-minute match without hitting `PlayerIdRangeError` (projecting ~26k player tracks on detector A or ~6k on detector C + cross-class NMS), while `validate_output.py` remains backwards-compatible with legacy v1 files (`referee >= 1000`) and enforces global type uniqueness per id. Track fragmentation itself is not merged at this stage.
 - The type vote does not cover a tracker id that alternates between person and ball.
 
 ### Coordinate units (TA-43)
