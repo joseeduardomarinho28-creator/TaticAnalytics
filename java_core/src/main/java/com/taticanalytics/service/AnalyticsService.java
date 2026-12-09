@@ -163,16 +163,22 @@ public class AnalyticsService {
     // 2. BALL POSSESSION (Player and Team level)
     // =====================================================================
 
+    public Map<Integer, Double> calculatePossessionTimePerPlayer(
+            List<FrameData> frames, double radiusMeters, double confirmationSeconds) {
+        return playerPossessionStrategy.calculate(frames, MetricParams.forPossession(radiusMeters, confirmationSeconds));
+    }
+
     public Map<Integer, Double> calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters) {
-        return playerPossessionStrategy.calculate(frames, MetricParams.forPossession(radiusMeters));
+        return calculatePossessionTimePerPlayer(frames, radiusMeters, MatchConstants.POSSESSION_CONFIRMATION_SECONDS);
     }
 
     // OOP CONCEPT: Method Overloading
-    // We have two methods with the exact same name, but different parameters.
-    // This provides a convenient default. If the user doesn't specify a `radiusMeters`,
-    // we call the main method using the default constant.
+    // We have multiple methods with the exact same name, but different parameters.
+    // This provides a convenient default. If the user doesn't specify `radiusMeters` or `confirmationSeconds`,
+    // we call the main method using the default constants.
     public Map<Integer, Double> calculatePossessionTimePerPlayer(List<FrameData> frames) {
-        return calculatePossessionTimePerPlayer(frames, MatchConstants.BALL_CONTROL_RADIUS);
+        return calculatePossessionTimePerPlayer(
+                frames, MatchConstants.BALL_CONTROL_RADIUS, MatchConstants.POSSESSION_CONFIRMATION_SECONDS);
     }
 
     /**
@@ -188,15 +194,22 @@ public class AnalyticsService {
      *     own {@code calculate(frames, params)}
      */
     public Map<Integer, Double> calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters,
+                                                                 double confirmationSeconds,
                                                                  PossessionObserver observer) {
         Objects.requireNonNull(observer, "observer");
         // Exact class on purpose: `instanceof` would also accept a subclass and bypass its override.
         if (playerPossessionStrategy.getClass() == PossessionStrategy.class) {
             return ((PossessionStrategy) playerPossessionStrategy)
-                    .calculate(frames, MetricParams.forPossession(radiusMeters), observer);
+                    .calculate(frames, MetricParams.forPossession(radiusMeters, confirmationSeconds), observer);
         }
         throw new UnsupportedOperationException(
                 "The configured player possession strategy does not support per-calculation observers");
+    }
+
+    public Map<Integer, Double> calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters,
+                                                                 PossessionObserver observer) {
+        return calculatePossessionTimePerPlayer(
+                frames, radiusMeters, MatchConstants.POSSESSION_CONFIRMATION_SECONDS, observer);
     }
 
     /**
@@ -222,12 +235,18 @@ public class AnalyticsService {
 
     // Team possession uses the SAME algorithm as player possession (`PossessionStrategy`).
     // The only difference is the strategy object we ask: the one built with `perTeam()`.
+    public Map<Integer, Double> calculatePossessionTimePerTeam(
+            List<FrameData> frames, double radiusMeters, double confirmationSeconds) {
+        return teamPossessionStrategy.calculate(frames, MetricParams.forPossession(radiusMeters, confirmationSeconds));
+    }
+
     public Map<Integer, Double> calculatePossessionTimePerTeam(List<FrameData> frames, double radiusMeters) {
-        return teamPossessionStrategy.calculate(frames, MetricParams.forPossession(radiusMeters));
+        return calculatePossessionTimePerTeam(frames, radiusMeters, MatchConstants.POSSESSION_CONFIRMATION_SECONDS);
     }
 
     public Map<Integer, Double> calculatePossessionTimePerTeam(List<FrameData> frames) {
-        return calculatePossessionTimePerTeam(frames, MatchConstants.BALL_CONTROL_RADIUS);
+        return calculatePossessionTimePerTeam(
+                frames, MatchConstants.BALL_CONTROL_RADIUS, MatchConstants.POSSESSION_CONFIRMATION_SECONDS);
     }
 
     /**

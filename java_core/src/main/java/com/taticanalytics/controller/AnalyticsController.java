@@ -85,20 +85,26 @@ public class AnalyticsController {
     @GetMapping("/possession/players")
     public Map<Integer, Double> getPossessionPerPlayer(
             // SPRING ANNOTATION: `@RequestParam`
-            // Extracts values from the URL query string (e.g., /possession/players?radius=2.5).
+            // Extracts values from the URL query string (e.g., /possession/players?radius=2.5&confirmationSeconds=0.5).
             // `required = false` means the user doesn't HAVE to provide it.
             // LEARNING NOTE: Wrapper Class (`Double`)
-            // We use `Double` instead of the primitive `double` here. If the user doesn't provide the radius,
+            // We use `Double` instead of the primitive `double` here. If the user doesn't provide the parameter,
             // a `Double` can safely be `null`. A primitive `double` cannot be null and would cause a crash.
             @RequestParam(name = "radius", required = false) Double radius,
+            @RequestParam(name = "confirmationSeconds", required = false) Double confirmationSeconds,
             @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
         validateRadius(radius);
+        validateConfirmationSeconds(confirmationSeconds);
         List<FrameData> frames = framesFor(matchId);
 
         // JAVA CONCEPT: Method Overloading execution
+        if (confirmationSeconds != null) {
+            double r = (radius != null) ? radius : MatchConstants.BALL_CONTROL_RADIUS;
+            return analyticsService.calculatePossessionTimePerPlayer(frames, r, confirmationSeconds);
+        }
         if (radius != null) {
-            // User provided a custom radius, use the full method.
+            // User provided a custom radius, use the radius overload.
             return analyticsService.calculatePossessionTimePerPlayer(frames, radius);
         }
 
@@ -110,11 +116,17 @@ public class AnalyticsController {
     @GetMapping("/possession/teams")
     public Map<Integer, Double> getPossessionPerTeam(
             @RequestParam(name = "radius", required = false) Double radius,
+            @RequestParam(name = "confirmationSeconds", required = false) Double confirmationSeconds,
             @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
         validateRadius(radius);
+        validateConfirmationSeconds(confirmationSeconds);
         List<FrameData> frames = framesFor(matchId);
 
+        if (confirmationSeconds != null) {
+            double r = (radius != null) ? radius : MatchConstants.BALL_CONTROL_RADIUS;
+            return analyticsService.calculatePossessionTimePerTeam(frames, r, confirmationSeconds);
+        }
         if (radius != null) {
             return analyticsService.calculatePossessionTimePerTeam(frames, radius);
         }
@@ -169,6 +181,13 @@ public class AnalyticsController {
         if (radius != null && (!Double.isFinite(radius) || radius <= 0 || radius >= 50)) {
             throw new IllegalArgumentException(
                     "Parameter 'radius' must be a finite number strictly between 0 and 50 meters");
+        }
+    }
+
+    private static void validateConfirmationSeconds(Double confirmationSeconds) {
+        if (confirmationSeconds != null && (!Double.isFinite(confirmationSeconds) || confirmationSeconds < 0)) {
+            throw new IllegalArgumentException(
+                    "Parameter 'confirmationSeconds' must be a finite number greater than or equal to 0");
         }
     }
 

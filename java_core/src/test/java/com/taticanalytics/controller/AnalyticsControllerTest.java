@@ -247,6 +247,46 @@ public class AnalyticsControllerTest {
 
         verify(analyticsService).calculatePossessionTimePerTeam(frames, radius);
         verify(analyticsService, never()).calculatePossessionTimePerTeam(any());
+        verify(analyticsService, never()).calculatePossessionTimePerTeam(any(), anyDouble(), anyDouble());
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.0, 0.5, 2.5})
+    void shouldUseDefaultRadiusWhenOnlyConfirmationSecondsIsProvidedForTeams(double confirmationSeconds)
+            throws Exception {
+        List<FrameData> frames = new ArrayList<>();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePossessionTimePerTeam(
+                frames, MatchConstants.BALL_CONTROL_RADIUS, confirmationSeconds))
+                .thenReturn(Map.of(10, 4.0));
+
+        mockMvc.perform(get("/api/v1/analytics/possession/teams")
+                        .queryParam("confirmationSeconds", Double.toString(confirmationSeconds)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['10']").value(4.0));
+
+        verify(analyticsService).calculatePossessionTimePerTeam(
+                frames, MatchConstants.BALL_CONTROL_RADIUS, confirmationSeconds);
+        verify(analyticsService, never()).calculatePossessionTimePerTeam(any());
+        verify(analyticsService, never()).calculatePossessionTimePerTeam(any(), anyDouble());
+    }
+
+    @Test
+    void shouldForwardRadiusAndConfirmationSecondsWhenBothAreProvidedForTeams() throws Exception {
+        List<FrameData> frames = new ArrayList<>();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePossessionTimePerTeam(frames, 3.5, 0.75))
+                .thenReturn(Map.of(10, 5.0));
+
+        mockMvc.perform(get("/api/v1/analytics/possession/teams")
+                        .queryParam("radius", "3.5")
+                        .queryParam("confirmationSeconds", "0.75"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['10']").value(5.0));
+
+        verify(analyticsService).calculatePossessionTimePerTeam(frames, 3.5, 0.75);
+        verify(analyticsService, never()).calculatePossessionTimePerTeam(any());
+        verify(analyticsService, never()).calculatePossessionTimePerTeam(any(), anyDouble());
     }
 
     // =====================================================================
@@ -290,6 +330,46 @@ public class AnalyticsControllerTest {
 
         verify(analyticsService).calculatePossessionTimePerPlayer(frames, radius);
         verify(analyticsService, never()).calculatePossessionTimePerPlayer(any());
+        verify(analyticsService, never()).calculatePossessionTimePerPlayer(any(), anyDouble(), anyDouble());
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.0, 0.5, 2.5})
+    void shouldUseDefaultRadiusWhenOnlyConfirmationSecondsIsProvidedForPlayers(double confirmationSeconds)
+            throws Exception {
+        List<FrameData> frames = new ArrayList<>();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePossessionTimePerPlayer(
+                frames, MatchConstants.BALL_CONTROL_RADIUS, confirmationSeconds))
+                .thenReturn(Map.of(1, 6.0));
+
+        mockMvc.perform(get("/api/v1/analytics/possession/players")
+                        .queryParam("confirmationSeconds", Double.toString(confirmationSeconds)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['1']").value(6.0));
+
+        verify(analyticsService).calculatePossessionTimePerPlayer(
+                frames, MatchConstants.BALL_CONTROL_RADIUS, confirmationSeconds);
+        verify(analyticsService, never()).calculatePossessionTimePerPlayer(any());
+        verify(analyticsService, never()).calculatePossessionTimePerPlayer(any(), anyDouble());
+    }
+
+    @Test
+    void shouldForwardRadiusAndConfirmationSecondsWhenBothAreProvidedForPlayers() throws Exception {
+        List<FrameData> frames = new ArrayList<>();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePossessionTimePerPlayer(frames, 3.5, 0.75))
+                .thenReturn(Map.of(1, 7.0));
+
+        mockMvc.perform(get("/api/v1/analytics/possession/players")
+                        .queryParam("radius", "3.5")
+                        .queryParam("confirmationSeconds", "0.75"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['1']").value(7.0));
+
+        verify(analyticsService).calculatePossessionTimePerPlayer(frames, 3.5, 0.75);
+        verify(analyticsService, never()).calculatePossessionTimePerPlayer(any());
+        verify(analyticsService, never()).calculatePossessionTimePerPlayer(any(), anyDouble());
     }
 
     // =====================================================================
@@ -468,6 +548,22 @@ public class AnalyticsControllerTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"-0.001", "-1", "NaN", "Infinity", "-Infinity"})
+    void shouldRejectInvalidConfirmationSecondsForPlayersAndTeams(String confirmationSeconds) throws Exception {
+        for (String endpoint : List.of("players", "teams")) {
+            mockMvc.perform(get("/api/v1/analytics/possession/{endpoint}", endpoint)
+                            .queryParam("confirmationSeconds", confirmationSeconds))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.error").value("Bad Request"))
+                    .andExpect(jsonPath("$.message").value(
+                            "Parameter 'confirmationSeconds' must be a finite number greater than or equal to 0"));
+        }
+
+        verifyNoInteractions(matches, analyticsService);
+    }
+
+    @ParameterizedTest
     @CsvSource({
             "/player/7/heatmap, rows, abc, Integer",
             "/player/7/heatmap, rows, 2.5, Integer",
@@ -476,7 +572,9 @@ public class AnalyticsControllerTest {
             "/player/7/heatmap, fieldWidth, abc, Double",
             "/player/7/heatmap, fieldHeight, abc, Double",
             "/possession/players, radius, abc, Double",
-            "/possession/teams, radius, abc, Double"
+            "/possession/teams, radius, abc, Double",
+            "/possession/players, confirmationSeconds, abc, Double",
+            "/possession/teams, confirmationSeconds, abc, Double"
     })
     void shouldKeepTypeMismatchResponseForUnconvertibleParameters(
             String endpoint, String parameter, String value, String type) throws Exception {
@@ -583,6 +681,10 @@ public class AnalyticsControllerTest {
         PlayerStats expectedStats = realService.calculatePlayerStats(cliFrames, 1);
         Map<Integer, Double> expectedPlayerPossession = realService.calculatePossessionTimePerPlayer(cliFrames);
         Map<Integer, Double> expectedTeamPossession = realService.calculatePossessionTimePerTeam(cliFrames);
+        Map<Integer, Double> expectedImmediatePlayerPossession = realService.calculatePossessionTimePerPlayer(
+                cliFrames, MatchConstants.BALL_CONTROL_RADIUS, 0.0);
+        Map<Integer, Double> expectedImmediateTeamPossession = realService.calculatePossessionTimePerTeam(
+                cliFrames, MatchConstants.BALL_CONTROL_RADIUS, 0.0);
         int expectedEntityCount = realService.listEntities(cliFrames).size();
 
         MockMvc realMvc = MockMvcBuilders
@@ -595,15 +697,28 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.totalDistance").value(expectedStats.getTotalDistance()))
                 .andExpect(jsonPath("$.maxSpeed").value(expectedStats.getMaxSpeed()));
 
+        // Each stint in tracking_sample.json is shorter than the 0.5 s default confirmation window,
+        // so both CLI and REST return an empty map by default and the full totals at confirmationSeconds=0.
+        assertTrue(expectedPlayerPossession.isEmpty());
+        assertTrue(expectedTeamPossession.isEmpty());
+
         realMvc.perform(get("/api/v1/analytics/possession/players"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$['1']").value(expectedPlayerPossession.get(1)))
-                .andExpect(jsonPath("$['5']").value(expectedPlayerPossession.get(5)));
+                .andExpect(jsonPath("$.length()").value(0));
 
         realMvc.perform(get("/api/v1/analytics/possession/teams"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$['1']").value(expectedTeamPossession.get(1)))
-                .andExpect(jsonPath("$['2']").value(expectedTeamPossession.get(2)));
+                .andExpect(jsonPath("$.length()").value(0));
+
+        realMvc.perform(get("/api/v1/analytics/possession/players").queryParam("confirmationSeconds", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['1']").value(expectedImmediatePlayerPossession.get(1)))
+                .andExpect(jsonPath("$['5']").value(expectedImmediatePlayerPossession.get(5)));
+
+        realMvc.perform(get("/api/v1/analytics/possession/teams").queryParam("confirmationSeconds", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['1']").value(expectedImmediateTeamPossession.get(1)))
+                .andExpect(jsonPath("$['2']").value(expectedImmediateTeamPossession.get(2)));
 
         realMvc.perform(get("/api/v1/analytics/players"))
                 .andExpect(status().isOk())

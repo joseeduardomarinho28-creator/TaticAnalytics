@@ -30,6 +30,12 @@ public final class MatchConstants {
     // Maximum distance in meters a player can be from the ball to be credited with control/possession
     public static final double BALL_CONTROL_RADIUS = 2.0;
 
+    // TA-127: Minimum continuous time in seconds a player (or team, in team possession mode) must keep
+    // the ball within BALL_CONTROL_RADIUS across consecutive IN_PLAY frames before possession is
+    // confirmed. Zero reproduces immediate single-frame switching. Provisional default, to be tuned
+    // with the real match clip.
+    public static final double POSSESSION_CONFIRMATION_SECONDS = 0.5;
+
     // Default resolution/granularity for spatial heatmaps (10 rows, 15 columns of grid cells)
     public static final int DEFAULT_GRID_ROWS = 10;
     public static final int DEFAULT_GRID_COLS = 15;

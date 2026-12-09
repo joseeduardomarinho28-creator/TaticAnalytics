@@ -36,6 +36,10 @@ import com.taticanalytics.service.event.PossessionObserver;
 // Events carry player IDs, regardless of how the strategy groups possession time.
 public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer, Double>> {
 
+    // Rounding tolerance so cumulative floating-point timestamp steps (e.g. five 0.1 s frames = 0.5 s)
+    // do not miss an exact confirmation boundary by ~1e-16.
+    private static final double ROUNDING_TOLERANCE_SECONDS = 1e-9;
+
     // `final`: set once in the constructor and never changed afterwards.
     private final Function<Player, Integer> keyExtractor;
 
@@ -100,79 +104,152 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
      * @param observer receiver for this calculation, or {@code null} for none
      */
     public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params, PossessionObserver observer) {
+        Objects.requireNonNull(params, "params");
 
-        // The old methods received the radius as a parameter. Now it arrives packed in `params`.
+        // The old methods received the radius as a parameter. Now it arrives packed in `params`,
+        // together with the minimum confirmation time in seconds (TA-127).
         double radiusMeters = params.radiusMeters();
+        double confirmationSeconds = params.confirmationSeconds();
+        if (!Double.isFinite(confirmationSeconds) || confirmationSeconds < 0.0) {
+            throw new IllegalArgumentException(
+                    "Parameter 'confirmationSeconds' must be a finite number greater than or equal to 0");
+        }
+        boolean immediateSwitch = confirmationSeconds == 0.0;
+        double confirmationThreshold = confirmationSeconds
+                - Math.min(ROUNDING_TOLERANCE_SECONDS, confirmationSeconds * 1e-6);
 
         Map<Integer, Double> possessionMap = new HashMap<>();
 
-        Integer currentPossessionKey = null;
-        Integer previousPlayerId = null;
+        // TA-127 state machine:
+        // - `confirmedKey` / `confirmedPlayerId`: the currently confirmed possessor (null = nobody).
+        // - `pendingKey` / `pendingSeconds`: a candidate key (player id in per-player mode, team id in
+        //   per-team mode) accumulating consecutive IN_PLAY time within `radiusMeters`.
+        //   While a candidate is pending, intervals are buffered in `pendingSeconds` (neither the previous
+        //   possessor nor the unconfirmed candidate receives time immediately). If the candidate reaches
+        //   `confirmationSeconds`, it is confirmed and credited with `pendingSeconds`; otherwise `pendingSeconds`
+        //   is discarded so possession is never invented.
+        // - Missing ball, non-IN_PLAY status, or a frame/timestamp gap breaks continuity and clears both
+        //   pending and confirmed possession (with `confirmationSeconds == 0`, an observed player on a post-gap
+        //   frame re-confirms immediately on that same frame, reproducing the exact legacy behavior).
+        Integer confirmedKey = null;
+        Integer confirmedPlayerId = null;
+        Integer lastReportedPlayerId = null;
+
+        Integer pendingKey = null;
+        double pendingSeconds = 0.0;
+
         double previousTimestamp = 0.0;
         int previousFrameId = -1;
-            
+
         for (FrameData frame : frames) {
+            boolean hasPrevious = previousFrameId != -1;
+            boolean consecutiveFrame = hasPrevious && ((long) frame.getFrameId() - previousFrameId) == 1L;
+            double deltaTime = hasPrevious ? frame.getTimestamp() - previousTimestamp : 0.0;
+            boolean positiveDelta = consecutiveFrame && Double.isFinite(deltaTime) && deltaTime > 0.0;
+            boolean brokenContinuity = hasPrevious && (!consecutiveFrame || !Double.isFinite(deltaTime) || deltaTime < 0.0);
+
             Ball ball = frame.getGameStatus() == GameStatus.IN_PLAY ? findBall(frame) : null;
+            Player observedPlayer = null;
 
-            Player newPossessor = null;
-
-            if (ball != null) {
-
-                // LOGIC CONCEPT: Avoiding "Future Bias"
-                // This is a subtle but critical piece of logic.
-                // We calculate `deltaTime` since the last frame. But who gets credit for that time?
-                // The player or team that had the ball in the PAST (`currentPossessionKey`).
-                // We MUST award the time BEFORE we update the state to the new possessor. 
-                // If we check who has the ball now, and award them the past 1 second of time, 
-                // we are predicting the future, which ruins the analytics.
-                if ((previousFrameId != -1) && (frame.getFrameId() - previousFrameId) == 1) {
-                    double deltaTime = frame.getTimestamp() - previousTimestamp;
-
-                    if (currentPossessionKey != null && deltaTime > 0.0) {
-                        // JAVA CONCEPT: Map.merge()
-                        // Start at deltaTime when the key has no accumulated time yet.
-                        possessionMap.merge(currentPossessionKey, deltaTime, Double::sum);
-                    }
-                }
-                
-                // Now that the past time is accounted for, who has the ball RIGHT NOW?
+            if (ball == null) {
+                // Stoppage (OUT_OF_PLAY / HALF_TIME) or missing ball: do not credit the interval ending here,
+                // discard any unconfirmed candidate, and clear active possession.
+                pendingKey = null;
+                pendingSeconds = 0.0;
+                confirmedKey = null;
+                confirmedPlayerId = null;
+            } else {
                 ClosestPlayerResult closestResult = findClosestPlayer(frame, ball);
-                
-                // Check if the closest player is within the acceptable control radius
                 if (closestResult.player() != null && closestResult.distance() <= radiusMeters) {
-                    newPossessor = closestResult.player();
+                    observedPlayer = closestResult.player();
+                }
+                Integer observedKey = observedPlayer == null ? null : keyExtractor.apply(observedPlayer);
+
+                if (brokenContinuity) {
+                    // A frame gap or backwards/non-finite timestamp breaks temporal continuity:
+                    // never credit the gap interval and discard prior pending/confirmed state.
+                    pendingKey = null;
+                    pendingSeconds = 0.0;
+                    confirmedKey = null;
+                    confirmedPlayerId = null;
+                } else if (positiveDelta && confirmedKey != null && pendingKey == null) {
+                    // LOGIC CONCEPT: Avoiding "Future Bias"
+                    // Credit the elapsed time since the previous frame to the confirmed possessor that
+                    // actually held the ball at the previous frame, BEFORE updating state for this frame.
+                    // When `pendingKey != null`, the previous frame belonged to an unconfirmed candidate,
+                    // so we hold that interval for the candidate rather than crediting the old possessor.
+                    possessionMap.merge(confirmedKey, deltaTime, Double::sum);
+                }
+
+                if (observedPlayer == null || observedKey == null) {
+                    // Loose ball (visible and IN_PLAY, nobody within radius): clear pending and confirmed possession.
+                    pendingKey = null;
+                    pendingSeconds = 0.0;
+                    confirmedKey = null;
+                    confirmedPlayerId = null;
+                } else if (immediateSwitch) {
+                    // confirmationSeconds == 0: reproduce immediate single-frame switching.
+                    pendingKey = null;
+                    pendingSeconds = 0.0;
+                    confirmedKey = observedKey;
+                    confirmedPlayerId = observedPlayer.getId();
+                } else if (Objects.equals(observedKey, confirmedKey)) {
+                    // Confirmed possessor kept (or immediately regained after an unconfirmed deflection) the ball.
+                    // In per-team mode, a pass between teammates keeps the same team key without resetting.
+                    pendingKey = null;
+                    pendingSeconds = 0.0;
+                    confirmedPlayerId = observedPlayer.getId();
+                } else if (Objects.equals(observedKey, pendingKey)) {
+                    // Same candidate remains within radius on a consecutive frame (teammate hand-off in per-team mode
+                    // keeps the same team key and continues accumulating).
+                    if (positiveDelta) {
+                        pendingSeconds += deltaTime;
+                    }
+                    if (pendingSeconds > 0.0 && pendingSeconds >= confirmationThreshold) {
+                        possessionMap.merge(pendingKey, pendingSeconds, Double::sum);
+                        confirmedKey = pendingKey;
+                        confirmedPlayerId = observedPlayer.getId();
+                        pendingKey = null;
+                        pendingSeconds = 0.0;
+                    }
+                } else {
+                    // New candidate starts accumulating confirmation time; any previous unconfirmed candidate is dropped.
+                    pendingKey = observedKey;
+                    pendingSeconds = 0.0;
                 }
             }
 
-            currentPossessionKey = newPossessor == null ? null : keyExtractor.apply(newPossessor);
-            Integer newPlayerId = newPossessor == null ? null : newPossessor.getId();
-
-            // A loose, missing or out-of-play ball has no possessor. Report entry to and exit from that state
-            // so the timeline captures when a player loses control and when play resumes with possession.
-            if (!Objects.equals(previousPlayerId, newPlayerId) && (observer != null || !observers.isEmpty())) {
+            // A loose, missing, out-of-play ball or interrupted run has no confirmed possessor. Report confirmed
+            // transitions at the frame where they take effect so the timeline follows the same confirmation rule.
+            if (!Objects.equals(lastReportedPlayerId, confirmedPlayerId) && (observer != null || !observers.isEmpty())) {
+                Integer teamId = confirmedPlayerId == null ? null : observedPlayer.getTeamId();
                 PossessionChangeEvent event = new PossessionChangeEvent(
                         frame.getFrameId(),
                         frame.getTimestamp(),
-                        previousPlayerId,
-                        newPlayerId,
-                        newPossessor == null ? null : newPossessor.getTeamId());
-                // The loop walks a snapshot of the subscriptions, so we note whether THIS delivery
-                // already reached the local observer, even if it unsubscribes while being called.
-                boolean reachedLocalObserver = false;
-                for (PossessionObserver subscriber : observers) {
-                    reachedLocalObserver |= subscriber == observer;
-                    subscriber.onPossessionChange(event);
-                }
-                if (observer != null && !reachedLocalObserver) {
-                    observer.onPossessionChange(event);
-                }
+                        lastReportedPlayerId,
+                        confirmedPlayerId,
+                        teamId);
+                notifyObservers(event, observer);
             }
-            previousPlayerId = newPlayerId;
+            lastReportedPlayerId = confirmedPlayerId;
 
             previousFrameId = frame.getFrameId();
             previousTimestamp = frame.getTimestamp();
         }
         return possessionMap;
+    }
+
+    private void notifyObservers(PossessionChangeEvent event, PossessionObserver localObserver) {
+        // The loop walks a snapshot of the subscriptions, so we note whether THIS delivery
+        // already reached the local observer, even if it unsubscribes while being called.
+        boolean reachedLocalObserver = false;
+        for (PossessionObserver subscriber : observers) {
+            reachedLocalObserver |= subscriber == localObserver;
+            subscriber.onPossessionChange(event);
+        }
+        if (localObserver != null && !reachedLocalObserver) {
+            localObserver.onPossessionChange(event);
+        }
     }
 
     // =====================================================================

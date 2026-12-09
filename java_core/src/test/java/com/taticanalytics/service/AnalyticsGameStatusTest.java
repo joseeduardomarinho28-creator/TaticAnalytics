@@ -39,14 +39,22 @@ class AnalyticsGameStatusTest {
         assertEquals(7.0, stats.getTotalDistance());
         assertEquals(8.0, stats.getMaxSpeed());
         assertEquals(1.75, analytics.generatePlayerHeatmap(frames, 7, 1, 1, 105, 68).getGrid()[0][0]);
-        assertEquals(Map.of(7, 1.25), analytics.calculatePossessionTimePerPlayer(frames, 2.0, timeline));
-        assertEquals(Map.of(1, 1.25), analytics.calculatePossessionTimePerTeam(frames));
+        // Default 0.5 s confirmation: frames 1-2 (0.5 s) and 5-6 (0.5 s) confirm; frames 8 (single) and 11-12 (0.25 s) do not.
+        assertEquals(Map.of(7, 1.0), analytics.calculatePossessionTimePerPlayer(frames, 2.0, timeline));
+        assertEquals(Map.of(1, 1.0), analytics.calculatePossessionTimePerTeam(frames));
         assertEquals(1.75, analytics.calculateBallInPlaySeconds(frames));
 
         var events = timeline.getEvents();
-        assertEquals(List.of(1, 3, 5, 7, 8, 9, 11), events.stream().map(PossessionChangeEvent::frameId).toList());
+        assertEquals(List.of(2, 3, 6, 7), events.stream().map(PossessionChangeEvent::frameId).toList());
         assertNull(events.get(1).newPlayerId());
         assertNull(events.get(3).newPlayerId());
+
+        // With confirmationSeconds = 0.0, immediate switching preserves every in-play segment including 0.25 s.
+        PossessionTimelineObserver immediateTimeline = new PossessionTimelineObserver();
+        assertEquals(Map.of(7, 1.25), analytics.calculatePossessionTimePerPlayer(frames, 2.0, 0.0, immediateTimeline));
+        assertEquals(Map.of(1, 1.25), analytics.calculatePossessionTimePerTeam(frames, 2.0, 0.0));
+        assertEquals(List.of(1, 3, 5, 7, 8, 9, 11),
+                immediateTimeline.getEvents().stream().map(PossessionChangeEvent::frameId).toList());
     }
 
     @Test
