@@ -1,0 +1,204 @@
+"""Shared CLI parser and entrypoint for the end-to-end CV pipeline (TA-63)."""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from config import ConfigError, PipelineConfig, load_config
+from exporter import ExportContractError
+from main import VideoInspectionError
+from pipeline import DEFAULT_IMGSZ, run_pipeline
+from pipeline_checkpoint import DEFAULT_BATCH_SIZE, DEFAULT_DEVICE
+from pitch_filter import BALL_POLICY_GROUND_MARGIN, VALID_BALL_POLICIES
+from track_video import DEFAULT_TRACKER, _parse_ignore_rect, load_ultralytics_detector
+from video_io import FrameMask
+
+
+def add_pipeline_arguments(
+    parser: argparse.ArgumentParser, *, output_required: bool = True
+) -> None:
+    """Attach the shared end-to-end pipeline CLI flags to an argument parser."""
+    parser.add_argument(
+        "--output",
+        type=Path,
+        required=output_required,
+        help="Destination tracking JSON (v1 contract)",
+    )
+    parser.add_argument(
+        "--calibration",
+        type=Path,
+        required=output_required,
+        help="TA-121 keyframe calibration folder/manifest.json or TA-109 camera_calibration.json",
+    )
+    parser.add_argument("--config", type=Path, help="Pipeline configuration JSON")
+    parser.add_argument("--model", help="Person/football weights (overrides weights.person)")
+    parser.add_argument("--ball-model", help="Dedicated ball weights (overrides weights.ball)")
+    parser.add_argument(
+        "--tracker", default=DEFAULT_TRACKER, help="Tracker YAML (default BoT-SORT)"
+    )
+    parser.add_argument("--imgsz", type=int, default=DEFAULT_IMGSZ, help="Inference image size")
+    parser.add_argument("--conf", type=float, help="Detector confidence floor override")
+    parser.add_argument(
+        "--device",
+        default=DEFAULT_DEVICE,
+        help="Inference device: auto (GPU if available), cpu, cuda:0, mps",
+    )
+    parser.add_argument("--roi", help="Useful frame region: LEFT,TOP,RIGHT,BOTTOM")
+    parser.add_argument(
+        "--ignore-rect",
+        "--ignore",
+        dest="ignore_rect",
+        action="append",
+        default=[],
+        help="Static UI overlay to mask: LEFT,TOP,RIGHT,BOTTOM (repeatable)",
+    )
+    parser.add_argument("--pitch-margin", type=float, help="Override pitch.margin_metres")
+    parser.add_argument(
+        "--ball-policy",
+        choices=sorted(VALID_BALL_POLICIES),
+        default=BALL_POLICY_GROUND_MARGIN,
+        help="Ball pitch-filter policy (default: ground_margin)",
+    )
+    parser.add_argument(
+        "--min-player-trail-frames",
+        type=int,
+        help="Override export.min_player_trail_frames",
+    )
+    parser.add_argument(
+        "--max-frames",
+        type=int,
+        help="Optional cap on processed frames (e.g. 60-90 for quick local CPU verification)",
+    )
+    parser.add_argument(
+        "--work-dir",
+        type=Path,
+        help="Directory for calibration cache, batch checkpoints and progress.json",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=DEFAULT_BATCH_SIZE,
+        help=(
+            f"Frames per saved checkpoint batch when --work-dir is set "
+            f"(default {DEFAULT_BATCH_SIZE})"
+        ),
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from completed calibration and batch checkpoints in --work-dir",
+    )
+    parser.add_argument("--summary-json", type=Path, help="Write detailed pipeline summary JSON")
+    parser.add_argument(
+        "--write-calibration-video",
+        action="store_true",
+        help="Also render camera_motion verification.mp4 when calibrating from keyframes",
+    )
+    parser.add_argument(
+        "--progress-every",
+        type=int,
+        default=25,
+        help="Print progress to stderr every N frames (0 disables)",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run the end-to-end TaticAnalytics CV pipeline to produce tracking JSON v1."
+    )
+    parser.add_argument("--video", required=True, type=Path, help="Path to the input video")
+    add_pipeline_arguments(parser, output_required=True)
+    return parser
+
+
+def run_from_args(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    *,
+    detector_factory: Callable[[str], Any] = load_ultralytics_detector,
+) -> int:
+    try:
+        config = load_config(args.config) if args.config else PipelineConfig()
+    except ConfigError as error:
+        parser.error(str(error))
+
+    if args.calibration is None:
+        parser.error("--calibration is required when running the end-to-end pipeline (--output)")
+    if not str(args.tracker).strip() or args.imgsz <= 0 or args.progress_every < 0:
+        parser.error("Invalid --tracker, --imgsz, or --progress-every")
+    if args.conf is not None and (not math.isfinite(args.conf) or not 0.0 <= args.conf <= 1.0):
+        parser.error("--conf must be finite and in [0, 1]")
+    if args.pitch_margin is not None and (
+        not math.isfinite(args.pitch_margin) or args.pitch_margin < 0.0
+    ):
+        parser.error("--pitch-margin must be finite and non-negative")
+    if args.max_frames is not None and args.max_frames < 1:
+        parser.error("--max-frames must be a positive integer")
+    if args.min_player_trail_frames is not None and args.min_player_trail_frames < 1:
+        parser.error("--min-player-trail-frames must be a positive integer")
+    if args.batch_size < 1:
+        parser.error("--batch-size must be a positive integer")
+    if args.resume and args.work_dir is None:
+        parser.error("--resume requires --work-dir")
+
+    try:
+        roi = _parse_ignore_rect(args.roi) if args.roi else None
+        ignored = tuple(_parse_ignore_rect(raw) for raw in args.ignore_rect)
+        frame_mask = FrameMask.from_rects(roi, ignored)
+        summary = run_pipeline(
+            args.video,
+            args.calibration,
+            args.output,
+            detector_factory=detector_factory,
+            config=config,
+            config_path=args.config,
+            model_path=args.model,
+            ball_model_path=args.ball_model,
+            tracker=args.tracker,
+            imgsz=args.imgsz,
+            conf=args.conf,
+            device=args.device,
+            frame_mask=frame_mask,
+            pitch_margin_metres=args.pitch_margin,
+            ball_policy=args.ball_policy,
+            min_player_trail_frames=args.min_player_trail_frames,
+            max_frames=args.max_frames,
+            work_dir=args.work_dir,
+            batch_size=args.batch_size,
+            resume=args.resume,
+            summary_json=args.summary_json,
+            write_calibration_video=args.write_calibration_video,
+            progress_every=args.progress_every,
+        )
+    except (
+        VideoInspectionError,
+        ExportContractError,
+        ConfigError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        ImportError,
+    ) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 2
+    print(summary.format())
+    return 0
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    detector_factory: Callable[[str], Any] = load_ultralytics_detector,
+) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return run_from_args(args, parser, detector_factory=detector_factory)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
