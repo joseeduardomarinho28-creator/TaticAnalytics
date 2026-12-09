@@ -17,6 +17,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -31,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,6 +83,7 @@ class MatchUploadIntegrationTest {
     void reportsMalformedUploadsAndUnknownMatchIds() throws IOException {
         assertError(upload("{"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload("{\"frames\":[{\"frame_id\":1}]}"), HttpStatus.BAD_REQUEST, "JSON");
+        assertError(upload("{\"frames\":[],\"frames\":[]}"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload(fixture() + " {}"), HttpStatus.BAD_REQUEST, "JSON");
         assertError(upload(""), HttpStatus.BAD_REQUEST, "JSON");
         assertError(uploadBytes(new byte[] {'{', (byte) 0xFF, (byte) 0xFE, '}'}), HttpStatus.BAD_REQUEST, "JSON");
@@ -101,13 +104,25 @@ class MatchUploadIntegrationTest {
     }
 
     @Test
-    void returnsJsonForBothMultipartLimits() {
-        assertError(upload("x".repeat(65 * 1024)), HttpStatus.PAYLOAD_TOO_LARGE, "limite");
+    void returnsJsonForBothMultipartLimits() throws IOException {
+        String json = "{\"frames\": [{\"frame_id\": 1, \"timestamp\": 0.033}]}";
+        String atFileLimit = json + " ".repeat(64 * 1024 - json.length());
+        assertEquals(0, getOk("/players?matchId=" + uploadMatch(atFileLimit)).size());
+        assertError(upload(atFileLimit + " "), HttpStatus.PAYLOAD_TOO_LARGE, "limite");
 
         MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
         parts.add("file", file("x".repeat(50 * 1024)));
         parts.add("attachment", file("x".repeat(50 * 1024)));
         assertError(postMultipart(parts), HttpStatus.PAYLOAD_TOO_LARGE, "limite");
+    }
+
+    @Test
+    void rejectsCompressedJsonParts() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+            gzip.write(fixture().getBytes(StandardCharsets.UTF_8));
+        }
+        assertError(uploadBytes(bytes.toByteArray()), HttpStatus.BAD_REQUEST, "JSON");
     }
 
     @Test
@@ -157,7 +172,8 @@ class MatchUploadIntegrationTest {
         for (int index = 0; index < 4; index++) {
             matchIds.add(uploadMatch(fixture));
         }
-        assertError(upload("{"), HttpStatus.BAD_REQUEST, "JSON");
+        assertError(upload(fixture().replaceFirst("}\\s*$", ", \"unexpected\": true}")),
+                HttpStatus.BAD_REQUEST, "JSON");
         for (String matchId : matchIds) {
             assertEquals(81, getOk("/players?matchId=" + matchId).get(1).path("id").asInt());
         }

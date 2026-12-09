@@ -1000,6 +1000,70 @@ public class JsonFrameParserTest {
             "Mid-stream I/O failure must remain a plain IOException, not InvalidTrackingDataException");
     }
 
+    @Test
+    void rejectsDuplicateRootFramesEvenWhenBothArraysAreValid() {
+        String json = """
+            {"frames": [], "frames": [{"frame_id": 1, "timestamp": 0.04}]}
+            """;
+        var failure = assertThrows(InvalidTrackingDataException.class,
+            () -> new JsonFrameParser().parseUpload(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8))));
+
+        assertTrue(failure.getMessage().contains("duplicate \"frames\" field"), failure::getMessage);
+    }
+
+    @Test
+    void reportsTheFirstFatalErrorEncounteredAcrossFrames() {
+        JsonFrameParser parser = new JsonFrameParser();
+        String missingTimestamp = """
+            {"frame_id": 1}
+            """;
+        String unexpectedField = """
+            {"frame_id": 2, "timestamp": 0.08, "unexpected": true}
+            """;
+        String missingFirst = "{\"frames\": [" + missingTimestamp + ", " + unexpectedField + "]}";
+        String unexpectedFirst = "{\"frames\": [" + unexpectedField + ", " + missingTimestamp + "]}";
+
+        var missingTimestampFailure = assertThrows(InvalidTrackingDataException.class,
+            () -> parser.parseUpload(new ByteArrayInputStream(missingFirst.getBytes(StandardCharsets.UTF_8))));
+        var unexpectedFieldFailure = assertThrows(InvalidTrackingDataException.class,
+            () -> parser.parseUpload(new ByteArrayInputStream(unexpectedFirst.getBytes(StandardCharsets.UTF_8))));
+
+        assertTrue(missingTimestampFailure.getMessage().contains("missing the required field \"timestamp\""),
+            missingTimestampFailure::getMessage);
+        assertTrue(unexpectedFieldFailure.getMessage().contains("unexpected"), unexpectedFieldFailure::getMessage);
+        assertInstanceOf(UnrecognizedPropertyException.class, unexpectedFieldFailure.getCause());
+    }
+
+    @Test
+    void validatesEachFrameBeforeReadingTheRestOfTheUpload() {
+        byte[] prefix = "{\"frames\":[{\"frame_id\":1},".getBytes(StandardCharsets.UTF_8);
+        InputStream input = new InputStream() {
+            private int offset;
+
+            @Override
+            public int read() {
+                if (offset == prefix.length) {
+                    throw new AssertionError("The parser should reject frame 1 before reading the next frame");
+                }
+                return prefix[offset++] & 0xFF;
+            }
+
+            @Override
+            public int read(byte[] bytes, int start, int length) {
+                int count = Math.min(length, prefix.length - offset);
+                if (count == 0) {
+                    throw new AssertionError("The parser should reject frame 1 before reading the next frame");
+                }
+                System.arraycopy(prefix, offset, bytes, start, count);
+                offset += count;
+                return count;
+            }
+        };
+
+        var failure = assertThrows(InvalidTrackingDataException.class, () -> new JsonFrameParser().parseUpload(input));
+        assertTrue(failure.getMessage().contains("\"timestamp\""), failure::getMessage);
+    }
+
     private static void writeJarEntry(JarOutputStream jos, String name, String content) throws IOException {
         jos.putNextEntry(new JarEntry(name));
         jos.write(content.getBytes(StandardCharsets.UTF_8));
