@@ -409,9 +409,11 @@ tentativas não desenhadas).
   deduplicação entre classes.
 - **Detector de bola dedicado (`weights.ball`):** na TA-55 `track_video.py` usava
   apenas o modelo principal; o modelo dedicado entrou na TA-56 (seção abaixo).
-- Também ficam fora desta etapa a filtragem de pessoas fora do campo (TA-108),
-  a renumeração de IDs (feita depois, nas regras da TA-122) e a exportação do JSON
-  do contrato v1. A bola nunca é interpolada (TA-56).
+- A filtragem de detecções fora do campo entrou na TA-108 (pré-tracker em
+  `track_video.py` e `team_classifier.py`, e pré-seleção nos candidatos de bola;
+  seção abaixo). Ficam fora desta etapa a renumeração de IDs (feita depois, nas
+  regras da TA-122) e a exportação do JSON do contrato v1. A bola nunca é
+  interpolada (TA-56).
 
 A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
 declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
@@ -648,13 +650,16 @@ sem o filtro de campo da TA-108 e a integração ponta a ponta da TA-63.
 - Custo: ~10–11 s/quadro em CPU em processo único com 8 ladrilhos sobrepostos (contra
   ~0,2–0,3 s do `yolo26n`); o clipe inteiro leva horas sem GPU. O custo extra é só do
   modelo de bola; o dos jogadores é separado.
-- A integração da trilha dedicada ao JSON contratual final (`entities` em `exporter.py`)
-  e a ligação ao filtro de campo da TA-108 são parte da **TA-63** e ainda não estão
-  conectadas na CLI de `track_video.py`.
-- Sem um `ball_candidate_filter` externo (TA-108), `track_video` ainda escolhe o maior
-  escore que passa na `FrameMask`, podendo selecionar uma bola reserva fora das linhas;
-  com a TA-108 conectada, o filtro de campo atua antes da escolha sobre todos os
-  candidatos. Chuteiras brancas, marca do pênalti e jogadores caídos com caixa ≤ 17 px
+- A ligação do detector dedicado de bola ao filtro de campo da TA-108 já está
+  conectada na CLI e na API de `track_video.py` via `--calibration` (gancho
+  `ball_candidate_filter`, rodando antes da escolha); a integração da trilha
+  dedicada ao JSON contratual final (`entities` em `exporter.py`) faz parte da
+  **TA-63** e permanece pendente.
+- Sem `--calibration` (TA-108) nem `ball_candidate_filter` externo, `track_video`
+  escolhe o maior escore que passa na `FrameMask`, podendo selecionar uma bola
+  reserva fora das linhas; com `--calibration`, o filtro de campo atua antes da
+  escolha sobre todos os candidatos e omite a bola em quadros sem calibração.
+  Chuteiras brancas, marca do pênalti e jogadores caídos com caixa ≤ 17 px
   continuam podendo gerar falsos positivos dentro do campo.
 - Bola atrás de jogador ou muito borrada não é detectada; é exatamente o caso omitido.
 - Tamanho máximo de caixa depende da distância da câmera; para outro enquadramento
@@ -968,56 +973,86 @@ margem configurável `pitch.margin_metres` (`src/config.py` e
 
 **Regras aplicadas:**
 
-- **Âncora e projeção:** pessoas (`person`, `player`, `goalkeeper`, `referee`)
-  usam o ponto dos pés `((x1 + x2) / 2, y2)`; bolas (`ball`, `sports ball`)
-  usam o centro da caixa `((x1 + x2) / 2, (y1 + y2) / 2)`. Cada âncora passa por
+- **Âncora, limites da imagem e projeção:** pessoas (`person`, `player`,
+  `goalkeeper`, `referee`) usam o ponto dos pés `((x1 + x2) / 2, y2)`; bolas
+  (`ball`, `sports ball`) usam o centro da caixa `((x1 + x2) / 2, (y1 + y2) / 2)`.
+  Qualquer âncora fora dos limites da imagem calibrada
+  `[0, lens.width] × [0, lens.height]` é rejeitada inclusive em chamadas diretas
+  à API e sob `ball_policy="keep_in_frame"`. Cada âncora válida passa por
   `calibration.lens.undistort` antes da homografia do quadro. Pontos sobre ou
   acima da linha do horizonte (profundidade projetiva com sinal oposto ao do
   plano do gramado) são descartados como fora do campo para impedir que
   torcedores na arquibancada projetem de volta para dentro de `[0, 105] × [0, 68]`.
-- **Margem e limitação (*clamp*):** aceita `-m ≤ x ≤ 105 + m` e
-  `-m ≤ y ≤ 68 + m`. Coordenadas dentro da margem mas fora de
-  `[0, 105] × [0, 68]` são limitadas (*clamp*) aos limites do campo antes da
-  exportação (`clamp_to_pitch` / `tracks_to_frame_observation`). O filtro decide
-  apenas se a detecção pertence ao campo; não classifica jogador vs árbitro
-  (árbitros assistentes próximos à linha lateral permanecem quando caem dentro
-  da margem).
+- **Ordem no pipeline (pré-tracker e pré-seleção de bola):** em `track_video.py`
+  e `team_classifier.py`, detectores Ultralytics recebem um gancho no início de
+  `on_predict_postprocess_end` (`stage = "pre_tracker"`) que remove detecções
+  fora do campo e esvazia quadros sem calibração **antes** da associação do
+  BoT-SORT/ByteTrack e antes do ajuste de cores/classificação de times (detectores
+  injetados sem `callbacks`, como dublês de teste, usam o fallback
+  `stage = "post_tracker"` em `extract_tracks`). Para a bola dedicada (TA-56), o
+  filtro é ligado ao gancho `ball_candidate_filter(frame_index, candidate)` na
+  ordem: **detectar → filtrar todos os candidatos pelo campo → escolher o maior
+  escore restante → registrar com id fixo `0`**.
+- **Margem, limitação (*clamp*) e compatibilidade com a exportação:** o filtro
+  aceita `-m ≤ x ≤ 105 + m` e `-m ≤ y ≤ 68 + m`, com padrão **`pitch.margin_metres
+  = 1.0`** (mais estrito e ajustável via configuração ou `--pitch-margin`).
+  Coordenadas dentro da margem mas fora de `[0, 105] × [0, 68]` são limitadas
+  (*clamp*) aos limites do campo antes da exportação (`clamp_to_pitch` /
+  `tracks_to_frame_observation`). O filtro decide apenas se a detecção pertence
+  ao campo; não classifica jogador vs árbitro. Para não quebrar chamadores
+  existentes de exportação (que aceitam árbitros assistentes até `2,0 m`, como no
+  `MatchConstants.COORDINATE_MARGIN` do Java), `exporter.py` e `export_rules.py`
+  mantêm `DEFAULT_CLAMP_TOLERANCE_METRES = 2.0` quando invocados sem sobrescrever
+  a tolerância.
 - **Quadros sem calibração:** quando `calibration.matrices[frame_index]` é
-  `None`, todas as entidades do quadro são omitidas e contadas em
-  `omitted_uncalibrated` e `uncalibrated_frames`. Nenhuma matriz de quadro
-  vizinho é reaproveitada.
+  `None`, todas as entidades do quadro — pessoas **e bola** — são omitidas e
+  contadas em `omitted_uncalibrated` e `uncalibrated_frames`. Nenhuma matriz de
+  quadro vizinho é reaproveitada, e quadros sem calibração não consomem a janela
+  de ajuste do `TeamClassifier`.
 - **Bola no ar (`ball_policy`):** uma bola alta próxima à lateral distante ou às
   linhas de fundo projeta pelo plano do solo *para longe da câmera* (podendo
   cair fora de `[-m, 105 + m] × [-m, 68 + m]`). A política padrão é
   `ground_margin` (aplica a mesma margem `m` à bola), porque (1) remove falsos
   positivos de bola em coletes de fiscais e placas de LED fora do campo e
-  (2) permanece consistente com `export_rules.py` e `exporter.py`, que já
-  descartam qualquer entidade além de `margin_metres` (uma projeção de bola alta
-  no solo já estaria em coordenada incorreta). Para etapas futuras que rastreiem
-  a bola em espaço de pixel durante lançamentos altos (TA-56), o módulo oferece
-  a opção explícita `ball_policy="keep_in_frame"` (`--ball-policy keep_in_frame`
-  na CLI), que preserva detecções de bola fora da margem em quadros calibrados
-  sem gerar posição métrica limitada, mantendo a omissão total em quadros sem
-  calibração.
+  (2) evita posições incorretas na projeção pelo solo. Para rastreamento de bola
+  alta em espaço de pixel, o módulo oferece `ball_policy="keep_in_frame"`
+  (`--ball-policy keep_in_frame` na CLI), que preserva detecções de bola **dentro
+  da imagem** em quadros calibrados sem gerar posição métrica limitada, mantendo
+  a omissão total em quadros sem calibração e na exportação.
 
-### Uso integrado ao tracking
+### Uso integrado ao tracking e à classificação de times
 
 ```powershell
-python src/track_video.py \
-  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" \
-  --model "$env:USERPROFILE\.taticanalytics\models\yolo26n.pt" \
-  --config configs/pipeline.default.json \
-  --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json" \
-  --output output/tracked-filtered.mp4 \
+python src/track_video.py `
+  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --model "$env:USERPROFILE\.taticanalytics\models\yolo26n.pt" `
+  --ball-model "$env:USERPROFILE\.taticanalytics\models\football-ball-detection-v2.pt" `
+  --config configs/pipeline.default.json `
+  --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json" `
+  --output output/tracked-filtered.mp4 `
   --summary-json output/tracked-filtered-summary.json
 ```
 
-Use `--pitch-margin <metros>` para sobrescrever `pitch.margin_metres` e
-`--ball-policy keep_in_frame` para manter candidatos de bola fora da margem em
-quadros calibrados. O resumo final (texto e JSON em `pitch_filter`) registra
-detecções totais, mantidas, limitadas (*clamped*), descartadas fora do campo
-(por classe), omitidas por falta de calibração, quadros sem calibração e a
-margem usada.
+O mesmo filtro pré-tracker também está disponível em `src/team_classifier.py`
+com `--calibration`, `--pitch-margin` e `--ball-policy`:
+
+```powershell
+python src/team_classifier.py `
+  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --model "$env:USERPROFILE\.taticanalytics\models\yolo26n.pt" `
+  --config configs/pipeline.default.json `
+  --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json" `
+  --output output/teams-filtered.mp4 `
+  --summary-json output/teams-filtered-summary.json
+```
+
+Use `--pitch-margin <metros>` para sobrescrever `pitch.margin_metres` (por
+exemplo, `--pitch-margin 2.0` para priorizar cobertura de bandeirinhas) e
+`--ball-policy keep_in_frame` para manter candidatos de bola dentro da imagem
+fora da margem em quadros calibrados. O resumo final (texto e JSON em
+`pitch_filter`) registra estágio (`pre_tracker` ou `post_tracker`), detecções
+totais, mantidas, limitadas (*clamped*), descartadas fora do campo (por classe),
+omitidas por falta de calibração, quadros sem calibração e a margem usada.
 
 ### Medição de margens e escolha do padrão em `teste_partida.mp4`
 
@@ -1038,42 +1073,80 @@ banco):
 | `1,5 m` | 20.194 | 4.900 | 11 | 0 | 0 | 67 | 480 |
 | `2,0 m` | 20.349 | 4.745 | 106 | 13 | 0 | 20 | 527 |
 
-- **Padrão escolhido: `pitch.margin_metres = 1.0`** (alterado de `2.0` para
-  `1.0` em `src/config.py` e `configs/pipeline.default.json`). Com `2,0 m`,
-  `106` observações de equipe técnica/segurança fora da lateral próxima (`#776`,
-  `#1409`, `#1526`) e `13` falsos positivos de bola em coletes amarelos
-  (`B#951`, `B#1026`) vazam para o campo; em uma amostra de 32 quadros com o
-  detector dedicado `football-ball-detection-v2.pt` (passo 40), `1` falso
-  positivo estático junto à placa de LED a `1,97 m` também passava com `2,0 m` e
-  foi descartado com `1,0 m` (junto com outro a `2,13 m`, preservando `35/35`
-  detecções internas). Com `0,5 m`, `17` observações de jogador legítimo sobre a
-  linha lateral (`#1`, onde a folga da calibração na lateral inferior chega a
+- **Padrão escolhido: `pitch.margin_metres = 1.0`** (em `src/config.py` e
+  `configs/pipeline.default.json`; `exporter.py` preserva `2,0 m` como padrão
+  isolado). Com `2,0 m`, `106` observações de equipe técnica/segurança fora da
+  lateral próxima (`#776`, `#1409`, `#1526`) e `13` falsos positivos de bola em
+  coletes amarelos (`B#951`, `B#1026`) vazam para o campo; na amostra uniforme de
+  `312` quadros com o detector dedicado `football-ball-detection-v2.pt`, `2`
+  falsos positivos estáticos junto à placa de LED (`quadro 721` a `y = -1,95 m` e
+  `quadro 1113` a `y = -1,99 m`) também passavam com `2,0 m` e foram descartados
+  com `1,0 m`. Com `0,5 m`, `17` observações de jogador legítimo sobre a linha
+  lateral (`#1`, onde a folga da calibração na lateral inferior chega a
   ~`0,4 m`) eram descartadas. Com `1,0 m`, **nenhum jogador legítimo é cortado e
   os falsos positivos fora do campo caem a zero**, tornando desnecessário um
   filtro complementar por cor de gramado (HSV) neste estágio.
-- **Efeito ponta a ponta no `track_video.py` (`margin = 1,0 m`):** frente à
-  linha de base sem filtro (`357` IDs únicos, `282` confirmados, mediana `21,0`
-  e máx. `29` trilhas/quadro, `25.277` observações), a execução filtrada caiu
-  para **`300` IDs únicos** (`228` confirmados: `286` `person`, `14` `sports
-  ball`), mediana **`17,0`** e máx. **`23`** trilhas/quadro, `20.046`
-  observações (`3.521` descartadas fora do campo + `177` omitidas nos 8 quadros
-  sem calibração + `1.533` continuações de baixa confiança de trilhas fora do
-  campo nunca admitidas; `492` coordenadas limitadas ao campo). A conferência
-  visual dos quadros `1`, `26` (sem calibração, `NO CALIBRATION`, 0 caixas),
-  `568`, `795` e `1200` do vídeo anotado confirmou remoção completa de fiscais,
-  equipe técnica e banco mantendo jogadores em campo e o árbitro assistente na
-  lateral.
+- **Efeito pré-tracker no `track_video.py` (`yolo26n.pt`, 1.248 quadros, `margin = 1,0 m`):**
+  frente à linha de base sem filtro (`357` IDs únicos, `282` confirmados, mediana
+  `21,0` e máx. `29` trilhas/quadro, `25.277` observações) e à versão anterior
+  pós-tracker (`300` IDs únicos, `228` confirmados, `20.046` observações), a
+  execução com filtro **pré-tracker** (`stage = "pre_tracker"`) avaliou `43.005`
+  detecções brutas (`conf ≥ 0,10`) antes do BoT-SORT — mantendo `26.357` (`1.098`
+  limitadas ao campo), descartando `16.356` fora do campo (`15.606` `person` e
+  `750` `sports ball`) e omitindo `292` nos `8` quadros sem calibração — e gerou
+  **`289` IDs únicos** (`288` `person`, `1` `sports ball` com id fixo `0`; `230`
+  confirmados, `0` `mixed_class`, `0` `boxes.id None`), mediana **`17,0`** e
+  máx. **`23`** trilhas/quadro, `19.865` observações (`396,75 s` em CPU,
+  `317,9 ms/quadro`).
+- **Efeito no `team_classifier.py` (`yolo26n.pt`, 300 quadros iniciais, `margin = 1,0 m`):**
+  sem `--calibration`, o ajuste de 2-means usou `467` amostras em `30` quadros
+  (`sep = 0,351`) e produziu `89` trilhas confirmadas de jogador (`T1 = 38`,
+  `T2 = 51`); com `--calibration` (`stage = "pre_tracker"`), `3.894` caixas fora
+  do campo (`3.534` `person`, `360` `sports ball`) e `220` em `6` quadros sem
+  calibração foram removidas antes do tracker e do ajuste de cores, reduzindo o
+  ajuste para `361` amostras internas em `30` quadros calibrados (`sep = 0,297`,
+  eliminando `106` amostras externas = `22,7%`) e `78` trilhas confirmadas
+  (`T1 = 29`, `T2 = 49`).
+- **Bola dedicada TA-56 + filtro TA-108 (`football-ball-detection-v2.pt`, amostra
+  uniforme 1 a cada 4 quadros: `1, 5, ..., 1245`, `n = 312`):**
+
+  | Configuração | Quadros com bola (`/312`) | Candidatos mantidos (`/385`) | Descartados fora | Omitidos sem calib. | Recuperados via gancho pré-seleção |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Sem filtro (linha de base TA-56) | 259 (`83,0%`) | 385 | 0 | 0 | 0 |
+  | `ground_margin`, `0,0 m` | 257 (`82,4%`) | 366 (0 clamped) | 18 | 1 | 5 |
+  | `ground_margin`, `0,5 m` | 257 (`82,4%`) | 367 (1 clamped) | 17 | 1 | 4 |
+  | **`ground_margin`, `1,0 m` (padrão)** | **257 (`82,4%`)** | **367 (1 clamped)** | **17** | **1** | **4** |
+  | `ground_margin`, `1,5 m` | 257 (`82,4%`) | 367 (1 clamped) | 17 | 1 | 4 |
+  | `ground_margin`, `2,0 m` | 257 (`82,4%`) | 369 (3 clamped) | 15 | 1 | 4 |
+  | `keep_in_frame`, `1,0 m` | 258 (`82,7%`) | 384 (1 clamped) | 0 | 1 | 0 |
+
+  Com `ground_margin` e `1,0 m`, nos **`4` quadros** `745`, `977`, `981` e `1109`
+  o candidato de maior escore estava fora do campo (inclusive o falso positivo do
+  quadro `745` a `y = -2,01 m`, `conf = 0,790`, apontado na TA-56) e foi rejeitado
+  pelo gancho `ball_candidate_filter` antes da escolha, recuperando a bola real
+  dentro do campo (`conf = 0,785`, `0,632`, `0,646` e `0,605`); no quadro `1121`
+  o único candidato era externo (`y = -2,08 m`) e foi descartado. Com `0,0 m`, o
+  candidato legítimo sobre a linha de fundo no quadro `861` (`x = -0,02 m`,
+  `conf = 0,583`) era cortado; com `2,0 m`, `2` falsos positivos estáticos junto
+  à placa de LED (`721` a `y = -1,95 m` e `1113` a `y = -1,99 m`) passavam no
+  filtro. Na conferência explícita de todos os **`8` quadros sem calibração**
+  (`[26, 27, 124, 125, 139, 140, 1079, 1106]`), `6/8` geraram candidatos brutos
+  (`7` caixas) e **`0/8` emitiram bola** após o filtro (`7/7` omitidos como
+  `uncalibrated_frame`).
 
 ### Limitações
 
 - **Bola alta:** sob a política padrão `ground_margin`, bolas chutadas alto
   perto da lateral distante ou das linhas de fundo podem projetar além de `1,0 m`
-  e ser descartadas naqueles quadros; isso não ocorreu nos quadros amostrados
-  de `teste_partida.mp4`, mas deve ser reavaliado com o rastreador dedicado de
-  bola (TA-56).
-- **Árbitros assistentes além de `1,0 m`:** parte das observações dos bandeirinhas
-  que correm entre `1,0 m` e `2,0 m` fora das linhas (`201` observações no clipe)
-  é descartada pela margem de `1,0 m`.
+  e ser descartadas naqueles quadros; isso não ocorreu na amostra uniforme de
+  `312` quadros de `teste_partida.mp4`, mas pode ocorrer em lançamentos altos
+  próximos às bordas (use `--ball-policy keep_in_frame` quando precisar manter
+  o candidato em pixel).
+- **Árbitros assistentes além de `1,0 m`:** `201` observações de bandeirinhas
+  além de `1,0 m` (`181` em `(1,0; 2,0] m` e `20` acima de `2,0 m`) são
+  descartadas pela margem padrão de `1,0 m`; ajuste `--pitch-margin` (ou
+  `pitch.margin_metres`) para `1,5`–`2,0 m` quando priorizar cobertura de
+  arbitragem ao custo dos falsos positivos medidos na tabela acima.
 - **Dependência da qualidade da calibração:** a filtragem herda a precisão de
   cada quadro da TA-109 (folga ~`0,4 m` na lateral inferior e lado direito
   extrapolado em `teste_partida.mp4`).
