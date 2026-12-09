@@ -407,12 +407,11 @@ tentativas não desenhadas).
   emitir duas caixas sobrepostas para o mesmo indivíduo com classes distintas
   (por exemplo, `player` e `goalkeeper` ou `referee`), o módulo não faz
   deduplicação entre classes.
-- **Detector de bola dedicado (`weights.ball`):** `track_video.py` usa apenas o
-  modelo principal (`--model` ou `weights.person`) e não combina um segundo
-  detector dedicado de bola (que fica para a TA-56 / integração da alternativa C).
+- **Detector de bola dedicado (`weights.ball`):** na TA-55 `track_video.py` usava
+  apenas o modelo principal; o modelo dedicado entrou na TA-56 (seção abaixo).
 - Também ficam fora desta etapa a filtragem de pessoas fora do campo (TA-108),
-  a interpolação da bola (TA-56), a renumeração de IDs (feita depois, nas regras
-  da TA-122) e a exportação do JSON do contrato v1.
+  a renumeração de IDs (feita depois, nas regras da TA-122) e a exportação do JSON
+  do contrato v1. A bola nunca é interpolada (TA-56).
 
 A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
 declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
@@ -516,6 +515,152 @@ ms/quadro em CPU isolada. **Ressalvas:** as `499` observações de bola do ByteT
 incluem o falso positivo de `213` quadros no colete (`B#1124`), e esta comparação
 usou o detector A sem verdade-terreno; como a TA-54 escolheu o detector C, a
 escolha do tracker deve ser revalidada com o detector C.
+
+## Detecção da bola e sua intermitência (TA-56)
+
+**Decisão:** a bola vem de um modelo dedicado (`football-ball-detection-v2.pt`, o mesmo
+da alternativa C da TA-54) rodado **em ladrilhos de 640 px com sobreposição mínima**
+(`detection.ball_tile_overlap = 64`; em 1920×1080 gera 4×2 = 8 ladrilhos com origens
+`[0, 427, 853, 1280]` × `[0, 440]`, ≥ 200 px de sobreposição nos dois eixos) e
+deduplicação entre ladrilhos (preferindo caixas inteiras sobre caixas cortadas na borda
+interna do ladrilho). Usa limiar próprio (`detection.dedicated_ball_confidence = 0.4`) e
+descarte de caixas largas demais (`detection.ball_max_box_ratio = 0.009` da largura,
+17,3 px em 1920).
+
+`detect_ball_candidates` expõe **todos** os candidatos deduplicados acima do limiar; a
+escolha da bola vencedora (`select_ball`, registrada com id fixo `0`) ocorre **após** a
+validação pela máscara do quadro (`FrameMask`) e por um gancho externo opcional
+(`ball_candidate_filter(frame_index, candidate) -> bool` em `track_video`, ou
+`candidate_filter` em `detect_ball`/`select_ball`). Esse gancho permite à **TA-108**
+filtrar candidatos fora do campo antes da escolha, evitando que um falso positivo ou bola
+reserva com confiança maior descarte a bola em jogo. A bola **não passa pelo tracker** e
+quadro sem bola aceita **omite** a entidade, sem interpolar nem repetir posição. Sem
+`weights.ball`/`--ball-model` o comportamento antigo continua (bola do modelo principal),
+também com id `0`, validação antes da escolha (incluindo `ball_candidate_filter`), uma só
+caixa por quadro e confirmação imediata.
+
+```bash
+python src/track_video.py --video teste_partida.mp4 \
+  --model /caminho/modelos/football-player-detection-v9.pt \
+  --ball-model /caminho/modelos/football-ball-detection-v2.pt
+```
+
+Configuração (seção `detection`, valores novos): `dedicated_ball_confidence` (0,4),
+`ball_imgsz` (640), `ball_tile_size` (640; 0 usa o quadro inteiro),
+`ball_tile_overlap` (64) e `ball_max_box_ratio` (0,009). `ball_confidence` (0,15)
+continua valendo só para a bola do modelo principal. O resumo traz `ball_detection_rate`
+e `ball_frames`.
+
+**Integração com o JSON final (`entities`):** `track_video.py` gera o vídeo anotado e o
+resumo agregado (`TrackingSummary`), onde a bola aparece com `track_id = 0`; a ligação da
+trilha dedicada de bola ao JSON contratual final (`entities` em `exporter.py`, em conjunto
+com calibração e filtro de campo da TA-108) faz parte da **TA-63** e permanece pendente.
+
+Pesos (fora do Git, já usados na TA-54): `football-ball-detection-v2.pt`, Google Drive ID
+`1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V` (`roboflow/sports/examples/soccer/setup.sh`),
+136.786.099 bytes, SHA-256
+`678fbad05134f19c5094cb8d273812ec9c6691228180d46832551ecf99ed2912`, **licença AGPL-3.0**
+nos metadados do checkpoint (uso acadêmico/interno ok; distribuição do pipeline ou serviço
+em rede exige cumprir a AGPL-3.0 — detalhes e ressalvas em [`docs/inputs.md`](docs/inputs.md)).
+
+### Medições (CPU, `teste_partida.mp4`, 1.248 quadros, 1920×1080)
+
+**Taxa de emissão (detecção) e acerto são métricas distintas e reportadas separadamente.**
+Taxa = quadros com bola emitida no tracking / quadros avaliados (não distingue bola real
+de falso positivo).
+
+#### 1. Taxa de detecção no clipe inteiro (comparação na mesma base de quadros)
+
+Como a inferência em CPU com 8 ladrilhos leva ~10–11 s/quadro (ou ~19,8 s/quadro por
+processo rodando 2 processos em paralelo, ~9,9 s/quadro efetivo), medimos ambos os
+detectores sobre a **mesma amostra uniforme de 1 quadro a cada 4 em todo o clipe**
+(quadros `1, 5, 9, ..., 1245`, `n = 312` de `1.248` quadros = 25,0% do clipe). O baseline
+também foi executado no clipe completo (`298/1248 = 23,9%`, confirmando a taxa anterior).
+
+| Etapa | Configuração | Mesma base uniforme (`n = 312`, todo o clipe) | IC 95% (Wilson) | Clipe inteiro (`n = 1.248`) |
+|---|---|---|---|---|
+| Antes | padrão da TA-55: `yolo26n.pt`, imgsz 1280, conf 0,15, BoT-SORT | 78/312 = **25,0%** | 20,5%–30,1% | 298/1248 = **23,9%** |
+| Depois | modelo dedicado, ladrilhos 640, sobreposição 64 px, conf 0,4, caixa ≤ 17,3 px | 259/312 = **83,0%** | **78,5%–86,8%** | estimado: 79,4%–86,6% (IC 95% com correção de população finita) |
+
+Na mesma base de 312 quadros, o ganho de emissão é de **+58,0 p.p.** (+181 quadros).
+Por trecho do clipe na amostra uniforme:
+
+- Quadros 1–812: antes `56/203` (27,6%) → depois `177/203` (**87,2%**)
+- Quadros 813–1248: antes `22/109` (20,2%) → depois `82/109` (**75,2%**)
+- Quartis (78 quadros cada): Q1 `91,0%`, Q2 `85,9%`, Q3 `75,6%`, Q4 `79,5%` (antes:
+  `50,0%`, `20,5%`, `3,8%`, `25,6%`)
+
+Em `94/312` quadros (30,1%) o detector retornou mais de um candidato distinto (máximo 5),
+com distância mínima entre centros de 11,6 px em todo o conjunto — sem duplicatas de
+ladrilho. Na amostra uniforme (passo 4), a bola ficou ausente em 17,0% (53/312), com
+maior sequência ausente de 5 quadros amostrados (~0,6–0,7 s). Nenhuma posição é inventada:
+o lado Java já trata a ausência como "ninguém com a posse".
+
+#### 2. Acerto em amostras conferidas à mão (separado da taxa de emissão)
+
+**Amostra independente estratificada no clipe inteiro (32 quadros, semente 765676, 1 por
+estrato temporal em `1–1248`).** Rótulos visuais da revisão independente (tolerância de
+15 px ao centro da bola da partida), reavaliados com a versão atual (`ball_tile_overlap = 64`):
+
+| Configuração | Emissão na amostra (`/32`) | Acerto com bola visível (`/27`) | Falsos negativos visíveis | Falsos positivos observados |
+|---|---|---|---|---|
+| Antes (`yolo26n`, 1280, conf 0,15, BoT-SORT) | 8/32 (25,0%) | — | — | — |
+| Dedicado sem sobreposição (`ball_tile_overlap = 0`) | 24/32 (75,0%) | 24/27 (88,9%) | 3 (quadros 77, 997, 1052) | 0/24 (0,0%) |
+| **Dedicado com sobreposição (`ball_tile_overlap = 64`)** | **26/32 (81,2%)** | **26/27 (96,3%)** | **1 (quadro 997)** | **0/26 (0,0%)** |
+
+Os dois quadros perdidos na emenda vertical `X=640` (**77** e **1052**) passaram a ser
+detectados corretamente (confiança `0,849` em `[632,5; 791,1; 643,4; 801,7]` e `0,748` em
+`[639,1; 461,6; 647,7; 470,1]`, ambos com 1 único candidato). Cinco quadros seguiram
+inconclusivos visualmente (93, 483, 726, 848, 941). Contando os três quadros da cena
+pausada final (1173, 1197, 1219) uma única vez: emissão `24/30` (80,0%) e acerto em
+visíveis `24/25` (96,0%), com `0/24` falsos positivos.
+
+**Inspeção visual de falsos positivos (24 emissões sorteadas da amostra uniforme de 312
+quadros, semente 56).** Conferência em recortes ampliados: 21 bolas reais (incluindo 5
+quadros da cena pausada final), 1 candidato fora da linha lateral junto à placa de
+publicidade (quadro 745, conf `0,79`, caso tratado pelo filtro de campo da TA-108) e 2
+falsos positivos dentro do campo (quadro 681 em jogador caído, conf `0,50`; quadro 917 na
+marca do pênalti, conf `0,75`) — ~8%–13% de emissões que não são a bola em jogo, faixa
+compatível com o observado antes da sobreposição (4–6/40 = 10%–15%).
+
+**Estudo anterior de seleção de parâmetros (50 quadros espaçados: 1, 26, ..., 1226, sem
+sobreposição).** Usado originalmente para escolher ladrilhos 640, limiar 0,4 e filtro de
+tamanho (42 quadros com bola visível e 8 incertos; avaliação de um único avaliador sobre
+os candidatos dos detectores, acerto = a 15 px da bola; ajustado a esta amostra):
+
+| Configuração (conf) | acertos /42 | caixas erradas | s/quadro (mediana) |
+|---|---|---|---|
+| `yolo26n` 1280 (0,15) | 8 | 18 | 0,3 |
+| detector de futebol, classe bola, 1280 (0,15) | 19 | 1 | 4,7 |
+| bola dedicada, quadro inteiro 1280 (0,15) | 32 | 4 | 4,3 |
+| bola dedicada, quadro inteiro 1920 (0,15) | 36 | 6 | 9,1 |
+| bola dedicada, ladrilhos 640 (0,15) | 39 | 2 | 13,5 |
+| **bola dedicada, ladrilhos 640, caixa ≤ 17 px (0,4)** | **39** | **1** | 13,5 |
+
+**Taxa aceitável:** a meta de emissão (≥ 60%) foi atingida em todo o clipe na mesma base
+comparada ao baseline (`83,0%`, IC 95% `78,5%–86,8%`, contra `25,0%` do baseline na mesma
+amostra de 312 quadros e `23,9%` no censo completo). Ainda há ~8%–13% de emissões em
+chuteiras, marca do pênalti ou bolas fora do campo; não se deve anunciar métricas de posse
+sem o filtro de campo da TA-108 e a integração ponta a ponta da TA-63.
+
+### Limitações
+
+- Custo: ~10–11 s/quadro em CPU em processo único com 8 ladrilhos sobrepostos (contra
+  ~0,2–0,3 s do `yolo26n`); o clipe inteiro leva horas sem GPU. O custo extra é só do
+  modelo de bola; o dos jogadores é separado.
+- A integração da trilha dedicada ao JSON contratual final (`entities` em `exporter.py`)
+  e a ligação ao filtro de campo da TA-108 são parte da **TA-63** e ainda não estão
+  conectadas na CLI de `track_video.py`.
+- Sem um `ball_candidate_filter` externo (TA-108), `track_video` ainda escolhe o maior
+  escore que passa na `FrameMask`, podendo selecionar uma bola reserva fora das linhas;
+  com a TA-108 conectada, o filtro de campo atua antes da escolha sobre todos os
+  candidatos. Chuteiras brancas, marca do pênalti e jogadores caídos com caixa ≤ 17 px
+  continuam podendo gerar falsos positivos dentro do campo.
+- Bola atrás de jogador ou muito borrada não é detectada; é exatamente o caso omitido.
+- Tamanho máximo de caixa depende da distância da câmera; para outro enquadramento
+  ajuste `ball_max_box_ratio`.
+- Taxa não foi medida com o modelo de jogadores v9 em conjunto no clipe inteiro; o
+  `track_video` roda os dois modelos em sequência por quadro.
 
 ## Calibração do campo (TA-58)
 

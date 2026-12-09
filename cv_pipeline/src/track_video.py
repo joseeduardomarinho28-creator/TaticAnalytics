@@ -24,6 +24,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from ball_detector import ball_class_ids, detect_ball_candidates, select_ball
 from config import ConfigError, PipelineConfig, load_config
 from main import VideoInspectionError, inspect_video
 from models import BALL_CLASSES, PERSON_CLASSES, Detection, Track, TrackState
@@ -32,6 +33,7 @@ from video_io import FrameMask, PixelRect, open_frames
 DEFAULT_TRACKER = "botsort.yaml"
 DEFAULT_TRACK_CONF = 0.1
 DEFAULT_SHORT_TRACK_FRAMES = 15
+BALL_TRACK_ID = 0  # there is one ball; tracker ids for people start at 1
 _BUNDLED_TRACKERS = frozenset({"botsort.yaml", "bytetrack.yaml"})
 _BALL_COLOR = (0, 140, 255)
 _WIN_RESERVED_DEVICE_NAMES = frozenset(
@@ -76,6 +78,12 @@ class TrackingSummary:
     mixed_class_ids: int
     elapsed_seconds: float
     tracks: tuple[TrackStats, ...]
+    ball_frames: int = 0  # frames with a ball; frames without one omit it
+    ball_source: str = "person_model"
+
+    @property
+    def ball_detection_rate(self) -> float:
+        return self.ball_frames / self.total_frames if self.total_frames else 0.0
 
     @property
     def confirmed_ids(self) -> int:
@@ -94,6 +102,7 @@ class TrackingSummary:
         return {
             **asdict(self),
             "resolution": {"width": self.resolution[0], "height": self.resolution[1]},
+            "ball_detection_rate": round(self.ball_detection_rate, 4),
             "unique_ids": len(self.tracks),
             "confirmed_ids": self.confirmed_ids,
             "short_tracks": sum(n < DEFAULT_SHORT_TRACK_FRAMES for n in lengths),
@@ -122,6 +131,8 @@ class TrackingSummary:
                 f"Length: median={d['median_track_frames']:.1f}f, max={d['max_track_frames']}f | "
                 f"Tracks/f: median={self.median_tracks_per_frame:.1f}, "
                 f"max={self.max_tracks_per_frame}, obs={self.total_observations}",
+                f"Ball: {self.ball_frames}/{self.total_frames} frames "
+                f"({self.ball_detection_rate:.1%}, {self.ball_source})",
                 f"Elapsed: {self.elapsed_seconds:.2f} s ({mean_ms:.1f} ms/frame)",
             ]
         )
@@ -319,6 +330,7 @@ def _collect_input_paths(
     resolved_video_path: Path | None = None,
     config_path: str | Path | None = None,
     model_path: str | Path | None = None,
+    ball_model_path: str | Path | None = None,
     config: PipelineConfig | None = None,
     tracker: str | None = None,
     resolved_tracker_path: Path | None = None,
@@ -330,6 +342,8 @@ def _collect_input_paths(
         inputs.append(("configuration file", Path(config_path)))
     if model_path is not None and not _looks_like_url(model_path):
         inputs.append(("model weights", Path(model_path)))
+    if ball_model_path is not None and not _looks_like_url(ball_model_path):
+        inputs.append(("ball model weights", Path(ball_model_path)))
     if config is not None:
         if not _looks_like_url(config.weights.person):
             inputs.append(("model weights", Path(config.weights.person)))
@@ -350,6 +364,7 @@ def _validate_io_paths(
     resolved_video_path: Path | None = None,
     config_path: str | Path | None = None,
     model_path: str | Path | None = None,
+    ball_model_path: str | Path | None = None,
     config: PipelineConfig | None = None,
     tracker: str | None = None,
     resolved_tracker_path: Path | None = None,
@@ -363,6 +378,7 @@ def _validate_io_paths(
         resolved_video_path=resolved_video_path,
         config_path=config_path,
         model_path=model_path,
+        ball_model_path=ball_model_path,
         config=config,
         tracker=tracker,
         resolved_tracker_path=resolved_tracker_path,
@@ -435,6 +451,31 @@ def _reset_detector_tracker(detector: Any) -> None:
             delattr(predictor, attr)
 
 
+def _register(
+    state: TrackTrackerState,
+    tid: int,
+    det: Detection,
+    frame_index: int,
+    min_confirmed_frames: int,
+) -> Track:
+    """Count one observation of ``tid`` and return its track.
+
+    The ball passes ``min_confirmed_frames=1``: it is intermittent, and waiting for a
+    streak would drop real detections each time it reappears.
+    """
+    state.first_frame.setdefault(tid, frame_index)
+    state.seen_counts[tid] = state.seen_counts.get(tid, 0) + 1
+    state.streaks[tid] = (
+        state.streaks.get(tid, 0) + 1 if state.last_frame.get(tid) == frame_index - 1 else 1
+    )
+    state.last_frame[tid] = frame_index
+    state.classes.setdefault(tid, Counter())[det.class_name] += 1
+    if state.streaks[tid] >= min_confirmed_frames:
+        state.confirmed.add(tid)
+    tstate = TrackState.CONFIRMED if tid in state.confirmed else TrackState.TENTATIVE
+    return Track(tid, det, tstate)
+
+
 def extract_tracks(
     result: Any,
     *,
@@ -448,8 +489,13 @@ def extract_tracks(
     ball_confidence: float = 0.0,
     source: str = "yolo",
     class_names: Mapping[int, str] | None = None,
+    ball_candidate_filter: Callable[[int, Detection], bool] | None = None,
 ) -> tuple[list[Track], bool]:
-    """Convert one Ultralytics result into validated ``Track`` instances."""
+    """Convert one Ultralytics result into validated ``Track`` instances.
+
+    The ball ignores the tracker id: only the most confident ball box of the frame is
+    kept, as ``BALL_TRACK_ID``, confirmed on its own (see ``_register``).
+    """
     boxes = getattr(result, "boxes", None) if result is not None else None
     raw_ids = getattr(boxes, "id", None) if boxes is not None else None
     if raw_ids is None:
@@ -460,6 +506,7 @@ def extract_tracks(
         names = _extract_class_names(class_names)
     tracks: list[Track] = []
     frame_ids: set[int] = set()
+    ball: Detection | None = None
     rows = zip(
         _to_list(getattr(boxes, "xyxy", None)),
         _to_list(getattr(boxes, "cls", None)),
@@ -481,21 +528,22 @@ def extract_tracks(
             continue
         if not _is_usable_anchor(det.xyxy_px, cls_name, frame_width, frame_height, frame_mask):
             continue
-        min_conf = ball_confidence if _is_ball(cls_name) else person_confidence
-        if (tid not in state.seen_counts and det.confidence < min_conf) or tid in frame_ids:
+        if _is_ball(cls_name):
+            if (
+                det.confidence >= ball_confidence
+                and (ball_candidate_filter is None or ball_candidate_filter(frame_index, det))
+                and (ball is None or det.confidence > ball.confidence)
+            ):
+                ball = det
+            continue
+        if tid in frame_ids or (
+            tid not in state.seen_counts and det.confidence < person_confidence
+        ):
             continue
         frame_ids.add(tid)
-        state.first_frame.setdefault(tid, frame_index)
-        state.seen_counts[tid] = state.seen_counts.get(tid, 0) + 1
-        state.streaks[tid] = (
-            state.streaks.get(tid, 0) + 1 if state.last_frame.get(tid) == frame_index - 1 else 1
-        )
-        state.last_frame[tid] = frame_index
-        state.classes.setdefault(tid, Counter())[cls_name] += 1
-        if state.streaks[tid] >= min_confirmed_frames:
-            state.confirmed.add(tid)
-        tstate = TrackState.CONFIRMED if tid in state.confirmed else TrackState.TENTATIVE
-        tracks.append(Track(tid, det, tstate))
+        tracks.append(_register(state, tid, det, frame_index, min_confirmed_frames))
+    if ball is not None:
+        tracks.append(_register(state, BALL_TRACK_ID, ball, frame_index, 1))
     return tracks, False
 
 
@@ -622,8 +670,17 @@ def track_video(
     summary_json: str | Path | None = None,
     config_path: str | Path | None = None,
     model_path: str | Path | None = None,
+    ball_detector: Any = None,
+    ball_model_path: str | Path | None = None,
+    ball_candidate_filter: Callable[[int, Detection], bool] | None = None,
 ) -> TrackingSummary:
-    """Run persistent multi-object tracking across every frame of a video."""
+    """Run persistent multi-object tracking across every frame of a video.
+
+    With ``ball_detector``, the ball comes only from it (see ``ball_detector``) and the
+    ball classes of ``detector`` are not tracked. ``ball_candidate_filter`` is an optional
+    ``(frame_index, candidate) -> bool`` hook evaluated after frame-mask validation and
+    before choosing the highest-confidence ball (e.g., for pitch-bounds filtering in TA-108).
+    """
     cfg = config or PipelineConfig()
     mask = frame_mask or FrameMask()
     metadata = inspect_video(video_path)
@@ -637,6 +694,7 @@ def track_video(
         resolved_video_path=metadata.path,
         config_path=config_path,
         model_path=model_path,
+        ball_model_path=ball_model_path,
         config=cfg,
         tracker=tracker,
         resolved_tracker_path=resolved_tracker,
@@ -650,12 +708,16 @@ def track_video(
             resolved_video_path=metadata.path,
             config_path=config_path,
             model_path=model_path,
+            ball_model_path=ball_model_path,
             config=cfg,
             tracker=tracker,
             resolved_tracker_path=tracker_source,
         )
     tracked_classes = resolve_tracked_classes(detector)
     model_names = _detector_class_names(detector)
+    if ball_detector is not None:
+        ball_class_ids(ball_detector)  # fail before processing
+        tracked_classes = tuple(i for i in tracked_classes if not _is_ball(model_names[i]))
     _reset_detector_tracker(detector)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -673,7 +735,7 @@ def track_video(
 
     state = TrackTrackerState()
     counts: list[int] = []
-    frames_with_none_id = total_observations = total_frames = 0
+    frames_with_none_id = total_observations = total_frames = ball_frames = 0
     apply_mask = mask.roi is not None or bool(mask.ignored)
     start = time.perf_counter()
     succeeded = False
@@ -710,8 +772,30 @@ def track_video(
                         person_confidence=cfg.detection.person_confidence,
                         ball_confidence=cfg.detection.ball_confidence,
                         class_names=model_names,
+                        ball_candidate_filter=ball_candidate_filter,
                     )
                     frames_with_none_id += int(had_none_id)
+                    if ball_detector is not None:
+                        candidates = detect_ball_candidates(
+                            ball_detector,
+                            mask.apply(frame) if apply_mask else frame,
+                            cfg.detection,
+                            device=device,
+                        )
+                        ball = select_ball(
+                            candidates,
+                            candidate_filter=lambda det, fi=frame_index: (
+                                _is_usable_anchor(
+                                    det.xyxy_px, "ball", metadata.width, metadata.height, mask
+                                )
+                                and (
+                                    ball_candidate_filter is None or ball_candidate_filter(fi, det)
+                                )
+                            ),
+                        )
+                        if ball is not None:
+                            tracks.append(_register(state, BALL_TRACK_ID, ball, frame_index, 1))
+                    ball_frames += any(_is_ball(t.detection.class_name) for t in tracks)
                     counts.append(len(tracks))
                     total_observations += len(tracks)
                     writer.write(
@@ -763,6 +847,8 @@ def track_video(
         sum(len(c) > 1 for c in state.classes.values()),
         time.perf_counter() - start,
         track_stats,
+        ball_frames,
+        "ball_model" if ball_detector is not None else "person_model",
     )
     if summary_path is not None:
         _write_json_atomic(summary_path, summary.to_dict())
@@ -782,6 +868,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, default=Path("output/tracked.mp4"))
     parser.add_argument("--config", type=Path)
     parser.add_argument("--model")
+    parser.add_argument("--ball-model", help="Dedicated ball weights (overrides weights.ball)")
     parser.add_argument("--tracker", default=DEFAULT_TRACKER)
     parser.add_argument("--imgsz", type=int, default=1280)
     parser.add_argument("--conf", type=float)
@@ -809,6 +896,8 @@ def main(
     if args.conf is not None and (not math.isfinite(args.conf) or not 0.0 <= args.conf <= 1.0):
         parser.error("--conf must be finite and in [0, 1]")
 
+    ball_weights = args.ball_model or config.weights.ball
+
     try:
         frame_mask = FrameMask(ignored=tuple(_parse_ignore_rect(raw) for raw in args.ignore_rect))
         metadata = inspect_video(args.video)
@@ -822,6 +911,7 @@ def main(
             resolved_video_path=metadata.path,
             config_path=args.config,
             model_path=args.model,
+            ball_model_path=args.ball_model,
             config=config,
             tracker=args.tracker,
             resolved_tracker_path=resolved_tracker,
@@ -841,6 +931,8 @@ def main(
             summary_json=args.summary_json,
             config_path=args.config,
             model_path=args.model,
+            ball_detector=detector_factory(ball_weights) if ball_weights else None,
+            ball_model_path=ball_weights,
         )
         print(summary.format())
     except (VideoInspectionError, ValueError, OSError, RuntimeError, ImportError) as error:
