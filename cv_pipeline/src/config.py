@@ -137,8 +137,13 @@ class CameraMotionConfig:
     min_single_source_inliers: int = 100  # one keyframe alone: agreeing matches needed
     single_source_fade_frames: int = 25  # fade of the blend correction into a single source
     max_continuity_metres: float = 0.2  # apparent static-ground step between adjacent frames
+    propagation_method: str = "orb_keyframe"
 
     def __post_init__(self) -> None:
+        if self.propagation_method not in ("orb_keyframe", "ground_flow"):
+            raise ConfigError(
+                "camera_motion.propagation_method must be orb_keyframe or ground_flow"
+            )
         if self.lens_k1 is not None:
             _check_range("camera_motion.lens_k1", self.lens_k1, -0.15, 0.15)
         _check_count("camera_motion.features", self.features, 100)

@@ -1322,6 +1322,11 @@ def evaluate_camera_motion_held_out(
     its propagated matrix is estimated strictly from the remaining keyframes and
     evaluated on all of that keyframe's own clicked points and known distances.
     """
+    if config is not None and config.propagation_method != "orb_keyframe":
+        raise ValueError(
+            "Leave-one-keyframe-out disponível apenas para orb_keyframe; "
+            "use quadros independentes para ground_flow"
+        )
     manifest, calibrations = load_keyframe_calibrations(calibration_dir)
     _, estimator, keyframes = load_keyframes(
         calibration_dir, frame_mask or FrameMask(), config or CameraMotionConfig()
@@ -1392,6 +1397,153 @@ def evaluate_camera_motion_held_out(
     return summary
 
 
+def evaluate_session_annotations(
+    camera: CameraCalibration,
+    payload: Mapping[str, Any],
+    *,
+    camera_payload: Mapping[str, Any],
+    camera_sha256: str,
+    independent: Mapping[str, Any] | None,
+    fps: float,
+) -> dict[str, Any]:
+    """Audit saved raw clicks without fitting, filling gaps or smoothing speeds.
+
+    This explicit session gate supplements the general distance validator. A
+    successful aggregate statistic never hides a missing frame or a bad pair.
+    Visual acceptance is bound to the exact camera JSON, not a previous run.
+    """
+    if payload.get("video_sha256") != camera_payload.get("video_sha256"):
+        raise ValueError("As anotações da sessão pertencem a outro vídeo")
+    matrices = camera.matrices
+    indices = sorted(matrices)
+    if not indices or fps <= 0:
+        raise ValueError("Sessão sem quadros ou FPS válido")
+    missing = [i for i in range(1, indices[-1] + 1) if matrices.get(i) is None]
+    longest, run = 0, 0
+    for i in range(1, indices[-1] + 1):
+        run = run + 1 if matrices.get(i) is None else 0
+        longest = max(longest, run)
+    coverage = 100 * (indices[-1] - len(missing)) / indices[-1]
+    distances = []
+    for number, row in enumerate(payload.get("distances", []), 1):
+        fi = int(row["frame_index"])
+        names, pixels = row["points"], row["pixels"]
+        if len(names) != 2 or len(pixels) != 2:
+            raise ValueError("Cada medida precisa de dois pontos e dois pixels")
+        if any(name not in FIELD_POINTS for name in names):
+            raise ValueError("Ponto de distância desconhecido")
+        pts = [
+            ValidationPoint(name, tuple(pixel), FIELD_POINTS[name].metre)
+            for name, pixel in zip(names, pixels, strict=True)
+        ]
+        if not np.isfinite(np.asarray(pixels, dtype=float)).all():
+            raise ValueError("Pixel não finito nas medidas")
+        item = {"frame_index": fi, "region": row.get("region"), "passed": False}
+        if matrices.get(fi) is None:
+            item["reason"] = "quadro sem calibração"
+        else:
+            spec = _spec(str(number), "sessao", " / ".join(names), names[0], names[1])
+            if spec.official_metres <= 0:
+                raise ValueError("Distância oficial deve ser positiva")
+            _, measured, _ = evaluate_frame_points(
+                fi, matrices[fi], pts, lens=camera.lens, specs=[spec], total_frames=indices[-1]
+            )
+            item.update(measured[0])
+            item["passed"] = item["rel_error_pct"] <= 5.0
+        distances.append(item)
+    trajectory = payload.get("trajectory") or {}
+    first, last = int(trajectory.get("start_frame", 0)), int(trajectory.get("end_frame", -1))
+    samples = trajectory.get("samples") or []
+    frames = [int(s["frame_index"]) for s in samples]
+    consecutive = first >= 1 and frames == list(range(first, last + 1)) and last - first >= fps
+    track_frames = []
+    for sample in samples:
+        x, y = (float(v) for v in sample["pixel"])
+        if not np.isfinite([x, y]).all():
+            raise ValueError("Pixel não finito na trajetória")
+        # Minimal box preserves the annotated foot point exactly. These are
+        # manual measurements, never represented as detector output.
+        track_frames.append(
+            {
+                "frame_index": int(sample["frame_index"]),
+                "detections": [
+                    {"track_id": 1, "class_name": "player", "xyxy_px": [x - 0.5, y - 1, x + 0.5, y]}
+                ],
+            }
+        )
+    continuity = {
+        int(row["frame_index"]): row.get("continuity_error_metres")
+        for row in camera_payload.get("frames", [])
+    }
+    speeds = evaluate_player_speeds(
+        camera, {"frames": track_frames}, fps=fps, continuity_by_frame=continuity
+    )
+    missing_trajectory = [i for i in frames if matrices.get(i) is None]
+    points_by_frame = ((independent or {}).get("points") or {}).get("by_frame") or {}
+    independent_complete = (
+        independent is not None
+        and not independent.get("uncalibrated_validation_frames")
+        and not independent.get("skipped_keyframes")
+        and len(points_by_frame) >= 6
+        and all(
+            row.get("count", 0) >= 6 and row["median_metres"] <= 1.0 and row["max_metres"] <= 2.0
+            for row in points_by_frame.values()
+        )
+    )
+    phases = {classify_clip_phase(int(r["frame_index"]), indices[-1]) for r in distances}
+    regions_by_phase = {
+        phase: {
+            r.get("region")
+            for r in distances
+            if classify_clip_phase(int(r["frame_index"]), indices[-1]) == phase
+        }
+        for phase in phases
+    }
+    review_frames = [
+        int(r["frame_index"])
+        for r in payload.get("orientation_reviews", [])
+        if r.get("accepted") is True and r.get("camera_sha256") == camera_sha256
+    ]
+    review_phases = {
+        classify_clip_phase(i, indices[-1]) for i in review_frames if matrices.get(i) is not None
+    }
+    criteria = {
+        "coverage_at_least_95_pct": coverage >= 95,
+        "longest_gap_at_most_0_5_s": longest / fps <= 0.5,
+        "six_independent_frames_within_1m_median_2m_max": independent_complete,
+        "nine_distances_each_within_5_pct": len(distances) >= 9
+        and all(r["passed"] for r in distances),
+        "near_and_far_at_start_middle_end": len(regions_by_phase) == 3
+        and all({"near", "far"} <= regions for regions in regions_by_phase.values()),
+        "continuous_trajectory_at_least_1_s": consecutive
+        and not missing_trajectory
+        and (speeds.get("frame_to_frame") or {}).get("count") == len(samples) - 1,
+        "no_unresolved_raw_speed_over_40_kmh": bool(speeds.get("frame_to_frame"))
+        and speeds["spikes_above_threshold"] == 0,
+        "orientation_reviews_match_current_camera": len(review_phases) == 3,
+    }
+    return {
+        "passed": all(criteria.values()),
+        "criteria": criteria,
+        "coverage_pct": round(coverage, 3),
+        "longest_gap_seconds": round(longest / fps, 4),
+        "uncalibrated_frames": missing,
+        "distances": distances,
+        "trajectory_missing_frames": missing_trajectory,
+        "trajectory_speeds": speeds,
+        "orientation_review_frames": review_frames,
+        "spike_review_notes": payload.get("spike_review_notes", []),
+        "lens_note": (
+            "k1=0 is an assumption when lens estimation is inconclusive; "
+            "not proof of zero distortion."
+        ),
+        "scope": (
+            "Session checks only; full-video visual review and data provenance "
+            "must also be reviewed."
+        ),
+    }
+
+
 def evaluate_calibration(
     *,
     calibration_dir: str | Path | None = None,
@@ -1399,6 +1551,7 @@ def evaluate_calibration(
     validation_path: str | Path | None = None,
     video_path: str | Path | None = None,
     tracks_path: str | Path | None = None,
+    annotations_path: str | Path | None = None,
     overlay_dir: str | Path | None = None,
     include_held_out_keyframes: bool = False,
     target_median: float = DEFAULT_TARGET_MEDIAN_METRES,
@@ -1635,6 +1788,19 @@ def evaluate_calibration(
             tracks_payload,
             fps=fps,
             continuity_by_frame=continuity_by_frame,
+        )
+
+    if annotations_path is not None:
+        if camera_cal is None or camera_payload is None:
+            raise ValueError("--annotations requer --camera-calibration")
+        annotations = json.loads(Path(annotations_path).expanduser().read_text(encoding="utf-8"))
+        report["session_acceptance"] = evaluate_session_annotations(
+            camera_cal,
+            annotations,
+            camera_payload=camera_payload,
+            camera_sha256=sha256_file(Path(camera_calibration_path).expanduser()),
+            independent=report.get("camera_motion_independent"),
+            fps=fps,
         )
 
     return report
@@ -1926,6 +2092,20 @@ def format_markdown_report(report: Mapping[str, Any]) -> str:
             )
         lines.append("")
 
+    if session := report.get("session_acceptance"):
+        lines.extend(
+            [
+                "### Aceite da sessão",
+                "",
+                f"Resultado: {'APROVADO' if session['passed'] else 'PENDENTE'}.",
+                f"Cobertura: {session['coverage_pct']}%; "
+                f"maior lacuna: {session['longest_gap_seconds']} s.",
+                "",
+            ]
+        )
+        for name, passed in session["criteria"].items():
+            lines.append(f"- {'PASS' if passed else 'PENDENTE'}: {name}")
+        lines.extend(["", session["lens_note"], session["scope"], ""])
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -2373,6 +2553,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--overlay-dir",
         help="Pasta externa opcional para salvar imagens de sobreposição contra espelhamento",
     )
+    p_eval.add_argument(
+        "--annotations", help="Anotações de sessão: nove medidas e trajetória bruta"
+    )
+    p_eval.add_argument(
+        "--require-session-pass",
+        action="store_true",
+        help="Retorna código 2 se os critérios da sessão não forem aprovados",
+    )
     p_eval.add_argument("--json-output", help="Caminho opcional para salvar o relatório JSON")
     p_eval.add_argument(
         "--markdown-output", help="Caminho opcional para salvar o relatório Markdown"
@@ -2410,6 +2598,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "evaluate":
+            if args.require_session_pass and not args.annotations:
+                raise ValueError("--require-session-pass requer --annotations")
             _ensure_no_output_collision(
                 [
                     Path(args.json_output) if args.json_output else None,
@@ -2422,6 +2612,7 @@ def main(argv: list[str] | None = None) -> int:
                     Path(args.validation) if args.validation else None,
                     Path(args.video) if args.video else None,
                     Path(args.tracks) if args.tracks else None,
+                    Path(args.annotations) if args.annotations else None,
                 ],
             )
             report = evaluate_calibration(
@@ -2430,6 +2621,7 @@ def main(argv: list[str] | None = None) -> int:
                 validation_path=args.validation,
                 video_path=args.video,
                 tracks_path=args.tracks,
+                annotations_path=args.annotations,
                 overlay_dir=args.overlay_dir,
                 include_held_out_keyframes=args.held_out_keyframes,
                 target_median=args.target_median,
@@ -2449,7 +2641,9 @@ def main(argv: list[str] | None = None) -> int:
                     console_md = md.replace("≤", "<=").replace("≥", ">=")
                     md = console_md.encode(encoding, errors="backslashreplace").decode(encoding)
             print(md)
-            return 0
+            return (
+                2 if args.require_session_pass and not report["session_acceptance"]["passed"] else 0
+            )
     except (OSError, ValueError, RuntimeError) as error:
         print(f"ERRO: {error}", file=sys.stderr)
         return 1

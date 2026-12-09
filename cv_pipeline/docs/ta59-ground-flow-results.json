@@ -1,0 +1,451 @@
+{
+  "date": "2026-12-09",
+  "status": "pending",
+  "clip": "trecho_mvp.mp4; Argentina–Algeria screen recording; not canonical teste_partida.mp4",
+  "hashes": {
+    "video": "b103b2f0712495ca35138ea925a20e0b9e4dd74a84d693b38279e899782dbe03",
+    "manual_reference_manifest": "f03990c0c1385dd53b061312b319bc99b12bbe81bf0e54f8e3c49419349b4eec",
+    "blind_holdout": "efa2ffe409bf1900665243543afdf7afbc37ee4858f105a61fbfe5e8c8120146",
+    "session_annotations": "3e9ff85e455ab18120d3c5a93b8d3406fccd4d534b95d7c74847aabdcb680aa4",
+    "camera": "f8c0f037a94f9071edfa504e2032d1f0da93f59232911559ac3ae411c67e3045",
+    "full_report": "bf4060534e4fd01d796fc6d4d27b916b08858fb8b3a04ee2f885ebcc64a7978f"
+  },
+  "final_holdout_annotation_method": "Frozen raw 4x/6x clicks before final evaluation; no model changes after seeing final errors.",
+  "blind_holdout_frames": [
+    31,
+    211,
+    391,
+    571,
+    751,
+    841
+  ],
+  "manual_keyframes": [
+    1,
+    91,
+    181,
+    231,
+    271,
+    361,
+    451,
+    496,
+    519,
+    541,
+    564,
+    587,
+    631,
+    721,
+    811,
+    900
+  ],
+  "development_validation_frames": [
+    46,
+    226,
+    406,
+    586,
+    766,
+    856
+  ],
+  "benchmark": [
+    {
+      "method": "orb_keyframe",
+      "manual_keyframes": 11,
+      "valid": 71,
+      "frames": 900
+    },
+    {
+      "method": "ground_flow",
+      "manual_keyframes": 11,
+      "valid": 635,
+      "frames": 900
+    },
+    {
+      "method": "ground_flow",
+      "manual_keyframes": 16,
+      "valid": 892,
+      "frames": 900
+    },
+    {
+      "method": "orb_keyframe",
+      "manual_keyframes": 16,
+      "valid": 98,
+      "frames": 900
+    }
+  ],
+  "session_criteria": {
+    "coverage_at_least_95_pct": true,
+    "longest_gap_at_most_0_5_s": true,
+    "six_independent_frames_within_1m_median_2m_max": false,
+    "nine_distances_each_within_5_pct": false,
+    "near_and_far_at_start_middle_end": true,
+    "continuous_trajectory_at_least_1_s": true,
+    "no_unresolved_raw_speed_over_40_kmh": false,
+    "orientation_reviews_match_current_camera": true
+  },
+  "coverage_pct": 99.111,
+  "longest_gap_seconds": 0.0667,
+  "uncalibrated_ranges": [
+    {
+      "first_frame": 85,
+      "last_frame": 86,
+      "start_seconds": 2.8,
+      "end_seconds": 2.867
+    },
+    {
+      "first_frame": 178,
+      "last_frame": 179,
+      "start_seconds": 5.9,
+      "end_seconds": 5.967
+    },
+    {
+      "first_frame": 308,
+      "last_frame": 309,
+      "start_seconds": 10.233,
+      "end_seconds": 10.3
+    },
+    {
+      "first_frame": 881,
+      "last_frame": 882,
+      "start_seconds": 29.333,
+      "end_seconds": 29.4
+    }
+  ],
+  "continuity": {
+    "continuity_median_metres": 0.0336,
+    "continuity_p99_metres": 0.0715,
+    "continuity_max_metres": 0.0936
+  },
+  "independent_points_by_frame": {
+    "211": {
+      "count": 8,
+      "median_metres": 0.2586,
+      "mean_metres": 0.5233,
+      "p95_metres": 1.6426,
+      "max_metres": 2.1947,
+      "meets_targets": false
+    },
+    "31": {
+      "count": 8,
+      "median_metres": 1.1667,
+      "mean_metres": 1.1667,
+      "p95_metres": 1.75,
+      "max_metres": 1.7845,
+      "meets_targets": false
+    },
+    "391": {
+      "count": 8,
+      "median_metres": 0.3039,
+      "mean_metres": 0.3478,
+      "p95_metres": 0.6426,
+      "max_metres": 0.7577,
+      "meets_targets": true
+    },
+    "571": {
+      "count": 8,
+      "median_metres": 0.2379,
+      "mean_metres": 0.2354,
+      "p95_metres": 0.3992,
+      "max_metres": 0.4448,
+      "meets_targets": true
+    },
+    "751": {
+      "count": 8,
+      "median_metres": 0.2478,
+      "mean_metres": 0.2953,
+      "p95_metres": 0.6611,
+      "max_metres": 0.8224,
+      "meets_targets": true
+    },
+    "841": {
+      "count": 8,
+      "median_metres": 1.0513,
+      "mean_metres": 0.9929,
+      "p95_metres": 1.3493,
+      "max_metres": 1.3663,
+      "meets_targets": false
+    }
+  },
+  "independent_points_overall": {
+    "count": 48,
+    "median_metres": 0.3684,
+    "mean_metres": 0.5936,
+    "p95_metres": 1.574,
+    "max_metres": 2.1947
+  },
+  "nine_distances": [
+    {
+      "frame_index": 46,
+      "region": "far",
+      "passed": true,
+      "phase": "inicio",
+      "id": "1",
+      "category": "sessao",
+      "label": "center_circle_top / center_circle_bottom",
+      "required_points": [
+        "center_circle_top",
+        "center_circle_bottom"
+      ],
+      "official_metres": 18.3,
+      "measured_metres": 18.6477,
+      "signed_error_metres": 0.3477,
+      "abs_error_metres": 0.3477,
+      "rel_error_pct": 1.9,
+      "depth_region": "transversal",
+      "side_region": "meio_campo"
+    },
+    {
+      "frame_index": 46,
+      "region": "far",
+      "passed": true,
+      "phase": "inicio",
+      "id": "2",
+      "category": "sessao",
+      "label": "right_penalty_top_inner / right_arc_top",
+      "required_points": [
+        "right_penalty_top_inner",
+        "right_arc_top"
+      ],
+      "official_metres": 12.85,
+      "measured_metres": 13.3742,
+      "signed_error_metres": 0.5242,
+      "abs_error_metres": 0.5242,
+      "rel_error_pct": 4.08,
+      "depth_region": "longe",
+      "side_region": "direita"
+    },
+    {
+      "frame_index": 46,
+      "region": "near",
+      "passed": true,
+      "phase": "inicio",
+      "id": "3",
+      "category": "sessao",
+      "label": "center_circle_bottom / halfway_bottom",
+      "required_points": [
+        "center_circle_bottom",
+        "halfway_bottom"
+      ],
+      "official_metres": 24.85,
+      "measured_metres": 25.746,
+      "signed_error_metres": 0.896,
+      "abs_error_metres": 0.896,
+      "rel_error_pct": 3.606,
+      "depth_region": "perto",
+      "side_region": "meio_campo"
+    },
+    {
+      "frame_index": 406,
+      "region": "far",
+      "passed": true,
+      "phase": "meio",
+      "id": "4",
+      "category": "sessao",
+      "label": "right_penalty_top_inner / right_arc_top",
+      "required_points": [
+        "right_penalty_top_inner",
+        "right_arc_top"
+      ],
+      "official_metres": 12.85,
+      "measured_metres": 12.601,
+      "signed_error_metres": -0.249,
+      "abs_error_metres": 0.249,
+      "rel_error_pct": 1.937,
+      "depth_region": "longe",
+      "side_region": "direita"
+    },
+    {
+      "frame_index": 406,
+      "region": "far",
+      "passed": true,
+      "phase": "meio",
+      "id": "5",
+      "category": "sessao",
+      "label": "right_arc_top / right_arc_bottom",
+      "required_points": [
+        "right_arc_top",
+        "right_arc_bottom"
+      ],
+      "official_metres": 14.62,
+      "measured_metres": 14.794,
+      "signed_error_metres": 0.174,
+      "abs_error_metres": 0.174,
+      "rel_error_pct": 1.19,
+      "depth_region": "transversal",
+      "side_region": "direita"
+    },
+    {
+      "frame_index": 406,
+      "region": "near",
+      "passed": true,
+      "phase": "meio",
+      "id": "6",
+      "category": "sessao",
+      "label": "right_arc_bottom / right_penalty_bottom_inner",
+      "required_points": [
+        "right_arc_bottom",
+        "right_penalty_bottom_inner"
+      ],
+      "official_metres": 12.85,
+      "measured_metres": 13.1238,
+      "signed_error_metres": 0.2738,
+      "abs_error_metres": 0.2738,
+      "rel_error_pct": 2.13,
+      "depth_region": "perto",
+      "side_region": "direita"
+    },
+    {
+      "frame_index": 856,
+      "region": "far",
+      "passed": true,
+      "phase": "fim",
+      "id": "7",
+      "category": "sessao",
+      "label": "right_penalty_top_inner / right_arc_top",
+      "required_points": [
+        "right_penalty_top_inner",
+        "right_arc_top"
+      ],
+      "official_metres": 12.85,
+      "measured_metres": 12.6748,
+      "signed_error_metres": -0.1752,
+      "abs_error_metres": 0.1752,
+      "rel_error_pct": 1.363,
+      "depth_region": "longe",
+      "side_region": "direita"
+    },
+    {
+      "frame_index": 856,
+      "region": "far",
+      "passed": true,
+      "phase": "fim",
+      "id": "8",
+      "category": "sessao",
+      "label": "right_arc_top / right_arc_bottom",
+      "required_points": [
+        "right_arc_top",
+        "right_arc_bottom"
+      ],
+      "official_metres": 14.62,
+      "measured_metres": 14.72,
+      "signed_error_metres": 0.1,
+      "abs_error_metres": 0.1,
+      "rel_error_pct": 0.684,
+      "depth_region": "transversal",
+      "side_region": "direita"
+    },
+    {
+      "frame_index": 856,
+      "region": "near",
+      "passed": false,
+      "phase": "fim",
+      "id": "9",
+      "category": "sessao",
+      "label": "right_arc_bottom / right_penalty_bottom_inner",
+      "required_points": [
+        "right_arc_bottom",
+        "right_penalty_bottom_inner"
+      ],
+      "official_metres": 12.85,
+      "measured_metres": 13.5688,
+      "signed_error_metres": 0.7188,
+      "abs_error_metres": 0.7188,
+      "rel_error_pct": 5.594,
+      "depth_region": "perto",
+      "side_region": "direita"
+    }
+  ],
+  "trajectory_speeds": {
+    "fps": 30.0,
+    "spike_threshold_kmh": 40.0,
+    "window_seconds": 0.5,
+    "window_frames": 15,
+    "min_track_frames": 30,
+    "tracks_evaluated": 1,
+    "frame_to_frame": {
+      "count": 30,
+      "median_kmh": 9.64,
+      "mean_kmh": 10.12,
+      "p95_kmh": 22.72,
+      "p99_kmh": 36.76,
+      "max_kmh": 41.52
+    },
+    "spikes_above_threshold": 1,
+    "spike_rate_pct": 3.333,
+    "spikes_with_high_continuity_015m": 0,
+    "top_spikes": [
+      {
+        "track_id": 1,
+        "from_frame": 75,
+        "to_frame": 76,
+        "step_metres": 0.3845,
+        "speed_kmh": 41.52,
+        "continuity_error_metres": 0.0561,
+        "continuity_equiv_kmh": 6.06
+      }
+    ],
+    "windowed": {
+      "count": 16,
+      "median_kmh": 2.08,
+      "mean_kmh": 2.17,
+      "p95_kmh": 2.83,
+      "p99_kmh": 2.94,
+      "max_kmh": 2.97
+    },
+    "top_tracks_windowed": [
+      {
+        "track_id": 1,
+        "from_frame": 53,
+        "to_frame": 68,
+        "distance_metres": 0.412,
+        "speed_kmh": 2.97
+      }
+    ],
+    "calibrated_continuity_speed": {
+      "count": 887,
+      "median_kmh": 3.62,
+      "mean_kmh": 3.83,
+      "p95_kmh": 6.29,
+      "p99_kmh": 7.73,
+      "max_kmh": 10.11
+    }
+  },
+  "spike_review_notes": [
+    {
+      "from_frame": 75,
+      "to_frame": 76,
+      "status": "unresolved",
+      "note": "Raw foot crops reviewed at 8x: blur and contact-selection change; cannot distinguish annotation jitter and local geometric error. Raw spike preserved."
+    }
+  ],
+  "orientation": {
+    "keyframes": {
+      "checked": 16,
+      "passed": 16,
+      "failed_frames": {}
+    },
+    "camera_motion": {
+      "checked": 892,
+      "passed": 892,
+      "failed_frames": {}
+    }
+  },
+  "orientation_review_frames": [
+    31,
+    571,
+    841
+  ],
+  "lens_estimation": {
+    "k1": 0.0,
+    "status": "inconclusive",
+    "reason": "melhoria inconsistente entre partições espaciais",
+    "qualified_pairs": 23,
+    "baseline_mse_px2": 3.1897351612041556,
+    "best_mse_px2": 2.8887969617580165,
+    "candidate_k1": -0.02,
+    "score_method": "spatial_cross_validation",
+    "folds_total": 92,
+    "folds_improved": 52,
+    "absolute_gain_px2": 0.3009381994461391,
+    "relative_gain": 0.09434582629503699
+  },
+  "verification": "356 unittest tests, 1 skipped; Ruff lint and formatting; GitHub CI recorded on PR."
+}

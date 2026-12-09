@@ -1233,21 +1233,34 @@ def process_video(
             file=sys.stderr,
         )
     output.mkdir(parents=True, exist_ok=True)
-    drift = drift_report(estimator, keyframes)
+    ground_flow = estimator.config.propagation_method == "ground_flow"
+    # The legacy leave-out diagnostic uses ORB keyframe propagation. Do not
+    # mislabel that algorithm's results as measurements of ground flow.
+    drift = {} if ground_flow else drift_report(estimator, keyframes)
 
     results: list[FrameCalibration] = []
     motions: list[np.ndarray | None] = []  # homography from the previous frame
     previous: Features | None = None
-    with open_frames(video_path) as stream:
-        for index, frame in stream:
-            features = estimator.detect(frame)
-            results.append(estimator.estimate(index, features, keyframes))
-            motions.append(None if previous is None else estimator.motion(previous, features)[0])
-            previous = features
-            if index % 100 == 0:
-                print(f"quadro {index}/{manifest['video']['frame_count']}", flush=True)
-    results = estimator.fade_single_source(results)
-    results, continuity = reject_temporal_inconsistency(estimator, results, motions)
+    ground_diagnostics = None
+    if ground_flow:
+        from ground_flow import process_ground_flow
+
+        results, continuity, ground_diagnostics = process_ground_flow(
+            video_path, estimator, keyframes
+        )
+    else:
+        with open_frames(video_path) as stream:
+            for index, frame in stream:
+                features = estimator.detect(frame)
+                results.append(estimator.estimate(index, features, keyframes))
+                motions.append(
+                    None if previous is None else estimator.motion(previous, features)[0]
+                )
+                previous = features
+                if index % 100 == 0:
+                    print(f"quadro {index}/{manifest['video']['frame_count']}", flush=True)
+        results = estimator.fade_single_source(results)
+        results, continuity = reject_temporal_inconsistency(estimator, results, motions)
     records = [_frame_record(r, e) for r, e in zip(results, continuity, strict=True)]
     validation = (
         None
@@ -1301,8 +1314,13 @@ def process_video(
         "lens_estimation": asdict(estimator.lens_estimation),
         "summary": summary,
         "drift": drift,
-        "drift_truth": "clicked landmarks; visible landmarks use the held-out fitted matrix",
+        "drift_truth": (
+            "not evaluated for ground_flow; see independent_validation"
+            if ground_flow
+            else "clicked landmarks; visible landmarks use the held-out fitted matrix"
+        ),
         "independent_validation": validation,
+        "ground_flow": ground_diagnostics,
         "frames": records,
     }
     _check_output_collisions(
