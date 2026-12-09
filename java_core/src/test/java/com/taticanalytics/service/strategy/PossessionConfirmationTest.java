@@ -216,11 +216,17 @@ class PossessionConfirmationTest {
         }
 
         AnalyticsService service = new AnalyticsService();
-        Map<Integer, Double> perTeam = service.calculatePossessionTimePerTeam(frames, RADIUS, 0.5);
+        PossessionStrategy teamStrategy = PossessionStrategy.perTeam();
+        PossessionTimelineObserver teamTimeline = new PossessionTimelineObserver();
+        teamStrategy.addObserver(teamTimeline);
+        Map<Integer, Double> perTeam = teamStrategy.calculate(frames, MetricParams.forPossession(RADIUS, 0.5));
         Map<Integer, Double> perPlayer = service.calculatePossessionTimePerPlayer(frames, RADIUS, 0.5);
 
         // Team 1 keeps continuous possession across the entire 1.0 s.
         assertEquals(1.0, perTeam.get(1), DELTA);
+        assertEquals(List.of(
+                new PossessionChangeEvent(6, 0.5, null, 1, 1),
+                new PossessionChangeEvent(7, 6 * 0.1, 1, 2, 1)), teamTimeline.getEvents());
         // Per player, P1 held [0.0..0.6] = 0.6 s and P2 only held [0.6..1.0] = 0.4 s (< 0.5 s).
         assertEquals(1, perPlayer.size());
         assertEquals(0.6, perPlayer.get(1), DELTA);
@@ -303,6 +309,120 @@ class PossessionConfirmationTest {
         assertEquals(List.of(
                 new PossessionChangeEvent(4, 0.3, null, 1, 1),
                 new PossessionChangeEvent(12, 1.1, 1, 5, 2)), timeline.getEvents());
+    }
+
+    @Test
+    void pausesConfirmationAndCreditAcrossShortDetectionGaps() {
+        List<FrameData> frames = List.of(
+                ballAtPlayer(1, 0.0, 1),
+                ballAtPlayer(2, 0.1, 1),
+                missingBall(3, 0.2),
+                ballAtPlayer(4, 0.3, 1),
+                ballAtPlayer(5, 0.4, 1),
+                ballAtPlayer(6, 0.5, 1),
+                missingBall(7, 0.6),
+                ballAtPlayer(8, 0.7, 1),
+                ballAtPlayer(9, 0.8, 1),
+                looseBall(10, 0.9));
+
+        AnalyticsService service = new AnalyticsService();
+        PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+        Map<Integer, Double> perPlayer = service.calculatePossessionTimePerPlayer(frames, RADIUS, timeline);
+        Map<Integer, Double> perTeam = service.calculatePossessionTimePerTeam(frames);
+
+        assertEquals(1, perPlayer.size());
+        assertEquals(0.5, perPlayer.get(1), DELTA);
+        assertEquals(1, perTeam.size());
+        assertEquals(0.5, perTeam.get(1), DELTA);
+        assertEquals(List.of(
+                new PossessionChangeEvent(6, 0.5, null, 1, 1),
+                new PossessionChangeEvent(10, 0.9, 1, null, null)), timeline.getEvents());
+    }
+
+    @Test
+    void resetsOnTheFirstFrameBeyondTheToleranceIncludingReappearance() {
+        List<FrameData> frames = List.of(
+                ballAtPlayer(1, 0.0, 1),
+                ballAtPlayer(2, 0.3, 1),
+                missingBall(3, 0.4),
+                ballAtPlayer(4, 0.51, 1),
+                ballAtPlayer(5, 0.81, 1),
+                missingBall(6, 0.9),
+                missingBall(7, 1.02));
+
+        PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+        Map<Integer, Double> perPlayer = new AnalyticsService()
+                .calculatePossessionTimePerPlayer(frames, RADIUS, timeline);
+
+        assertEquals(0.6, perPlayer.get(1), DELTA);
+        assertEquals(List.of(
+                new PossessionChangeEvent(2, 0.3, null, 1, 1),
+                new PossessionChangeEvent(4, 0.51, 1, null, null),
+                new PossessionChangeEvent(5, 0.81, null, 1, 1),
+                new PossessionChangeEvent(7, 1.02, 1, null, null)), timeline.getEvents());
+    }
+
+    @Test
+    void zeroConfirmationStillClearsImmediatelyOnMissingBall() {
+        List<FrameData> frames = List.of(
+                ballAtPlayer(1, 0.0, 1),
+                missingBall(2, 0.05),
+                ballAtPlayer(3, 0.1, 1),
+                ballAtPlayer(4, 0.2, 1));
+
+        PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+        Map<Integer, Double> perPlayer = new AnalyticsService()
+                .calculatePossessionTimePerPlayer(frames, RADIUS, 0.0, timeline);
+
+        assertEquals(Map.of(1, 0.1), perPlayer);
+        assertEquals(List.of(
+                new PossessionChangeEvent(1, 0.0, null, 1, 1),
+                new PossessionChangeEvent(2, 0.05, 1, null, null),
+                new PossessionChangeEvent(3, 0.1, null, 1, 1)), timeline.getEvents());
+    }
+
+    @Test
+    void repeatedTimestampsPauseWithoutClearingPossession() {
+        List<FrameData> frames = List.of(
+                ballAtPlayer(1, 0.0, 1),
+                ballAtPlayer(2, 0.2, 1),
+                ballAtPlayer(3, 0.2, 1),
+                ballAtPlayer(4, 0.3, 1),
+                ballAtPlayer(5, 0.3, 1),
+                ballAtPlayer(6, 0.4, 1));
+
+        PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+        Map<Integer, Double> perPlayer = new AnalyticsService()
+                .calculatePossessionTimePerPlayer(frames, RADIUS, timeline);
+
+        assertEquals(0.4, perPlayer.get(1), DELTA);
+        assertEquals(List.of(new PossessionChangeEvent(4, 0.3, null, 1, 1)), timeline.getEvents());
+    }
+
+    @Test
+    void discontinuitiesStillClearPossessionDuringShortDetectionGaps() {
+        for (FrameData interruption : List.of(
+                stoppedFrame(4, 0.4, 1, GameStatus.OUT_OF_PLAY),
+                missingBall(5, 0.4),
+                missingBall(4, 0.34),
+                missingBall(4, Double.NaN))) {
+            List<FrameData> frames = List.of(
+                    ballAtPlayer(1, 0.0, 1),
+                    ballAtPlayer(2, 0.3, 1),
+                    missingBall(3, 0.35),
+                    interruption,
+                    ballAtPlayer(interruption.getFrameId() + 1, 0.45, 1));
+
+            PossessionTimelineObserver timeline = new PossessionTimelineObserver();
+            Map<Integer, Double> perPlayer = new AnalyticsService()
+                    .calculatePossessionTimePerPlayer(frames, RADIUS, timeline);
+
+            assertEquals(Map.of(1, 0.3), perPlayer);
+            assertEquals(List.of(
+                    new PossessionChangeEvent(2, 0.3, null, 1, 1),
+                    new PossessionChangeEvent(interruption.getFrameId(), interruption.getTimestamp(), 1, null, null)),
+                    timeline.getEvents());
+        }
     }
 
     @Test

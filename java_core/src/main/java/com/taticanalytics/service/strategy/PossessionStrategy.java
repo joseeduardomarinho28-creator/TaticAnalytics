@@ -14,6 +14,7 @@ import com.taticanalytics.model.GameStatus;
 import com.taticanalytics.model.Player;
 import com.taticanalytics.service.event.PossessionChangeEvent;
 import com.taticanalytics.service.event.PossessionObserver;
+import com.taticanalytics.util.MatchConstants;
 
 // PURPOSE (TA-77):
 // The ball possession algorithm, moved out of `AnalyticsService`. Before, there were TWO copies of it:
@@ -37,7 +38,7 @@ import com.taticanalytics.service.event.PossessionObserver;
 public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer, Double>> {
 
     // Rounding tolerance so cumulative floating-point timestamp steps (e.g. five 0.1 s frames = 0.5 s)
-    // do not miss an exact confirmation boundary by ~1e-16.
+    // do not miss an exact confirmation or detection gap boundary by ~1e-16.
     private static final double ROUNDING_TOLERANCE_SECONDS = 1e-9;
 
     // `final`: set once in the constructor and never changed afterwards.
@@ -115,6 +116,7 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
                     "Parameter 'confirmationSeconds' must be a finite number greater than or equal to 0");
         }
         boolean immediateSwitch = confirmationSeconds == 0.0;
+        double missingBallTolerance = immediateSwitch ? 0.0 : MatchConstants.POSSESSION_MISSING_BALL_TOLERANCE_SECONDS;
         double confirmationThreshold = confirmationSeconds
                 - Math.min(ROUNDING_TOLERANCE_SECONDS, confirmationSeconds * 1e-6);
 
@@ -128,9 +130,8 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
         //   possessor nor the unconfirmed candidate receives time immediately). If the candidate reaches
         //   `confirmationSeconds`, it is confirmed and credited with `pendingSeconds`; otherwise `pendingSeconds`
         //   is discarded so possession is never invented.
-        // - Missing ball, non-IN_PLAY status, or a frame/timestamp gap breaks continuity and clears both
-        //   pending and confirmed possession (with `confirmationSeconds == 0`, an observed player on a post-gap
-        //   frame re-confirms immediately on that same frame, reproducing the exact legacy behavior).
+        // - Short gaps in ball detection pause both pending and confirmed possession without counting
+        //   elapsed time. Longer gaps, stoppages and frame/timestamp discontinuities clear both states.
         Integer confirmedKey = null;
         Integer confirmedPlayerId = null;
         Integer lastReportedPlayerId = null;
@@ -140,39 +141,45 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
 
         double previousTimestamp = 0.0;
         int previousFrameId = -1;
+        boolean previousBallVisible = false;
+        double lastVisibleBallTimestamp = Double.NaN;
 
         for (FrameData frame : frames) {
             boolean hasPrevious = previousFrameId != -1;
             boolean consecutiveFrame = hasPrevious && ((long) frame.getFrameId() - previousFrameId) == 1L;
             double deltaTime = hasPrevious ? frame.getTimestamp() - previousTimestamp : 0.0;
-            boolean positiveDelta = consecutiveFrame && Double.isFinite(deltaTime) && deltaTime > 0.0;
             boolean brokenContinuity = hasPrevious && (!consecutiveFrame || !Double.isFinite(deltaTime) || deltaTime < 0.0);
 
-            Ball ball = frame.getGameStatus() == GameStatus.IN_PLAY ? findBall(frame) : null;
+            boolean inPlay = frame.getGameStatus() == GameStatus.IN_PLAY;
+            Ball ball = inPlay ? findBall(frame) : null;
+            boolean ballVisible = ball != null;
+            boolean interruptedDetection = !ballVisible || !previousBallVisible;
+            boolean toleratedDetectionGap = interruptedDetection && inPlay && missingBallTolerance > 0.0
+                    && frame.getTimestamp() - lastVisibleBallTimestamp
+                            <= missingBallTolerance + ROUNDING_TOLERANCE_SECONDS;
+            // Immediate switching uses the original interval check from before TA-127.
+            boolean creditableInterval = deltaTime > 0.0 && (immediateSwitch
+                    ? hasPrevious && frame.getFrameId() - previousFrameId == 1
+                    : !brokenContinuity && !interruptedDetection);
             Player observedPlayer = null;
 
-            if (ball == null) {
-                // Stoppage (OUT_OF_PLAY / HALF_TIME) or missing ball: do not credit the interval ending here,
-                // discard any unconfirmed candidate, and clear active possession.
+            if ((!immediateSwitch && brokenContinuity) || (interruptedDetection && !toleratedDetectionGap)) {
+                // A long detection gap, stoppage or discontinuity clears both states before this frame
+                // can start a new candidate. With confirmation disabled, preserve single-frame switching.
                 pendingKey = null;
                 pendingSeconds = 0.0;
                 confirmedKey = null;
                 confirmedPlayerId = null;
-            } else {
+            }
+
+            if (ballVisible) {
                 ClosestPlayerResult closestResult = findClosestPlayer(frame, ball);
                 if (closestResult.player() != null && closestResult.distance() <= radiusMeters) {
                     observedPlayer = closestResult.player();
                 }
                 Integer observedKey = observedPlayer == null ? null : keyExtractor.apply(observedPlayer);
 
-                if (brokenContinuity) {
-                    // A frame gap or backwards/non-finite timestamp breaks temporal continuity:
-                    // never credit the gap interval and discard prior pending/confirmed state.
-                    pendingKey = null;
-                    pendingSeconds = 0.0;
-                    confirmedKey = null;
-                    confirmedPlayerId = null;
-                } else if (positiveDelta && confirmedKey != null && pendingKey == null) {
+                if (creditableInterval && confirmedKey != null && pendingKey == null) {
                     // LOGIC CONCEPT: Avoiding "Future Bias"
                     // Credit the elapsed time since the previous frame to the confirmed possessor that
                     // actually held the ball at the previous frame, BEFORE updating state for this frame.
@@ -181,18 +188,16 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
                     possessionMap.merge(confirmedKey, deltaTime, Double::sum);
                 }
 
-                if (observedPlayer == null || observedKey == null) {
-                    // Loose ball (visible and IN_PLAY, nobody within radius): clear pending and confirmed possession.
+                if (immediateSwitch) {
+                    // Match the original single-frame algorithm even for a custom extractor returning null.
+                    confirmedKey = observedKey;
+                    confirmedPlayerId = observedPlayer == null ? null : observedPlayer.getId();
+                } else if (observedPlayer == null || observedKey == null) {
+                    // A visible loose ball clears possession immediately.
                     pendingKey = null;
                     pendingSeconds = 0.0;
                     confirmedKey = null;
                     confirmedPlayerId = null;
-                } else if (immediateSwitch) {
-                    // confirmationSeconds == 0: reproduce immediate single-frame switching.
-                    pendingKey = null;
-                    pendingSeconds = 0.0;
-                    confirmedKey = observedKey;
-                    confirmedPlayerId = observedPlayer.getId();
                 } else if (Objects.equals(observedKey, confirmedKey)) {
                     // Confirmed possessor kept (or immediately regained after an unconfirmed deflection) the ball.
                     // In per-team mode, a pass between teammates keeps the same team key without resetting.
@@ -202,7 +207,7 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
                 } else if (Objects.equals(observedKey, pendingKey)) {
                     // Same candidate remains within radius on a consecutive frame (teammate hand-off in per-team mode
                     // keeps the same team key and continues accumulating).
-                    if (positiveDelta) {
+                    if (creditableInterval) {
                         pendingSeconds += deltaTime;
                     }
                     if (pendingSeconds > 0.0 && pendingSeconds >= confirmationThreshold) {
@@ -217,10 +222,10 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
                     pendingKey = observedKey;
                     pendingSeconds = 0.0;
                 }
+                lastVisibleBallTimestamp = frame.getTimestamp();
             }
 
-            // A loose, missing, out-of-play ball or interrupted run has no confirmed possessor. Report confirmed
-            // transitions at the frame where they take effect so the timeline follows the same confirmation rule.
+            // Report changes to the confirmed possessor at the frame where they take effect.
             if (!Objects.equals(lastReportedPlayerId, confirmedPlayerId) && (observer != null || !observers.isEmpty())) {
                 Integer teamId = confirmedPlayerId == null ? null : observedPlayer.getTeamId();
                 PossessionChangeEvent event = new PossessionChangeEvent(
@@ -235,6 +240,7 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
 
             previousFrameId = frame.getFrameId();
             previousTimestamp = frame.getTimestamp();
+            previousBallVisible = ballVisible;
         }
         return possessionMap;
     }

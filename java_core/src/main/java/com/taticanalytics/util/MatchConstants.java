@@ -36,6 +36,11 @@ public final class MatchConstants {
     // with the real match clip.
     public static final double POSSESSION_CONFIRMATION_SECONDS = 0.3;
 
+    // TA-127: Maximum span from the last detected ball through a run of missing detections
+    // to the next detection. Missing intervals never accrue possession time. Zero disables
+    // the tolerance, which only applies when possession confirmation is enabled.
+    public static final double POSSESSION_MISSING_BALL_TOLERANCE_SECONDS = 0.2;
+
     // Default resolution/granularity for spatial heatmaps (10 rows, 15 columns of grid cells)
     public static final int DEFAULT_GRID_ROWS = 10;
     public static final int DEFAULT_GRID_COLS = 15;
