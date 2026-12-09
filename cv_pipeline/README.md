@@ -407,12 +407,11 @@ tentativas não desenhadas).
   emitir duas caixas sobrepostas para o mesmo indivíduo com classes distintas
   (por exemplo, `player` e `goalkeeper` ou `referee`), o módulo não faz
   deduplicação entre classes.
-- **Detector de bola dedicado (`weights.ball`):** `track_video.py` usa apenas o
-  modelo principal (`--model` ou `weights.person`) e não combina um segundo
-  detector dedicado de bola (que fica para a TA-56 / integração da alternativa C).
+- **Detector de bola dedicado (`weights.ball`):** na TA-55 `track_video.py` usava
+  apenas o modelo principal; o modelo dedicado entrou na TA-56 (seção abaixo).
 - Também ficam fora desta etapa a filtragem de pessoas fora do campo (TA-108),
-  a interpolação da bola (TA-56), a renumeração de IDs (feita depois, nas regras
-  da TA-122) e a exportação do JSON do contrato v1.
+  a renumeração de IDs (feita depois, nas regras da TA-122) e a exportação do JSON
+  do contrato v1. A bola nunca é interpolada (TA-56).
 
 A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
 declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
@@ -516,6 +515,101 @@ ms/quadro em CPU isolada. **Ressalvas:** as `499` observações de bola do ByteT
 incluem o falso positivo de `213` quadros no colete (`B#1124`), e esta comparação
 usou o detector A sem verdade-terreno; como a TA-54 escolheu o detector C, a
 escolha do tracker deve ser revalidada com o detector C.
+
+## Detecção da bola e sua intermitência (TA-56)
+
+**Decisão:** a bola vem de um modelo dedicado (`football-ball-detection-v2.pt`, o mesmo
+da alternativa C da TA-54) rodado **em ladrilhos de 640 px** sobre o quadro, com limiar
+próprio (`detection.dedicated_ball_confidence = 0.4`) e descarte de caixas largas demais
+(`detection.ball_max_box_ratio = 0.009` da largura, 17 px em 1920). Ela é exportada com
+id fixo `0` e **não passa pelo tracker**; quadro sem bola aceita **omite** a entidade, sem
+interpolar nem repetir posição. Sem `weights.ball`/`--ball-model` o comportamento antigo
+continua (bola do modelo principal), mas agora também com id `0`, uma só caixa por quadro
+(a de maior confiança) e confirmada na própria detecção.
+
+```bash
+python src/track_video.py --video teste_partida.mp4 \
+  --model /caminho/modelos/football-player-detection-v9.pt \
+  --ball-model /caminho/modelos/football-ball-detection-v2.pt
+```
+
+Configuração (seção `detection`, só valores novos): `dedicated_ball_confidence`,
+`ball_imgsz` (640), `ball_tile_size` (640; 0 usa o quadro inteiro) e `ball_max_box_ratio`.
+`ball_confidence` (0,15) continua valendo só para a bola do modelo principal. O resumo
+passa a trazer `ball_detection_rate` e `ball_frames`.
+
+Pesos (fora do Git, já usados na TA-54): `football-ball-detection-v2.pt`, SHA-256
+`678fbad05134f19c5094cb8d273812ec9c6691228180d46832551ecf99ed2912`, conferido nesta
+máquina. **A licença desses pesos continua não confirmada** (ver `docs/inputs.md`); não
+foi baixado nenhum peso novo.
+
+### Medições (CPU, `teste_partida.mp4`, 1248 quadros, 1920x1080)
+
+Taxa = quadros com uma bola exportada / quadros. **Taxa não é acerto**; por isso há dois
+números.
+
+| Antes/depois | Configuração | Quadros com bola |
+|---|---|---|
+| Antes | padrão da TA-55: `yolo26n.pt`, imgsz 1280, conf 0,15, BoT-SORT, clipe inteiro | 298/1248 = **23,9%** |
+| Depois | modelo dedicado, ladrilhos 640, conf 0,4, quadros 1-812 (65% do clipe) | 680/812 = **83,7%** |
+
+A segunda linha **não cobre o clipe inteiro**: a execução (dois processos em CPU, ~27 s por
+quadro e processo) foi interrompida duas vezes pelo limite de tempo da ferramenta e não foi
+retomada; são os 812 primeiros quadros contínuos. Os números não são diretamente
+comparáveis (denominadores diferentes) e o "antes" mede só o clipe inteiro.
+
+**Acerto, em 50 quadros espaçados de 25 em 25 (1, 26, ..., 1226).** Conferi cada quadro
+olhando recortes ampliados (um único avaliador, sem verdade-terreno oficial). Em 42
+quadros vi a bola; em 8 não consegui decidir (bola atrás de jogadores/borrada ou só bola
+reserva fora do campo), e esses ficam fora do denominador. Os rótulos partem dos
+candidatos dos próprios detectores, então quadros em que **nenhum** detector achou a
+bola entram como "incerto": o recall real tende a ser menor que o da tabela. Para cada
+configuração conta-se a caixa de maior confiança do quadro (acerto = a 15 px da bola):
+
+| Configuração (conf) | acertos /42 | caixas erradas | s/quadro (mediana) |
+|---|---|---|---|
+| `yolo26n` 1280 (0,15) | 8 | 18 | 0,3 |
+| detector de futebol, classe bola, 1280 (0,15) | 19 | 1 | 4,7 |
+| bola dedicada, quadro inteiro 1280 (0,15) | 32 | 4 | 4,3 |
+| bola dedicada, quadro inteiro 1920 (0,15) | 36 | 6 | 9,1 |
+| bola dedicada, ladrilhos 640 (0,15) | 39 | 2 | 13,5 |
+| **bola dedicada, ladrilhos 640, caixa <= 17 px (0,4)** | **39** | **1** | 13,5 |
+
+Em `0,25` a variante escolhida acerta 40 e erra 1, mas emite em mais quadros incertos
+(3 contra 1); `0,4` foi o ponto em que sobraram menos emissões duvidosas. Foi uma
+escolha sobre esta mesma amostra, então ela está ajustada a estes quadros.
+
+**Falsos positivos vistos.** (1) O modelo dedicado dá confiança 0,7-0,8 a jogador caído ou
+sentado (caixas de 19-37 px de largura contra 7-13 px da bola): o filtro de tamanho remove
+isso. (2) Chuteiras brancas e a marca do pênalti (confiança mais baixa) aparecem como
+bola. (3) Bolas reservas atrás da linha de fundo e coletes amarelos de seguranças
+(`yolo26n`). Numa amostra aleatória de 40 dos 680 quadros com bola (semente 56),
+vi 4 quadros que parecem chuteira e mais 2 duvidosos, ou seja, entre 10% e 15% de falsos
+positivos entre os quadros com bola. Eles têm confiança menor (0,43-0,77) que as bolas
+nítidas (~0,8), mas não há limiar que os separe sem perder bolas verdadeiras.
+
+**Intermitência.** Nos 812 quadros a bola ficou ausente em 16,3% deles; o intervalo
+mais longo sem bola foi de 13 quadros (0,43 s) e a mediana entre detecções é de 1 quadro.
+Nenhuma posição é inventada: o lado Java já trata a ausência como "ninguém com a posse".
+
+**Taxa aceitável:** a meta do critério (60%) foi atingida na parte medida (83,7%), mas a
+medição está incompleta e o acerto vem de 50 quadros. Não se deve anunciar posse de bola
+a partir disso sem validar a bola em trechos longos.
+
+### Limitações
+
+- Custo: cerca de 4-13 s por quadro em CPU (ladrilhos), contra 0,3 s do `yolo26n`; o clipe
+  inteiro leva horas sem GPU. O custo extra é só do modelo de bola; o dos jogadores é
+  separado.
+- A bola que passa pela divisa entre dois ladrilhos (640 px, sem sobreposição) pode ser
+  cortada; não medi esse efeito.
+- Pode escolher uma bola reserva se a confiança dela for a maior no quadro; fora
+  do campo, as regras de exportação a descartam depois da calibração.
+- Bola atrás de jogador ou muito borrada não é detectada; é exatamente o caso omitido.
+- Tamanho máximo de caixa depende da distância da câmera; para outro enquadramento
+  ajuste `ball_max_box_ratio`.
+- Taxa não foi medida com o modelo de jogadores v9 em conjunto no clipe inteiro; o
+  `track_video` roda os dois modelos em sequência por quadro.
 
 ## Calibração do campo (TA-58)
 
