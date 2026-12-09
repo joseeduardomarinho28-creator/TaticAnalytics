@@ -1,7 +1,8 @@
-"""Producer-side export rules applied after calibration and before ``exporter`` (TA-122).
+"""Producer-side export rules applied after calibration and before ``exporter`` (TA-122, TA-125).
 
-The contract v1 and ``validate_output`` stay unchanged: whatever would break them is
-left out, never moved, interpolated or invented. The limits come from the validator.
+The contract v1 stays backwards-compatible: whatever would break it is left out, never
+moved, interpolated or invented. Movement and per-frame limits come from ``validate_output``;
+the producer id ranges come from ``exporter.EXPORT_REFEREE_ID_BASE``.
 
 Identity is ``tracker_id`` for people (players and referees) and a single one for the
 ball. A reused tracker id, even after a gap, is still the same identity.
@@ -20,16 +21,17 @@ ball. A reused tracker id, even after a gap, is still the same identity.
    takes no part in the choice of a start and is reported as ``player_limit``, even if
    it also precedes the start. A referee observation turned into a player may lack a
    confidence, which then counts as 0.
-7. Players are renumbered 1, 2, ... by first export, below the referee range. Ids are
-   never recycled: running out raises ``PlayerIdRangeError``. Referees keep their
-   tracker id, which the exporter offsets into their own range.
+7. Players are renumbered 1, 2, ... by first export, up to ``MAX_PLAYER_ID`` (999_999).
+   Ids are never recycled: running out raises ``PlayerIdRangeError``. Referees are
+   renumbered densely 0, 1, ... by first export (also never recycled), which the exporter
+   offsets into the referee range starting at ``EXPORT_REFEREE_ID_BASE`` (1_000_000).
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import hypot, isfinite
 from numbers import Real
 
@@ -37,11 +39,12 @@ from config import ExportConfig
 from exporter import (
     DEFAULT_CLAMP_TOLERANCE_METRES,
     ENTITY_TYPES,
+    EXPORT_REFEREE_ID_BASE,
     EntityObservation,
     exported_position,
 )
 from models import Discard, FrameResult
-from validate_output import MAX_PLAYERS_PER_FRAME, MAX_SPEED_KMH, REFEREE_ID_BASE
+from validate_output import MAX_PLAYERS_PER_FRAME, MAX_SPEED_KMH
 
 OUTSIDE_FIELD = "outside_field"
 SHORT_TRAIL = "short_trail"
@@ -49,7 +52,7 @@ SPEED_JUMP = "speed_jump"
 UNCONFIRMED_START = "unconfirmed_start"
 PLAYER_LIMIT = "player_limit"
 _CONFIRMATION_WINDOW = 2
-_MAX_PLAYER_ID = REFEREE_ID_BASE - 1
+MAX_PLAYER_ID = EXPORT_REFEREE_ID_BASE - 1
 _BALL = ("ball", 0)
 
 _Slot = tuple[int, int]  # (frame position, entity position)
@@ -62,14 +65,19 @@ class PlayerIdRangeError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class ExportRulesReport:
-    """Omissions as ``{reason: {entity type: count}}`` and the player id mapping.
+    """Omissions as ``{reason: {entity type: count}}`` and exported id mappings.
 
+    ``player_ids`` maps original player tracker ids to ``1..MAX_PLAYER_ID``.
+    ``referee_ids`` maps original referee tracker ids to exported referee ids
+    starting at ``EXPORT_REFEREE_ID_BASE`` (in ``FrameResult``, their ``tracker_id``
+    is dense from ``0`` so ``exporter`` offsets it into that range).
     ``retyped`` counts observations whose type was changed to their track's majority.
     """
 
     omitted: Mapping[str, Mapping[str, int]]
     player_ids: Mapping[int, int]
     retyped: int = 0
+    referee_ids: Mapping[int, int] = field(default_factory=dict)
 
     @property
     def total_omitted(self) -> int:
@@ -120,6 +128,7 @@ def apply_export_rules(
     omitted = _filter_movement_and_limit(frames, entities, points, omitted, confidence, frame_rate)
 
     player_ids: dict[int, int] = {}
+    referee_tracker_ids: dict[int, int] = {}
     counts: dict[str, Counter[str]] = {}
     results = []
     for position, frame in enumerate(frames):
@@ -131,14 +140,19 @@ def apply_export_rules(
             if entity.entity_type == "player":
                 new_id = player_ids.get(entity.tracker_id)
                 if new_id is None:
-                    if len(player_ids) >= _MAX_PLAYER_ID:
+                    if len(player_ids) >= MAX_PLAYER_ID:
                         raise PlayerIdRangeError(
-                            f"Frame {frame.frame_index}: more than {_MAX_PLAYER_ID} player "
+                            f"Frame {frame.frame_index}: more than {MAX_PLAYER_ID} player "
                             f"identities (tracker id {entity.tracker_id} has none left). "
                             "Export a shorter clip, reduce tracker fragmentation or raise "
                             f"export.min_player_trail_frames (now {min_player_trail_frames})."
                         )
                     new_id = player_ids[entity.tracker_id] = len(player_ids) + 1
+                entity = replace(entity, tracker_id=new_id)
+            elif entity.entity_type == "referee":
+                new_id = referee_tracker_ids.get(entity.tracker_id)
+                if new_id is None:
+                    new_id = referee_tracker_ids[entity.tracker_id] = len(referee_tracker_ids)
                 entity = replace(entity, tracker_id=new_id)
             exported.append(entity)
 
@@ -150,7 +164,16 @@ def apply_export_rules(
                 counts.setdefault(reason, Counter())[entity.entity_type] += 1
         results.append(replace(frame, entities=tuple(exported), discarded=tuple(discarded)))
 
-    report = ExportRulesReport({k: dict(v) for k, v in counts.items()}, player_ids, retyped)
+    referee_ids = {
+        tracker_id: EXPORT_REFEREE_ID_BASE + dense_id
+        for tracker_id, dense_id in referee_tracker_ids.items()
+    }
+    report = ExportRulesReport(
+        {k: dict(v) for k, v in counts.items()},
+        player_ids,
+        retyped,
+        referee_ids,
+    )
     return tuple(results), report
 
 

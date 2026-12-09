@@ -116,6 +116,7 @@ def validate_payload(payload: object) -> ValidationReport:
         return report
 
     unique_by_type = {entity_type: set() for entity_type in ENTITY_TYPES}
+    entity_types: dict[int, str] = {}
     previous_positions: dict[int, tuple[int, str, float, float]] = {}
     previous_timestamp: float | None = None
     empty_frames = 0
@@ -164,25 +165,28 @@ def validate_payload(payload: object) -> ValidationReport:
             elif entity_type == "ball":
                 balls_in_frame += 1
 
+            first_type = entity_types.setdefault(entity_id, entity_type)
+            if first_type != entity_type:
+                report.add_error(
+                    "entity.type_changed",
+                    entity_path,
+                    f"id {entity_id} changed from {first_type} to {entity_type}",
+                )
+
             previous = previous_positions.get(entity_id)
             if previous is not None and previous[0] == frame_index - 1:
                 previous_type, previous_x, previous_y = previous[1:]
-                if previous_type != entity_type:
-                    report.add_error(
-                        "entity.type_changed",
-                        entity_path,
-                        f"id {entity_id} changed from {previous_type} to {entity_type}",
-                    )
-                distance = math.hypot(x_metres - previous_x, y_metres - previous_y)
-                speed_kmh = distance * frame_rate * 3.6 if frame_rate else 0.0
-                if speed_kmh > MAX_SPEED_KMH:
-                    report.add_error(
-                        "physical.speed",
-                        entity_path,
-                        f"id {entity_id} implies {speed_kmh:.2f} km/h (> {MAX_SPEED_KMH:.0f})",
-                    )
-                if x_metres == previous_x and y_metres == previous_y:
-                    repeated_positions[entity_id] += 1
+                if previous_type == entity_type:
+                    distance = math.hypot(x_metres - previous_x, y_metres - previous_y)
+                    speed_kmh = distance * frame_rate * 3.6 if frame_rate else 0.0
+                    if speed_kmh > MAX_SPEED_KMH:
+                        report.add_error(
+                            "physical.speed",
+                            entity_path,
+                            f"id {entity_id} implies {speed_kmh:.2f} km/h (> {MAX_SPEED_KMH:.0f})",
+                        )
+                    if x_metres == previous_x and y_metres == previous_y:
+                        repeated_positions[entity_id] += 1
             previous_positions[entity_id] = (
                 frame_index,
                 entity_type,

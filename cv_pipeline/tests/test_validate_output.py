@@ -68,6 +68,60 @@ class ValidateOutputTest(unittest.TestCase):
         self.assertEqual(2, report.metrics["total_frames"])
         self.assertEqual(1, report.metrics["maximum_players_per_frame"])
 
+    def test_accepts_legacy_v1_and_expanded_id_ranges(self):
+        payload = valid_payload()
+        payload["frames"][0]["entities"] = [
+            {"id": 0, "type": "ball", "team_id": None, "x": 38.2, "y": 30.5},
+            {"id": 1, "type": "player", "team_id": 1, "x": 10.0, "y": 10.0},
+            {"id": 1000, "type": "player", "team_id": 1, "x": 20.0, "y": 10.0},
+            {"id": 999_999, "type": "player", "team_id": 2, "x": 30.0, "y": 10.0},
+            {"id": 1099, "type": "referee", "team_id": None, "x": 40.0, "y": 40.0},
+            {"id": 1_000_000, "type": "referee", "team_id": None, "x": 50.0, "y": 40.0},
+        ]
+        report = validate_payload(payload)
+        self.assertTrue(report.is_valid, report.format())
+        self.assertEqual(3, report.metrics["unique_player_ids"])
+        self.assertEqual(2, report.metrics["unique_referee_ids"])
+
+    def test_rejects_same_id_used_as_player_and_referee_anywhere_in_file(self):
+        cases = (
+            ("adjacent_player_to_referee", 1000, "player", "referee", False),
+            ("gap_player_to_referee", 1000, "player", "referee", True),
+            ("gap_referee_to_player", 1005, "referee", "player", True),
+            ("gap_large_id_conflict", 1_000_000, "player", "referee", True),
+        )
+        for name, shared_id, first_type, second_type, with_gap in cases:
+            with self.subTest(name=name):
+                first_entity = {
+                    "id": shared_id,
+                    "type": first_type,
+                    "team_id": 1 if first_type == "player" else None,
+                    "x": 10.0,
+                    "y": 10.0,
+                }
+                second_entity = {
+                    "id": shared_id,
+                    "type": second_type,
+                    "team_id": 1 if second_type == "player" else None,
+                    "x": 10.1,
+                    "y": 10.0,
+                }
+                frames = [{"frame_id": 1, "timestamp": 0.033, "entities": [first_entity]}]
+                if with_gap:
+                    frames.append({"frame_id": 2, "timestamp": 0.067, "entities": []})
+                    frames.append({"frame_id": 3, "timestamp": 0.1, "entities": [second_entity]})
+                else:
+                    frames.append({"frame_id": 2, "timestamp": 0.067, "entities": [second_entity]})
+                payload = {
+                    "match_info": {
+                        "video_name": "trecho_mvp.mp4",
+                        "frame_rate": 30,
+                        "resolution": {"width": 1920, "height": 1080},
+                    },
+                    "frames": frames,
+                }
+                self.assert_error(payload, "entity.type_changed")
+
     def test_detects_pixel_coordinates(self):
         payload = valid_payload()
         payload["frames"][0]["entities"][0]["x"] = 960.5

@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from exporter import (
+    EXPORT_REFEREE_ID_BASE,
     EntityObservation,
     ExportContractError,
     FrameObservation,
@@ -59,11 +60,47 @@ class TrackingJsonExporterTest(unittest.TestCase):
             {"id": 0, "type": "ball", "team_id": None, "x": 38.23, "y": 30.46},
             payload["frames"][0]["entities"][0],
         )
-        self.assertEqual(1003, payload["frames"][0]["entities"][2]["id"])
+        self.assertEqual(EXPORT_REFEREE_ID_BASE + 3, payload["frames"][0]["entities"][2]["id"])
         self.assertEqual(3, summary.total_frames)
         self.assertEqual(2, summary.empty_frames)
         self.assertGreater(summary.file_size_bytes, 0)
         self.assertTrue(report.is_valid, report.format())
+
+    def test_exports_large_player_ids_and_referees_from_one_million_without_collision(self):
+        self.exporter.add_frame(
+            [
+                EntityObservation(1000, "player", 1, 10.0, 10.0),
+                EntityObservation(999_999, "player", 2, 20.0, 20.0),
+                EntityObservation(0, "referee", None, 48.0, 40.1),
+                EntityObservation(1, "referee", None, 50.0, 40.1),
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "tracking.json"
+            self.exporter.write(output)
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            report = validate_file(output)
+
+        self.assertEqual(
+            [
+                ("player", 1000),
+                ("player", 999_999),
+                ("referee", 1_000_000),
+                ("referee", 1_000_001),
+            ],
+            [(entity["type"], entity["id"]) for entity in payload["frames"][0]["entities"]],
+        )
+        self.assertTrue(report.is_valid, report.format())
+
+    def test_rejects_player_and_referee_sharing_id_across_a_frame_gap(self):
+        self.exporter.add_frame([EntityObservation(1_000_000, "player", 1, 10.0, 10.0)])
+        self.exporter.add_frame([])
+        self.exporter.add_frame([EntityObservation(0, "referee", None, 48.0, 40.1)])
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            self.assertRaisesRegex(ExportContractError, "failed validation"),
+        ):
+            self.exporter.write(Path(directory) / "tracking.json")
 
     def test_clamps_small_violations_and_discards_large_ones(self):
         self.exporter.add_frame(

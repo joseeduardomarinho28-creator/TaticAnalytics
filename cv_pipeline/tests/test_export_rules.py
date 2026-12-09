@@ -2,13 +2,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 import numpy as np
 
+import export_rules
 from calibration import CalibrationResult
 from export_rules import (
+    MAX_PLAYER_ID,
     OUTSIDE_FIELD,
     PLAYER_LIMIT,
     SHORT_TRAIL,
@@ -17,7 +20,7 @@ from export_rules import (
     PlayerIdRangeError,
     apply_export_rules,
 )
-from exporter import EntityObservation, export_tracking_json
+from exporter import EXPORT_REFEREE_ID_BASE, EntityObservation, export_tracking_json
 from models import Discard, FrameResult
 from validate_output import MAX_PLAYERS_PER_FRAME, validate_file
 
@@ -96,8 +99,10 @@ class ExportRulesTest(unittest.TestCase):
         # The lowest confidence ones go, and a continuous player keeps one id.
         self.assertNotIn(2024, report.player_ids)
         self.assertEqual(1, report.player_ids[2000])
+        self.assertEqual({3000: EXPORT_REFEREE_ID_BASE}, dict(report.referee_ids))
         for result in results[:2] + results[3:]:
             self.assertEqual(1, result.entities[0].tracker_id)
+            self.assertEqual(0, result.entities[-1].tracker_id)
 
     def test_one_jump_does_not_remove_the_rest_of_the_trail(self):
         results, report = self.apply(trail(10.0, 10.2, 60.0, 10.6, 10.8))
@@ -272,14 +277,66 @@ class ExportRulesTest(unittest.TestCase):
             results, _ = apply_export_rules(trail(*[10.0] * length), frame_rate=FPS)
             self.assertEqual(exported, sum(len(f.entities) for f in results))
 
-    def test_running_out_of_player_ids_is_an_error(self):
-        frames = sequence(*([player(5000 + n, 10.0)] for n in range(999)), [player(5000, 10.0)])
-        _, report = self.apply(frames)
-        self.assertEqual(999, max(report.player_ids.values()))
+    def test_exports_more_than_999_players_and_renumbers_referees_densely(self):
+        # 1,050 distinct players exceed the old 999 limit; referees are renumbered densely
+        # from EXPORT_REFEREE_ID_BASE (omitted referees spend no id, returning ones keep theirs).
+        frames = sequence(
+            *(
+                [
+                    player(5000 + n, 10.0),
+                    *(
+                        [referee(3000, 40.0), referee(9999, 500.0)]
+                        if n == 0
+                        else [referee(42, 45.0)]
+                        if n == 500
+                        else [referee(3000, 40.0)]
+                        if n == 1049
+                        else []
+                    ),
+                ]
+                for n in range(1050)
+            )
+        )
 
-        frames = sequence(*([player(5000 + n, 10.0)] for n in range(1000)))
-        with self.assertRaisesRegex(PlayerIdRangeError, "Frame 1000: more than 999"):
-            self.apply(frames)
+        results, report = self.apply(frames)
+
+        self.assertEqual(999_999, MAX_PLAYER_ID)
+        self.assertEqual(1_000_000, EXPORT_REFEREE_ID_BASE)
+        self.assertEqual(1050, len(report.player_ids))
+        self.assertEqual(1, report.player_ids[5000])
+        self.assertEqual(1050, report.player_ids[6049])
+        self.assertEqual(
+            {3000: 1_000_000, 42: 1_000_001},
+            dict(report.referee_ids),
+        )
+        self.assertEqual(0, results[0].entities[1].tracker_id)
+        self.assertEqual(1, results[500].entities[1].tracker_id)
+        self.assertEqual(0, results[1049].entities[1].tracker_id)
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "tracking.json"
+            export_tracking_json(
+                output_path=output,
+                video_name="full_match.mp4",
+                frame_rate=FPS,
+                resolution=(1920, 1080),
+                frames=[frame.to_frame_observation() for frame in results],
+            )
+            validation = validate_file(output)
+            self.assertEqual([], validation.errors)
+            self.assertEqual(1050, validation.metrics["unique_player_ids"])
+            self.assertEqual(2, validation.metrics["unique_referee_ids"])
+
+    def test_running_out_of_player_ids_is_an_error(self):
+        self.assertEqual(999_999, MAX_PLAYER_ID)
+        with patch.object(export_rules, "MAX_PLAYER_ID", 3):
+            frames = sequence(*([player(5000 + n, 10.0)] for n in range(3)), [player(5000, 10.0)])
+            _, report = self.apply(frames)
+            self.assertEqual(3, max(report.player_ids.values()))
+
+            frames = sequence(*([player(5000 + n, 10.0)] for n in range(4)))
+            with self.assertRaisesRegex(PlayerIdRangeError, "Frame 4: more than 3"):
+                self.apply(frames)
 
     def test_track_type_is_the_majority_of_its_observations(self):
         frames = sequence(
@@ -292,9 +349,11 @@ class ExportRulesTest(unittest.TestCase):
 
         for result in results:
             self.assertEqual(
-                [("player", 1, 1), ("referee", 9, None)],
+                [("player", 1, 1), ("referee", 0, None)],
                 [(e.entity_type, e.tracker_id, e.team_id) for e in result.entities],
             )
+        self.assertEqual({7: 1}, dict(report.player_ids))
+        self.assertEqual({9: EXPORT_REFEREE_ID_BASE}, dict(report.referee_ids))
         self.assertEqual(2, report.retyped)
         self.assertEqual([], self.validate(results).errors)
 
