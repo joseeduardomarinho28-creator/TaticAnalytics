@@ -1,202 +1,211 @@
-# Execução completa no Kaggle (GPU T4) — TA-63
+# Execução completa no Kaggle com GPU P100 (TA-63)
 
-Guia curto para rodar o pipeline ponta a ponta nos **1.248 quadros** de `teste_partida.mp4`
-usando GPU T4 gratuita no Kaggle, produzindo `tracking.json` no contrato v1 pronto para o
-Java Core.
+Processe os **1.248 quadros** de `teste_partida.mp4` duas vezes. A execução A
+usa os detectores de futebol da TA-54. A execução B usa `yolo26n.pt` para
+comparação. Cada execução gera seu próprio JSON de tracking v1 e resumo.
 
-> **Segurança e dados:** nunca envie chaves de API, vídeos ou pesos (`.pt`) para o Git.
-> Mantenha o dataset do Kaggle como **Private**. Os pesos `football-ball-detection-v2.pt`,
-> `yolo26n.pt` e a biblioteca `ultralytics` usam licença **AGPL-3.0** (uso acadêmico/interno;
-> detalhes em [`inputs.md`](inputs.md)).
+## 1. Preparar os quatro datasets privados
 
----
+| Dataset em **Add Input → Datasets → Your Datasets** | Conteúdo |
+| --- | --- |
+| `ycurli3/tatic-video` | `teste_partida.mp4` |
+| `ycurli3/tatic-modelos` | `football-player-detection-v9.pt`, `football-ball-detection-v2.pt` e `yolo26n.pt` |
+| `ycurli3/tatic-calibracao` | Pasta TA-121 com `manifest.json`, `frames/` e `calibrations/`, ou o `camera_calibration.json` já propagado |
+| `ycurli3/tatic-codigo` | `tatic-codigo.zip` gerado do commit local |
 
-## 1. Criar o dataset privado no Kaggle
+Gere o ZIP na raiz do repositório em PowerShell. O comando inclui do `HEAD`
+somente os arquivos do pipeline necessários à execução. Preserve os caminhos
+dentro da pasta de calibração e mantenha vídeo, pesos e calibração fora do Git.
 
-Reúna os insumos locais (fora do Git) em uma pasta temporária ou arquivo `.zip` com a
-estrutura abaixo:
-
-```text
-taticanalytics-ta63/
-├── teste_partida.mp4
-├── calibration/
-│   └── teste_partida/           # pasta TA-121 (manifest.json, frames/, calibrations/)
-└── models/
-    ├── football-player-detection-v9.pt
-    └── football-ball-detection-v2.pt
+```powershell
+$zip = Join-Path $env:TEMP "tatic-codigo.zip"
+git archive --format=zip "--output=$zip" HEAD cv_pipeline/src cv_pipeline/scripts cv_pipeline/configs/pipeline.default.json cv_pipeline/requirements.txt
+if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar o ZIP do pipeline" }
+$zip
 ```
 
-*(Opcional: se você já gerou `camera_calibration.json` pela TA-109, inclua-o na pasta para
-pular a etapa ORB/RANSAC de ~1 min e passe o caminho do arquivo em `--calibration`.)*
+Envie esse arquivo para `ycurli3/tatic-codigo` e mantenha os quatro datasets
+como **Private**. Consulte as notas de licença dos pesos antes de distribuir
+os insumos. [Manifesto de entradas](inputs.md)
 
-No navegador, em [kaggle.com/datasets](https://www.kaggle.com/datasets):
+## 2. Configurar o notebook
 
-1. Clique em **New Dataset**.
-2. Arraste a pasta ou o `.zip` preparado acima e dê um nome (ex.: `taticanalytics-ta63`).
-3. Em **Settings / Visibility**, deixe marcado **Private**.
-4. Clique em **Create** e aguarde o processamento terminar.
-
----
-
-## 2. Criar o notebook com GPU T4 e persistência
-
-1. Acesse **Code → New Notebook**.
-2. No painel direito (**Input**), clique em **Add Input → Datasets → Your Datasets** e
-   adicione `taticanalytics-ta63` (será montado em `/kaggle/input/taticanalytics-ta63`).
-3. Ainda no painel direito (**Notebook Options**):
-   - **Accelerator:** `GPU T4 x2` (ou `GPU T4`).
-   - **Internet:** `On` (necessário para clonar o repositório e instalar pacotes).
-   - **Persistence:** `Files only` (mantém `/kaggle/working/ta63-work` para retomada por
-     lote caso a sessão seja interrompida).
-
----
+Crie um notebook privado, adicione os quatro datasets e selecione **GPU P100**
+em **Settings → Accelerator**. Planeje a execução dentro da cota de **30 h por
+semana** e confira o saldo no painel. Ative **Internet** para instalar os
+pacotes. Ao terminar de montar as células, escolha **Save Version → Save & Run
+All** para rodar tudo em uma sessão nova. [Documentação de Notebooks do Kaggle](https://www.kaggle.com/docs/notebooks), [cota e uso de GPU](https://www.kaggle.com/page/GPU-tips-and-tricks)
 
 ## 3. Células do notebook
 
-### Célula 1 — Conferir GPU e clonar o repositório
+### Célula 1 — Localizar o código e as entradas
+
+A célula busca pelo nome dos arquivos em `/kaggle/input`, inclusive em
+subdiretórios criados pelo Kaggle. O código funciona com o ZIP montado ou com
+seu conteúdo já extraído.
 
 ```python
-!nvidia-smi
-
-import os
+import json
+import subprocess
+import sys
 from pathlib import Path
+from zipfile import ZipFile
 
-REPO_URL = "https://github.com/joseeduardomarinho28-creator/TaticAnalytics.git"
-BRANCH = "main"  # ajuste se testar uma branch específica
-REPO_DIR = Path("/kaggle/working/TaticAnalytics")
+INPUT = Path("/kaggle/input")
+WORK = Path("/kaggle/working")
 
-if not REPO_DIR.exists():
-    !git clone --depth 1 --branch {BRANCH} {REPO_URL} {REPO_DIR}
+def find_one(name, root=INPUT):
+    matches = sorted(path for path in root.rglob(name) if path.is_file())
+    if len(matches) != 1:
+        raise RuntimeError(f"Esperava um arquivo {name} em {root}. Encontrei {matches}")
+    return matches[0]
+
+video = find_one("teste_partida.mp4")
+player_v9 = find_one("football-player-detection-v9.pt")
+ball_v2 = find_one("football-ball-detection-v2.pt")
+yolo26n = find_one("yolo26n.pt")
+
+if any(INPUT.rglob("tatic-codigo.zip")):
+    code_root = WORK / "tatic-codigo"
+    with ZipFile(find_one("tatic-codigo.zip")) as archive:
+        archive.extractall(code_root)
 else:
-    !git -C {REPO_DIR} pull --ff-only
+    code_root = INPUT
+pipeline_dir = find_one("run_pipeline.py", code_root).parents[1]
 
-os.chdir(REPO_DIR / "cv_pipeline")
-!pwd
+if any(INPUT.rglob("camera_calibration.json")):
+    calibration = find_one("camera_calibration.json")
+else:
+    manifests = [
+        path for path in INPUT.rglob("manifest.json")
+        if path.is_file() and "keyframes" in json.loads(path.read_text(encoding="utf-8"))
+    ]
+    if len(manifests) != 1:
+        raise RuntimeError(f"Esperava um manifesto TA-121. Encontrei {manifests}")
+    calibration = manifests[0]
+
+print(f"Código {pipeline_dir}\nVídeo {video}\nCalibração {calibration}")
 ```
 
-### Célula 2 — Instalar dependências fixadas (`requirements.txt`, `ultralytics==8.4.163`)
+### Célula 2 — Instalar dependências e conferir a GPU
 
-A célula abaixo lê os pins exatos de `cv_pipeline/requirements.txt` (incluindo
-`ultralytics==8.4.163` e `lap==0.5.14`), preservando o PyTorch com CUDA pré-instalado no
-ambiente GPU do Kaggle (evita reinstalar `torch` CPU por engano) e conferindo GPU + versões
-no final:
+Use o PyTorch e o torchvision CUDA que já vêm na imagem do Kaggle. Instale
+os pacotes abaixo com `--no-deps` para preservar essa instalação.
 
 ```python
-from pathlib import Path
-
-req_lines = Path("requirements.txt").read_text(encoding="utf-8").splitlines()
 pins = {}
-for line in req_lines:
-    s = line.strip()
-    if s and not s.startswith("#") and "==" in s:
-        pkg, ver = s.split("==", 1)
-        pins[pkg.lower()] = ver
+for line in (pipeline_dir / "requirements.txt").read_text(encoding="utf-8").splitlines():
+    if "==" in line and not line.startswith("#"):
+        package, version = line.split("==", 1)
+        pins[package.lower()] = version
 
-assert pins["ultralytics"] == "8.4.163", f"Pin inesperado: {pins['ultralytics']}"
+packages = ["lap", "ultralytics", "ultralytics-thop", "PyYAML", "psutil"]
+specs = [f"{package}=={pins[package.lower()]}" for package in packages]
+specs.append(f"opencv-python-headless=={pins['opencv-python']}")
+subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", *specs], check=True)
 
-# Mantém torch/torchvision CUDA do Kaggle; fixa os pacotes diretos do pipeline
-# com os números de versão exatos de requirements.txt.
-to_install = [
-    f"lap=={pins['lap']}",
-    f"ultralytics=={pins['ultralytics']}",
-    f"ultralytics-thop=={pins['ultralytics-thop']}",
-    f"PyYAML=={pins['pyyaml']}",
-    f"psutil=={pins['psutil']}",
-]
-pkgs = " ".join(to_install)
-!pip install -q --no-cache-dir --no-deps {pkgs}
-!pip install -q --no-cache-dir "opencv-python-headless=={pins['opencv-python']}"
+import cv2
+import torch
+import ultralytics
 
-import cv2, lap, numpy, torch, ultralytics
-
-print("torch:", torch.__version__, "| CUDA disponível:", torch.cuda.is_available())
-if torch.cuda.is_available():
-    print("GPU:", torch.cuda.get_device_name(0))
-print("ultralytics:", ultralytics.__version__)
-print("lap:", lap.__version__)
-print("opencv:", cv2.__version__, "| numpy:", numpy.__version__)
-assert torch.cuda.is_available(), "Ative o acelerador GPU T4 em Notebook Options!"
-assert ultralytics.__version__ == "8.4.163"
+assert torch.cuda.is_available(), "Selecione GPU P100 em Settings → Accelerator"
+gpu = torch.cuda.get_device_name(0)
+assert "P100" in gpu, f"GPU esperada: P100. Encontrada: {gpu}"
+print("GPU", gpu, "| PyTorch", torch.__version__, "| OpenCV", cv2.__version__)
+print("Teste CUDA", torch.ones(1, device="cuda").add(1).item())
+assert ultralytics.__version__ == pins["ultralytics"]
 ```
 
-> Se o ambiente do Kaggle tiver incompatibilidade binária com `opencv-python-headless==4.14.0.94`
-> (por diferença na versão de Python/NumPy da imagem Kaggle), use a versão de OpenCV já
-> instalada no Kaggle e registre o desvio no resumo da execução.
+Se o pin de OpenCV for incompatível com o NumPy da imagem do Kaggle, retire
+o OpenCV da lista de instalação em uma sessão nova, use o que já vem na
+imagem e registre a versão no resumo da execução.
 
-### Célula 3 — Executar o pipeline ponta a ponta (retomável por lote)
+### Célula 3 — Rodar as duas configurações no clipe inteiro
 
-Ajuste `DATASET_DIR` se o slug do seu dataset for diferente. O comando escolhe a GPU
-automaticamente (`--device auto`), grava checkpoints a cada 100 quadros em
-`/kaggle/working/ta63-work` e pode ser reexecutado com segurança se a sessão cair:
+A e B usam a mesma calibração, máscara e configuração de tracking. O
+parâmetro `--no-ball-model` faz B usar só as detecções do `yolo26n.pt`, inclusive
+para a bola. A pode receber os caminhos dos pesos do dataset explicitamente,
+embora os nomes dos modelos já sejam os padrões do pipeline.
 
-```bash
-%%bash
-set -euo pipefail
-
-DATASET_DIR="/kaggle/input/taticanalytics-ta63"
-WORK_DIR="/kaggle/working/ta63-work"
-OUT_JSON="/kaggle/working/tracking.json"
-SUMMARY_JSON="/kaggle/working/summary.json"
-
-python scripts/run_pipeline.py \
-  --video "$DATASET_DIR/teste_partida.mp4" \
-  --calibration "$DATASET_DIR/calibration/teste_partida" \
-  --model "$DATASET_DIR/models/football-player-detection-v9.pt" \
-  --ball-model "$DATASET_DIR/models/football-ball-detection-v2.pt" \
-  --config configs/pipeline.default.json \
-  --device auto \
-  --roi 100,58,1820,1022 \
-  --ignore-rect 1510,955,1800,1035 \
-  --ignore-rect 1795,860,1824,940 \
-  --work-dir "$WORK_DIR" \
-  --batch-size 100 \
-  --resume \
-  --output "$OUT_JSON" \
-  --summary-json "$SUMMARY_JSON" \
-  --progress-every 50
+```python
+runs = {
+    "A": ["--model", str(player_v9), "--ball-model", str(ball_v2)],
+    "B": ["--model", str(yolo26n), "--no-ball-model"],
+}
+for name, model_args in runs.items():
+    output_dir = WORK / f"ta63-{name}"
+    output_dir.mkdir(exist_ok=True)
+    subprocess.run(
+        [
+            sys.executable, "scripts/run_pipeline.py",
+            "--video", str(video),
+            "--calibration", str(calibration),
+            "--config", "configs/pipeline.default.json",
+            *model_args,
+            "--device", "cuda:0",
+            "--roi", "100,58,1820,1022",
+            "--ignore-rect", "1510,955,1800,1035",
+            "--ignore-rect", "1795,860,1824,940",
+            "--work-dir", str(output_dir / "work"),
+            "--batch-size", "100", "--resume",
+            "--output", str(output_dir / "tracking.json"),
+            "--summary-json", str(output_dir / "summary.json"),
+            "--progress-every", "50",
+        ],
+        cwd=pipeline_dir,
+        check=True,
+    )
 ```
 
-**Retomada após queda/timeout:** como `--resume` e `--work-dir` estão ativos, a calibração
-(`camera_calibration.json`) e cada lote concluído (`batches/batch_XXXXXX_YYYYYY.json`) ficam
-salvos em `/kaggle/working/ta63-work`. Ao rodar a Célula 3 novamente, os lotes concluídos são
-carregados do disco sem repetir inferência na GPU e o processamento continua do próximo lote
-(os IDs de pessoa dos lotes retomados recebem deslocamento automático para evitar colisão).
-O arquivo `/kaggle/working/ta63-work/progress.json` registra estágio, percentual e ETA.
+Quando o agrupamento de cores não consegue ajustar dois times no clipe, a
+execução termina com `Could not fit two team color clusters`. Com o
+agrupamento ajustado, trilhas de jogador sem recorte de camisa válido ficam
+fora do tracking. O resumo registra essas trilhas em
+`team_classification.fallback_tracks` e suas observações em
+`export_rules.omitted.missing_team.player` quando houver omissões.
 
-### Célula 4 — Validação independente do contrato v1 e resumo
+Em uma sessão com os checkpoints disponíveis, execute a célula novamente
+para retomar dos lotes gravados em `ta63-A/work` e `ta63-B/work`.
+`progress.json` indica o estágio e o andamento de cada execução.
+**Save & Run All** inicia uma sessão limpa.
 
-```bash
-%%bash
-set -euo pipefail
+### Célula 4 — Validar e comparar os resultados
 
-python src/validate_output.py /kaggle/working/tracking.json
-cat /kaggle/working/summary.json
+```python
+for name in runs:
+    output_dir = WORK / f"ta63-{name}"
+    subprocess.run(
+        [sys.executable, "src/validate_output.py", str(output_dir / "tracking.json")],
+        cwd=pipeline_dir,
+        check=True,
+    )
+    summary = json.loads((output_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["validation"]["valid"] and summary["total_frames"] == 1248
+    print(name, json.dumps(summary, indent=2))
 ```
 
-Confirme na saída:
+Compare `ball_detection_rate`, IDs de jogadores e árbitros, trilhas omitidas
+por falta de time e tempos de execução. Uma execução pode ter zero bolas
+exportadas. O validador deve indicar **VALID** e zero erros nas duas saídas.
 
-- `Tracking JSON validation: VALID` e `Errors: 0`.
-- `total_frames: 1248`.
-- `unique_player_ids > 0`, `unique_ball_ids: 1` (se a bola foi detectada em algum quadro),
-  `unique_referee_ids >= 0`.
+## 4. Conferir no Java Core
 
----
+Baixe o `tracking.json` e o `summary.json` de cada pasta na aba **Output** do
+notebook. Guarde-os fora do Git, por exemplo em
+`~/.taticanalytics/outputs/ta63/ta63-A/` e `~/.taticanalytics/outputs/ta63/ta63-B/`.
 
-## 4. Baixar os arquivos e testar no Java Core (local)
-
-1. Na aba **Output** do notebook no Kaggle, baixe `/kaggle/working/tracking.json` e
-   `/kaggle/working/summary.json` para uma pasta **fora do Git** (ex.:
-   `~/.taticanalytics/outputs/ta63/`).
-2. Suba a API Java Core localmente (JDK 17, a partir de `java_core/`):
+Suba o Java Core a partir de `java_core/` com JDK 17.
 
 ```powershell
 mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081"
 ```
 
-3. Envie o `tracking.json` e consulte os 4 endpoints analíticos (PowerShell):
+Em outro terminal PowerShell, envie o tracking de cada execução e confira os
+endpoints com o `matchId` retornado. Troque `ta63-A` por `ta63-B` na segunda
+verificação.
 
 ```powershell
-$json = "$env:USERPROFILE\.taticanalytics\outputs\ta63\tracking.json"
+$json = "$env:USERPROFILE\.taticanalytics\outputs\ta63\ta63-A\tracking.json"
 $upload = curl.exe --fail-with-body -sS -F "file=@$json" http://127.0.0.1:18081/api/v1/analytics/matches | ConvertFrom-Json
 $matchId = $upload.matchId
 
@@ -207,6 +216,6 @@ curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/possession/teams?matchId=$
 curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/player/1/heatmap?matchId=$matchId"
 ```
 
-4. Avalie a plausibilidade física com a equipe: distância de jogadores em ~41,6 s na casa de
-   dezenas a poucas centenas de metros, soma de posse dos times ≤ 41,6 s e heatmap com células
-   preenchidas.
+Confira se as distâncias percorridas são plausíveis para os 41,6 s do clipe,
+se a posse total dos times cabe nesse intervalo e se o heatmap contém células
+preenchidas.

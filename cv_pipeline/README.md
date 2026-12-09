@@ -1,6 +1,6 @@
 # TaticAnalytics — CV Pipeline
 
-[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU T4)](docs/kaggle.md)
+[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU P100)](docs/kaggle.md)
 
 Pipeline Python responsável por transformar vídeo de futebol em dados de
 tracking consumidos pelo núcleo Java. O comando único (`src/main.py` com
@@ -353,9 +353,9 @@ para aplicar os limites de RMSE e inliers do arquivo. Calibração ausente ou
 reprovada gera status `no_calibration` e exporta o quadro sem entidades.
 O exportador confere o índice do quadro quando a observação o informa.
 
-`src/config.py` valida a configuração única (`PipelineConfig`, `load_config`).
-O código define os padrões e `configs/pipeline.default.json` é uma referência
-verificada pelos testes. Um arquivo só precisa trazer as chaves que altera.
+`src/config.py` valida a configuração (`PipelineConfig`, `load_config`).
+`configs/pipeline.default.json` reproduz os padrões do pipeline ponta a ponta.
+Um arquivo de configuração personalizado só precisa trazer as chaves que altera.
 Chaves duplicadas ou desconhecidas, tipos errados e valores não finitos ou fora
 da faixa geram `ConfigError`.
 
@@ -429,7 +429,6 @@ declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
 python src/track_video.py \
   --video "$HOME/Downloads/teste_partida.mp4" \
   --model "$HOME/.taticanalytics/models/yolo26n.pt" \
-  --config configs/pipeline.default.json \
   --tracker botsort.yaml \
   --output output/ta55-botsort-corrigido.mp4 \
   --summary-json output/ta55-botsort-corrigido-summary.json
@@ -1508,45 +1507,43 @@ progresso é salvo em `progress.json` e cada lote concluído é gravado
 atomicamente em `batches/`, permitindo retomar após interrupção sem repetir
 inferência nos lotes anteriores.
 
-### Decisões de integração adotadas
+O pipeline completo usa por padrão `football-player-detection-v9.pt` para
+pessoas e `football-ball-detection-v2.pt` para bola (TA-54, alternativa C).
+Guarde os pesos fora do Git. Passe os caminhos locais em `--model` e
+`--ball-model`, ou configure `weights.person` e `weights.ball` no JSON. Use
+`--model /caminho/yolo26n.pt --no-ball-model` para inferir só com o YOLO26n.
+Os comandos avulsos, como `track_video.py`, usam por padrão `yolo26n.pt`
+sem detector dedicado de bola.
 
-- **Detectores padrão:** `configs/pipeline.default.json` mantém
-  `weights.person = "yolo26n.pt"` e `weights.ball = null` para preservar
-  compatibilidade com testes/desenvolvimento sem pesos externos manuais. Para
-  geração completa com distinção de árbitros e detecção dedicada de bola (TA-54
-  alternativa C + TA-56), passe explicitamente
-  `--model .../football-player-detection-v9.pt --ball-model .../football-ball-detection-v2.pt`
-  (receita usada no guia do Kaggle).
-- **Jogadores sem `team_id`:** segue a regra documentada na TA-57 — quando o
-  classificador 2-means não consegue ajustar ou uma trilha não produz recorte
-  válido de camisa, o jogador recebe *fallback* `team_id = 1` para respeitar o
-  contrato v1 (`1` ou `2` obrigatório para `player`), com aviso explícito em
-  `stderr` e contagem em `team_classification.fallback_tracks` no resumo JSON.
-  Árbitros (`id >= 1_000_000`) e bola (`id = 0`, omitida sem detecção) recebem
-  sempre `team_id = null`, e quadros sem calibração saem com `entities: []`.
+Se o classificador não ajustar dois grupos de cores no clipe, a execução
+termina com `Could not fit two team color clusters` antes de exportar. Com os
+grupos ajustados, o pipeline omite trilhas de jogador sem recorte de camisa
+válido. O resumo JSON conta as trilhas em `team_classification.fallback_tracks`
+e suas observações omitidas em `export_rules.omitted.missing_team.player`
+quando houver omissões. Árbitros (`id >= 1_000_000`) e bola (`id = 0`,
+omitida sem detecção) recebem `team_id = null`. Quadros sem calibração saem
+com `entities: []`.
 
 ### Execução rápida local (trecho curto em CPU)
 
-Para não saturar CPU local, valide localmente apenas com `--max-frames` (ex.:
-`60` quadros com `yolo26n.pt` ou `20` quadros com `football-player-detection-v9.pt`
-+ `football-ball-detection-v2.pt`) e rode os **1.248 quadros completos no Kaggle
-com GPU T4** seguindo [`docs/kaggle.md`](docs/kaggle.md).
+Para a verificação local, use `yolo26n.pt` em CPU com `--max-frames 60`.
+Rode os **1.248 quadros** das duas configurações no Kaggle com GPU P100.
+[`docs/kaggle.md`](docs/kaggle.md)
 
 ```powershell
 # A partir de cv_pipeline/ (saídas fora do Git)
 python scripts/run_pipeline.py `
   --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
   --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json" `
-  --model "$env:USERPROFILE\.taticanalytics\models\football-player-detection-v9.pt" `
-  --ball-model "$env:USERPROFILE\.taticanalytics\models\football-ball-detection-v2.pt" `
+  --model "$env:USERPROFILE\.taticanalytics\models\yolo26n.pt" --no-ball-model `
   --config configs/pipeline.default.json `
-  --device auto `
+  --device cpu --conf 0.1 `
   --roi 100,58,1820,1022 `
   --ignore-rect 1510,955,1800,1035 --ignore-rect 1795,860,1824,940 `
-  --max-frames 20 --batch-size 10 `
-  --work-dir "$env:USERPROFILE\.taticanalytics\outputs\ta63\work-football20" `
-  --output "$env:USERPROFILE\.taticanalytics\outputs\ta63\tracking_football_20f.json" `
-  --summary-json "$env:USERPROFILE\.taticanalytics\outputs\ta63\summary_football_20f.json"
+  --max-frames 60 --batch-size 30 `
+  --work-dir "$env:USERPROFILE\.taticanalytics\outputs\ta63\work-yolo60" `
+  --output "$env:USERPROFILE\.taticanalytics\outputs\ta63\tracking_yolo26n_60f.json" `
+  --summary-json "$env:USERPROFILE\.taticanalytics\outputs\ta63\summary_yolo26n_60f.json"
 ```
 
 ### Validação local em trechos curtos de `teste_partida.mp4` (09/12/2026)
@@ -1562,15 +1559,13 @@ Core (JDK 17, `java_core-1.0-SNAPSHOT.jar` em `127.0.0.1`, além de
 | 60 quadros (2,0 s), `yolo26n.pt` (sem bola dedicada) | 20,0 s | **VALID** (0 erros, 5 avisos) | 18 jogadores (T1/T2 ajustados, 0 fallback), 0 árbitros, 0 bolas; 2 quadros vazios iniciais | 754 leituras, 0 clamped, 0 descartadas; `P1`: `2,94 m`, máx. `21,18 km/h`, heatmap `1,9 s` (1 célula); posse `{}` (sem bola) |
 | 20 quadros (0,67 s), `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | 385,6 s (~19,3 s/q.); `--resume` em cache: `0,61 s` | **VALID** (0 erros, 3 avisos) | 22 jogadores (T1/T2 ajustados, 0 fallback), 1 árbitro (`1_000_000`), 1 bola (`0`, 20/20 = 100%); 0 quadros vazios | 406 leituras, 0 clamped, 0 descartadas; `P1`: `0,28 m`, máx. `4,36 km/h`, heatmap `0,567 s`; posse jogador `#19`: `0,567 s`, time `1`: `0,567 s` (`<= 0,634 s`) |
 
-**O que permanece para a execução completa no Kaggle (GPU T4, [`docs/kaggle.md`](docs/kaggle.md)):**
-- Geração do `tracking.json` integral dos **1.248 quadros (41,6 s)** com
-  `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` (~6,7 h em
-  CPU contra poucos minutos em GPU T4).
-- Avaliação em conjunto das métricas físicas do clipe completo nos 4 endpoints
-  do Java Core (distâncias em 41,6 s, distribuição de posse entre os dois times,
-  taxa de bola real sob *pan*/*motion blur* e células do heatmap ao longo de toda
-  a jogada) e comportamento de `camera_motion` em quadros sem calibração quando
-  disparado direto da pasta de 12 quadros-chave na mesma execução.
+Para a validação completa no Kaggle, gere o tracking dos **1.248 quadros
+(41,6 s)** com os detectores da TA-54 e com `yolo26n.pt`. Compare os resumos das
+duas execuções e confira as métricas físicas do clipe completo nos endpoints
+do Java Core (distâncias em 41,6 s, distribuição de posse e células do heatmap).
+Confira também a taxa de detecção de bola enquanto a câmera se move e o
+comportamento de `camera_motion` em quadros sem calibração quando o pipeline
+parte da pasta de 12 quadros-chave.
 
 ## Solução de problemas
 
