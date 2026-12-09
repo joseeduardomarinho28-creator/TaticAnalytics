@@ -98,10 +98,12 @@ O segundo comando salva o diagnóstico e retorna 2 enquanto houver critério pen
 
 ## Pendências para fechar o aceite desta gravação
 
-1. Corrigir o desvio geométrico nos trechos inicial e final sem usar os pontos cegos como ajuste. Investigar condicionamento das referências e a hipótese de lente, com novo conjunto cego.
+1. Corrigir os três quadros fora das metas: **31** (mediana 1,1667 m > 1 m), **211** (máximo 2,1947 m > 2 m) e **841** (mediana 1,0513 m > 1 m). Investigar condicionamento das referências e a hipótese de lente, sem usar os pontos cegos como ajuste; repetir com novo conjunto cego.
 2. Repetir as nove medidas; manter o limite de 5% em todos os pares.
 3. Resolver a incerteza do contato dos pés no pico 75→76 com evidência visual adicional, mantendo o passo bruto no relatório.
-4. Rever o vídeo final e aprovar apenas quando todas as metas passarem. Este PR deve permanecer em rascunho enquanto essas pendências existirem.
+4. Rever o vídeo final e aprovar a precisão deste clipe apenas quando todas as metas passarem.
+
+**Decisão de integração:** o responsável autorizou o merge do PR #188 com essas melhorias registradas como pendentes. A integração do código não aprova as métricas deste clipe nem altera os limites do validador.
 
 ## Verificação e hashes
 
