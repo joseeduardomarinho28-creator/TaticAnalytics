@@ -36,8 +36,12 @@ public class TeamPossessionScreenController {
     }
 
     public void configure(SceneManager sceneManager, String matchId) {
+        configure(sceneManager, matchId, null);
+    }
+
+    public void configure(SceneManager sceneManager, String matchId, String matchName) {
         this.sceneManager = sceneManager;
-        matchLabel.setText(HomeController.formatMatch(matchId));
+        HomeController.applyMatchLabel(matchLabel, matchId, matchName);
         sampleButton.setVisible(matchId != null);
         teamPossessionController.setApiClientSupplier(() -> sceneManager.apiClient().forMatch(matchId));
     }
