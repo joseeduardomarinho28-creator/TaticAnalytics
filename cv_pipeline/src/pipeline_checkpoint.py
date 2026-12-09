@@ -1,0 +1,360 @@
+"""Device selection, calibration resolution, and resumable batch checkpoints (TA-63)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from camera_motion import (
+    REPORT_FILENAME as CAMERA_REPORT_FILENAME,
+)
+from camera_motion import (
+    REPORT_SCHEMA_VERSION as CAMERA_SCHEMA_VERSION,
+)
+from camera_motion import (
+    CameraCalibration,
+    load_camera_calibration,
+    process_video,
+)
+from config import PipelineConfig
+from track_video import _paths_refer_to_same_target, _write_json_atomic
+from video_io import FrameMask
+
+CHECKPOINT_SCHEMA_VERSION = 1
+DEFAULT_BATCH_SIZE = 100
+DEFAULT_DEVICE = "auto"
+META_FILENAME = "checkpoint_meta.json"
+PROGRESS_FILENAME = "progress.json"
+BATCHES_DIRNAME = "batches"
+
+
+def resolve_device(requested: str = DEFAULT_DEVICE) -> str:
+    """Select GPU automatically when ``requested == 'auto'``, else pass through."""
+    cleaned = str(requested).strip()
+    if not cleaned:
+        raise ValueError("device must not be empty")
+    if cleaned.lower() != "auto":
+        return cleaned
+    try:
+        import torch
+    except ImportError:
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda:0"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def detect_calibration_kind(path: Path) -> str:
+    """Distinguish a TA-121 keyframe folder/manifest from a TA-109 camera calibration JSON."""
+    if not path.exists():
+        raise ValueError(f"Calibration path not found: {path}")
+    if path.is_dir():
+        if not (path / "manifest.json").is_file():
+            raise ValueError(f"Calibration directory must contain manifest.json (TA-121): {path}")
+        return "keyframes"
+    if not path.is_file():
+        raise ValueError(f"Calibration path must be a file or directory: {path}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"Invalid calibration JSON {path}: {error}") from error
+    if not isinstance(payload, dict):
+        raise ValueError(f"Calibration JSON must be an object: {path}")
+    if "keyframes" in payload:
+        return "keyframes"
+    if "frames" in payload and "lens" in payload:
+        return "camera_calibration"
+    raise ValueError(
+        f"Unrecognized calibration JSON {path}: expected TA-121 manifest.json "
+        "or TA-109 camera_calibration.json"
+    )
+
+
+def _mask_dict(frame_mask: FrameMask) -> dict[str, Any]:
+    return {
+        "roi": None if frame_mask.roi is None else asdict(frame_mask.roi),
+        "ignored": [asdict(rect) for rect in frame_mask.ignored],
+    }
+
+
+def _cached_camera_calibration_matches(
+    report_path: Path,
+    *,
+    video_sha256: str,
+    config: PipelineConfig,
+    frame_mask: FrameMask,
+) -> bool:
+    if not report_path.is_file():
+        return False
+    try:
+        payload = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return (
+        isinstance(payload, dict)
+        and payload.get("schema_version") == CAMERA_SCHEMA_VERSION
+        and payload.get("video_sha256") == video_sha256
+        and payload.get("config") == asdict(config.camera_motion)
+        and payload.get("frame_mask") == _mask_dict(frame_mask)
+    )
+
+
+def resolve_calibration(
+    *,
+    calibration_path: Path,
+    video_path: Path,
+    video_sha256: str,
+    config: PipelineConfig,
+    frame_mask: FrameMask,
+    work_dir: Path | None,
+    resume: bool,
+    write_calibration_video: bool,
+    config_path: Path | None,
+) -> tuple[CameraCalibration, str]:
+    """Load a TA-109 calibration JSON or compute it from a TA-121 keyframe folder."""
+    kind = detect_calibration_kind(calibration_path)
+    if kind == "camera_calibration":
+        return load_camera_calibration(calibration_path, video_path=video_path), kind
+
+    if work_dir is not None:
+        calib_out = work_dir / "camera_motion"
+        cached = calib_out / CAMERA_REPORT_FILENAME
+        if resume and _cached_camera_calibration_matches(
+            cached,
+            video_sha256=video_sha256,
+            config=config,
+            frame_mask=frame_mask,
+        ):
+            return load_camera_calibration(cached, video_path=video_path), "keyframes_cached"
+        process_video(
+            video_path,
+            calibration_path,
+            calib_out,
+            frame_mask=frame_mask,
+            config=config.camera_motion,
+            write_video=write_calibration_video,
+            config_path=config_path,
+        )
+        return load_camera_calibration(cached, video_path=video_path), kind
+
+    with tempfile.TemporaryDirectory(prefix="ta63-calib-") as tmp_dir:
+        calib_out = Path(tmp_dir)
+        process_video(
+            video_path,
+            calibration_path,
+            calib_out,
+            frame_mask=frame_mask,
+            config=config.camera_motion,
+            write_video=False,
+            config_path=config_path,
+        )
+        return (
+            load_camera_calibration(calib_out / CAMERA_REPORT_FILENAME, video_path=video_path),
+            kind,
+        )
+
+
+def _weight_fingerprint(weight: str | None) -> dict[str, Any] | None:
+    if weight is None:
+        return None
+    candidate = Path(weight)
+    if candidate.is_file():
+        return {"name": candidate.name, "size": candidate.stat().st_size}
+    return {"name": str(weight), "size": None}
+
+
+def build_checkpoint_meta(
+    *,
+    video_sha256: str,
+    target_frames: int,
+    batch_size: int,
+    tracker: str,
+    imgsz: int,
+    effective_conf: float,
+    person_model: str,
+    ball_model: str | None,
+    frame_mask: FrameMask,
+    pitch_margin: float,
+    ball_policy: str,
+    config: PipelineConfig,
+) -> dict[str, Any]:
+    """Build a deterministic fingerprint to verify compatibility on ``--resume``."""
+    return {
+        "schema_version": CHECKPOINT_SCHEMA_VERSION,
+        "video_sha256": video_sha256,
+        "target_frames": target_frames,
+        "batch_size": batch_size,
+        "tracker": tracker,
+        "imgsz": imgsz,
+        "effective_conf": effective_conf,
+        "person_model": _weight_fingerprint(person_model),
+        "ball_model": _weight_fingerprint(ball_model),
+        "frame_mask": _mask_dict(frame_mask),
+        "pitch_margin": pitch_margin,
+        "ball_policy": ball_policy,
+        "detection": asdict(config.detection),
+        "tracking": asdict(config.tracking),
+        "pitch": asdict(config.pitch),
+    }
+
+
+def batch_file_path(batches_dir: Path, start_frame: int, end_frame: int) -> Path:
+    return batches_dir / f"batch_{start_frame:06d}_{end_frame:06d}.json"
+
+
+def prepare_work_dir(
+    work_dir: Path,
+    checkpoint_meta: dict[str, Any],
+    *,
+    target_frames: int,
+    batch_size: int,
+    resume: bool,
+) -> list[dict[str, Any]]:
+    """Initialize checkpoint storage and load contiguous finished batches on resume."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    batches_dir = work_dir / BATCHES_DIRNAME
+    loaded: list[dict[str, Any]] = []
+    if resume:
+        loaded = load_resumed_batches(
+            work_dir,
+            checkpoint_meta,
+            target_frames=target_frames,
+            batch_size=batch_size,
+        )
+    elif batches_dir.exists():
+        shutil.rmtree(batches_dir)
+    batches_dir.mkdir(parents=True, exist_ok=True)
+    if not (work_dir / META_FILENAME).is_file() or not resume:
+        _write_json_atomic(work_dir / META_FILENAME, checkpoint_meta)
+    return loaded
+
+
+def load_resumed_batches(
+    work_dir: Path,
+    expected_meta: dict[str, Any],
+    *,
+    target_frames: int,
+    batch_size: int,
+) -> list[dict[str, Any]]:
+    """Verify checkpoint metadata and load all contiguous completed batches."""
+    meta_path = work_dir / META_FILENAME
+    if not meta_path.is_file():
+        return []
+    try:
+        stored_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"Corrupted checkpoint metadata at {meta_path}: {error}") from error
+    if stored_meta != expected_meta:
+        diff_keys = sorted(
+            key
+            for key in set(expected_meta) | set(stored_meta)
+            if expected_meta.get(key) != stored_meta.get(key)
+        )
+        raise ValueError(
+            f"Existing checkpoint in {work_dir} does not match current run parameters "
+            f"(changed: {', '.join(diff_keys)}). Use a new --work-dir or run without --resume."
+        )
+
+    batches_dir = work_dir / BATCHES_DIRNAME
+    loaded: list[dict[str, Any]] = []
+    start = 1
+    while start <= target_frames:
+        end = min(target_frames, start + batch_size - 1)
+        path = batch_file_path(batches_dir, start, end)
+        if not path.is_file():
+            break
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError(f"Corrupted batch checkpoint {path}: {error}") from error
+        frames = payload.get("frames") if isinstance(payload, dict) else None
+        if not isinstance(frames, list) or len(frames) != (end - start + 1):
+            raise ValueError(f"Incomplete batch checkpoint {path}")
+        for expected_idx, item in enumerate(frames, start=start):
+            if not isinstance(item, dict) or item.get("frame_index") != expected_idx:
+                raise ValueError(f"Frame index mismatch in batch checkpoint {path}")
+        loaded.extend(frames)
+        start = end + 1
+    return loaded
+
+
+def save_batch(
+    work_dir: Path, start_frame: int, end_frame: int, frames: list[dict[str, Any]]
+) -> None:
+    """Persist one completed tracking batch atomically."""
+    _write_json_atomic(
+        batch_file_path(work_dir / BATCHES_DIRNAME, start_frame, end_frame),
+        {"start_frame": start_frame, "end_frame": end_frame, "frames": frames},
+    )
+
+
+def write_progress(
+    work_dir: Path | None,
+    *,
+    stage: str,
+    completed_frames: int,
+    total_frames: int,
+    started_at: float,
+    resumed_frames: int,
+) -> None:
+    """Write live progress and ETA to ``work_dir/progress.json``."""
+    if work_dir is None:
+        return
+    elapsed = time.perf_counter() - started_at
+    processed_now = max(0, completed_frames - resumed_frames)
+    remaining = max(0, total_frames - completed_frames)
+    eta = (elapsed / processed_now * remaining) if processed_now > 0 and remaining > 0 else 0.0
+    _write_json_atomic(
+        work_dir / PROGRESS_FILENAME,
+        {
+            "stage": stage,
+            "completed_frames": completed_frames,
+            "total_frames": total_frames,
+            "resumed_frames": resumed_frames,
+            "progress_percent": round(completed_frames * 100.0 / total_frames, 2)
+            if total_frames
+            else 100.0,
+            "elapsed_seconds": round(elapsed, 2),
+            "eta_seconds": round(eta, 2),
+        },
+    )
+
+
+def validate_work_dir(
+    work_dir: Path,
+    *,
+    video_path: Path,
+    calibration_path: Path,
+    output_path: Path,
+    summary_path: Path | None,
+    config_path: Path | None,
+) -> Path:
+    """Reject work directories that overlap protected inputs or output files."""
+    resolved = work_dir.expanduser().resolve()
+    if resolved.exists() and not resolved.is_dir():
+        raise ValueError(f"Work directory path must be a directory, not a file: {resolved}")
+    protected = [
+        ("input video", video_path.expanduser().resolve()),
+        ("calibration", calibration_path.expanduser().resolve()),
+    ]
+    if config_path is not None:
+        protected.append(("configuration file", config_path.expanduser().resolve()))
+    for label, target in protected:
+        if _paths_refer_to_same_target(resolved, target):
+            raise ValueError(f"Work directory must differ from {label}: {resolved}")
+        if target.is_dir() and resolved.is_relative_to(target):
+            raise ValueError(f"Work directory must not be inside {label}: {resolved}")
+        if target.is_file() and target.parent == resolved:
+            raise ValueError(f"Work directory must not directly contain {label}: {resolved}")
+    for label, out in [("output JSON", output_path), ("summary JSON", summary_path)]:
+        if out is not None and _paths_refer_to_same_target(resolved, out):
+            raise ValueError(f"Work directory must differ from {label}: {resolved}")
+    return resolved
