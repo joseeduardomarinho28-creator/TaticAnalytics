@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 import cv2
@@ -14,10 +16,16 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from camera_motion import REPORT_SCHEMA_VERSION, CameraCalibration, Lens
-from config import PipelineConfig, PitchConfig, TrackingConfig
-from exporter import export_tracking_json
+from config import DetectionConfig, PipelineConfig, PitchConfig, TeamConfig, TrackingConfig
+from export_rules import apply_export_rules
+from exporter import (
+    DEFAULT_CLAMP_TOLERANCE_METRES,
+    EntityObservation,
+    FrameObservation,
+    export_tracking_json,
+)
 from keyframes import sha256_file
-from models import Detection, Track
+from models import Detection, FrameResult, Track
 from pitch_filter import (
     BALL_POLICY_GROUND_MARGIN,
     BALL_POLICY_KEEP_IN_FRAME,
@@ -31,6 +39,8 @@ from pitch_filter import (
     project_pixel_to_metre,
     tracks_to_frame_observation,
 )
+from team_classifier import classify_video
+from team_classifier import main as team_classifier_main
 from track_video import main as track_video_main
 from track_video import track_video
 from validate_output import validate_file
@@ -58,6 +68,93 @@ class _FakeDetector:
         boxes = self.responses[self.calls] if self.calls < len(self.responses) else None
         self.calls += 1
         return [SimpleNamespace(names=self.names, boxes=boxes)]
+
+
+class _SliceableResult:
+    """Minimal Ultralytics ``Results`` double supporting ``result[indices]`` slicing."""
+
+    def __init__(self, names: dict[int, str], boxes: SimpleNamespace) -> None:
+        self.names = names
+        self.boxes = boxes
+
+    def __getitem__(self, indices: list[int]) -> _SliceableResult:
+        xyxy = np.asarray(self.boxes.xyxy, dtype=np.float32).reshape(-1, 4)[indices]
+        cls = np.asarray(self.boxes.cls, dtype=np.float32)[indices]
+        conf = np.asarray(self.boxes.conf, dtype=np.float32)[indices]
+        raw_id = getattr(self.boxes, "id", None)
+        ids = None if raw_id is None else np.asarray(raw_id, dtype=np.float32)[indices]
+        return _SliceableResult(self.names, SimpleNamespace(xyxy=xyxy, cls=cls, conf=conf, id=ids))
+
+
+class _CallbackFakeDetector:
+    """Simulates Ultralytics ``YOLO.track`` firing ``on_predict_postprocess_end`` callbacks."""
+
+    def __init__(
+        self,
+        raw_frames: list[list[tuple[list[float], int, float]]],
+        names: dict[int, str] | None = None,
+    ) -> None:
+        self.raw_frames = raw_frames
+        self.names = names or {0: "person", 32: "sports ball"}
+        self.calls = 0
+        self.tracker_inputs: list[list[tuple[list[float], int, float]]] = []
+        self._next_id = 1
+        self._box_to_id: dict[tuple[float, float, float, float], int] = {}
+        self.callbacks: dict[str, list[object]] = {
+            "on_predict_postprocess_end": [self._tracker_callback]
+        }
+
+    def _tracker_callback(self, predictor: SimpleNamespace) -> None:
+        for res in predictor.results:
+            boxes = res.boxes
+            xyxy = boxes.xyxy.tolist()
+            cls = boxes.cls.tolist()
+            conf = boxes.conf.tolist()
+            self.tracker_inputs.append(list(zip(xyxy, [int(c) for c in cls], conf, strict=True)))
+            if not xyxy:
+                boxes.id = None
+                continue
+            ids = []
+            for box in xyxy:
+                key = tuple(round(float(v), 1) for v in box)
+                if key not in self._box_to_id:
+                    self._box_to_id[key] = self._next_id
+                    self._next_id += 1
+                ids.append(float(self._box_to_id[key]))
+            boxes.id = np.asarray(ids, dtype=np.float32)
+
+    def track(self, _frame: np.ndarray, **_kwargs: object) -> list[_SliceableResult]:
+        rows = self.raw_frames[self.calls] if self.calls < len(self.raw_frames) else []
+        self.calls += 1
+        boxes = SimpleNamespace(
+            xyxy=np.asarray([b for b, _, _ in rows], dtype=np.float32).reshape(-1, 4),
+            cls=np.asarray([c for _, c, _ in rows], dtype=np.float32),
+            conf=np.asarray([s for _, _, s in rows], dtype=np.float32),
+            id=None,
+        )
+        predictor = SimpleNamespace(results=[_SliceableResult(self.names, boxes)])
+        for cb in list(self.callbacks["on_predict_postprocess_end"]):
+            cb(predictor)
+        return predictor.results
+
+
+class _FakeDedicatedBallDetector:
+    """Minimal dedicated ball detector compatible with ``ball_detector.detect_ball_candidates``."""
+
+    names: ClassVar[dict[int, str]] = {0: "ball"}
+
+    def __init__(self, frames_boxes: list[list[tuple[tuple[float, float, float, float], float]]]):
+        self.frames_boxes = frames_boxes
+        self.calls = 0
+
+    def predict(self, _crop: np.ndarray, **_kwargs: object) -> list[SimpleNamespace]:
+        rows = self.frames_boxes[self.calls] if self.calls < len(self.frames_boxes) else []
+        self.calls += 1
+        boxes = SimpleNamespace(
+            xyxy=np.asarray([b for b, _ in rows], dtype=np.float32).reshape(-1, 4),
+            conf=np.asarray([s for _, s in rows], dtype=np.float32),
+        )
+        return [SimpleNamespace(boxes=boxes)]
 
 
 def _write_video(path: Path, width: int = 160, height: int = 120, frames: int = 4) -> Path:
@@ -237,14 +334,23 @@ class PitchFilterUnitTest(unittest.TestCase):
             with self.subTest(index=bad_idx), self.assertRaises(ValueError):
                 pf.filter_candidates(bad_idx, ())
 
-    def test_ball_policies_handle_aerial_ball_outside_ground_margin(self) -> None:
+    def test_ball_policies_handle_aerial_ball_outside_ground_margin_and_reject_off_image(
+        self,
+    ) -> None:
         cal = CameraCalibration(Lens(1200, 800), {1: SCALE})
-        # Ball centre at (525, -40) px -> (52.5, -4.0) m (e.g. aerial ball projected past far line)
-        aerial_ball = Detection((515, -50, 535, -30), "sports ball", 0.6, "yolo")
+        # In-image ball at centre (525, 740) px -> (52.5, 74.0) m (beyond 68 + 1 m margin).
+        in_image_off_pitch_ball = Detection((515, 730, 535, 750), "sports ball", 0.6, "yolo")
+        # Off-image balls (outside [0, 1200] x [0, 800]) must be rejected even under keep_in_frame.
+        off_image_balls = (
+            Detection((515, -50, 535, -30), "sports ball", 0.8, "yolo"),
+            Detection((-30, 300, -10, 320), "ball", 0.8, "ball_model"),
+            Detection((1210, 300, 1230, 320), "ball", 0.8, "ball_model"),
+            Detection((515, 810, 535, 830), "ball", 0.8, "ball_model"),
+        )
         off_person = Detection((500, 680, 540, 760), "person", 0.8, "yolo")
 
         kept_gm, _, disc_gm = filter_frame_detections(
-            [aerial_ball, off_person],
+            [in_image_off_pitch_ball, off_person],
             cal,
             1,
             margin_metres=1.0,
@@ -255,16 +361,139 @@ class PitchFilterUnitTest(unittest.TestCase):
         self.assertTrue(all(d.reason == OUTSIDE_FIELD for d in disc_gm))
 
         kept_kf, pos_kf, disc_kf = filter_frame_detections(
-            [aerial_ball, off_person],
+            [in_image_off_pitch_ball, off_person],
             cal,
             1,
             margin_metres=1.0,
             ball_policy=BALL_POLICY_KEEP_IN_FRAME,
         )
-        self.assertEqual((aerial_ball,), kept_kf)
+        self.assertEqual((in_image_off_pitch_ball,), kept_kf)
         self.assertEqual((None,), pos_kf)
         self.assertEqual(1, len(disc_kf))
         self.assertEqual("player", disc_kf[0].entity_type)
+
+        # Direct APIs must never accept an off-image ball anchor under any ball_policy.
+        for policy in (BALL_POLICY_GROUND_MARGIN, BALL_POLICY_KEEP_IN_FRAME):
+            pf = PitchFilter(cal, margin_metres=1.0, ball_policy=policy)
+            for bad_ball in off_image_balls:
+                with self.subTest(policy=policy, box=bad_ball.xyxy_px):
+                    decision = evaluate_box(
+                        cal, 1, bad_ball.xyxy_px, bad_ball.class_name, ball_policy=policy
+                    )
+                    self.assertFalse(decision.accepted)
+                    self.assertEqual(OUTSIDE_FIELD, decision.reason)
+                    self.assertFalse(pf.evaluate_detection(1, bad_ball).accepted)
+            kept_bad, _, disc_bad = filter_frame_detections(
+                off_image_balls, cal, 1, margin_metres=1.0, ball_policy=policy
+            )
+            self.assertEqual((), kept_bad)
+            self.assertEqual(len(off_image_balls), len(disc_bad))
+
+        # In-image aerial ball above a perspective horizon is also preserved under keep_in_frame.
+        h_persp = np.array(
+            [[0.1, 0.525, -102.5], [0.0, 0.44, -54.0], [0.0, 0.01, -1.0]], dtype=np.float64
+        )
+        cal_persp = CameraCalibration(Lens(1000, 600, k1=0.0), {1: h_persp})
+        above_horizon_ball = Detection((495, 45, 505, 55), "ball", 0.75, "ball_model")
+        self.assertFalse(
+            evaluate_box(
+                cal_persp,
+                1,
+                above_horizon_ball.xyxy_px,
+                "ball",
+                ball_policy=BALL_POLICY_GROUND_MARGIN,
+            ).accepted
+        )
+        aerial_dec = evaluate_box(
+            cal_persp, 1, above_horizon_ball.xyxy_px, "ball", ball_policy=BALL_POLICY_KEEP_IN_FRAME
+        )
+        self.assertTrue(aerial_dec.accepted)
+        self.assertIsNone(aerial_dec.position)
+
+    def test_exporter_keeps_2m_default_for_sideline_referee_while_pitch_filter_defaults_to_1m(
+        self,
+    ) -> None:
+        self.assertEqual(1.0, PitchConfig().margin_metres)
+        self.assertEqual(2.0, DEFAULT_CLAMP_TOLERANCE_METRES)
+
+        # Assistant referee 1.5 m outside the near touchline: (50.0, 69.5).
+        referee = EntityObservation(10, "referee", None, 50.0, 69.5)
+        with tempfile.TemporaryDirectory() as directory:
+            out_json = Path(directory) / "tracking.json"
+            summary = export_tracking_json(
+                output_path=out_json,
+                video_name="match.mp4",
+                frame_rate=30.0,
+                resolution=(1920, 1080),
+                frames=[FrameObservation([referee], calibration_reliable=True, frame_index=1)],
+            )
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(0, summary.discarded_entities)
+            self.assertEqual(1, len(payload["frames"][0]["entities"]))
+            self.assertEqual(68.0, payload["frames"][0]["entities"][0]["y"])
+
+            # Standalone exporter CLI without --config also preserves the 2.0 m default.
+            cli_in = Path(directory) / "in.json"
+            cli_out = Path(directory) / "cli_out.json"
+            cli_in.write_text(
+                json.dumps(
+                    {
+                        "video_name": "match.mp4",
+                        "frame_rate": 30.0,
+                        "resolution": {"width": 1920, "height": 1080},
+                        "frames": [
+                            {
+                                "calibration_reliable": True,
+                                "entities": [
+                                    {
+                                        "tracker_id": 10,
+                                        "type": "referee",
+                                        "team_id": None,
+                                        "x": 50.0,
+                                        "y": 69.5,
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).parents[1] / "src" / "exporter.py"),
+                    "--input",
+                    str(cli_in),
+                    "--output",
+                    str(cli_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, proc.returncode, proc.stderr)
+            cli_payload = json.loads(cli_out.read_text(encoding="utf-8"))
+            self.assertEqual(1, len(cli_payload["frames"][0]["entities"]))
+            self.assertEqual(68.0, cli_payload["frames"][0]["entities"][0]["y"])
+
+        # export_rules default tolerance matches exporter (2.0 m).
+        from calibration import CalibrationPoint, CalibrationResult
+
+        pts = tuple(CalibrationPoint(str(i), (i, i), (i, i)) for i in range(4))
+        cal_res = CalibrationResult(SCALE.copy(), pts, (0.2,) * 4, (True,) * 4, 0.2)
+        ruled, report = apply_export_rules(
+            [FrameResult(1, cal_res, (referee,))],
+            frame_rate=30.0,
+        )
+        self.assertEqual(1, len(ruled[0].entities))
+        self.assertEqual(0, report.total_omitted)
+
+        # PitchFilter uses stricter 1.0 m default, adjustable to 2.0 m.
+        cam_cal = CameraCalibration(Lens(1200, 800), {1: SCALE})
+        ref_box = (490.0, 620.0, 510.0, 695.0)  # foot (500, 695) -> (50.0, 69.5) m
+        self.assertFalse(evaluate_box(cam_cal, 1, ref_box, "referee").accepted)
+        self.assertTrue(evaluate_box(cam_cal, 1, ref_box, "referee", margin_metres=2.0).accepted)
 
     def test_tracks_to_frame_observation_clamps_sideline_referee_and_validates_v1_contract(
         self,
@@ -491,9 +720,11 @@ class TrackVideoPitchFilterIntegrationTest(unittest.TestCase):
             )
             self.assertEqual(0, code)
             bp_payload = json.loads(ball_summary.read_text(encoding="utf-8"))
-            self.assertEqual([1, 3], [t["track_id"] for t in bp_payload["tracks"]])
+            self.assertEqual([0, 1], [t["track_id"] for t in bp_payload["tracks"]])
+            self.assertEqual(2, bp_payload["ball_frames"])
             self.assertEqual(BALL_POLICY_KEEP_IN_FRAME, bp_payload["pitch_filter"]["ball_policy"])
             self.assertEqual(2, bp_payload["pitch_filter"]["discarded_outside_field"])
+            self.assertEqual(2, bp_payload["pitch_filter"]["kept_by_class"]["sports ball"])
 
             # Direct API also rejects mismatched resolution before opening writer
             with (
@@ -511,6 +742,198 @@ class TrackVideoPitchFilterIntegrationTest(unittest.TestCase):
                     ),
                 )
             writer_cls.assert_not_called()
+
+    def test_dedicated_ball_filters_all_candidates_before_selection_and_omits_uncalibrated(
+        self,
+    ) -> None:
+        # 160x120; 1 px = 1 m -> pitch is [0..105] x [0..68], margin 1.0 m -> [-1..106] x [-1..69].
+        eye = np.eye(3, dtype=np.float64)
+        cal = CameraCalibration(Lens(160, 120, k1=0.0), {1: eye, 2: eye, 3: None, 4: eye})
+        person_boxes = _boxes([[40, 10, 60, 40]], [0], [0.9], ids=[1.0])
+        # Ball boxes have side 1.0 px <= 160 * 0.009 = 1.44 px.
+        # Frame 1: high-conf off-field ball (0.95 at y=90) + lower-conf in-field ball (0.65 at y=40)
+        # Frame 2: only off-field ball (0.90 at y=90)
+        # Frame 3 (uncalibrated): in-field ball (0.92 at y=40) -> must be omitted!
+        # Frame 4: sideline ball within 1 m margin (0.70 at y=68.7 -> clamped to 68.0)
+        ball_frames_boxes = [
+            [((50.0, 89.5, 51.0, 90.5), 0.95), ((50.0, 39.5, 51.0, 40.5), 0.65)],
+            [((50.0, 89.5, 51.0, 90.5), 0.90)],
+            [((50.0, 39.5, 51.0, 40.5), 0.92)],
+            [((50.0, 68.2, 51.0, 69.2), 0.70)],
+        ]
+        seen_by_extra_hook: list[tuple[int, float]] = []
+
+        def extra_hook(frame_index: int, det: Detection) -> bool:
+            seen_by_extra_hook.append((frame_index, round(det.confidence, 2)))
+            return True
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = _write_video(root / "clip.avi", width=160, height=120, frames=4)
+            summary = track_video(
+                video,
+                root / "out.avi",
+                detector=_FakeDetector([person_boxes] * 4),
+                ball_detector=_FakeDedicatedBallDetector(ball_frames_boxes),
+                calibration=cal,
+                ball_candidate_filter=extra_hook,
+                config=PipelineConfig(
+                    detection=DetectionConfig(ball_tile_size=0),
+                    pitch=PitchConfig(margin_metres=1.0),
+                    tracking=TrackingConfig(min_confirmed_frames=2),
+                ),
+            )
+
+        self.assertEqual("ball_model", summary.ball_source)
+        self.assertEqual(2, summary.ball_frames)
+        by_id = {t.track_id: t for t in summary.tracks}
+        self.assertIn(0, by_id)
+        self.assertEqual(
+            ("ball", 1, 4, 2, True),
+            (
+                by_id[0].class_name,
+                by_id[0].first_frame,
+                by_id[0].last_frame,
+                by_id[0].frames_seen,
+                by_id[0].confirmed,
+            ),
+        )
+        # Extra hook only receives pitch-accepted candidates (frames 1 and 4).
+        self.assertEqual([(1, 0.65), (4, 0.7)], seen_by_extra_hook)
+        assert summary.pitch_filter is not None
+        pf = summary.pitch_filter
+        self.assertEqual(4, pf.total_frames)
+        self.assertEqual(3, pf.calibrated_frames)
+        self.assertEqual(1, pf.uncalibrated_frames)
+        self.assertEqual(2, pf.discarded_by_class["ball"])
+        self.assertEqual(1, pf.omitted_uncalibrated_by_class["ball"])
+        self.assertEqual(2, pf.kept_by_class["ball"])
+        self.assertEqual(1, pf.clamped_detections)
+
+    def test_pre_tracker_hook_strips_off_field_and_uncalibrated_before_tracker_and_cleans_up(
+        self,
+    ) -> None:
+        eye = np.eye(3, dtype=np.float64)
+        cal = CameraCalibration(Lens(160, 120, k1=0.0), {1: eye, 2: None, 3: eye})
+        raw_frame = [
+            ([40.0, 10.0, 60.0, 40.0], 0, 0.90),  # inside pitch
+            ([40.0, 55.0, 60.0, 95.0], 0, 0.95),  # outside pitch (bench)
+        ]
+        detector = _CallbackFakeDetector([raw_frame, raw_frame, raw_frame])
+        original_callbacks = list(detector.callbacks["on_predict_postprocess_end"])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = _write_video(root / "clip.avi", width=160, height=120, frames=3)
+            summary = track_video(
+                video,
+                root / "out.avi",
+                detector=detector,
+                calibration=cal,
+                config=PipelineConfig(
+                    pitch=PitchConfig(margin_metres=1.0),
+                    tracking=TrackingConfig(min_confirmed_frames=1),
+                ),
+            )
+
+        # Callback must be detached after track_video completes.
+        self.assertEqual(original_callbacks, detector.callbacks["on_predict_postprocess_end"])
+        # Tracker only ever saw the in-pitch box on frames 1 & 3, and 0 boxes on frame 2.
+        self.assertEqual([1, 0, 1], [len(inp) for inp in detector.tracker_inputs])
+        self.assertEqual([1], [t.track_id for t in summary.tracks])
+        self.assertEqual(0, summary.frames_with_none_id)
+        assert summary.pitch_filter is not None
+        self.assertEqual("pre_tracker", summary.pitch_filter.stage)
+        self.assertEqual(6, summary.pitch_filter.total_detections)
+        self.assertEqual(2, summary.pitch_filter.kept_detections)
+        self.assertEqual(2, summary.pitch_filter.discarded_outside_field)
+        self.assertEqual(2, summary.pitch_filter.omitted_uncalibrated)
+
+    def test_team_classifier_filters_off_field_before_tracker_and_color_fitting(self) -> None:
+        eye = np.eye(3, dtype=np.float64)
+        cal = CameraCalibration(Lens(240, 120, k1=0.0), {1: eye, 2: None, 3: eye, 4: eye})
+        # In-pitch players: red at [15, 10, 45, 50], blue at [60, 10, 90, 50].
+        # Off-field stewards (yellow vests): y2 = 115 (> 69 m) — would pollute clustering if kept!
+        raw_frame = [
+            ([15.0, 10.0, 45.0, 50.0], 2, 0.90),
+            ([60.0, 10.0, 90.0, 50.0], 2, 0.90),
+            ([15.0, 75.0, 45.0, 115.0], 2, 0.95),
+            ([60.0, 75.0, 90.0, 115.0], 2, 0.95),
+            ([120.0, 75.0, 150.0, 115.0], 2, 0.95),
+        ]
+        detector = _CallbackFakeDetector(
+            [raw_frame] * 4, names={0: "ball", 2: "player", 3: "referee"}
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video_path = root / "teams.avi"
+            writer = cv2.VideoWriter(
+                str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (240, 120)
+            )
+            if not writer.isOpened():
+                self.skipTest("OpenCV build does not provide MJPG codec")
+            for _ in range(4):
+                img = np.full((120, 240, 3), (45, 130, 50), dtype=np.uint8)
+                img[10:50, 15:45] = (30, 30, 220)  # red player inside pitch
+                img[10:50, 60:90] = (220, 40, 30)  # blue player inside pitch
+                img[75:115, 15:155] = (0, 235, 240)  # yellow stewards outside pitch
+                writer.write(img)
+            writer.release()
+
+            summary_path = root / "team_summary.json"
+            summary = classify_video(
+                video_path,
+                root / "teams_out.avi",
+                detector=detector,
+                calibration=cal,
+                summary_json=summary_path,
+                config=PipelineConfig(
+                    pitch=PitchConfig(margin_metres=1.0),
+                    tracking=TrackingConfig(min_confirmed_frames=1),
+                    team=TeamConfig(fit_frames=2, min_samples_to_fit=4),
+                ),
+            )
+            self.assertTrue(summary.fitted)
+            # Only the 2 in-pitch players entered tracker & team classifier; frame 2 omitted.
+            self.assertEqual([2, 0, 2, 2], [len(inp) for inp in detector.tracker_inputs])
+            self.assertEqual([1, 2], [t.track_id for t in summary.tracks])
+            self.assertNotEqual(summary.tracks[0].team_id, summary.tracks[1].team_id)
+            self.assertEqual(2, summary.fit_frames_used)
+            self.assertEqual(4, summary.fit_sample_count)
+            assert summary.pitch_filter is not None
+            self.assertEqual("pre_tracker", summary.pitch_filter.stage)
+            self.assertEqual(9, summary.pitch_filter.discarded_outside_field)
+            self.assertEqual(5, summary.pitch_filter.omitted_uncalibrated)
+
+            # CLI integration for team_classifier --calibration and collision check.
+            cal_path = _write_calibration_json(
+                root / "cal.json",
+                video_path,
+                Lens(240, 120, k1=0.0),
+                {1: eye, 2: None, 3: eye, 4: eye},
+            )
+            cli_code = team_classifier_main(
+                [
+                    "--video",
+                    str(video_path),
+                    "--output",
+                    str(root / "cli_teams.avi"),
+                    "--calibration",
+                    str(cal_path),
+                    "--pitch-margin",
+                    "1.0",
+                    "--progress-every",
+                    "0",
+                ],
+                detector_factory=lambda _w: _CallbackFakeDetector(
+                    [raw_frame] * 4, names={0: "ball", 2: "player", 3: "referee"}
+                ),
+            )
+            self.assertEqual(0, cli_code)
+            with self.assertRaises(SystemExit) as ctx:
+                team_classifier_main(["--video", str(video_path), "--pitch-margin", "1.0"])
+            self.assertEqual(2, ctx.exception.code)
 
 
 if __name__ == "__main__":

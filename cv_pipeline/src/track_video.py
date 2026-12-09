@@ -467,6 +467,121 @@ def _reset_detector_tracker(detector: Any) -> None:
             delattr(predictor, attr)
 
 
+class _PreTrackerPitchHook:
+    """Filter Ultralytics raw detections by pitch bounds before tracker association.
+
+    Inserts a callback at index 0 of ``detector.callbacks['on_predict_postprocess_end']``
+    so off-field detections and uncalibrated frames are removed before Ultralytics'
+    ``on_predict_postprocess_end`` invokes BoT-SORT or ByteTrack. Detectors that do not
+    expose Ultralytics ``callbacks`` (e.g. unit-test fakes) fall back cleanly to
+    filtering inside ``extract_tracks``.
+    """
+
+    def __init__(
+        self,
+        detector: Any,
+        pitch_filter: PitchFilter | None,
+        *,
+        frame_width: int,
+        frame_height: int,
+        frame_mask: FrameMask,
+        ball_confidence: float,
+        class_names: Mapping[int, str],
+        source: str = "yolo",
+    ) -> None:
+        self.detector = detector
+        self.pitch_filter = pitch_filter
+        self.frame_width = frame_width
+        self.frame_height = frame_height
+        self.frame_mask = frame_mask
+        self.ball_confidence = ball_confidence
+        self.class_names = class_names
+        self.source = source
+        self.supported = False
+        self.ran_on_frame = False
+        self._frame_index: int | None = None
+        self._attached_lists: list[list[Any]] = []
+
+    def __enter__(self) -> _PreTrackerPitchHook:
+        if self.pitch_filter is None:
+            return self
+        callbacks = getattr(self.detector, "callbacks", None)
+        if not isinstance(callbacks, Mapping):
+            return self
+        event_list = callbacks.get("on_predict_postprocess_end")
+        if not isinstance(event_list, list):
+            return self
+        event_list.insert(0, self._callback)
+        self._attached_lists.append(event_list)
+        predictor = getattr(self.detector, "predictor", None)
+        pred_callbacks = getattr(predictor, "callbacks", None) if predictor is not None else None
+        if isinstance(pred_callbacks, Mapping):
+            pred_list = pred_callbacks.get("on_predict_postprocess_end")
+            if isinstance(pred_list, list) and pred_list is not event_list:
+                pred_list.insert(0, self._callback)
+                self._attached_lists.append(pred_list)
+        self.supported = True
+        self.pitch_filter.stage = "pre_tracker"
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        for cb_list in self._attached_lists:
+            while self._callback in cb_list:
+                cb_list.remove(self._callback)
+        self._attached_lists.clear()
+
+    def prepare_frame(self, frame_index: int) -> None:
+        self._frame_index = frame_index
+        self.ran_on_frame = False
+
+    def _callback(self, predictor: Any) -> None:
+        if self.pitch_filter is None or self._frame_index is None:
+            return
+        self.ran_on_frame = True
+        frame_index = self._frame_index
+        calibrated = self.pitch_filter.record_frame(frame_index)
+        results = getattr(predictor, "results", None)
+        if not results:
+            return
+        for idx, result in enumerate(results):
+            boxes = getattr(result, "boxes", None)
+            if boxes is None:
+                continue
+            xyxy_list = _to_list(getattr(boxes, "xyxy", None))
+            if not xyxy_list:
+                continue
+            cls_list = _to_list(getattr(boxes, "cls", None))
+            conf_list = _to_list(getattr(boxes, "conf", None))
+            names = _extract_class_names(getattr(result, "names", None)) or self.class_names
+            keep_indices: list[int] = []
+            for row_idx, (box, cls_val, conf_val) in enumerate(
+                zip(xyxy_list, cls_list, conf_list, strict=False)
+            ):
+                try:
+                    cls_id = round(float(cls_val))
+                    conf_f = float(conf_val)
+                except (TypeError, ValueError):
+                    continue
+                cls_name = names.get(cls_id)
+                if cls_name is None or not (_is_person(cls_name) or _is_ball(cls_name)):
+                    continue
+                try:
+                    det = Detection(tuple(float(v) for v in box), cls_name, conf_f, self.source)
+                except (TypeError, ValueError):
+                    continue
+                if not _is_usable_anchor(
+                    det.xyxy_px, cls_name, self.frame_width, self.frame_height, self.frame_mask
+                ):
+                    continue
+                if _is_ball(cls_name) and det.confidence < self.ball_confidence:
+                    continue
+                decision = self.pitch_filter.accept_detection(frame_index, det)
+                if calibrated and decision.accepted:
+                    keep_indices.append(row_idx)
+            if len(keep_indices) != len(xyxy_list):
+                results[idx] = result[keep_indices]
+
+
 def _register(
     state: TrackTrackerState,
     tid: int,
@@ -517,15 +632,15 @@ def extract_tracks(
     raw_ids = getattr(boxes, "id", None) if boxes is not None else None
     if raw_ids is None:
         if pitch_filter is not None:
-            pitch_filter.filter_candidates(frame_index, ())
+            pitch_filter.record_frame(frame_index)
         return [], True
 
     names = _extract_class_names(getattr(result, "names", None))
     if not names and class_names is not None:
         names = _extract_class_names(class_names)
     candidates: list[tuple[int, Detection]] = []
+    ball_candidates: list[Detection] = []
     frame_ids: set[int] = set()
-    ball: Detection | None = None
     rows = zip(
         _to_list(getattr(boxes, "xyxy", None)),
         _to_list(getattr(boxes, "cls", None)),
@@ -548,12 +663,8 @@ def extract_tracks(
         if not _is_usable_anchor(det.xyxy_px, cls_name, frame_width, frame_height, frame_mask):
             continue
         if _is_ball(cls_name):
-            if (
-                det.confidence >= ball_confidence
-                and (ball_candidate_filter is None or ball_candidate_filter(frame_index, det))
-                and (ball is None or det.confidence > ball.confidence)
-            ):
-                ball = det
+            if det.confidence >= ball_confidence:
+                ball_candidates.append(det)
             continue
         if tid in frame_ids or (
             tid not in state.seen_counts and det.confidence < person_confidence
@@ -565,8 +676,19 @@ def extract_tracks(
     if pitch_filter is not None:
         _, kept_candidates = pitch_filter.filter_candidates(frame_index, candidates)
         accepted = [(tid, det) for tid, det, _ in kept_candidates]
+        effective_ball_filter = pitch_filter.make_ball_candidate_filter(ball_candidate_filter)
     else:
         accepted = candidates
+        effective_ball_filter = ball_candidate_filter
+
+    ball = select_ball(
+        ball_candidates,
+        candidate_filter=(
+            None
+            if effective_ball_filter is None
+            else (lambda det: effective_ball_filter(frame_index, det))
+        ),
+    )
 
     tracks: list[Track] = []
     for tid, det in accepted:
@@ -794,8 +916,25 @@ def track_video(
     start = time.perf_counter()
     succeeded = False
 
+    dedicated_ball_filter = (
+        active_pitch_filter.make_ball_candidate_filter(ball_candidate_filter)
+        if active_pitch_filter is not None
+        else ball_candidate_filter
+    )
+
     try:
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            _PreTrackerPitchHook(
+                detector,
+                active_pitch_filter,
+                frame_width=metadata.width,
+                frame_height=metadata.height,
+                frame_mask=mask,
+                ball_confidence=cfg.detection.ball_confidence,
+                class_names=model_names,
+            ) as pre_hook,
+        ):
             if tracker_source is not None and tracker_yaml_text is not None:
                 custom = Path(tmp_dir) / f"ta55-{tracker_source.name}"
                 custom.write_text(tracker_yaml_text, encoding="utf-8")
@@ -805,8 +944,12 @@ def track_video(
             with open_frames(metadata.path) as frames:
                 for frame_index, frame in frames:
                     total_frames = frame_index
+                    if active_pitch_filter is not None:
+                        active_pitch_filter.record_frame(frame_index)
+                    pre_hook.prepare_frame(frame_index)
+                    masked_frame = mask.apply(frame) if apply_mask else frame
                     results = detector.track(
-                        mask.apply(frame) if apply_mask else frame,
+                        masked_frame,
                         persist=True,
                         tracker=tracker_arg,
                         imgsz=imgsz,
@@ -827,13 +970,18 @@ def track_video(
                         ball_confidence=cfg.detection.ball_confidence,
                         class_names=model_names,
                         ball_candidate_filter=ball_candidate_filter,
-                        pitch_filter=active_pitch_filter,
+                        pitch_filter=None if pre_hook.ran_on_frame else active_pitch_filter,
                     )
-                    frames_with_none_id += int(had_none_id)
+                    frame_uncalibrated = (
+                        active_pitch_filter is not None
+                        and not active_pitch_filter.is_frame_calibrated(frame_index)
+                    )
+                    if not frame_uncalibrated:
+                        frames_with_none_id += int(had_none_id)
                     if ball_detector is not None:
                         candidates = detect_ball_candidates(
                             ball_detector,
-                            mask.apply(frame) if apply_mask else frame,
+                            masked_frame,
                             cfg.detection,
                             device=device,
                         )
@@ -841,10 +989,14 @@ def track_video(
                             candidates,
                             candidate_filter=lambda det, fi=frame_index: (
                                 _is_usable_anchor(
-                                    det.xyxy_px, "ball", metadata.width, metadata.height, mask
+                                    det.xyxy_px,
+                                    det.class_name,
+                                    metadata.width,
+                                    metadata.height,
+                                    mask,
                                 )
                                 and (
-                                    ball_candidate_filter is None or ball_candidate_filter(fi, det)
+                                    dedicated_ball_filter is None or dedicated_ball_filter(fi, det)
                                 )
                             ),
                         )
@@ -853,10 +1005,6 @@ def track_video(
                     ball_frames += any(_is_ball(t.detection.class_name) for t in tracks)
                     counts.append(len(tracks))
                     total_observations += len(tracks)
-                    frame_uncalibrated = (
-                        active_pitch_filter is not None
-                        and not active_pitch_filter.is_frame_calibrated(frame_index)
-                    )
                     writer.write(
                         annotate_frame(
                             frame,

@@ -29,7 +29,7 @@ Rules:
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from math import isfinite
 from numbers import Integral, Real
@@ -115,11 +115,13 @@ class PitchFilterSummary:
     discarded_by_class: Mapping[str, int]
     omitted_uncalibrated_by_class: Mapping[str, int]
     kept_by_class: Mapping[str, int]
+    stage: str = "post_tracker"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "margin_metres": self.margin_metres,
             "ball_policy": self.ball_policy,
+            "stage": self.stage,
             "total_frames": self.total_frames,
             "calibrated_frames": self.calibrated_frames,
             "uncalibrated_frames": self.uncalibrated_frames,
@@ -141,7 +143,8 @@ class PitchFilterSummary:
         )
         cls_note = f" ({by_cls})" if by_cls else ""
         return (
-            f"Pitch filter (margin={self.margin_metres:g}m, ball={self.ball_policy}): "
+            f"Pitch filter ({self.stage}, margin={self.margin_metres:g}m, "
+            f"ball={self.ball_policy}): "
             f"total={self.total_detections}, kept={self.kept_detections} "
             f"(clamped={self.clamped_detections}), "
             f"discarded_outside={self.discarded_outside_field}{cls_note}, "
@@ -253,6 +256,11 @@ def clamp_to_pitch(
     return clamped_x, clamped_y, was_clamped
 
 
+def _anchor_in_image(anchor: tuple[float, float], lens: Lens) -> bool:
+    x, y = anchor
+    return 0.0 <= x <= float(lens.width) and 0.0 <= y <= float(lens.height)
+
+
 def evaluate_box(
     calibration: CameraCalibration,
     frame_index: int,
@@ -262,7 +270,11 @@ def evaluate_box(
     margin_metres: float | None = None,
     ball_policy: str = BALL_POLICY_GROUND_MARGIN,
 ) -> PitchFilterDecision:
-    """Evaluate one bounding box against a frame's undistorted pitch calibration."""
+    """Evaluate one bounding box against a frame's undistorted pitch calibration.
+
+    Boxes whose anchor lies outside the calibrated image bounds
+    ``[0, lens.width] x [0, lens.height]`` are rejected under every ball policy.
+    """
     margin = (
         PitchConfig().margin_metres if margin_metres is None else _validate_margin(margin_metres)
     )
@@ -272,6 +284,9 @@ def evaluate_box(
         return PitchFilterDecision(False, UNCALIBRATED_FRAME, None, None)
 
     anchor = anchor_point(xyxy_px, class_name)
+    if not _anchor_in_image(anchor, calibration.lens):
+        return PitchFilterDecision(False, OUTSIDE_FIELD, None, raw_metres=None)
+
     raw = project_pixel_to_metre(matrix, calibration.lens, anchor[0], anchor[1])
     if raw is not None:
         clamped = clamp_to_pitch(raw[0], raw[1], margin)
@@ -452,6 +467,7 @@ class PitchFilter:
         margin_metres: float | None = None,
         pitch_config: PitchConfig | None = None,
         ball_policy: str = BALL_POLICY_GROUND_MARGIN,
+        stage: str = "post_tracker",
     ) -> None:
         if margin_metres is not None:
             resolved_margin = _validate_margin(margin_metres)
@@ -462,7 +478,9 @@ class PitchFilter:
         self.calibration = calibration
         self.margin_metres = resolved_margin
         self.ball_policy = _validate_ball_policy(ball_policy)
+        self.stage = stage
 
+        self._recorded_frames: set[int] = set()
         self._total_frames = 0
         self._calibrated_frames = 0
         self._uncalibrated_frames = 0
@@ -487,6 +505,19 @@ class PitchFilter:
     def is_frame_calibrated(self, frame_index: int) -> bool:
         return _validate_frame_index(self.calibration, frame_index) is not None
 
+    def record_frame(self, frame_index: int) -> bool:
+        """Record ``frame_index`` in frame totals once and return whether it is calibrated."""
+        matrix = _validate_frame_index(self.calibration, frame_index)
+        idx = int(frame_index)
+        if idx not in self._recorded_frames:
+            self._recorded_frames.add(idx)
+            self._total_frames += 1
+            if matrix is None:
+                self._uncalibrated_frames += 1
+            else:
+                self._calibrated_frames += 1
+        return matrix is not None
+
     def evaluate_detection(self, frame_index: int, detection: Detection) -> PitchFilterDecision:
         return evaluate_box(
             self.calibration,
@@ -496,6 +527,46 @@ class PitchFilter:
             margin_metres=self.margin_metres,
             ball_policy=self.ball_policy,
         )
+
+    def accept_detection(self, frame_index: int, detection: Detection) -> PitchFilterDecision:
+        """Evaluate one detection, update summary counters, and return the decision."""
+        calibrated = self.record_frame(frame_index)
+        self._total_detections += 1
+        if not calibrated:
+            self._omitted_uncalibrated += 1
+            self._omitted_uncalibrated_by_class[detection.class_name] += 1
+            return PitchFilterDecision(False, UNCALIBRATED_FRAME, None, None)
+
+        decision = evaluate_box(
+            self.calibration,
+            frame_index,
+            detection.xyxy_px,
+            detection.class_name,
+            margin_metres=self.margin_metres,
+            ball_policy=self.ball_policy,
+        )
+        if decision.accepted:
+            self._kept_detections += 1
+            self._kept_by_class[detection.class_name] += 1
+            if decision.position is not None and decision.position.clamped:
+                self._clamped_detections += 1
+        else:
+            self._discarded_outside_field += 1
+            self._discarded_by_class[detection.class_name] += 1
+        return decision
+
+    def make_ball_candidate_filter(
+        self,
+        extra_filter: Callable[[int, Detection], bool] | None = None,
+    ) -> Callable[[int, Detection], bool]:
+        """Build a TA-56 ``ball_candidate_filter(frame_index, candidate) -> bool`` hook."""
+
+        def _filter(frame_index: int, candidate: Detection) -> bool:
+            if not self.accept_detection(frame_index, candidate).accepted:
+                return False
+            return extra_filter is None or extra_filter(frame_index, candidate)
+
+        return _filter
 
     def filter_candidates(
         self,
@@ -507,51 +578,26 @@ class PitchFilter:
         Always records the frame even when ``candidates`` is empty. Uncalibrated
         frames emit no candidates and never reuse a neighbouring frame's matrix.
         """
-        matrix = _validate_frame_index(self.calibration, frame_index)
-        self._total_frames += 1
-        self._total_detections += len(candidates)
-
-        if matrix is None:
-            self._uncalibrated_frames += 1
-            self._omitted_uncalibrated += len(candidates)
+        calibrated = self.record_frame(frame_index)
+        if not calibrated:
             for _, det in candidates:
-                self._omitted_uncalibrated_by_class[det.class_name] += 1
+                self.accept_detection(frame_index, det)
             return False, []
 
-        self._calibrated_frames += 1
         kept: list[tuple[int, Detection, ProjectedPosition | None]] = []
         for track_id, det in candidates:
-            decision = evaluate_box(
-                self.calibration,
-                frame_index,
-                det.xyxy_px,
-                det.class_name,
-                margin_metres=self.margin_metres,
-                ball_policy=self.ball_policy,
-            )
+            decision = self.accept_detection(frame_index, det)
             if decision.accepted:
-                self._kept_detections += 1
-                self._kept_by_class[det.class_name] += 1
-                if decision.position is not None and decision.position.clamped:
-                    self._clamped_detections += 1
                 kept.append((track_id, det, decision.position))
-            else:
-                self._discarded_outside_field += 1
-                self._discarded_by_class[det.class_name] += 1
         return True, kept
 
     def filter_tracks(self, frame_index: int, tracks: Sequence[Track]) -> FramePitchFilterResult:
         """Filter ``Track`` instances for one frame and update summary counts."""
-        matrix = _validate_frame_index(self.calibration, frame_index)
-        self._total_frames += 1
-        self._total_detections += len(tracks)
-
-        if matrix is None:
-            self._uncalibrated_frames += 1
-            self._omitted_uncalibrated += len(tracks)
+        calibrated = self.record_frame(frame_index)
+        if not calibrated:
             discarded_list: list[Discard] = []
             for track in tracks:
-                self._omitted_uncalibrated_by_class[track.detection.class_name] += 1
+                self.accept_detection(frame_index, track.detection)
                 discarded_list.append(
                     Discard(
                         track.track_id,
@@ -571,7 +617,6 @@ class PitchFilter:
                 clamped_count=0,
             )
 
-        self._calibrated_frames += 1
         kept_tracks: list[Track] = []
         positions: dict[int, ProjectedPosition] = {}
         discarded_list = []
@@ -580,27 +625,15 @@ class PitchFilter:
 
         for track in tracks:
             det = track.detection
-            decision = evaluate_box(
-                self.calibration,
-                frame_index,
-                det.xyxy_px,
-                det.class_name,
-                margin_metres=self.margin_metres,
-                ball_policy=self.ball_policy,
-            )
+            decision = self.accept_detection(frame_index, det)
             if decision.accepted:
-                self._kept_detections += 1
-                self._kept_by_class[det.class_name] += 1
                 kept_tracks.append(track)
                 if decision.position is not None:
                     positions[track.track_id] = decision.position
                     if decision.position.clamped:
                         clamped_count += 1
-                        self._clamped_detections += 1
             else:
                 discarded_outside += 1
-                self._discarded_outside_field += 1
-                self._discarded_by_class[det.class_name] += 1
                 discarded_list.append(
                     Discard(
                         track.track_id,
@@ -636,4 +669,5 @@ class PitchFilter:
             discarded_by_class=dict(self._discarded_by_class),
             omitted_uncalibrated_by_class=dict(self._omitted_uncalibrated_by_class),
             kept_by_class=dict(self._kept_by_class),
+            stage=self.stage,
         )
