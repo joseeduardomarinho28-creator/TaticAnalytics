@@ -40,15 +40,18 @@ from video_io import FrameMask, PixelRect, open_frames
 REPORT_SCHEMA_VERSION = 1
 _K1_CANDIDATES = np.round(np.arange(-0.12, 0.1201, 0.01), 3)
 _LENS_MIN_MOTION_DIAGONAL = 0.01
-_LENS_MIN_PAIRS = 2
+_LENS_MIN_PAIRS = 1
 _LENS_MIN_GAIN_PX2 = 0.05
 _LENS_MIN_RELATIVE_GAIN = 0.05
 _LENS_MIN_IMPROVING_FOLDS = 0.75
+_LENS_SINGLE_PAIR_MIN_IMPROVING_FOLDS = 1.0
 _LENS_MIN_TRAIN_MATCHES = 30
 _LENS_MIN_TEST_MATCHES = 10
 _LENS_TIE_TOLERANCE_PX2 = 0.01
 _LENS_TIE_RELATIVE_TOLERANCE = 0.01
 _LENS_MAX_NEAR_MINIMUM_SPAN = 0.04
+_TEMPORAL_MAX_BRIDGE_FRAMES = 4
+_TEMPORAL_MIN_TRUSTED_RUN_FRAMES = 10
 REPORT_FILENAME = "camera_calibration.json"
 VIDEO_FILENAME = "verification.mp4"
 _FIELD_METRES = np.asarray([point.metre for point in FIELD_POINTS.values()], dtype=np.float64)
@@ -410,12 +413,17 @@ class MotionEstimator:
         gain = baseline - best
         relative_gain = gain / baseline if baseline > 0 else 0.0
         improved = int(np.count_nonzero(fold_scores[best_index] < fold_scores[zero_index] - 1e-12))
+        min_improving_ratio = (
+            _LENS_SINGLE_PAIR_MIN_IMPROVING_FOLDS
+            if qualified_pairs == 1
+            else _LENS_MIN_IMPROVING_FOLDS
+        )
         reason = None
         if best_index in (0, len(scores) - 1):
             reason = "mínimo no limite da busca"
         elif gain < max(_LENS_MIN_GAIN_PX2, _LENS_MIN_RELATIVE_GAIN * baseline):
             reason = "melhoria insuficiente em relação a k1=0"
-        elif improved / len(folds) < _LENS_MIN_IMPROVING_FOLDS:
+        elif improved / len(folds) < min_improving_ratio:
             reason = "melhoria inconsistente entre partições espaciais"
         else:
             tolerance = max(_LENS_TIE_TOLERANCE_PX2, _LENS_TIE_RELATIVE_TOLERANCE * best)
@@ -741,40 +749,175 @@ def continuity_error(
     return float(np.median(np.linalg.norm(after - before[on_pitch], axis=1)))
 
 
+def _is_manual_keyframe(result: FrameCalibration) -> bool:
+    return any(side.keyframe_index == result.frame_index for side in result.sides)
+
+
+def _clean_runs(
+    results: Sequence[FrameCalibration], errors: Sequence[float | None], limit: float
+) -> list[tuple[int, int]]:
+    """Maximal contiguous runs of calibrated frames linked by errors within ``limit``."""
+    n = len(results)
+    runs: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if results[i].matrix is None:
+            i += 1
+            continue
+        start = i
+        while (
+            i + 1 < n
+            and results[i + 1].matrix is not None
+            and errors[i + 1] is not None
+            and errors[i + 1] <= limit
+        ):
+            i += 1
+        runs.append((start, i))
+        i += 1
+    return runs
+
+
+def _is_trusted_run(start: int, end: int, n: int, manual: Sequence[bool]) -> bool:
+    """Return whether a clean run is corroborated enough to anchor selective rescue.
+
+    Runs containing a manual keyframe are always trusted. A run bounded on both
+    sides by temporal faults (bad transitions or missing frames/motions) must
+    span at least ``_TEMPORAL_MIN_TRUSTED_RUN_FRAMES`` frames so short bad
+    plateaus cannot masquerade as good anchors. Runs reaching a clip boundary
+    need at least one corroborating good edge (length >= 2).
+    """
+    if any(manual[k] for k in range(start, end + 1)):
+        return True
+    length = end - start + 1
+    if start == 0 and end == n - 1:
+        return True
+    if start == 0 or end == n - 1:
+        return length >= 2
+    return length >= _TEMPORAL_MIN_TRUSTED_RUN_FRAMES
+
+
 def reject_temporal_inconsistency(
     estimator: MotionEstimator,
     results: Sequence[FrameCalibration],
     motions: Sequence[np.ndarray | None],
 ) -> tuple[list[FrameCalibration], list[float | None]]:
-    """Reject both ends of an inconsistent edge without guessing which end is wrong.
+    """Reject inconsistent frames, rescuing neighbours only on isolated unambiguous spikes.
 
     Compute all checks against the original estimates, so rejecting one frame
-    cannot cascade through the clip. No matrix is copied or interpolated into a
-    rejected frame. A propagated single-source estimate also needs at least one
-    measurable, consistent neighbour; hand-calibrated keyframes are not fallback
-    estimates. Missing temporal evidence is never reported as zero error.
+    cannot cascade through the clip. Hand-calibrated keyframes are never
+    nullified. By default every non-manual endpoint of a bad transition and any
+    short untrusted run touching a bad transition are rejected. Neighbours are
+    rescued only when two trusted clean runs corroborate each other across an
+    isolated short disturbance (within ``_TEMPORAL_MAX_BRIDGE_FRAMES``) or when
+    a single bad edge between trusted runs has strictly one valid single-frame
+    bridge. Ambiguous ties, step changes, and repeated-jump bursts reject
+    conservatively. No matrix is copied or interpolated into a rejected frame.
+    A propagated single-source estimate also needs at least one measurable,
+    consistent neighbour. Missing temporal evidence is never reported as zero error.
     """
     if len(results) != len(motions):
         raise ValueError("Cada quadro precisa de uma entrada de movimento")
-    errors: list[float | None] = [None] * len(results)
-    reasons: dict[int, str] = {}
-    for i in range(1, len(results)):
+    n = len(results)
+    limit = estimator.config.max_continuity_metres
+    errors: list[float | None] = [None] * n
+    for i in range(1, n):
         before, current, motion = results[i - 1].matrix, results[i].matrix, motions[i]
         if before is None or current is None or motion is None:
             continue
         value = continuity_error(estimator, before, current, motion)
-        if not isfinite(value):
-            continue
-        errors[i] = value
-        if value > estimator.config.max_continuity_metres:
+        if isfinite(value):
+            errors[i] = value
+
+    manual = [_is_manual_keyframe(r) for r in results]
+    bad_edges = [i for i in range(1, n) if errors[i] is not None and errors[i] > limit]
+    bad_set = set(bad_edges)
+
+    bridge_cache: dict[tuple[int, int], float | None] = {}
+
+    def bridged_error(a: int, b: int) -> float | None:
+        key = (a, b)
+        if key in bridge_cache:
+            return bridge_cache[key]
+        if not (0 <= a < b < n) or b - a > _TEMPORAL_MAX_BRIDGE_FRAMES:
+            bridge_cache[key] = None
+            return None
+        if results[a].matrix is None or results[b].matrix is None:
+            bridge_cache[key] = None
+            return None
+        if b - a == 1:
+            bridge_cache[key] = errors[b]
+            return errors[b]
+        homography = np.eye(3, dtype=np.float64)
+        for k in range(a + 1, b + 1):
+            motion = motions[k]
+            if motion is None:
+                bridge_cache[key] = None
+                return None
+            homography = motion @ homography
+        val = continuity_error(estimator, results[a].matrix, results[b].matrix, homography)
+        result_val = val if isfinite(val) else None
+        bridge_cache[key] = result_val
+        return result_val
+
+    reasons: dict[int, str] = {}
+    if bad_edges:
+        runs = _clean_runs(results, errors, limit)
+        run_of: dict[int, tuple[int, int]] = {}
+        trusted_runs: list[tuple[int, int]] = []
+        rejected: set[int] = {v for e in bad_edges for v in (e - 1, e) if not manual[v]}
+
+        for start, end in runs:
+            for v in range(start, end + 1):
+                run_of[v] = (start, end)
+            if _is_trusted_run(start, end, n, manual):
+                trusted_runs.append((start, end))
+            elif start in bad_set or (end + 1) in bad_set:
+                for v in range(start, end + 1):
+                    if not manual[v]:
+                        rejected.add(v)
+
+        for (l_start, a), (b, r_end) in pairwise(trusted_runs):
+            if any(results[k].matrix is None for k in range(a, b + 1)):
+                continue
+            if not any(e in bad_set for e in range(a + 1, b + 1)):
+                continue
+            if b == a + 1:
+                err_l = bridged_error(a - 1, b) if a - 1 >= 0 else None
+                err_r = bridged_error(a, b + 1) if b + 1 < n else None
+                ok_l = err_l is not None and err_l <= limit
+                ok_r = err_r is not None and err_r <= limit
+                if ok_l and not ok_r and not manual[a] and a - 1 >= l_start:
+                    rejected.discard(b)
+                elif ok_r and not ok_l and not manual[b] and b + 1 <= r_end:
+                    rejected.discard(a)
+            elif b - a <= _TEMPORAL_MAX_BRIDGE_FRAMES:
+                err = bridged_error(a, b)
+                if err is not None and err <= limit:
+                    rejected.discard(a)
+                    rejected.discard(b)
+                    for v in range(a + 1, b):
+                        if not manual[v]:
+                            rejected.add(v)
+
+        for v in sorted(rejected):
+            if manual[v]:
+                continue
+            touching = [e for e in (v, v + 1) if e in bad_set]
+            if not touching and v in run_of:
+                r_start, r_end = run_of[v]
+                touching = [e for e in (r_start, r_end + 1) if e in bad_set]
+            if not touching:
+                reasons[v] = "inconsistência temporal em trecho isolado"
+                continue
+            worst_e = max(touching, key=lambda e: errors[e] or 0.0)
+            value = errors[worst_e]
             reason = f"inconsistência temporal ({value:.3f} m entre quadros "
-            reason += f"{results[i - 1].frame_index} e {results[i].frame_index})"
-            reasons[i - 1] = reasons[i] = reason
+            reason += f"{results[worst_e - 1].frame_index} e {results[worst_e].frame_index})"
+            reasons[v] = reason
 
     for i, result in enumerate(results):
         single = result.matrix is not None and result.next_weight is None
-        manual = any(s.keyframe_index == result.frame_index for s in result.sides)
-        if single and not manual:
+        if single and not manual[i]:
             neighbours = errors[i : min(i + 2, len(errors))]
             if not any(e is not None for e in neighbours):
                 reasons.setdefault(i, "fonte única sem verificação temporal")
@@ -787,42 +930,49 @@ def reject_temporal_inconsistency(
     )
 
 
-def evaluate_validation(
-    estimator: MotionEstimator,
-    results: Sequence[FrameCalibration],
-    keyframes: Sequence[Keyframe],
+def _load_validation(
     validation_dir: str | Path,
+    keyframes: Sequence[Keyframe],
     video_hash: str,
-) -> dict:
-    """Score independent clicks against the final matrices, after temporal rejection.
-
-    Validation frames never enter feature matching, lens estimation, blending or
-    calibration fitting. The TA-121 folder is just a reusable click collector.
-    Only the raw clicks and their known field coordinates are used as truth.
-    """
+) -> list[tuple[int, np.ndarray | None, np.ndarray | None]]:
+    """Validate and preload independent click frames without leaking them into calibration."""
     path, manifest = load_manifest(validation_dir)
     if manifest["video"]["sha256"] != video_hash:
         raise ValueError("A validação pertence a outro vídeo")
     reference_indices = {k.frame_index for k in keyframes}
     if reference_indices.intersection(e["frame_index"] for e in manifest["keyframes"]):
         raise ValueError("Quadros de validação não podem ser quadros-chave de calibração")
-    by_index = {r.frame_index: r for r in results}
-    rows, errors = [], []
+    entries: list[tuple[int, np.ndarray | None, np.ndarray | None]] = []
     for entry in manifest["keyframes"]:
         index = entry["frame_index"]
         if entry["status"] != "feito":
-            rows.append({"frame_index": index, "clicked": None, "reason": "cliques pendentes"})
+            entries.append((index, None, None))
             continue
         image = cv2.imread(str(path.parent / entry["image"]))
         if image is None or sha256_frame(image) != entry["frame_sha256"]:
             raise ValueError(f"Quadro de validação {index} ausente ou alterado")
         truth = load_calibration(path.parent / entry["calibration"])
+        pixels = np.array([p.pixel for p in truth.points])
+        metres = np.array([p.metre for p in truth.points])
+        entries.append((index, pixels, metres))
+    return entries
+
+
+def _score_validation(
+    estimator: MotionEstimator,
+    results: Sequence[FrameCalibration],
+    entries: Sequence[tuple[int, np.ndarray | None, np.ndarray | None]],
+) -> dict:
+    by_index = {r.frame_index: r for r in results}
+    rows, errors = [], []
+    for index, pixels, metres in entries:
+        if pixels is None or metres is None:
+            rows.append({"frame_index": index, "clicked": None, "reason": "cliques pendentes"})
+            continue
         result = by_index[index]
         if result.matrix is None:
             rows.append({"frame_index": index, "clicked": None, "reason": result.reason})
             continue
-        pixels = np.array([p.pixel for p in truth.points])
-        metres = np.array([p.metre for p in truth.points])
         # Include every click, even those excluded by the validation frame's own fit.
         error = np.linalg.norm(
             project(result.matrix, estimator.lens.undistort(pixels)) - metres, axis=1
@@ -840,6 +990,23 @@ def evaluate_validation(
             complete and len(errors) and np.median(errors) <= 1.0 and np.max(errors) <= 2.0
         ),
     }
+
+
+def evaluate_validation(
+    estimator: MotionEstimator,
+    results: Sequence[FrameCalibration],
+    keyframes: Sequence[Keyframe],
+    validation_dir: str | Path,
+    video_hash: str,
+) -> dict:
+    """Score independent clicks against the final matrices, after temporal rejection.
+
+    Validation frames never enter feature matching, lens estimation, blending or
+    calibration fitting. The TA-121 folder is just a reusable click collector.
+    Only the raw clicks and their known field coordinates are used as truth.
+    """
+    entries = _load_validation(validation_dir, keyframes, video_hash)
+    return _score_validation(estimator, results, entries)
 
 
 def load_camera_calibration(
@@ -935,13 +1102,39 @@ def _same_file(first: Path, second: Path) -> bool:
         return False
 
 
-def _check_output_collisions(video_path: Path, targets: Sequence[Path]) -> None:
+def _protected_dir_base(path: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    return resolved.parent if resolved.is_file() else resolved
+
+
+def _check_output_collisions(
+    video_path: Path,
+    targets: Sequence[Path],
+    *,
+    protected_dirs: Sequence[tuple[Path, str]] = (),
+    protected_files: Sequence[tuple[Path, str]] = (),
+) -> None:
     """Reject destructive aliases before creating a directory or opening a writer."""
+    resolved_dirs = [(_protected_dir_base(directory), label) for directory, label in protected_dirs]
     for index, target in enumerate(targets):
-        if _same_file(video_path, target):
+        expanded = target.expanduser()
+        if _same_file(video_path, expanded):
             raise ValueError(f"A saída {target} aponta para o vídeo de entrada")
-        if any(_same_file(target, earlier) for earlier in targets[:index]):
+        if any(_same_file(expanded, earlier) for earlier in targets[:index]):
             raise ValueError(f"Os arquivos de saída apontam para o mesmo arquivo: {target}")
+    for target in targets:
+        expanded = target.expanduser()
+        for protected_file, label in protected_files:
+            if _same_file(protected_file, expanded):
+                raise ValueError(f"A saída {target} aponta para {label}")
+        resolved_target = expanded.resolve()
+        for base_dir, label in resolved_dirs:
+            if resolved_target.is_relative_to(base_dir):
+                raise ValueError(f"A saída {target} aponta para dentro da {label}")
+            if expanded.exists() and base_dir.is_dir():
+                for existing in base_dir.rglob("*"):
+                    if existing.is_file() and _same_file(expanded, existing):
+                        raise ValueError(f"A saída {target} aponta para um arquivo da {label}")
 
 
 def _write_verification(
@@ -950,8 +1143,16 @@ def _write_verification(
     manifest: Mapping,
     estimator: MotionEstimator,
     results: Sequence[FrameCalibration],
+    *,
+    protected_dirs: Sequence[tuple[Path, str]] = (),
+    protected_files: Sequence[tuple[Path, str]] = (),
 ) -> None:
-    _check_output_collisions(video_path, [output / VIDEO_FILENAME])
+    _check_output_collisions(
+        video_path,
+        [output / VIDEO_FILENAME],
+        protected_dirs=protected_dirs,
+        protected_files=protected_files,
+    )
     writer = cv2.VideoWriter(
         str(output / VIDEO_FILENAME),
         cv2.VideoWriter_fourcc(*"mp4v"),
@@ -977,31 +1178,57 @@ def process_video(
     config: CameraMotionConfig | None = None,
     write_video: bool = True,
     validation_dir: str | Path | None = None,
+    config_path: str | Path | None = None,
 ) -> dict:
     """Calibrate every frame, measure drift, and write the report and verification video."""
     video_path, output = Path(video_path).expanduser(), Path(output_dir).expanduser()
     targets = [output / REPORT_FILENAME]
     if write_video:
         targets.append(output / VIDEO_FILENAME)
-    _check_output_collisions(video_path, targets)
     source = Path(calibration_dir).expanduser().resolve()
-    if output.resolve().is_relative_to(source if source.is_dir() else source.parent):
-        raise ValueError("A saída não pode ficar dentro da pasta de calibração (somente leitura)")
+    source_base = _protected_dir_base(source)
+    protected_dirs: list[tuple[Path, str]] = [(source, "pasta de calibração (somente leitura)")]
+    protected_files: list[tuple[Path, str]] = []
     if validation_dir is not None:
         validation_source = Path(validation_dir).expanduser().resolve()
-        validation_base = (
-            validation_source if validation_source.is_dir() else validation_source.parent
-        )
-        if output.resolve().is_relative_to(validation_base):
-            raise ValueError("A saída não pode ficar dentro da pasta de validação")
+        validation_base = _protected_dir_base(validation_source)
+        protected_dirs.append((validation_source, "pasta de validação"))
+    else:
+        validation_base = None
+    if config_path is not None:
+        protected_files.append((Path(config_path).expanduser(), "o arquivo de configuração"))
+
+    _check_output_collisions(
+        video_path, targets, protected_dirs=protected_dirs, protected_files=protected_files
+    )
+    if output.resolve().is_relative_to(source_base):
+        raise ValueError("A saída não pode ficar dentro da pasta de calibração (somente leitura)")
+    if validation_base is not None and output.resolve().is_relative_to(validation_base):
+        raise ValueError("A saída não pode ficar dentro da pasta de validação")
+
     mask = frame_mask or FrameMask()
     manifest, estimator, keyframes = load_keyframes(source, mask, config or CameraMotionConfig())
     if sha256_file(video_path) != manifest["video"]["sha256"]:
         raise ValueError("O vídeo não é o mesmo usado para extrair os quadros-chave")
+    preloaded_validation = (
+        None
+        if validation_dir is None
+        else _load_validation(validation_dir, keyframes, manifest["video"]["sha256"])
+    )
     if estimator.lens_estimation.status == "inconclusive":
         print(
             f"AVISO: estimação da lente inconclusiva ({estimator.lens_estimation.reason}); "
             "usando k1=0 como hipótese. Valide com cliques independentes.",
+            file=sys.stderr,
+        )
+    elif (
+        estimator.lens_estimation.status == "estimated"
+        and estimator.lens_estimation.qualified_pairs == 1
+    ):
+        print(
+            "AVISO: lente estimada com apenas 1 par qualificado de quadros-chave "
+            "(todas as 4 partições vêm do mesmo par; menos robusta que >=3 quadros-chave). "
+            "Valide com cliques independentes ou fixe camera_motion.lens_k1.",
             file=sys.stderr,
         )
     output.mkdir(parents=True, exist_ok=True)
@@ -1023,13 +1250,19 @@ def process_video(
     records = [_frame_record(r, e) for r, e in zip(results, continuity, strict=True)]
     validation = (
         None
-        if validation_dir is None
-        else evaluate_validation(
-            estimator, results, keyframes, validation_dir, manifest["video"]["sha256"]
-        )
+        if preloaded_validation is None
+        else _score_validation(estimator, results, preloaded_validation)
     )
     if write_video:
-        _write_verification(video_path, output, manifest, estimator, results)
+        _write_verification(
+            video_path,
+            output,
+            manifest,
+            estimator,
+            results,
+            protected_dirs=protected_dirs,
+            protected_files=protected_files,
+        )
 
     steps = [e for e in continuity if e is not None]
     uncalibrated = [
@@ -1070,7 +1303,9 @@ def process_video(
         "independent_validation": validation,
         "frames": records,
     }
-    _check_output_collisions(video_path, targets)
+    _check_output_collisions(
+        video_path, targets, protected_dirs=protected_dirs, protected_files=protected_files
+    )
     (output / REPORT_FILENAME).write_text(
         json.dumps(report, indent=1, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
     )
@@ -1120,6 +1355,7 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             write_video=not args.no_video,
             validation_dir=args.validation,
+            config_path=args.config,
         )
     except (OSError, ValueError, RuntimeError) as error:
         print(f"ERRO: {error}", file=sys.stderr)

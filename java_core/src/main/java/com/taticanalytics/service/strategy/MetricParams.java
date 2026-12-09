@@ -2,11 +2,11 @@ package com.taticanalytics.service.strategy;
 
 import com.taticanalytics.util.MatchConstants;
 
-// PURPOSE (TA-77):
+// PURPOSE (TA-77, TA-127):
 // Bundles ALL the inputs that any metric calculation may need, so every strategy can have the SAME method
 // signature: `calculate(frames, params)`. Each strategy reads only the fields it cares about:
 //   - distance/speed -> `entityId`;
-//   - possession     -> `radiusMeters`;
+//   - possession     -> `radiusMeters`, `confirmationSeconds`;
 //   - heatmap        -> `entityId`, `rows`, `cols`, `fieldWidth`, `fieldHeight`.
 //
 // DESIGN PATTERN: Parameter Object
@@ -19,13 +19,14 @@ import com.taticanalytics.util.MatchConstants;
 // (`params.entityId()`, `params.rows()`...), `equals`, `hashCode` and `toString`.
 //
 // JAVA CONCEPT: static factory methods
-// A record has one big constructor with 6 values, and it would be easy to mix up their order.
+// A record has one big constructor with 7 values, and it would be easy to mix up their order.
 // The `forPlayer`, `forPossession` and `forHeatmap` methods build the object for a specific use and fill the
 // fields that the use does not need with harmless defaults. The name of the method tells WHAT is being built,
-// which is much clearer than `new MetricParams(7, 2.0, 10, 15, 105.0, 68.0)`.
+// which is much clearer than `new MetricParams(7, 2.0, 0.3, 10, 15, 105.0, 68.0)`.
 public record MetricParams(
     int entityId,
     double radiusMeters,
+    double confirmationSeconds,
     int rows,
     int cols,
     double fieldWidth,
@@ -35,22 +36,34 @@ public record MetricParams(
     // The entity id is irrelevant for possession: the value -1 is never a real id (ids are 0 or more).
     private static final int NO_ENTITY = -1;
 
+    // Compatibility constructor for callers that omit confirmationSeconds.
+    public MetricParams(int entityId, double radiusMeters, int rows, int cols, double fieldWidth, double fieldHeight) {
+        this(entityId, radiusMeters, MatchConstants.POSSESSION_CONFIRMATION_SECONDS, rows, cols, fieldWidth, fieldHeight);
+    }
+
     // Parameters for a distance/speed calculation: only the player matters.
     public static MetricParams forPlayer(int entityId) {
         return new MetricParams(entityId, MatchConstants.BALL_CONTROL_RADIUS,
+            MatchConstants.POSSESSION_CONFIRMATION_SECONDS,
             MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
             MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH);
     }
 
-    // Parameters for a possession calculation: only the control radius matters.
+    // Parameters for a possession calculation with the default confirmation duration.
     public static MetricParams forPossession(double radiusMeters) {
-        return new MetricParams(NO_ENTITY, radiusMeters,
+        return forPossession(radiusMeters, MatchConstants.POSSESSION_CONFIRMATION_SECONDS);
+    }
+
+    // Parameters for a possession calculation with custom radius and confirmation duration.
+    public static MetricParams forPossession(double radiusMeters, double confirmationSeconds) {
+        return new MetricParams(NO_ENTITY, radiusMeters, confirmationSeconds,
             MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
             MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH);
     }
 
     // Parameters for a heatmap: the player and the grid/field dimensions matter.
     public static MetricParams forHeatmap(int entityId, int rows, int cols, double fieldWidth, double fieldHeight) {
-        return new MetricParams(entityId, MatchConstants.BALL_CONTROL_RADIUS, rows, cols, fieldWidth, fieldHeight);
+        return new MetricParams(entityId, MatchConstants.BALL_CONTROL_RADIUS,
+            MatchConstants.POSSESSION_CONFIRMATION_SECONDS, rows, cols, fieldWidth, fieldHeight);
     }
 }
