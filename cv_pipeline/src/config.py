@@ -56,7 +56,7 @@ class TrackingConfig:
 
 @dataclass(frozen=True, slots=True)
 class PitchConfig:
-    margin_metres: float = 2.0  # outside the pitch up to this is clamped, beyond is discarded
+    margin_metres: float = 1.0  # pitch-filter default; exporter keeps 2.0 m standalone default
     max_rmse_metres: float = 1.0  # calibration is unreliable above this error
     min_inliers: int = 4  # calibration points that must agree
 

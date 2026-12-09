@@ -12,12 +12,15 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from config import ConfigError, PitchConfig, load_config
+from config import ConfigError, load_config
 from validate_output import validate_payload
 
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
-DEFAULT_CLAMP_TOLERANCE_METRES = PitchConfig().margin_metres
+# Keep 2.0 m default tolerance (matching Java MatchConstants.COORDINATE_MARGIN) so
+# existing export callers keep sideline referees; TA-108 pitch filtering uses a
+# stricter configurable default (pitch.margin_metres = 1.0) before export.
+DEFAULT_CLAMP_TOLERANCE_METRES = 2.0
 EXPORT_REFEREE_ID_BASE = 1_000_000
 ENTITY_TYPES = frozenset({"player", "ball", "referee"})
 
@@ -506,12 +509,12 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args()
     try:
-        pitch = load_config(args.config).pitch if args.config else PitchConfig()
-        margin = (
-            pitch.margin_metres
-            if args.clamp_tolerance_metres is None
-            else args.clamp_tolerance_metres
-        )
+        if args.clamp_tolerance_metres is not None:
+            margin = args.clamp_tolerance_metres
+        elif args.config:
+            margin = load_config(args.config).pitch.margin_metres
+        else:
+            margin = DEFAULT_CLAMP_TOLERANCE_METRES
         metadata, frames = _parse_cli_input(args.input)
         summary = export_tracking_json(
             output_path=args.output,

@@ -24,9 +24,16 @@ from typing import Any
 import cv2
 import numpy as np
 
+from camera_motion import CameraCalibration, load_camera_calibration
 from config import ConfigError, PipelineConfig, TeamConfig, load_config
 from main import VideoInspectionError, inspect_video
 from models import BALL_CLASSES, PERSON_CLASS, Track, TrackState
+from pitch_filter import (
+    BALL_POLICY_GROUND_MARGIN,
+    VALID_BALL_POLICIES,
+    PitchFilter,
+    PitchFilterSummary,
+)
 from track_video import (
     DEFAULT_TRACKER,
     TrackTrackerState,
@@ -37,6 +44,7 @@ from track_video import (
     _majority_class,
     _parse_ignore_rect,
     _prepare_tracker_config,
+    _PreTrackerPitchHook,
     _reset_detector_tracker,
     _validate_io_paths,
     _write_json_atomic,
@@ -132,6 +140,7 @@ class TeamClassificationSummary:
     elapsed_seconds: float
     tracks: tuple[TrackTeamStats, ...]
     fit_warning: str | None = None
+    pitch_filter: PitchFilterSummary | None = None
 
     @property
     def confirmed_by_team(self) -> dict[str, int]:
@@ -162,6 +171,7 @@ class TeamClassificationSummary:
             "confirmed_by_team": self.confirmed_by_team,
             "elapsed_seconds": round(self.elapsed_seconds, 3),
             "tracks": [asdict(t) for t in self.tracks],
+            "pitch_filter": None if self.pitch_filter is None else self.pitch_filter.to_dict(),
         }
 
     def format(self) -> str:
@@ -193,6 +203,8 @@ class TeamClassificationSummary:
             f"ball={by_team.get('ball', 0)}",
             f"Elapsed: {self.elapsed_seconds:.2f} s ({mean_ms:.1f} ms/frame)",
         ]
+        if self.pitch_filter is not None:
+            lines.append(self.pitch_filter.format())
         if self.fit_warning:
             lines.append(f"WARNING: {self.fit_warning}")
         return "\n".join(lines)
@@ -782,6 +794,7 @@ def annotate_team_frame(
     frame_index: int,
     tracker_name: str,
     centroids: TeamCentroids | None = None,
+    uncalibrated: bool = False,
 ) -> np.ndarray:
     """Draw confirmed tracks colored by ``team_id`` with a compact HUD."""
     image = frame.copy()
@@ -818,16 +831,18 @@ def annotate_team_frame(
         )
         cv2.putText(image, label, (x1 + 3, bot - base - 2), font, 0.52, fg, 2, cv2.LINE_AA)
 
+    suffix = " | NO CALIBRATION" if uncalibrated else ""
     hud = (
         f"Frame {frame_index} | {Path(tracker_name).stem} | "
-        f"T1: {t1_count}  T2: {t2_count}  Ref: {ref_count}  Ball: {ball_count}"
+        f"T1: {t1_count}  T2: {t2_count}  Ref: {ref_count}  Ball: {ball_count}{suffix}"
     )
     (hw, hh), hb = cv2.getTextSize(hud, font, 0.58, 2)
     extra_w = 56 if centroids is not None else 0
     cv2.rectangle(
         image, (8, 8), (min(w - 1, 20 + hw + extra_w), min(h - 1, 18 + hh + hb)), (20, 20, 20), -1
     )
-    cv2.putText(image, hud, (14, 14 + hh), font, 0.58, (255, 255, 255), 2, cv2.LINE_AA)
+    hud_color = (80, 80, 255) if uncalibrated else (255, 255, 255)
+    cv2.putText(image, hud, (14, 14 + hh), font, 0.58, hud_color, 2, cv2.LINE_AA)
     if centroids is not None:
         _, bgr1 = feature_to_hsv_bgr(centroids.team_1, value_weight=centroids.value_weight)
         _, bgr2 = feature_to_hsv_bgr(centroids.team_2, value_weight=centroids.value_weight)
@@ -856,6 +871,10 @@ def classify_video(
     summary_json: str | Path | None = None,
     config_path: str | Path | None = None,
     model_path: str | Path | None = None,
+    calibration: CameraCalibration | None = None,
+    calibration_path: str | Path | None = None,
+    pitch_margin_metres: float | None = None,
+    ball_policy: str = BALL_POLICY_GROUND_MARGIN,
 ) -> TeamClassificationSummary:
     """Track, fit 2-means on initial frames, lock per-track teams, and write annotated video."""
     if max_frames is not None and (isinstance(max_frames, bool) or max_frames < 1):
@@ -873,6 +892,7 @@ def classify_video(
         summary_json=summary_json,
         resolved_video_path=metadata.path,
         config_path=config_path,
+        calibration_path=calibration_path,
         model_path=model_path,
         config=cfg,
         tracker=tracker,
@@ -886,11 +906,24 @@ def classify_video(
             summary_json=summary_json,
             resolved_video_path=metadata.path,
             config_path=config_path,
+            calibration_path=calibration_path,
             model_path=model_path,
             config=cfg,
             tracker=tracker,
             resolved_tracker_path=tracker_source,
         )
+    loaded_calibration = calibration
+    if loaded_calibration is None and calibration_path is not None:
+        loaded_calibration = load_camera_calibration(calibration_path, video_path=metadata.path)
+    active_pitch_filter: PitchFilter | None = None
+    if loaded_calibration is not None:
+        active_pitch_filter = PitchFilter(
+            loaded_calibration,
+            margin_metres=pitch_margin_metres,
+            pitch_config=cfg.pitch,
+            ball_policy=ball_policy,
+        )
+        active_pitch_filter.validate_resolution(metadata.width, metadata.height)
 
     tracked_classes = resolve_tracked_classes(detector)
     model_names = _detector_class_names(detector)
@@ -899,11 +932,23 @@ def classify_video(
     state = TrackTrackerState()
     classifier = TeamClassifier(cfg.team)
     per_frame_tracks: list[tuple[int, list[Track]]] = []
+    uncalibrated_frames: set[int] = set()
     apply_mask = mask.roi is not None or bool(mask.ignored)
     start = time.perf_counter()
 
     # Pass 1: run tracking once, collect initial-frame fit samples and per-track jersey features.
-    with tempfile.TemporaryDirectory() as tmp_dir:
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        _PreTrackerPitchHook(
+            detector,
+            active_pitch_filter,
+            frame_width=metadata.width,
+            frame_height=metadata.height,
+            frame_mask=mask,
+            ball_confidence=cfg.detection.ball_confidence,
+            class_names=model_names,
+        ) as pre_hook,
+    ):
         if tracker_source is not None and tracker_yaml_text is not None:
             custom = Path(tmp_dir) / f"ta57-{tracker_source.name}"
             custom.write_text(tracker_yaml_text, encoding="utf-8")
@@ -914,6 +959,9 @@ def classify_video(
             for frame_index, frame in frames:
                 if max_frames is not None and frame_index > max_frames:
                     break
+                if active_pitch_filter is not None:
+                    active_pitch_filter.record_frame(frame_index)
+                pre_hook.prepare_frame(frame_index)
                 results = detector.track(
                     mask.apply(frame) if apply_mask else frame,
                     persist=True,
@@ -935,8 +983,15 @@ def classify_video(
                     person_confidence=cfg.detection.person_confidence,
                     ball_confidence=cfg.detection.ball_confidence,
                     class_names=model_names,
+                    pitch_filter=None if pre_hook.ran_on_frame else active_pitch_filter,
                 )
-                if not classifier.is_fitted:
+                frame_uncalibrated = (
+                    active_pitch_filter is not None
+                    and not active_pitch_filter.is_frame_calibrated(frame_index)
+                )
+                if frame_uncalibrated:
+                    uncalibrated_frames.add(frame_index)
+                elif not classifier.is_fitted:
                     classifier.collect_fit_frame(frame, tracks)
                 for track in tracks:
                     classifier.observe_track(frame, track)
@@ -992,6 +1047,7 @@ def classify_video(
                         frame_index=frame_index,
                         tracker_name=tracker,
                         centroids=classifier.centroids,
+                        uncalibrated=frame_index in uncalibrated_frames,
                     )
                 )
         succeeded = True
@@ -1025,6 +1081,7 @@ def classify_video(
         elapsed_seconds=time.perf_counter() - start,
         tracks=track_stats,
         fit_warning=classifier.fit_warning,
+        pitch_filter=active_pitch_filter.summary() if active_pitch_filter is not None else None,
     )
     if summary_path is not None:
         _write_json_atomic(summary_path, summary.to_dict())
@@ -1066,6 +1123,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--conf", type=float)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--ignore-rect", action="append", default=[], help="LEFT,TOP,RIGHT,BOTTOM")
+    parser.add_argument(
+        "--calibration",
+        type=Path,
+        help="Per-frame camera_calibration.json (TA-109) to discard off-field detections",
+    )
+    parser.add_argument(
+        "--pitch-margin",
+        type=float,
+        help="Override pitch.margin_metres when --calibration is set",
+    )
+    parser.add_argument(
+        "--ball-policy",
+        choices=sorted(VALID_BALL_POLICIES),
+        help="Ball handling when --calibration is set (default: ground_margin)",
+    )
     parser.add_argument("--max-frames", type=int, help="Optional cap on decoded frames")
     parser.add_argument("--summary-json", type=Path)
     parser.add_argument("--progress-every", type=int, default=100)
@@ -1090,6 +1162,14 @@ def main(
         parser.error("--conf must be finite and in [0, 1]")
     if args.max_frames is not None and args.max_frames < 1:
         parser.error("--max-frames must be a positive integer")
+    if args.pitch_margin is not None:
+        if args.calibration is None:
+            parser.error("--pitch-margin requires --calibration")
+        if not math.isfinite(args.pitch_margin) or args.pitch_margin < 0.0:
+            parser.error("--pitch-margin must be finite and non-negative")
+    if args.ball_policy is not None and args.calibration is None:
+        parser.error("--ball-policy requires --calibration")
+    ball_policy = args.ball_policy or BALL_POLICY_GROUND_MARGIN
 
     try:
         frame_mask = FrameMask(ignored=tuple(_parse_ignore_rect(raw) for raw in args.ignore_rect))
@@ -1103,12 +1183,22 @@ def main(
             summary_json=args.summary_json,
             resolved_video_path=metadata.path,
             config_path=args.config,
+            calibration_path=args.calibration,
             model_path=args.model,
             config=config,
             tracker=args.tracker,
             resolved_tracker_path=resolved_tracker,
         )
         _prepare_tracker_config(args.tracker, config, effective_conf)
+        calibration: CameraCalibration | None = None
+        if args.calibration is not None:
+            calibration = load_camera_calibration(args.calibration, video_path=metadata.path)
+            PitchFilter(
+                calibration,
+                margin_metres=args.pitch_margin,
+                pitch_config=config.pitch,
+                ball_policy=ball_policy,
+            ).validate_resolution(metadata.width, metadata.height)
         summary = classify_video(
             args.video,
             args.output,
@@ -1124,6 +1214,10 @@ def main(
             summary_json=args.summary_json,
             config_path=args.config,
             model_path=args.model,
+            calibration=calibration,
+            calibration_path=args.calibration,
+            pitch_margin_metres=args.pitch_margin,
+            ball_policy=ball_policy,
         )
         print(summary.format())
     except (VideoInspectionError, ValueError, OSError, RuntimeError, ImportError) as error:
