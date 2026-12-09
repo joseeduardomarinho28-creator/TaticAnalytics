@@ -47,6 +47,7 @@ from models import Discard, FrameResult
 from validate_output import MAX_PLAYERS_PER_FRAME, MAX_SPEED_KMH
 
 OUTSIDE_FIELD = "outside_field"
+MISSING_TEAM = "missing_team"
 SHORT_TRAIL = "short_trail"
 SPEED_JUMP = "speed_jump"
 UNCONFIRMED_START = "unconfirmed_start"
@@ -94,6 +95,7 @@ def apply_export_rules(
     player_confidence: Mapping[tuple[int, int], float] | None = None,
     clamp_tolerance_metres: float = DEFAULT_CLAMP_TOLERANCE_METRES,
     min_player_trail_frames: int = ExportConfig().min_player_trail_frames,
+    require_player_teams: bool = False,
 ) -> tuple[tuple[FrameResult, ...], ExportRulesReport]:
     """Filter and renumber a whole sequence.
 
@@ -103,7 +105,8 @@ def apply_export_rules(
     turned into a player, which then ranks as 0; a value that is given must be valid.
     ``clamp_tolerance_metres`` must be the one given to the exporter. Omissions are
     appended to ``FrameResult.discarded`` with the original tracker id. Frames without
-    reliable calibration come out empty.
+    reliable calibration come out empty. With ``require_player_teams``, player tracks
+    without a valid team after type voting are omitted.
     """
     if not (_is_finite(frame_rate) and frame_rate > 0):
         raise ValueError("frame_rate must be a positive finite number")
@@ -123,6 +126,20 @@ def apply_export_rules(
     }
     confidence.update(player_confidence or {})
     omitted: dict[_Slot, str] = {}
+    if require_player_teams:
+        missing_teams = {
+            entity.tracker_id
+            for frame in entities
+            for entity in frame
+            if entity.entity_type == "player"
+            and not (_is_integer(entity.team_id) and entity.team_id in (1, 2))
+        }
+        omitted = {
+            (position, i): MISSING_TEAM
+            for position, frame in enumerate(entities)
+            for i, entity in enumerate(frame)
+            if entity.entity_type == "player" and entity.tracker_id in missing_teams
+        }
     points = _field_positions(frames, entities, clamp_tolerance_metres, omitted)
     _omit_short_trails(entities, points, min_player_trail_frames, omitted)
     omitted = _filter_movement_and_limit(frames, entities, points, omitted, confidence, frame_rate)
@@ -253,6 +270,8 @@ def _field_positions(
     for position, frame in enumerate(frames):
         seen: set[tuple[str, int]] = set()
         for i, entity in enumerate(entities[position]):
+            if (position, i) in omitted:
+                continue
             point = exported_position(entity.x_metres, entity.y_metres, tolerance)
             if point is None:
                 omitted[position, i] = OUTSIDE_FIELD

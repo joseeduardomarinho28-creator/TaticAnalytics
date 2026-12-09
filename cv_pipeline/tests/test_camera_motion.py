@@ -220,6 +220,7 @@ class CameraMotionTest(unittest.TestCase):
                 },
                 "keyframes": [],
             }
+            save_manifest(calib / "manifest.json", manifest)
             estimator = MotionEstimator(SIZE)
             estimator.lens = Lens(*SIZE, -0.04)
             estimator.lens_estimation = LensEstimate(
@@ -868,6 +869,9 @@ class CameraMotionIntegrationTest(unittest.TestCase):
             )
             self.assertEqual(report["summary"]["frames"], 12)
             self.assertEqual(report["summary"]["uncalibrated_frames"], 0)
+            self.assertEqual(
+                report["calibration_manifest_sha256"], hashlib.sha256(original).hexdigest()
+            )
             validation = report["independent_validation"]
             self.assertTrue(validation["complete"])
             self.assertTrue(validation["meets_error_targets"])

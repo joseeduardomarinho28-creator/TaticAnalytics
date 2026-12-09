@@ -849,6 +849,37 @@ class ClassifyVideoAndCLITest(unittest.TestCase):
             self.assertIsNotNone(payload["fit_warning"])
             self.assertTrue(all(t["team_fallback"] for t in payload["tracks"]))
 
+    def test_feature_replay_matches_frame_collection(self) -> None:
+        cfg = TeamConfig(fit_frames=2, min_samples_to_fit=4)
+        frame = np.full((120, 160, 3), (40, 120, 40), dtype=np.uint8)
+        _draw_player(frame, (15, 10, 55, 110), jersey_bgr=_hsv_to_bgr(110, 220, 230))
+        _draw_player(frame, (95, 10, 135, 110), jersey_bgr=_hsv_to_bgr(10, 220, 230))
+        tracks = [
+            _track(1, (15.0, 10.0, 55.0, 110.0), "player"),
+            _track(2, (95.0, 10.0, 135.0, 110.0), "player"),
+            _track(3, (60.0, 10.0, 90.0, 110.0), "referee"),
+        ]
+        direct = TeamClassifier(cfg)
+        replayed = TeamClassifier(cfg)
+        for _ in range(2):
+            direct.collect_fit_frame(frame, tracks)
+            feats = [
+                f
+                for t in tracks
+                if is_fit_candidate(t.detection.class_name)
+                and (f := replayed.extract_feature(frame, t.detection.xyxy_px)) is not None
+            ]
+            replayed.collect_fit_features(feats)
+            for t in tracks:
+                direct.observe_track(frame, t)
+                replayed.observe_track_feature(
+                    t.track_id,
+                    t.detection.class_name,
+                    replayed.extract_feature(frame, t.detection.xyxy_px),
+                )
+        self.assertEqual(direct.finalize_fit(), replayed.finalize_fit())
+        self.assertEqual(direct.resolve_track_teams(), replayed.resolve_track_teams())
+
     def test_cli_rejects_output_overwriting_input_video(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             video = self._write_two_team_video(directory, frames=2)

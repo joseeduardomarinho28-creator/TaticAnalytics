@@ -1,13 +1,15 @@
 # TaticAnalytics — CV Pipeline
 
-[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract)
+[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU)](docs/kaggle.md)
 
 Pipeline Python responsável por transformar vídeo de futebol em dados de
-tracking consumidos pelo núcleo Java. Atualmente, o projeto valida vídeos e
-seus metadados, oferece calibração do campo de pixels para metros (inclusive
-com câmera em movimento), detecção de objetos em um quadro, tracking de vídeo
-com IDs persistentes, filtragem de detecções fora do campo, classificação de
-times, exportação e validação do contrato JSON.
+tracking consumidos pelo núcleo Java. O comando único (`src/main.py` com
+`--output` ou `scripts/run_pipeline.py`) encadeia inspeção de vídeo,
+calibração por quadro (`camera_motion`), detecção/rastreamento BoT-SORT com
+detector dedicado de bola (`ball_detector`), filtro de campo (`pitch_filter`),
+classificação de times (`team_classifier`), regras de exportação
+(`export_rules`), exportação no contrato v1 (`exporter`) e validação
+independente (`validate_output`).
 
 ## Insumos de desenvolvimento: clipe e pesos (TA-118)
 
@@ -351,9 +353,9 @@ para aplicar os limites de RMSE e inliers do arquivo. Calibração ausente ou
 reprovada gera status `no_calibration` e exporta o quadro sem entidades.
 O exportador confere o índice do quadro quando a observação o informa.
 
-`src/config.py` valida a configuração única (`PipelineConfig`, `load_config`).
-O código define os padrões e `configs/pipeline.default.json` é uma referência
-verificada pelos testes. Um arquivo só precisa trazer as chaves que altera.
+`src/config.py` valida a configuração (`PipelineConfig`, `load_config`).
+`configs/pipeline.default.json` reproduz os padrões do pipeline ponta a ponta.
+Um arquivo de configuração personalizado só precisa trazer as chaves que altera.
 Chaves duplicadas ou desconhecidas, tipos errados e valores não finitos ou fora
 da faixa geram `ConfigError`.
 
@@ -427,7 +429,6 @@ declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
 python src/track_video.py \
   --video "$HOME/Downloads/teste_partida.mp4" \
   --model "$HOME/.taticanalytics/models/yolo26n.pt" \
-  --config configs/pipeline.default.json \
   --tracker botsort.yaml \
   --output output/ta55-botsort-corrigido.mp4 \
   --summary-json output/ta55-botsort-corrigido-summary.json
@@ -559,7 +560,8 @@ e `ball_frames`.
 **Integração com o JSON final (`entities`):** `track_video.py` gera o vídeo anotado e o
 resumo agregado (`TrackingSummary`), onde a bola aparece com `track_id = 0`; a ligação da
 trilha dedicada de bola ao JSON contratual final (`entities` em `exporter.py`, em conjunto
-com calibração e filtro de campo da TA-108) faz parte da **TA-63** e permanece pendente.
+com calibração e filtro de campo da TA-108) está integrada em
+[Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63).
 
 Pesos (fora do Git, já usados na TA-54): `football-ball-detection-v2.pt`, Google Drive ID
 `1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V` (`roboflow/sports/examples/soccer/setup.sh`),
@@ -656,8 +658,8 @@ sem o filtro de campo da TA-108 e a integração ponta a ponta da TA-63.
 - A ligação do detector dedicado de bola ao filtro de campo da TA-108 já está
   conectada na CLI e na API de `track_video.py` via `--calibration` (gancho
   `ball_candidate_filter`, rodando antes da escolha); a integração da trilha
-  dedicada ao JSON contratual final (`entities` em `exporter.py`) faz parte da
-  **TA-63** e permanece pendente.
+  dedicada ao JSON contratual final (`entities` em `exporter.py`) está em
+  [Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63).
 - Sem `--calibration` (TA-108) nem `ball_candidate_filter` externo, `track_video`
   escolhe o maior escore que passa na `FrameMask`, podendo selecionar uma bola
   reserva fora das linhas; com `--calibration`, o filtro de campo atua antes da
@@ -893,7 +895,9 @@ calibração usado nela.
 - Obstrução parcial pode passar: num teste forçado com as 450 linhas de cima
   pretas (quadro 625), o quadro foi aceito com desvio mediano de 0,42 m e máximo
   de 1,86 m em relação ao quadro íntegro.
-- A exportação do JSON ainda não consome este módulo.
+- O comando ponta a ponta (`src/pipeline.py`, TA-63) consome este módulo para
+  gerar o `tracking.json`; o `exporter.py` isolado continua recebendo coordenadas
+  já convertidas em metros.
 
 ### Verificações e validação independente
 
@@ -1479,9 +1483,96 @@ custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e,
 embora a faixa ampliada pela TA-125 (`1..999_999` para jogadores, `1_000_000+`
 para árbitros) comporte uma partida inteira de 90 minutos sem `PlayerIdRangeError`,
 trilhas quebradas continuam separadas (sem união de trilhas nesta etapa). Use no
-`exporter` a mesma tolerância passada em `clamp_tolerance_metres`. A etapa ainda
-não está ligada a um comando do pipeline. Justificativa do limiar e demais
-limitações em [`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
+`exporter` a mesma tolerância passada em `clamp_tolerance_metres`. A etapa está
+integrada ao comando ponta a ponta em `src/pipeline.py` (TA-63). Justificativa
+do limiar e demais limitações em
+[`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
+
+## Pipeline ponta a ponta (TA-63)
+
+Um único comando conecta todas as etapas do vídeo + calibração até o
+`tracking.json` validado no contrato v1:
+
+- `python src/main.py --video ... --calibration ... --output ...` (mantém a
+  inspeção de vídeo quando `--output` é omitido)
+- `python scripts/run_pipeline.py --video ... --calibration ... --output ...`
+  (mesma CLI, voltada a execução em lote e notebooks Kaggle)
+
+`--calibration` aceita tanto a **pasta TA-121 de quadros-chave** (`manifest.json`,
+disparando `camera_motion.py` automaticamente e reaproveitando o resultado em
+cache com `--resume`) quanto um **`camera_calibration.json` já propagado**
+(TA-109). O dispositivo padrão é `--device auto` (usa CUDA/MPS quando disponível
+e CPU caso contrário). Com `--work-dir <pasta> --batch-size 100 --resume`, o
+progresso é salvo em `progress.json` e cada lote concluído é gravado
+atomicamente em `batches/`, permitindo retomar após interrupção sem repetir
+inferência nos lotes anteriores.
+
+Retomar reinicia o BoT-SORT. Os IDs das trilhas na fronteira podem diferir
+de uma execução ininterrupta. Use uma nova pasta de trabalho se os
+parâmetros mudarem ou se quiser começar do zero com os lotes antigos
+preservados. Para conferir a quantidade de quadros decodificáveis, rode
+`python src/main.py --video ... --verify-frame-count` em modo de inspeção.
+
+O pipeline completo usa por padrão `football-player-detection-v9.pt` para
+pessoas e `football-ball-detection-v2.pt` para bola (TA-54, alternativa C).
+Guarde os pesos fora do Git. Passe os caminhos locais em `--model` e
+`--ball-model`, ou configure `weights.person` e `weights.ball` no JSON. Use
+`--model /caminho/yolo26n.pt --no-ball-model` para inferir só com o YOLO26n.
+Os comandos avulsos, como `track_video.py`, usam por padrão `yolo26n.pt`
+sem detector dedicado de bola.
+
+Se o classificador não ajustar dois grupos de cores no clipe, a execução
+termina com `Could not fit two team color clusters` antes de exportar. Com os
+grupos ajustados, o pipeline omite trilhas de jogador sem recorte de camisa
+válido. O resumo JSON conta as trilhas em `team_classification.omitted_tracks`
+e suas observações omitidas em `export_rules.omitted.missing_team.player`
+quando houver omissões. Árbitros (`id >= 1_000_000`) e bola (`id = 0`,
+omitida sem detecção) recebem `team_id = null`. Quadros sem calibração saem
+com `entities: []`.
+
+### Execução rápida local (trecho curto em CPU)
+
+Para a verificação local, use `yolo26n.pt` em CPU com `--max-frames 60`.
+Rode os **1.248 quadros** das duas configurações no Kaggle com uma GPU
+compatível com o PyTorch da sessão.
+[`docs/kaggle.md`](docs/kaggle.md)
+
+```powershell
+# A partir de cv_pipeline/ (saídas fora do Git)
+python scripts/run_pipeline.py `
+  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json" `
+  --model "$env:USERPROFILE\.taticanalytics\models\yolo26n.pt" --no-ball-model `
+  --config configs/pipeline.default.json `
+  --device cpu --conf 0.1 `
+  --roi 100,58,1820,1022 `
+  --ignore-rect 1510,955,1800,1035 --ignore-rect 1795,860,1824,940 `
+  --max-frames 60 --batch-size 30 `
+  --work-dir "$env:USERPROFILE\.taticanalytics\outputs\ta63\work-yolo60" `
+  --output "$env:USERPROFILE\.taticanalytics\outputs\ta63\tracking_yolo26n_60f.json" `
+  --summary-json "$env:USERPROFILE\.taticanalytics\outputs\ta63\summary_yolo26n_60f.json"
+```
+
+### Validação local em trechos curtos de `teste_partida.mp4` (09/12/2026)
+
+Executado localmente em CPU com prioridade baixa (`BelowNormal`, 4 threads),
+reutilizando `camera_calibration.json` (12 quadros-chave, `k1 = -0,04`), seguido
+de `src/validate_output.py` e envio via `POST /api/v1/analytics/matches` ao Java
+Core (JDK 17, `java_core-1.0-SNAPSHOT.jar` em `127.0.0.1`, além de
+`VerifyCoreJar.java` + `CoreConsumer.java`):
+
+| Trecho e modelos | Tempo CPU | `validate_output` | Entidades no JSON | Java Core (`CoordinateSanitizer` / endpoints) |
+| --- | ---: | --- | --- | --- |
+| 60 quadros (2,0 s), `yolo26n.pt` (sem bola dedicada) | 20,0 s | **VALID** (0 erros, 5 avisos) | 18 jogadores (T1/T2 ajustados, 0 fallback), 0 árbitros, 0 bolas; 2 quadros vazios iniciais | 754 leituras, 0 clamped, 0 descartadas; `P1`: `2,94 m`, máx. `21,18 km/h`, heatmap `1,9 s` (1 célula); posse `{}` (sem bola) |
+| 20 quadros (0,67 s), `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | 385,6 s (~19,3 s/q.); `--resume` em cache: `0,61 s` | **VALID** (0 erros, 3 avisos) | 22 jogadores (T1/T2 ajustados, 0 fallback), 1 árbitro (`1_000_000`), 1 bola (`0`, 20/20 = 100%); 0 quadros vazios | 406 leituras, 0 clamped, 0 descartadas; `P1`: `0,28 m`, máx. `4,36 km/h`, heatmap `0,567 s`; posse jogador `#19`: `0,567 s`, time `1`: `0,567 s` (`<= 0,634 s`) |
+
+Para a validação completa no Kaggle, gere o tracking dos **1.248 quadros
+(41,6 s)** com os detectores da TA-54 e com `yolo26n.pt`. Compare os resumos das
+duas execuções e confira as métricas físicas do clipe completo nos endpoints
+do Java Core (distâncias em 41,6 s, distribuição de posse e células do heatmap).
+Confira também a taxa de detecção de bola enquanto a câmera se move e o
+comportamento de `camera_motion` em quadros sem calibração quando o pipeline
+parte da pasta de 12 quadros-chave.
 
 ## Solução de problemas
 
@@ -1699,12 +1790,12 @@ Executado em 08/12/2026 com `botsort.yaml`, `imgsz=1280` e `configs/pipeline.def
   quadros 16 e 46 e bandeirinha rotulado como `referee` (`REF #21`) saindo com
   `team_id = null`.
 
-### Integração com a exportação (fora do escopo da TA-57)
+### Integração com a exportação (ligada na TA-63)
 
 A ligação do classificador de times com o orquestrador de exportação em produção
-fica deliberadamente fora desta tarefa (será integrada após o merge da TA-122 /
-regras de exportação). A compatibilidade com o contrato v1 é coberta por teste
-unitário (`test_excludes_goalkeeper_referee_and_ball_from_fit_and_enforces_contract`).
+está integrada em `src/pipeline.py` ([Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63))
+usando o caminho em lote abaixo. A compatibilidade com o contrato v1 também é
+coberta por teste unitário (`test_excludes_goalkeeper_referee_and_ball_from_fit_and_enforces_contract`).
 
 Ao integrar `TeamClassifier` na geração do `tracking.json`:
 - **Caminho em lote (recomendado):** chamar `collect_fit_frame` e

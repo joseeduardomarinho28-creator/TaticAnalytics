@@ -1,7 +1,9 @@
-"""Inspect a video before running detection or tracking.
+"""Inspect a video or run the end-to-end CV pipeline to produce tracking JSON v1.
 
-This is intentionally the first pipeline command: it validates the input and
-reports stable metadata before expensive models are loaded.
+Without ``--output``, this validates the input video and reports metadata before
+expensive models are loaded. With ``--output`` and ``--calibration``, it runs the
+full end-to-end pipeline (calibration, tracking, dedicated ball, pitch filter,
+team classification, export rules, contract-v1 JSON export, and validation).
 """
 
 from __future__ import annotations
@@ -9,8 +11,10 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import cv2
 
@@ -107,20 +111,42 @@ def format_report(metadata: VideoMetadata) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from pipeline_cli import add_pipeline_arguments
+
     parser = argparse.ArgumentParser(
-        description="Validate a video and print the metadata required by the CV pipeline."
+        description=(
+            "Validate a video or run the end-to-end CV pipeline when --output is provided."
+        )
     )
     parser.add_argument("--video", required=True, help="Path to the input video")
     parser.add_argument(
         "--verify-frame-count",
         action="store_true",
-        help="Decode the entire video to verify its real frame count (slower)",
+        help="Decode the entire video to verify its real frame count (inspection mode)",
     )
+    add_pipeline_arguments(parser, output_required=False)
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+def main(
+    argv: list[str] | None = None,
+    *,
+    detector_factory: Callable[[str], Any] | None = None,
+) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.output is not None or args.calibration is not None:
+        if args.output is None:
+            parser.error("--output is required when --calibration is set")
+        if args.verify_frame_count:
+            parser.error("--verify-frame-count is only available in video inspection mode")
+        from pipeline_cli import run_from_args
+
+        kwargs: dict[str, Any] = {}
+        if detector_factory is not None:
+            kwargs["detector_factory"] = detector_factory
+        return run_from_args(args, parser, **kwargs)
+
     try:
         metadata = inspect_video(args.video, verify_frame_count=args.verify_frame_count)
     except VideoInspectionError as error:

@@ -607,27 +607,17 @@ class TeamClassifier:
         self._fit_warning = None
         return self._centroids
 
-    def collect_fit_frame(
-        self,
-        frame: np.ndarray,
-        tracks: Sequence[Track],
-        *,
-        entity_types: Mapping[int, str] | None = None,
-    ) -> bool:
-        """Collect confirmed player features and fit once two distinct teams are separable."""
+    def collect_fit_features(self, features: Sequence[Sequence[float] | np.ndarray]) -> bool:
+        """Feed pre-extracted confirmed outfield player features for one calibrated frame."""
         if self._centroids is not None:
             return True
         self._fit_frames_seen += 1
         batch: list[np.ndarray] = []
-        for track in tracks:
-            if track.state is not TrackState.CONFIRMED:
-                continue
-            override = entity_types.get(track.track_id) if entity_types else None
-            if not is_fit_candidate(track.detection.class_name, override):
-                continue
-            feature = self.extract_feature(frame, track.detection.xyxy_px)
-            if feature is not None:
-                batch.append(feature)
+        for raw in features:
+            vec = np.asarray(raw, dtype=np.float64)
+            if vec.shape != (3,) or not np.all(np.isfinite(vec)):
+                raise ValueError(f"Expected a finite 3D feature vector, got {raw!r}")
+            batch.append(vec)
 
         self._fit_batches.append(batch)
         self._fit_sample_count += len(batch)
@@ -651,6 +641,28 @@ class TeamClassifier:
             self._fit_warning = warning
         return False
 
+    def collect_fit_frame(
+        self,
+        frame: np.ndarray,
+        tracks: Sequence[Track],
+        *,
+        entity_types: Mapping[int, str] | None = None,
+    ) -> bool:
+        """Collect confirmed player features and fit once two distinct teams are separable."""
+        if self._centroids is not None:
+            return True
+        batch: list[np.ndarray] = []
+        for track in tracks:
+            if track.state is not TrackState.CONFIRMED:
+                continue
+            override = entity_types.get(track.track_id) if entity_types else None
+            if not is_fit_candidate(track.detection.class_name, override):
+                continue
+            feature = self.extract_feature(frame, track.detection.xyxy_px)
+            if feature is not None:
+                batch.append(feature)
+        return self.collect_fit_features(batch)
+
     def finalize_fit(self) -> TeamCentroids | None:
         """Fit on collected samples if the initial window ended without locking."""
         if self._centroids is not None:
@@ -658,7 +670,7 @@ class TeamClassifier:
         if self._fit_sample_count < 2:
             self._fit_warning = (
                 "Insufficient confirmed player color samples to fit team clusters "
-                f"(need at least 2, got {self._fit_sample_count}); falling back to team_id=1"
+                f"(need at least 2, got {self._fit_sample_count})"
             )
             return None
         candidate, warning = self._evaluate_candidate_fit(self._collect_window_samples())
@@ -682,6 +694,24 @@ class TeamClassifier:
         d2 = float(np.sum((vec - c2) ** 2))
         return 1 if d1 <= d2 else 2
 
+    def observe_track_feature(
+        self,
+        track_id: int,
+        class_name: str,
+        feature: Sequence[float] | np.ndarray | None,
+        *,
+        entity_type: str | None = None,
+    ) -> None:
+        """Record a pre-extracted player track jersey feature without locking yet."""
+        if not is_team_entity(class_name, entity_type):
+            return
+        samples = self._track_features.setdefault(track_id, [])
+        if feature is not None:
+            vec = np.asarray(feature, dtype=np.float64)
+            if vec.shape != (3,) or not np.all(np.isfinite(vec)):
+                raise ValueError(f"Expected a finite 3D feature vector, got {feature!r}")
+            samples.append(vec)
+
     def observe_track(
         self,
         frame: np.ndarray,
@@ -692,19 +722,20 @@ class TeamClassifier:
         """Record a player track's jersey color feature without locking yet."""
         if not is_team_entity(track.detection.class_name, entity_type):
             return
-        samples = self._track_features.setdefault(track.track_id, [])
         feature = self.extract_feature(frame, track.detection.xyxy_px)
-        if feature is not None:
-            samples.append(feature)
+        self.observe_track_feature(
+            track.track_id, track.detection.class_name, feature, entity_type=entity_type
+        )
 
-    def resolve_track_teams(self) -> dict[int, int]:
-        """Assign and lock one stable ``team_id`` (1 or 2) per observed player ``tracker_id``."""
+    def resolve_track_teams(self, *, allow_fallback: bool = True) -> dict[int, int]:
+        """Lock one stable team per player, optionally leaving unclassified tracks unlocked."""
         for track_id, features in sorted(self._track_features.items()):
             if track_id in self._locked_teams:
                 continue
             if self._centroids is None or not features:
-                self._locked_teams[track_id] = 1
                 self._fallback_tracks.add(track_id)
+                if allow_fallback:
+                    self._locked_teams[track_id] = 1
                 continue
             median_feature = np.median(np.vstack(features), axis=0)
             self._locked_teams[track_id] = self.predict_feature(median_feature)
