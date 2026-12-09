@@ -1,13 +1,15 @@
 # TaticAnalytics — CV Pipeline
 
-[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract)
+[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU T4)](docs/kaggle.md)
 
 Pipeline Python responsável por transformar vídeo de futebol em dados de
-tracking consumidos pelo núcleo Java. Atualmente, o projeto valida vídeos e
-seus metadados, oferece calibração do campo de pixels para metros (inclusive
-com câmera em movimento), detecção de objetos em um quadro, tracking de vídeo
-com IDs persistentes, filtragem de detecções fora do campo, classificação de
-times, exportação e validação do contrato JSON.
+tracking consumidos pelo núcleo Java. O comando único (`src/main.py` com
+`--output` ou `scripts/run_pipeline.py`) encadeia inspeção de vídeo,
+calibração por quadro (`camera_motion`), detecção/rastreamento BoT-SORT com
+detector dedicado de bola (`ball_detector`), filtro de campo (`pitch_filter`),
+classificação de times (`team_classifier`), regras de exportação
+(`export_rules`), exportação no contrato v1 (`exporter`) e validação
+independente (`validate_output`).
 
 ## Insumos de desenvolvimento: clipe e pesos (TA-118)
 
@@ -559,7 +561,8 @@ e `ball_frames`.
 **Integração com o JSON final (`entities`):** `track_video.py` gera o vídeo anotado e o
 resumo agregado (`TrackingSummary`), onde a bola aparece com `track_id = 0`; a ligação da
 trilha dedicada de bola ao JSON contratual final (`entities` em `exporter.py`, em conjunto
-com calibração e filtro de campo da TA-108) faz parte da **TA-63** e permanece pendente.
+com calibração e filtro de campo da TA-108) está integrada em
+[Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63).
 
 Pesos (fora do Git, já usados na TA-54): `football-ball-detection-v2.pt`, Google Drive ID
 `1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V` (`roboflow/sports/examples/soccer/setup.sh`),
@@ -656,8 +659,8 @@ sem o filtro de campo da TA-108 e a integração ponta a ponta da TA-63.
 - A ligação do detector dedicado de bola ao filtro de campo da TA-108 já está
   conectada na CLI e na API de `track_video.py` via `--calibration` (gancho
   `ball_candidate_filter`, rodando antes da escolha); a integração da trilha
-  dedicada ao JSON contratual final (`entities` em `exporter.py`) faz parte da
-  **TA-63** e permanece pendente.
+  dedicada ao JSON contratual final (`entities` em `exporter.py`) está em
+  [Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63).
 - Sem `--calibration` (TA-108) nem `ball_candidate_filter` externo, `track_video`
   escolhe o maior escore que passa na `FrameMask`, podendo selecionar uma bola
   reserva fora das linhas; com `--calibration`, o filtro de campo atua antes da
@@ -893,7 +896,9 @@ calibração usado nela.
 - Obstrução parcial pode passar: num teste forçado com as 450 linhas de cima
   pretas (quadro 625), o quadro foi aceito com desvio mediano de 0,42 m e máximo
   de 1,86 m em relação ao quadro íntegro.
-- A exportação do JSON ainda não consome este módulo.
+- O comando ponta a ponta (`src/pipeline.py`, TA-63) consome este módulo para
+  gerar o `tracking.json`; o `exporter.py` isolado continua recebendo coordenadas
+  já convertidas em metros.
 
 ### Verificações e validação independente
 
@@ -1479,9 +1484,93 @@ custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e,
 embora a faixa ampliada pela TA-125 (`1..999_999` para jogadores, `1_000_000+`
 para árbitros) comporte uma partida inteira de 90 minutos sem `PlayerIdRangeError`,
 trilhas quebradas continuam separadas (sem união de trilhas nesta etapa). Use no
-`exporter` a mesma tolerância passada em `clamp_tolerance_metres`. A etapa ainda
-não está ligada a um comando do pipeline. Justificativa do limiar e demais
-limitações em [`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
+`exporter` a mesma tolerância passada em `clamp_tolerance_metres`. A etapa está
+integrada ao comando ponta a ponta em `src/pipeline.py` (TA-63). Justificativa
+do limiar e demais limitações em
+[`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
+
+## Pipeline ponta a ponta (TA-63)
+
+Um único comando conecta todas as etapas do vídeo + calibração até o
+`tracking.json` validado no contrato v1:
+
+- `python src/main.py --video ... --calibration ... --output ...` (mantém a
+  inspeção de vídeo quando `--output` é omitido)
+- `python scripts/run_pipeline.py --video ... --calibration ... --output ...`
+  (mesma CLI, voltada a execução em lote e notebooks Kaggle)
+
+`--calibration` aceita tanto a **pasta TA-121 de quadros-chave** (`manifest.json`,
+disparando `camera_motion.py` automaticamente e reaproveitando o resultado em
+cache com `--resume`) quanto um **`camera_calibration.json` já propagado**
+(TA-109). O dispositivo padrão é `--device auto` (usa CUDA/MPS quando disponível
+e CPU caso contrário). Com `--work-dir <pasta> --batch-size 100 --resume`, o
+progresso é salvo em `progress.json` e cada lote concluído é gravado
+atomicamente em `batches/`, permitindo retomar após interrupção sem repetir
+inferência nos lotes anteriores.
+
+### Decisões de integração adotadas
+
+- **Detectores padrão:** `configs/pipeline.default.json` mantém
+  `weights.person = "yolo26n.pt"` e `weights.ball = null` para preservar
+  compatibilidade com testes/desenvolvimento sem pesos externos manuais. Para
+  geração completa com distinção de árbitros e detecção dedicada de bola (TA-54
+  alternativa C + TA-56), passe explicitamente
+  `--model .../football-player-detection-v9.pt --ball-model .../football-ball-detection-v2.pt`
+  (receita usada no guia do Kaggle).
+- **Jogadores sem `team_id`:** segue a regra documentada na TA-57 — quando o
+  classificador 2-means não consegue ajustar ou uma trilha não produz recorte
+  válido de camisa, o jogador recebe *fallback* `team_id = 1` para respeitar o
+  contrato v1 (`1` ou `2` obrigatório para `player`), com aviso explícito em
+  `stderr` e contagem em `team_classification.fallback_tracks` no resumo JSON.
+  Árbitros (`id >= 1_000_000`) e bola (`id = 0`, omitida sem detecção) recebem
+  sempre `team_id = null`, e quadros sem calibração saem com `entities: []`.
+
+### Execução rápida local (trecho curto em CPU)
+
+Para não saturar CPU local, valide localmente apenas com `--max-frames` (ex.:
+`60` quadros com `yolo26n.pt` ou `20` quadros com `football-player-detection-v9.pt`
++ `football-ball-detection-v2.pt`) e rode os **1.248 quadros completos no Kaggle
+com GPU T4** seguindo [`docs/kaggle.md`](docs/kaggle.md).
+
+```powershell
+# A partir de cv_pipeline/ (saídas fora do Git)
+python scripts/run_pipeline.py `
+  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json" `
+  --model "$env:USERPROFILE\.taticanalytics\models\football-player-detection-v9.pt" `
+  --ball-model "$env:USERPROFILE\.taticanalytics\models\football-ball-detection-v2.pt" `
+  --config configs/pipeline.default.json `
+  --device auto `
+  --roi 100,58,1820,1022 `
+  --ignore-rect 1510,955,1800,1035 --ignore-rect 1795,860,1824,940 `
+  --max-frames 20 --batch-size 10 `
+  --work-dir "$env:USERPROFILE\.taticanalytics\outputs\ta63\work-football20" `
+  --output "$env:USERPROFILE\.taticanalytics\outputs\ta63\tracking_football_20f.json" `
+  --summary-json "$env:USERPROFILE\.taticanalytics\outputs\ta63\summary_football_20f.json"
+```
+
+### Validação local em trechos curtos de `teste_partida.mp4` (09/12/2026)
+
+Executado localmente em CPU com prioridade baixa (`BelowNormal`, 4 threads),
+reutilizando `camera_calibration.json` (12 quadros-chave, `k1 = -0,04`), seguido
+de `src/validate_output.py` e envio via `POST /api/v1/analytics/matches` ao Java
+Core (JDK 17, `java_core-1.0-SNAPSHOT.jar` em `127.0.0.1`, além de
+`VerifyCoreJar.java` + `CoreConsumer.java`):
+
+| Trecho e modelos | Tempo CPU | `validate_output` | Entidades no JSON | Java Core (`CoordinateSanitizer` / endpoints) |
+| --- | ---: | --- | --- | --- |
+| 60 quadros (2,0 s), `yolo26n.pt` (sem bola dedicada) | 20,0 s | **VALID** (0 erros, 5 avisos) | 18 jogadores (T1/T2 ajustados, 0 fallback), 0 árbitros, 0 bolas; 2 quadros vazios iniciais | 754 leituras, 0 clamped, 0 descartadas; `P1`: `2,94 m`, máx. `21,18 km/h`, heatmap `1,9 s` (1 célula); posse `{}` (sem bola) |
+| 20 quadros (0,67 s), `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | 385,6 s (~19,3 s/q.); `--resume` em cache: `0,61 s` | **VALID** (0 erros, 3 avisos) | 22 jogadores (T1/T2 ajustados, 0 fallback), 1 árbitro (`1_000_000`), 1 bola (`0`, 20/20 = 100%); 0 quadros vazios | 406 leituras, 0 clamped, 0 descartadas; `P1`: `0,28 m`, máx. `4,36 km/h`, heatmap `0,567 s`; posse jogador `#19`: `0,567 s`, time `1`: `0,567 s` (`<= 0,634 s`) |
+
+**O que permanece para a execução completa no Kaggle (GPU T4, [`docs/kaggle.md`](docs/kaggle.md)):**
+- Geração do `tracking.json` integral dos **1.248 quadros (41,6 s)** com
+  `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` (~6,7 h em
+  CPU contra poucos minutos em GPU T4).
+- Avaliação em conjunto das métricas físicas do clipe completo nos 4 endpoints
+  do Java Core (distâncias em 41,6 s, distribuição de posse entre os dois times,
+  taxa de bola real sob *pan*/*motion blur* e células do heatmap ao longo de toda
+  a jogada) e comportamento de `camera_motion` em quadros sem calibração quando
+  disparado direto da pasta de 12 quadros-chave na mesma execução.
 
 ## Solução de problemas
 
@@ -1699,12 +1788,12 @@ Executado em 08/12/2026 com `botsort.yaml`, `imgsz=1280` e `configs/pipeline.def
   quadros 16 e 46 e bandeirinha rotulado como `referee` (`REF #21`) saindo com
   `team_id = null`.
 
-### Integração com a exportação (fora do escopo da TA-57)
+### Integração com a exportação (ligada na TA-63)
 
 A ligação do classificador de times com o orquestrador de exportação em produção
-fica deliberadamente fora desta tarefa (será integrada após o merge da TA-122 /
-regras de exportação). A compatibilidade com o contrato v1 é coberta por teste
-unitário (`test_excludes_goalkeeper_referee_and_ball_from_fit_and_enforces_contract`).
+está integrada em `src/pipeline.py` ([Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63))
+usando o caminho em lote abaixo. A compatibilidade com o contrato v1 também é
+coberta por teste unitário (`test_excludes_goalkeeper_referee_and_ball_from_fit_and_enforces_contract`).
 
 Ao integrar `TeamClassifier` na geração do `tracking.json`:
 - **Caminho em lote (recomendado):** chamar `collect_fit_frame` e
