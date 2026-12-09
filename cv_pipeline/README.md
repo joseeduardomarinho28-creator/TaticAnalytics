@@ -1,6 +1,6 @@
 # TaticAnalytics — CV Pipeline
 
-[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU P100)](docs/kaggle.md)
+[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU)](docs/kaggle.md)
 
 Pipeline Python responsável por transformar vídeo de futebol em dados de
 tracking consumidos pelo núcleo Java. O comando único (`src/main.py` com
@@ -1507,6 +1507,12 @@ progresso é salvo em `progress.json` e cada lote concluído é gravado
 atomicamente em `batches/`, permitindo retomar após interrupção sem repetir
 inferência nos lotes anteriores.
 
+Retomar reinicia o BoT-SORT. Os IDs das trilhas na fronteira podem diferir
+de uma execução ininterrupta. Use uma nova pasta de trabalho se os
+parâmetros mudarem ou se quiser começar do zero com os lotes antigos
+preservados. Para conferir a quantidade de quadros decodificáveis, rode
+`python src/main.py --video ... --verify-frame-count` em modo de inspeção.
+
 O pipeline completo usa por padrão `football-player-detection-v9.pt` para
 pessoas e `football-ball-detection-v2.pt` para bola (TA-54, alternativa C).
 Guarde os pesos fora do Git. Passe os caminhos locais em `--model` e
@@ -1518,7 +1524,7 @@ sem detector dedicado de bola.
 Se o classificador não ajustar dois grupos de cores no clipe, a execução
 termina com `Could not fit two team color clusters` antes de exportar. Com os
 grupos ajustados, o pipeline omite trilhas de jogador sem recorte de camisa
-válido. O resumo JSON conta as trilhas em `team_classification.fallback_tracks`
+válido. O resumo JSON conta as trilhas em `team_classification.omitted_tracks`
 e suas observações omitidas em `export_rules.omitted.missing_team.player`
 quando houver omissões. Árbitros (`id >= 1_000_000`) e bola (`id = 0`,
 omitida sem detecção) recebem `team_id = null`. Quadros sem calibração saem
@@ -1527,7 +1533,8 @@ com `entities: []`.
 ### Execução rápida local (trecho curto em CPU)
 
 Para a verificação local, use `yolo26n.pt` em CPU com `--max-frames 60`.
-Rode os **1.248 quadros** das duas configurações no Kaggle com GPU P100.
+Rode os **1.248 quadros** das duas configurações no Kaggle com uma GPU
+compatível com o PyTorch da sessão.
 [`docs/kaggle.md`](docs/kaggle.md)
 
 ```powershell
