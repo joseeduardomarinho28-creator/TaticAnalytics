@@ -28,6 +28,7 @@ Vídeos, imagens originais e cliques ficam fora do Git. Este relatório versiona
 | orb_keyframe | 11 | 71 | 7.89% |
 | ground_flow | 11 | 635 | 70.56% |
 | ground_flow | 16 | 892 | 99.11% |
+| orb_keyframe | 16 | 98 | 10.89% |
 
 Comparar métodos com a mesma quantidade de referências; a passagem de 11 para 16 também inclui trabalho de anotação. A maior lacuna final tem 2 quadros (0,0667 s), abaixo de 0,5 s. Oito quadros permanecem sem calibração: 85–86, 178–179, 308–309 e 881–882. A meta de cobertura ≥95% foi atingida.
 

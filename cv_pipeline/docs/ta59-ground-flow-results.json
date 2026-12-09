@@ -63,6 +63,12 @@
       "manual_keyframes": 16,
       "valid": 892,
       "frames": 900
+    },
+    {
+      "method": "orb_keyframe",
+      "manual_keyframes": 16,
+      "valid": 98,
+      "frames": 900
     }
   ],
   "session_criteria": {
