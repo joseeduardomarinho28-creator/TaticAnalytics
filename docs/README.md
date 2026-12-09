@@ -354,7 +354,7 @@ classDiagram
 
 **Package:** `com.taticanalytics.service.strategy`
 
-**Responsibility:** `MetricCalculationStrategy<T>` is the common contract of the analytics algorithms: `T calculate(List<FrameData> frames, MetricParams params)`. `MetricParams` is the `record` that carries every possible input (entity id, possession radius, grid rows/cols, field width/height), with the factories `forPlayer`, `forPossession` and `forHeatmap`.
+**Responsibility:** `MetricCalculationStrategy<T>` is the common contract of the analytics algorithms: `T calculate(List<FrameData> frames, MetricParams params)`. `MetricParams` is the `record` that carries every possible input (entity id, possession radius, confirmation time in seconds, grid rows/cols, field width/height), with the factories `forPlayer`, `forPossession` and `forHeatmap`.
 
 **Relationships:** implemented by the three strategies below; used by `AnalyticsService`; `MetricParams` takes its defaults from `MatchConstants`.
 
@@ -536,7 +536,7 @@ Frames returned directly by `JsonFrameParser` (as in `Main`) or built by a Java 
 
 **Package:** `com.taticanalytics.util`
 
-**Responsibility:** central holder for fixed configuration values (field dimensions, possession radius, default heatmap grid resolution, and, since TA-76, the coordinate tolerance `COORDINATE_MARGIN` and the alert threshold `COORDINATE_ALERT_RATIO`), avoiding magic numbers scattered through the business logic.
+**Responsibility:** central holder for fixed configuration values (field dimensions, possession radius, possession confirmation threshold `POSSESSION_CONFIRMATION_SECONDS`, default heatmap grid resolution, and, since TA-76, the coordinate tolerance `COORDINATE_MARGIN` and the alert threshold `COORDINATE_ALERT_RATIO`), avoiding magic numbers scattered through the business logic.
 
 ### `Main`
 
@@ -559,10 +559,13 @@ Frames returned directly by `JsonFrameParser` (as in `Main`) or built by a Java 
 | Method | Returns | Description |
 | --- | --- | --- |
 | `listEntities(List<FrameData> frames)` | `List<TrackedEntitySummary>` | Summarizes each tracked entity by ID and type across the provided frames. |
-| `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters, PossessionObserver observer)` | `Map<Integer, Double>` | Same totals, reporting the changes of this call to `observer` (not null). See [Observing possession](#observing-possession-ta-83). |
+| `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters, double confirmationSeconds, PossessionObserver observer)` | `Map<Integer, Double>` | Same totals with explicit confirmation time, reporting confirmed changes of this call to `observer` (not null). See [Observing possession](#observing-possession-ta-83). |
+| `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters, PossessionObserver observer)` | `Map<Integer, Double>` | Uses `MatchConstants.POSSESSION_CONFIRMATION_SECONDS` and reports confirmed changes of this call to `observer` (not null). |
 | `calculatePlayerStats(List<FrameData> frames, int entityId)` | `PlayerStats` | Calculates total distance covered and maximum speed for the given entity across the provided frames. |
-| `calculatePossessionTimePerTeam(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `teamId`. |
-| `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `playerId`. |
+| `calculatePossessionTimePerTeam(List<FrameData> frames, double radiusMeters, double confirmationSeconds)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `teamId` with explicit confirmation time (`0` for immediate switching). |
+| `calculatePossessionTimePerTeam(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `teamId` using `MatchConstants.POSSESSION_CONFIRMATION_SECONDS`. |
+| `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters, double confirmationSeconds)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `playerId` with explicit confirmation time (`0` for immediate switching). |
+| `calculatePossessionTimePerPlayer(List<FrameData> frames, double radiusMeters)` | `Map<Integer, Double>` | Calculates ball possession time (in seconds) per `playerId` using `MatchConstants.POSSESSION_CONFIRMATION_SECONDS`. |
 | `generatePlayerHeatmap(List<FrameData> frames, int entityId, int rows, int cols, double fieldWidth, double fieldHeight)` | `HeatmapGrid` | Generates a spatial time-on-cell heatmap for the given entity, with custom grid resolution and field dimensions. |
 | `addPossessionObserver(PossessionObserver observer)` | `void` | Subscribes to changes during per-player possession calculations only (the facade does not expose observers for `calculatePossessionTimePerTeam`, though `PossessionStrategy.perTeam()` accepts direct `addObserver` subscriptions and emits player IDs). Throws `UnsupportedOperationException` if the configured per-player strategy does not support events. |
 | `removePossessionObserver(PossessionObserver observer)` | `void` | Removes the subscription from the per-player possession strategy. |
@@ -622,8 +625,8 @@ Clients can upload a v1 tracking JSON file with `POST /api/v1/analytics/matches`
 | `POST` | `/matches` | `multipart/form-data` part `file` | Parses and registers an uploaded tracking JSON v1 document; returns `201 Created` with `{"matchId": "<UUID>"}`. |
 | `GET` | `/players` | `matchId` (optional) | Lists the distinct players, referees, and ball observed in the match. |
 | `GET` | `/player/{id}/stats` | `matchId` (optional) | Returns `PlayerStats` (distance, max speed) for the given player `id`. |
-| `GET` | `/possession/players` | `radius`, `matchId` (optional) | Returns possession time per player (`Map<Integer, Double>`). |
-| `GET` | `/possession/teams` | `radius`, `matchId` (optional) | Returns possession time per team (`Map<Integer, Double>`). |
+| `GET` | `/possession/players` | `radius`, `confirmationSeconds`, `matchId` (optional) | Returns possession time per player (`Map<Integer, Double>`). |
+| `GET` | `/possession/teams` | `radius`, `confirmationSeconds`, `matchId` (optional) | Returns possession time per team (`Map<Integer, Double>`). |
 | `GET` | `/ball-in-play` | `matchId` (optional) | Returns the estimated time in play in seconds as `{"ballInPlaySeconds": 0.967}` for the bundled sample. |
 | `GET` | `/player/{id}/heatmap` | `rows`, `cols`, `fieldWidth`, `fieldHeight`, `matchId` (optional) | Returns a `HeatmapGrid` for the given player `id`. |
 
@@ -653,6 +656,7 @@ Each query parameter is optional and uses its own default when omitted. [TA-68 i
 | --- | --- | --- |
 | `matchId` (all analytics `GET` endpoints) | UUID returned by `POST /api/v1/analytics/matches` | Bundled sample (`tracking_sample.json`) |
 | `radius` (both possession endpoints) | Finite number in meters, strictly between 0 and 50 | 2 m |
+| `confirmationSeconds` (both possession endpoints) | Finite number in seconds, greater than or equal to 0 (`0` = immediate switch) | 0.5 s |
 | `rows` | Integer from 1 through 100, inclusive | 10 |
 | `cols` | Integer from 1 through 100, inclusive | 15 |
 | `fieldWidth` (x-axis extent) | Finite number in meters, strictly greater than 0 | 105 m |
@@ -665,6 +669,7 @@ Each query parameter is optional and uses its own default when omitted. [TA-68 i
 | `/player/abc/stats` | `400` | `Invalid Parameter Type` | `Parameter 'id' should be of type int` |
 | `/player/7/heatmap?rows=1.5` | `400` | `Invalid Parameter Type` | `Parameter 'rows' should be of type Integer` |
 | `/possession/players?radius=-1` or `/possession/teams?radius=50` | `400` | `Bad Request` | `Parameter 'radius' must be a finite number strictly between 0 and 50 meters` |
+| `/possession/players?confirmationSeconds=-0.1` or `/possession/teams?confirmationSeconds=NaN` | `400` | `Bad Request` | `Parameter 'confirmationSeconds' must be a finite number greater than or equal to 0` |
 | `/player/7/heatmap?rows=-1` | `400` | `Bad Request` | `Parameter 'rows' must be an integer between 1 and 100 inclusive` |
 | `/player/7/heatmap?fieldHeight=Infinity` | `400` | `Bad Request` | `Parameter 'fieldHeight' must be a finite number greater than 0` |
 | `POST /matches` with invalid JSON, invalid UTF-8, or v1 parser validation error | `400` | `Bad Request` | `Arquivo de rastreamento inválido. Envie um documento JSON no formato v1.` |
@@ -869,7 +874,7 @@ mvn clean compile
 mvn compile exec:java "-Dexec.mainClass=com.taticanalytics.Main"
 ```
 
-`Main` loads the sample tracking data and prints the analytics results and possession changes to the console. In the bundled sample, player 1 gains possession at frame 1, possession clears at frame 15, and player 5 gains possession at frame 16.
+`Main` loads the sample tracking data and prints the analytics results and possession changes to the console. In the 0.967 s bundled sample, player 1 stays within radius for 0.434 s (frames 1–14, before the loose ball at frame 15) and player 5 for 0.467 s (frames 16–30), so with the provisional `0.5 s` default confirmation time both stints stay unconfirmed (`{}` and no timeline events); passing `confirmationSeconds = 0` reproduces the immediate timeline (player 1 at frame 1, clear at frame 15, player 5 at frame 16).
 
 **Export the stats of all players to CSV:**
 
@@ -910,6 +915,7 @@ mvn test
 At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cases. The Python suite ran 51 tests against the same revision.
 
 - `AnalyticsServiceTest` — covers entity summaries (frame counts and team votes), the ball-possession state machine (per team and per player), and kinematic calculations (distance/speed).
+- `PossessionConfirmationTest` (TA-127) — covers minimum confirmation time across deflections, grazing passes, real switches, teammate passes in per-team mode, `confirmationSeconds = 0` legacy equivalence (including `tracking_sample.json`), missing ball, stoppages, frame gaps, non-positive timestamp steps, and parameter validation.
 - `AnalyticsServicePossessionObserverTest` — covers event sequences, unsubscription, custom strategies and subclasses, single delivery to an observer both subscribed and passed to a call, and player ids in events when time is grouped by team.
 - `AnalyticsServiceConcurrencyTest` and `MatchStoreConcurrencyTest` (TA-83) — pause one operation at a known point to cover separate timelines and heatmaps, reads during an upload, a calculation on a match evicted halfway, and a single sample load. They also check that published frames are read-only.
 - `PossessionTimelineObserverTest` — checks that a null event is rejected and the collected timeline still contains the preceding event.
@@ -947,9 +953,14 @@ The strategy considers instantaneous speeds only for positive elapsed time. Dist
 
 ### Ball possession
 
-Implemented once, in `PossessionStrategy`; the per-player and per-team results differ only in the key function (`Player::getId` or `Player::getTeamId`). For every frame, the system identifies which player is closest to the ball. If that minimum distance is within the given `radiusMeters`, that player (and their team) is considered the possessor of the ball at that instant.
+Implemented once, in `PossessionStrategy`; the per-player and per-team results differ only in the key function (`Player::getId` or `Player::getTeamId`). For every `IN_PLAY` frame with a visible ball, the system identifies which player is closest to the ball within `radiusMeters`. On an exact distance tie, the first equally close player in the frame wins.
 
-On an exact distance tie, the first equally close player in the frame wins. A missing ball clears possession and skips the interval ending at that frame. If the ball is visible and all players are outside the radius, the algorithm credits any eligible interval to the previous possessor before clearing the state.
+**Minimum confirmation time (TA-127).** To filter out deflections and grazing passes, a candidate key (player id in per-player mode, team id in per-team mode) only acquires or takes over confirmed possession after remaining continuously within `radiusMeters` across consecutive `IN_PLAY` frames (`frameId - previousFrameId == 1`, `Δt > 0`) for at least `confirmationSeconds` (provisional default `MatchConstants.POSSESSION_CONFIRMATION_SECONDS = 0.5 s`, to be tuned on the real clip; a `1e-9` s rounding tolerance applies on exact boundaries). Setting `confirmationSeconds = 0` disables confirmation and reproduces immediate single-frame switching.
+
+- **Time during confirmation:** while a candidate is pending, elapsed intervals are buffered rather than credited to the previous possessor or immediately to the candidate. Once the candidate reaches `confirmationSeconds`, possession transfers, the buffered window is credited to the newly confirmed key, and a `PossessionChangeEvent` is emitted at the confirmation frame/timestamp. If the candidate loses the ball before reaching `confirmationSeconds`, the buffered time is discarded so possession is never invented; if the previous confirmed possessor regains the ball directly, it continues holding possession without interruption or spurious events.
+- **Teammate passes in per-team mode:** because confirmation tracks `keyExtractor.apply(player)` (`teamId` in `perTeam()`), a direct pass between teammates neither resets a pending team confirmation nor interrupts an already-confirmed team possession.
+- **Loose ball, missing ball, stoppages, and frame gaps:** a loose ball (`IN_PLAY`, all players outside `radiusMeters`) credits the interval ending at that frame to the confirmed possessor only when no candidate was pending, then discards any pending candidate and clears confirmed possession. A missing ball or non-`IN_PLAY` status (`OUT_OF_PLAY`, `HALF_TIME`) skips the interval ending at that frame, discards any pending candidate, and clears confirmed possession. A frame gap (`frameId - previousFrameId != 1`) or non-monotonic/non-finite timestamp never counts toward confirmation, never credits the gap interval, discards any pending candidate, and clears confirmed possession (at `confirmationSeconds = 0`, an observed player on the post-gap frame re-confirms immediately on that frame, preserving legacy behavior).
+- **Timeline events:** `PossessionObserver` callbacks follow the same confirmation rule and only report confirmed acquisitions, switches, and losses.
 
 ### Temporal state (avoiding retroactive attribution)
 
