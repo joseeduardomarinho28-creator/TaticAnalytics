@@ -20,6 +20,7 @@ class FieldPoint:
     x: float
     y: float
     quality: str
+    is_tangency: bool = False
 
     @property
     def metre(self) -> tuple[float, float]:
@@ -35,8 +36,8 @@ HALFWAY_BOTTOM = FieldPoint("halfway_bottom", 52.5, 68.0, "A")
 CENTER_MARK = FieldPoint("center_mark", 52.5, 34.0, "B")
 CENTER_CIRCLE_TOP = FieldPoint("center_circle_top", 52.5, 24.85, "A")
 CENTER_CIRCLE_BOTTOM = FieldPoint("center_circle_bottom", 52.5, 43.15, "A")
-CENTER_CIRCLE_LEFT = FieldPoint("center_circle_left", 43.35, 34.0, "C")
-CENTER_CIRCLE_RIGHT = FieldPoint("center_circle_right", 61.65, 34.0, "C")
+CENTER_CIRCLE_LEFT = FieldPoint("center_circle_left", 43.35, 34.0, "C", is_tangency=True)
+CENTER_CIRCLE_RIGHT = FieldPoint("center_circle_right", 61.65, 34.0, "C", is_tangency=True)
 
 LEFT_PENALTY_TOP_GOAL_LINE = FieldPoint("left_penalty_top_goal_line", 0.0, 13.84, "A")
 LEFT_PENALTY_TOP_INNER = FieldPoint("left_penalty_top_inner", 16.5, 13.84, "A")
@@ -49,7 +50,7 @@ LEFT_GOAL_AREA_BOTTOM_GOAL_LINE = FieldPoint("left_goal_area_bottom_goal_line", 
 LEFT_PENALTY_MARK = FieldPoint("left_penalty_mark", 11.0, 34.0, "B")
 LEFT_ARC_TOP = FieldPoint("left_arc_top", 16.5, 26.69, "A")
 LEFT_ARC_BOTTOM = FieldPoint("left_arc_bottom", 16.5, 41.31, "A")
-LEFT_ARC_CENTER = FieldPoint("left_arc_center", 20.15, 34.0, "B")
+LEFT_ARC_CENTER = FieldPoint("left_arc_center", 20.15, 34.0, "B", is_tangency=True)
 LEFT_GOALPOST_TOP = FieldPoint("left_goalpost_top", 0.0, 30.34, "B")
 LEFT_GOALPOST_BOTTOM = FieldPoint("left_goalpost_bottom", 0.0, 37.66, "B")
 
@@ -64,7 +65,7 @@ RIGHT_GOAL_AREA_BOTTOM_GOAL_LINE = FieldPoint("right_goal_area_bottom_goal_line"
 RIGHT_PENALTY_MARK = FieldPoint("right_penalty_mark", 94.0, 34.0, "B")
 RIGHT_ARC_TOP = FieldPoint("right_arc_top", 88.5, 26.69, "A")
 RIGHT_ARC_BOTTOM = FieldPoint("right_arc_bottom", 88.5, 41.31, "A")
-RIGHT_ARC_CENTER = FieldPoint("right_arc_center", 84.85, 34.0, "B")
+RIGHT_ARC_CENTER = FieldPoint("right_arc_center", 84.85, 34.0, "B", is_tangency=True)
 RIGHT_GOALPOST_TOP = FieldPoint("right_goalpost_top", 105.0, 30.34, "B")
 RIGHT_GOALPOST_BOTTOM = FieldPoint("right_goalpost_bottom", 105.0, 37.66, "B")
 
