@@ -906,6 +906,9 @@ def reject_temporal_inconsistency(
             if not touching and v in run_of:
                 r_start, r_end = run_of[v]
                 touching = [e for e in (r_start, r_end + 1) if e in bad_set]
+            if not touching:
+                reasons[v] = "inconsistência temporal em trecho isolado"
+                continue
             worst_e = max(touching, key=lambda e: errors[e] or 0.0)
             value = errors[worst_e]
             reason = f"inconsistência temporal ({value:.3f} m entre quadros "

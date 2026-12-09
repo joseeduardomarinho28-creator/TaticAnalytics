@@ -545,6 +545,22 @@ class CameraMotionTest(unittest.TestCase):
                 )
                 self.assertEqual([r.matrix is None for r in checked], expected_rejected)
 
+    def test_short_off_pitch_runs_are_rejected_without_measurable_internal_edges(self) -> None:
+        offset = np.array([[1, 0, 500.0], [0, 1, 0], [0, 0, 1]])
+        off_pitch = offset @ REFERENCE
+        for run_length in (2, 3):
+            with self.subTest(run_length=run_length):
+                matrices = [REFERENCE] * 12 + [off_pitch] * run_length + [REFERENCE] * 12
+                results = [FrameCalibration(i, m, (), 0.5, 0.0) for i, m in enumerate(matrices, 1)]
+                checked, errors = reject_temporal_inconsistency(
+                    self.estimator, results, [None] + [np.eye(3)] * (len(results) - 1)
+                )
+                self.assertEqual(
+                    [r.frame_index for r in checked if r.matrix is None],
+                    list(range(13, 13 + run_length)),
+                )
+                self.assertEqual(errors[13 : 12 + run_length], [None] * (run_length - 1))
+
     def test_repeated_jumps_never_keep_displaced_frames(self) -> None:
         def shift(dx: float | None) -> np.ndarray | None:
             if dx is None:

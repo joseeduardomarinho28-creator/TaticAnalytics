@@ -790,6 +790,9 @@ corroboradas ficam sem matriz. Quadros-chave calibrados à mão nunca são
 anulados. Os testes usam as estimativas originais, sem propagar rejeições pelo
 vídeo. Uma fonte única propagada precisa de ao menos uma comparação temporal
 mensurável. A correção da mistura não atravessa lacunas sem calibração.
+Platôs de calibração incorreta com 10 quadros ou mais, ou no início ou no fim
+do clipe, ainda podem manter quadros com matrizes incorretas após a verificação
+temporal.
 
 O parâmetro `--validation <pasta-TA-121>` valida o manifesto, o hash do vídeo,
 a ausência de sobreposição com os quadros-chave e a integridade dos arquivos
