@@ -819,7 +819,7 @@ ficam em `camera_motion` na configuração. Uma fonte única não tem segunda op
 um quadro-chave clicado errado, mas com boas correspondências, passa dentro
 desses limites.
 
-### Medição atual em `teste_partida.mp4`
+### Medição da sessão TA-109 em `teste_partida.mp4`
 
 Comando usado (clipe canônico da TA-118, com os 12 quadros-chave calibrados em
 `~/.taticanalytics/calibration/teste_partida` e as máscaras do gravador; adicione
@@ -853,7 +853,9 @@ quadro-chave foi descartado). O deslocamento aparente do gramado entre quadros
 consecutivos (diagnóstico antes da rejeição) teve mediana `0,026 m`, p99
 `0,139 m` e máximo `0,288 m` (quadros 1106–1107); nenhuma transição acima de
 `max_continuity_metres` (0,20 m) sobrevive após a rejeição. A validação com
-cliques independentes (`--validation`) ainda está pendente.
+cliques independentes (`--validation`) ficou pendente nessa sessão. A seção TA-59
+registra uma avaliação posterior com cliques humanos e identifica o arquivo de
+calibração usado nela.
 
 ### Limitações
 
@@ -970,10 +972,12 @@ entraram no ajuste do quadro avaliado**. O script oferece dois subcomandos:
 - `collect`: coletor interativo com zoom e mapa lado a lado (reaproveitando
   `calibrate_click.py`), sem exibir nenhuma projeção da calibração e aceitando qualquer
   quantidade de marcos visíveis (`>= 2`) por quadro, com salvamento atômico fora do Git.
+  Exige `--calibration` para excluir pontos usados no ajuste e salva em pasta de validação.
 - `evaluate`: avalia calibrações por quadro (`--calibration`), propagação no clipe
   (`--camera-calibration`), validação *leave-one-keyframe-out* (`--held-out-keyframes`),
   orientação contra espelhamento (Jacobiano + exportação opcional de sobreposições com
-  `--overlay-dir`) e sanidade de velocidade de jogadores (`--tracks`).
+  `--overlay-dir`) e sanidade de velocidade de jogadores (`--tracks`). Pontos de
+  tangência e suas distâncias têm métricas separadas e ficam fora do veredito.
 
 ```powershell
 # 1. Coletar cliques independentes do usuário (fora do Git)
@@ -986,146 +990,110 @@ python src/validate_calibration.py collect `
 # 2. Avaliar distâncias conhecidas, deriva, espelhamento e velocidades
 python src/validate_calibration.py evaluate `
   --calibration "$env:USERPROFILE\.taticanalytics\calibration\teste_partida" `
-  --camera-calibration "$env:USERPROFILE\.taticanalytics\outputs\ta59\camera_motion\camera_calibration.json" `
+  --camera-calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json" `
   --validation "$env:USERPROFILE\.taticanalytics\validation\teste_partida" `
   --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --tracks "$env:USERPROFILE\.taticanalytics\outputs\ta108\raw_tracks_yolo26n.json" `
   --held-out-keyframes `
   --overlay-dir "$env:USERPROFILE\.taticanalytics\outputs\ta59\overlays" `
   --json-output "$env:USERPROFILE\.taticanalytics\outputs\ta59\report.json" `
   --markdown-output "$env:USERPROFILE\.taticanalytics\outputs\ta59\report.md"
 ```
 
-### Resultados em `teste_partida.mp4` (meta: mediana ≤ 1,0 m, máximo ≤ 2,0 m)
+### Resultados em `teste_partida.mp4` (meta de mediana ≤ 1,0 m e máximo ≤ 2,0 m)
 
-Avaliação executada com os 12 quadros-chave somente leitura de
-`~/.taticanalytics/calibration/teste_partida` e a saída gerada por `src/camera_motion.py`
-na `main` (`k1 = −0,03`, `1.240/1.248` quadros calibrados, 8 descartados pela verificação
-temporal). Foram usadas duas camadas complementares (ambas fora do Git):
+O `evaluate` leu os 12 quadros-chave de `~/.taticanalytics/calibration/teste_partida` e
+a versão local de `~/.taticanalytics/camera_motion/teste_partida/camera_calibration.json`
+(schema 1, SHA-256 `fcd30f6f3e0a6ab08e924e840aff2d84f08d96a5fa22d6483dee95a1a6f556dc`).
+Essa saída tem `k1 = −0,04`, matrizes para os **1.248/1.248 quadros** e nenhuma lacuna.
 
-1. **Cliques manuais do usuário nos 12 quadros-chave (91 cliques reais):**
-   - *Leave-one-keyframe-out* do `camera_motion` (cada quadro-chave retirado do ajuste e
-     da estimação de `k1`, medindo distâncias sobre os cliques reais daquele quadro):
-     **96 distâncias** — mediana **0,190 m**, média **0,220 m**, máximo **0,684 m**
-     (erro relativo mediano **0,79%**, máximo **5,33%**); **91 pontos** — mediana
-     **0,185 m**, média **0,197 m**, máximo **0,544 m**. Meta atingida.
-   - Validação cruzada interna por quadro (*leave-pair-out* na homografia bruta TA-58,
-     `k1 = 0`): **86 distâncias** — mediana **0,448 m**, média **0,505 m**, máximo
-     **1,881 m** (`Lateral superior ao topo do círculo central` no quadro `114`, `7,57%`);
-     **91 pontos** (*leave-one-out*) — mediana **0,387 m**, média **0,398 m**, máximo
-     **1,107 m**. Meta atingida.
-2. **Marcos físicos independentes em 5 quadros (`57, 284, 568, 738, 1191`, 68 pontos):**
-   medidos diretamente sobre grade de pixels em recortes ampliados 4× dos quadros brutos
-   1080p (sem usar nenhuma projeção da calibração) e conferidos visualmente em folha de
-   mira, cobrindo apenas interseções de linhas, quinas, bases das traves e marcas pintadas
-   (gol, pequena área, marca do pênalti, fundo da grande área, marca central e quinas
-   visíveis da área direita no quadro `284`):
-   - **Quadro-chave `568` (11 pontos estritamente fora do ajuste do quadro, 10 distâncias):**
-     homografia bruta TA-58 (`k1 = 0`) obteve mediana **0,409 m**, média **0,399 m**,
-     máximo **0,840 m** (erro relativo `2,08%–5,12%`; posição: mediana `0,509 m`, máximo
-     `1,097 m`). Com a correção de lente do `camera_motion` (`k1 = −0,03`), o erro caiu
-     para mediana **0,183 m**, média **0,229 m**, máximo **0,530 m** (posição: mediana
-     `0,261 m`, máximo `0,569 m`).
-   - **Ao longo do clipe (`camera_motion` nos 4 quadros fora dos quadros-chave: `57, 284, 738, 1191`):**
-     **75 distâncias** — mediana **0,162 m**, média **0,268 m**, máximo **1,291 m** (erro
-     relativo mediano **0,93%**, máximo **8,83%**); **57 pontos** (deriva independente) —
-     mediana **0,244 m**, média **0,313 m**, máximo **1,020 m**.
+1. **Validação cruzada com os cliques dos 12 quadros-chave.** No
+   *leave-one-keyframe-out*, cada quadro é retirado do ajuste e da estimação de
+   `k1`. As 96 distâncias reutilizam os 91 cliques, que cobrem só nove tipos
+   de ponto na metade esquerda e na linha do meio. O teste é conservador porque
+   remove uma referência disponível na execução normal. Os quadros `1` e `1248`
+   são extrapolados a partir de referências de um único lado no tempo.
+   O *leave-one-out* e o *leave-pair-out* internos retiram, respectivamente,
+   um ou dois cliques antes de reajustar a homografia bruta de cada quadro.
+2. **Validação com 69 cliques humanos independentes** nos quadros
+   `57, 284, 568, 738, 1191`, registrados em
+   `~/.taticanalytics/validation/teste_partida/validation_points.json`.
+   Os 14 cliques do quadro-chave `568` ficaram fora do ajuste desse quadro.
+   As leituras anteriores por inspeção visual de recortes foram exploratórias.
 
-#### Erro por tipo de distância (`camera_motion`, 4 quadros intermediários `57, 284, 738, 1191`)
+| Avaliação | Distâncias (N / mediana / média / máx.) | Posições (N / mediana / média / máx.) |
+| --- | ---: | ---: |
+| Leave-one-keyframe-out | 96 / 0,219 / 0,224 / 0,688 m | 91 / 0,186 / 0,216 / 0,676 m |
+| Validação cruzada interna (TA-58, homografia bruta) | 86 / 0,448 / 0,505 / 1,881 m | 91 / 0,387 / 0,398 / 1,107 m |
+| Quadro `568`, homografia bruta | 10 / 0,290 / 0,357 / 1,087 m | 11 / 0,661 / 0,587 / 0,832 m |
+| Quadro `568`, com correção de lente | 10 / 0,129 / 0,119 / 0,240 m | 11 / 0,109 / 0,142 / 0,442 m |
+| Quadros `57, 284, 738, 1191`, com correção de lente | 63 / 0,202 / 0,268 / 1,424 m | 52 / 0,163 / 0,200 / 1,004 m |
 
-| Tipo de distância | N | Mediana | Média | Máximo | Erro % (med / máx) | Meta (≤1 / ≤2 m) |
+Todos os agregados da tabela atingiram a meta. Com todos os cliques dos quatro
+quadros intermediários, incluindo as tangências, as **68 distâncias** tiveram
+mediana **0,190 m**, média **0,258 m** e máximo **1,424 m**. As **55 posições**
+tiveram mediana **0,171 m**, média **0,206 m** e máximo **1,004 m**. No quadro
+`568` com correção de lente, as **15 distâncias** tiveram mediana **0,055 m**,
+média **0,091 m** e máximo **0,240 m**.
+
+As tangências ficam fora do veredito porque o extremo aparente de uma curva em
+pixels pode deslocar-se em relação ao ponto de referência no campo sob perspectiva.
+Com correção de lente, o maior erro de posição dos seis cliques humanos de
+tangência foi **1,10 m** (três no quadro `568`, três nos intermediários).
+As distâncias com pelo menos uma tangência tiveram máximo de **0,095 m** no
+quadro `568` e **0,262 m** nos intermediários (cinco medidas em cada recorte).
+
+#### Erro por tipo de distância nos quadros intermediários
+
+As tabelas usam os quatro quadros intermediários e excluem as tangências. O
+`N` é pequeno por linha, algumas distâncias compartilham pontos e os números
+descrevem apenas os recortes observados.
+
+| Tipo de distância | N | Mediana | Média | Máximo | Erro relativo (med. / máx.) | Meta |
 | --- | ---: | ---: | ---: | ---: | ---: | :---: |
-| Círculo central (raio 9,15 m / diâmetro 18,30 m) | 12 | 0,101 m | 0,101 m | 0,244 m | 0,90% / 1,64% | Sim |
-| Gol (7,32 m) | 2 | 0,308 m | 0,308 m | 0,310 m | 4,21% / 4,24% | Sim |
-| Grande área (16,5 × 40,32 m e meia-lua) | 17 | 0,458 m | 0,477 m | 1,291 m | 1,59% / 8,83% | Sim |
-| Pequena área (5,5 × 18,32 m) | 9 | 0,195 m | 0,225 m | 0,553 m | 1,76% / 4,33% | Sim |
-| Marca do pênalti (11,0 m do gol / 9,15 m do arco) | 5 | 0,337 m | 0,304 m | 0,737 m | 3,69% / 8,05% | Sim |
-| Linha do meio-campo (68,0 m e segmentos) | 17 | 0,123 m | 0,149 m | 0,365 m | 0,34% / 1,39% | Sim |
-| Laterais, linha de fundo e referências cruzadas | 13 | 0,276 m | 0,314 m | 0,759 m | 0,53% / 6,12% | Sim |
+| Círculo central | 12 | 0,355 m | 0,411 m | 1,100 m | 3,88% / 12,03% | Sim |
+| Gol | 2 | 0,167 m | 0,167 m | 0,263 m | 2,28% / 3,59% | Sim |
+| Grande área e meia-lua | 8 | 0,073 m | 0,130 m | 0,258 m | 0,47% / 2,01% | Sim |
+| Pequena área | 9 | 0,061 m | 0,094 m | 0,211 m | 0,34% / 3,85% | Sim |
+| Marca do pênalti | 2 | 0,043 m | 0,043 m | 0,070 m | 0,39% / 0,63% | Sim |
+| Linha do meio-campo e segmentos | 17 | 0,324 m | 0,433 m | 1,424 m | 1,11% / 4,19% | Sim |
+| Laterais, linha de fundo e referências cruzadas | 13 | 0,180 m | 0,177 m | 0,330 m | 0,55% / 1,62% | Sim |
 
-#### Erro por região do campo e trecho do clipe (`camera_motion`, 4 quadros intermediários)
+#### Erro por região do campo e trecho do clipe nos quadros intermediários
 
-| Recorte | Distâncias: N / mediana / média / máx. | Posição (deriva): N / mediana / média / máx. | Meta |
+| Recorte | Distâncias (N / mediana / média / máx.) | Posições (N / mediana / média / máx.) | Meta |
 | --- | ---: | ---: | :---: |
-| Longe da câmera (`y < 34 m`) | 37 / 0,117 / 0,227 / 0,759 m | 31 / 0,322 / 0,377 / 1,020 m | Sim |
-| Faixa central (`y = 34 m`) | 1 / 0,006 / 0,006 / 0,006 m | 6 / 0,133 / 0,154 / 0,279 m | Sim |
-| Perto da câmera (`y > 34 m`) | 17 / 0,150 / 0,252 / 0,736 m | 20 / 0,234 / 0,262 / 0,550 m | Sim |
-| Transversal (cruza `y = 34 m`) | 20 / 0,275 / 0,371 / 1,291 m | — | Sim |
-| Lado esquerdo (`x < 52,5 m`) | 44 / 0,308 / 0,368 / 1,291 m | 36 / 0,325 / 0,368 / 1,020 m | Sim |
-| Linha do meio (`x = 52,5 m`) | 29 / 0,104 / 0,129 / 0,365 m | 19 / 0,170 / 0,208 / 0,550 m | Sim |
-| Lado direito (`x > 52,5 m`, só quadro `284`) | 2 / 0,077 / 0,077 / 0,079 m | 2 / 0,304 / 0,304 / 0,381 m | Parcial* |
-| Início (`57`, `284`) / Meio (`738`) / Fim (`1191`) | med. 0,146 / 0,195 / 0,145 m (máx. 0,832 / 1,291 / 1,224 m) | máx. 0,613 / 1,020 / 0,751 m | Sim |
+| Longe da câmera (`y < 34 m`) | 32 / 0,219 / 0,278 / 1,024 m | 28 / 0,160 / 0,158 / 0,437 m | Sim |
+| Faixa central (`y = 34 m`) | 2 / 0,043 / 0,043 / 0,070 m | 7 / 0,375 / 0,383 / 1,004 m | Sim |
+| Perto da câmera (`y > 34 m`) | 12 / 0,414 / 0,520 / 1,424 m | 17 / 0,162 / 0,193 / 0,506 m | Sim |
+| Transversal (cruza `y = 34 m`) | 17 / 0,065 / 0,100 / 0,400 m | — | Sim |
+| Lado esquerdo (`x < 52,5 m`) | 32 / 0,074 / 0,126 / 0,325 m | 31 / 0,153 / 0,161 / 0,343 m | Sim |
+| Linha do meio (`x = 52,5 m`) | 29 / 0,335 / 0,424 / 1,424 m | 19 / 0,171 / 0,252 / 1,004 m | Sim |
+| Lado direito (`x > 52,5 m`, quadro `284`) | 2 / 0,294 / 0,294 / 0,330 m | 2 / 0,314 / 0,314 / 0,437 m | Sim |
+| Início (`57, 284`) | 26 / 0,239 / 0,353 / 1,424 m | 21 / 0,164 / 0,219 / 1,004 m | Sim |
+| Meio (`738`) | 20 / 0,212 / 0,232 / 0,704 m | 16 / 0,167 / 0,174 / 0,590 m | Sim |
+| Fim (`1191`) | 17 / 0,130 / 0,181 / 0,538 m | 15 / 0,153 / 0,200 / 0,468 m | Sim |
 
-\* Lado direito tem apenas 2 marcos visíveis (`right_penalty_top_inner` e `right_arc_top` no
-quadro `284`, erro de posição `0,381 m` e `0,228 m`); veja as limitações abaixo.
-
-#### Piores casos medidos
-
-- **Quadros intermediários (`camera_motion`, marcos físicos):**
-  1. Quadro `738` — abertura da meia-lua esquerda (`14,620 m`): medido `13,329 m`, erro **1,291 m (8,83%)**;
-  2. Quadro `1191` — abertura da meia-lua esquerda (`14,620 m`): medido `13,396 m`, erro **1,224 m (8,37%)**;
-  3. Quadro `57` — abertura da meia-lua esquerda (`14,620 m`): medido `13,788 m`, erro **0,832 m (5,69%)**;
-  4. Quadro `738` — escanteio superior à grande área na linha de fundo (`13,840 m`): medido `13,081 m`, erro **0,759 m (5,48%)**;
-  5. Quadro `738` — marca do pênalti ao encontro superior da meia-lua (`9,148 m`): medido `8,411 m`, erro **0,737 m (8,05%)**.
-- **Validação cruzada interna TA-58 (`k1 = 0`, 12 quadros-chave):** quadro `114` e `1` —
-  lateral superior ao topo do círculo central (`24,850 m`): erros **1,881 m (7,57%)** e
-  **1,772 m (7,13%)**, ambos na região longe da câmera sem correção de lente.
-- **Leave-one-keyframe-out (`camera_motion`, cliques reais dos 12 quadros-chave):** quadro
-  `114` e `454` — quina inferior da grande área esquerda à meia-lua (`12,850 m`): erros
-  **0,684 m (5,33%)** e **0,660 m (5,14%)**.
+Na direita, a amostra cobre somente a quina interna superior da grande área
+e o encontro superior da meia-lua no quadro `284`. O restante dessa metade
+permanece fora da cobertura empírica. Entre os quatro quadros intermediários,
+os maiores erros ficaram no quadro `57`, da lateral inferior à marca central
+(**1,424 m**) e no raio inferior do círculo central (**1,100 m**, ou **12,03%**).
 
 #### Verificação de espelhamento e sanidade de velocidade
 
-- **Espelhamento:** a checagem de orientação pelo Jacobiano (`dx/du > 0`, `dy/dv > 0`,
-  `det(J) > 0` e profundidade projetiva consistente) passou em **12/12** quadros-chave e
-  **1.240/1.240** quadros calibrados pelo `camera_motion`. A conferência visual das
-  sobreposições no início (`57`), meio (`284`, `568`, `738`) e fim (`1191`) confirmou o
-  marcador vermelho `(0,0)` no canto superior esquerdo e as linhas amarelas alinhadas ao
-  gramado sem inversão.
-- **Velocidade de jogadores e picos implausíveis:** projetando as trilhas de pessoas dentro
-  do campo (margem de `1 m`) de `teste_partida.mp4` (`yolo26n` + BoT-SORT, `127` trilhas
-  com `>= 30` quadros):
-  - Em janela sustentada de `0,5 s` (`15` quadros): mediana **6,5 km/h**, p95 **17,5 km/h**,
-    p99 **22,7 km/h** e *sprints* reais entre **25,7 e 30,7 km/h** (dentro da faixa
-    plausível de `20–40 km/h`; o máximo de **36,5 km/h** na trilha `#624`, quadros
-    `551–566`, inclui um salto isolado de `1,90 m` em `562→563`).
-  - Passo quadro a quadro (`19.371` passos): mediana **7,7 km/h**, p95 **28,8 km/h**, p99
-    **49,2 km/h**, com **389** picos `> 40 km/h` (`2,01%`, máximo `204,9 km/h`). Apenas
-    **2/389** picos coincidem com erro de continuidade da câmera `>= 0,15 m`; em todos os
-    10 maiores picos (`114–205 km/h`), a continuidade da câmera ficou entre `0,001` e
-    `0,103 m` (`0,1–11,1 km/h`), e nos `1.234` pares consecutivos calibrados o salto
-    aparente do gramado teve mediana **2,8 km/h** (`0,026 m`), p99 **11,8 km/h** e máximo
-    **19,1 km/h** (`0,176 m`). Portanto, os picos `> 40 km/h` após a rejeição temporal da
-    TA-109 vêm de oscilação de caixa e trocas de ID do rastreador, não de saltos da
-    calibração (suavização permanece na TA-64 e filtro de velocidade na TA-122).
-
-### Onde a meta não é atingida e limitações
-
-- **Pontos de tangência em curvas sem interseção falham na meta de 2,0 m:** ao incluir os
-  pontos `left_arc_center`, `right_arc_center`, `center_circle_left` e `center_circle_right`
-  marcados no extremo horizontal da elipse/arco projetado, o erro de posição sobe até
-  **2,185 m** (`right_arc_center`, quadro `284`) e o erro de distância até **2,638 m**
-  (`left_arc_top` → `left_arc_center`, quadro `738`, `32,3%`), violando o limite de `2,0 m`.
-  Sob vista oblíqua, o extremo horizontal em pixels de um círculo/arco **não** coincide com
-  `y = 34,0 m` (~1,5–2,2 m de deslocamento sistemático em `y`, embora `x` fique a ~0,1–0,3 m).
-  Esses pontos não devem ser usados para calibração ou validação métrica.
-- **Lado direito do campo permanece majoritariamente sem validação empírica:** em
-  `teste_partida.mp4`, a câmera só enquadra a área direita brevemente em torno do quadro
-  `284` (`~97` quadros), mostrando apenas `right_penalty_top_inner` e `right_arc_top`.
-  Pequena área direita, marca do pênalti direita, gol direito e linha de fundo direita
-  nunca entram em cena — não é possível afirmar que a meta de `<= 1 m / <= 2 m` vale na
-  extrapolação para toda a metade direita.
-- **Divergência sistemática na abertura da meia-lua esquerda:** `left_arc_chord` (`14,62 m`
-  oficiais) mede consistentemente `13,33–13,79 m` (`−0,83` a `−1,29 m`) enquanto a largura
-  total da grande área (`40,32 m`) mede `39,81–40,68 m` (erro `<= 0,51 m`), indicando uma
-  diferença de ~1 m entre a meia-lua desenhada no vídeo e o modelo FIFA (o que também explica
-  por que `left_arc_bottom` concentra os maiores resíduos nos 12 quadros-chave).
-- **Lacunas temporais:** 8 quadros descartados pelo `camera_motion`
-  (`[26, 27, 124, 125, 139, 140, 1079, 1106]`) não possuem matriz e não puderam ser medidos.
-- **Origem das marcações independentes:** os 68 marcos físicos nos 5 quadros foram lidos
-  diretamente dos pixels brutos em recortes ampliados 4× (sem sobreposição da calibração)
-  por inspeção visual assistida durante esta tarefa; para o aceite humano definitivo da
-  TA-109, recomenda-se repetir a sessão com `validate_calibration.py collect` (e
-  `camera_motion.py --validation`) com cliques manuais independentes do usuário.
+- A orientação pelo Jacobiano (`dx/du > 0`, `dy/dv > 0`, `det(J) > 0` e
+  profundidade projetiva consistente) passou em **12/12** quadros-chave e
+  **1.248/1.248** quadros do `camera_motion`. As sobreposições dos quadros
+  `57, 568, 1191` mostraram a origem `(0,0)` no canto superior esquerdo do campo
+  e as linhas amarelas na orientação esperada.
+- Nas **129** trilhas de pessoas com pelo menos 30 quadros, a janela de **0,5 s**
+  teve mediana **6,5 km/h**, p95 **17,5 km/h**, p99 **22,6 km/h** e máximo
+  **36,5 km/h**. Dos **19.649** passos quadro a quadro, **384 (1,95%)** passaram
+  de **40 km/h**. Cinco desses picos coincidiram com erro de continuidade da
+  câmera de pelo menos **0,15 m**. Nos **1.247** pares consecutivos calibrados,
+  a velocidade aparente do gramado teve mediana **2,63 km/h**, p99 **14,09 km/h**
+  e máximo **35,26 km/h**.
 
 ## Testes
 
