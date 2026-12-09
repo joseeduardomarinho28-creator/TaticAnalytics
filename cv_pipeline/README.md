@@ -634,6 +634,143 @@ $pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
 - **Pule quadros ruins**: se o quadro estiver muito borrado por movimento rápido ou sem 6 referências nítidas, pressione `P` para marcar como `pulado` (retomável depois com `--include-skipped`).
 - **Sempre valide o visual**: confira o alinhamento das linhas amarelas, os rótulos `#número nome` sobre cada ponto clicado e a posição do marcador `(0,0)` antes de pressionar `Enter`.
 
+## Calibração com a câmera em movimento (TA-109)
+
+`src/camera_motion.py` leva a calibração dos quadros-chave (TA-121) a todos os
+quadros. Para cada quadro, casa o cenário fixo (ORB + RANSAC) com os
+quadros-chave anterior e seguinte, compõe `M_ref · inv(H_rc)` e mistura as duas
+estimativas linearmente no tempo. A distorção de lente (um termo radial `k1`) é
+estimada pelas correspondências entre quadros-chave, sem usar cliques, e pode ser
+fixada em `camera_motion.lens_k1`. Jogadores (blobs sobre o gramado), painéis de
+LED dos quadros-chave e a interface do gravador ficam fora das correspondências.
+
+```powershell
+python src/camera_motion.py --video <clipe.mp4> `
+  --calibration "$env:USERPROFILE\.taticanalytics\calibration\teste_partida" `
+  --roi 100,58,1820,1022 --ignore 1510,955,1800,1035 --ignore 1795,860,1824,940
+```
+
+`--roi` e `--ignore` acima valem para a gravação `teste_partida.mp4`. A saída vai
+para `~/.taticanalytics/camera_motion/<clipe>/` (fora do Git): `verification.mp4`
+(linhas do campo e marcador `(0,0)`) e `camera_calibration.json` (matriz,
+correspondências e motivo por quadro, resumo e deriva). As matrizes valem para
+pixels **sem distorção**: leia com `load_camera_calibration(json, video)`, que
+recusa outro vídeo (SHA-256) quando ele é informado, e use `entities_to_metre()`,
+que devolve lista vazia nos quadros sem calibração. Os índices de quadro começam
+em 1; um índice fora do clipe gera erro.
+
+Um quadro fica sem calibração quando:
+
+- nenhum quadro-chave tem correspondências suficientes;
+- os dois discordam, nos pontos do campo visíveis no quadro, em mais de 2 m na
+  mediana ou 4 m no pior ponto (em geral um canto), ou não se sobrepõem no campo;
+- só um quadro-chave serve e ele está a mais de 150 quadros ou tem menos de 100
+  inliers.
+
+Quando um dos lados falha no meio de um trecho misturado, a correção da mistura
+dos quadros vizinhos é desfeita aos poucos, em 25 quadros, sem salto. Os limites
+ficam em `camera_motion` na configuração. Uma fonte única não tem segunda opinião:
+um quadro-chave clicado errado, mas com boas correspondências, passa dentro
+desses limites.
+
+### Medição histórica do PR #173 em `teste_partida.mp4`
+
+Os números abaixo pertencem à implementação anterior às verificações temporais,
+com 12 quadros-chave e k1 = −0,04. Não são uma validação da gravação enviada em
+08/12/2026. O procedimento atual está em [TA-109: sessão e aceite](../docs/camera-motion-ta109.md).
+
+Deriva em quadros calibrados à mão e retirados do conjunto (meta: mediana ≤ 1 m,
+máximo ≤ 2 m), nos pontos clicados e em todos os pontos de referência visíveis.
+O quadro retirado não entra na estimativa de `k1` nem usa a própria calibração
+na detecção:
+
+| Quadros retirados | Cliques: mediana / média / máx. | Visíveis: mediana / média / máx. |
+|---|---|---|
+| Um de cada vez | 0,18 / 0,20 / 0,53 m | 0,11 / 0,14 / 0,88 m |
+| Alternados (posições pares) | 0,17 / 0,19 / 0,49 m | 0,10 / 0,13 / 0,94 m |
+| Alternados (posições ímpares) | 0,19 / 0,21 / 0,53 m | 0,13 / 0,15 / 0,69 m |
+
+Os 1.248 quadros foram calibrados (0 sem calibração). O deslocamento aparente do
+gramado entre quadros consecutivos teve mediana 0,02 m, p99 0,13 m e máximo
+0,33 m (quadros 1106–1107). Nas trocas de quadro-chave o máximo foi 0,04 m.
+
+### Limitações
+
+- Todos os cliques estão da linha do meio para a esquerda. O lado direito é
+  extrapolação, sem medição de deriva reproduzível; confira-o no
+  `verification.mp4`.
+- O primeiro e o último quadro-chave são medidos por extrapolação de um lado só.
+- A lateral inferior é a linha com maior folga (cerca de 0,4 m).
+- O salto de 0,33 m nos quadros 1106–1107 é ruído do estimador: a câmera está
+  parada (o 1106 é quase idêntico ao 1105) e a calibração vai e volta. Um jogador
+  parado ganharia cerca de 10 m/s falsos. A verificação temporal agora rejeita
+  os dois lados de uma transição acima de `max_continuity_metres` (0,20 m por
+  padrão), sem preencher a lacuna. Ainda é necessário repetir essa medição no
+  arquivo original; suavização das trajetórias permanece na TA-64.
+- Obstrução parcial pode passar: num teste forçado com as 450 linhas de cima
+  pretas (quadro 625), o quadro foi aceito com desvio mediano de 0,42 m e máximo
+  de 1,86 m em relação ao quadro íntegro.
+- A exportação do JSON ainda não consome este módulo.
+
+### Verificações e validação independente
+
+A estimação automática da lente compara o erro reprojetado em pixels originais
+em correspondências separadas das usadas para ajustar cada homografia. Uma
+grade 4×4 define quatro partições espaciais determinísticas; em cada rodada,
+três partições ajustam a homografia e a restante avalia o candidato. A divisão
+é feita antes da busca e é igual para todos os valores de `k1`.
+
+Exige pelo menos dois pares completos, com deslocamento mediano de 1% da
+diagonal, no mínimo 30 correspondências de ajuste e 10 de avaliação em cada
+partição. Um par sem as quatro partições válidas é descartado. O erro agregado
+é ponderado pela quantidade de pontos avaliados. O melhor candidato precisa
+melhorar esse erro quadrático médio limitado em pelo menos **0,05 pixel² e 5%**
+em relação a `k1=0`, com melhoria em pelo menos **75% das partições**.
+Um mínimo na extremidade da busca
+(`−0,12` ou `+0,12`) é inconclusivo. Também são inconclusivos mínimos com
+candidatos praticamente empatados: tolerância de `max(0,01 pixel², 1% do melhor
+erro)` abrangendo uma faixa de `k1` maior que 0,04.
+
+Quando esses critérios não são atendidos, o módulo usa **`k1=0` como hipótese**,
+emite um aviso e registra motivo, candidato, erros, ganhos absoluto/relativo e
+quantidade de partições que melhoraram em `lens_estimation`,
+separado do objeto `lens` usado para recarregar as matrizes. Isso não comprova
+ausência de distorção: o aceite continua dependendo de cliques independentes.
+Um `camera_motion.lens_k1` explícito é respeitado, sem estimação automática.
+`score_method=spatial_cross_validation` identifica as métricas novas; valores
+explícitos não recebem esse método. Essa avaliação das correspondências não
+utiliza cliques de validação e não mede a precisão em metros.
+
+Antes de qualquer escrita, os destinos reais `verification.mp4` e
+`camera_calibration.json` são comparados com o vídeo de entrada e entre si.
+Colisões por caminho equivalente, link simbólico ou hard link são rejeitadas.
+`--no-video` verifica apenas o relatório, pois o vídeo de conferência não será
+escrito. A função que abre o gravador também protege o vídeo em chamadas diretas.
+
+Correspondências precisam ser únicas no destino e ter pelo menos 25% de
+inliers, com cobertura geométrica nos dois quadros. Depois da mistura e do
+desvanecimento, a continuidade é medida compensando o movimento da câmera.
+Os dois quadros de uma transição inconsistente ficam sem matriz, pois essa
+medição sozinha não identifica qual deles está errado. Os testes usam as
+estimativas originais, sem propagar rejeições pelo vídeo. Uma fonte única
+propagada precisa de ao menos uma comparação temporal mensurável. A correção
+da mistura não atravessa lacunas sem calibração.
+
+O parâmetro `--validation <pasta-TA-121>` mede os cliques de quadros separados
+contra as matrizes finais. Esses quadros não entram na estimativa da lente nem
+nas referências. Um quadro de validação não pode também ser uma referência;
+os dois manifestos precisam pertencer ao mesmo vídeo. Todos os cliques são
+avaliados, incluindo os rejeitados pelo ajuste da própria imagem de validação.
+Cliques pendentes ou quadros inválidos impedem `meets_error_targets=true`.
+
+`camera_calibration.json` mantém a interface anterior e acrescenta configuração,
+máscaras, metadados, validação independente e intervalos inválidos para revisão.
+Os erros de continuidade incluem transições rejeitadas e valores zero; `null`
+significa ausência de medição. As métricas `drift.*.visible` são comparações
+contra uma matriz ajustada aos cliques do quadro retirado, sem constituir novas
+marcações independentes. O cumprimento das metas numéricas ainda precisa ser
+complementado pela inspeção visual do vídeo.
+
 ## Testes
 
 Os testes criam vídeos e dados sintéticos temporários; nenhum vídeo do projeto

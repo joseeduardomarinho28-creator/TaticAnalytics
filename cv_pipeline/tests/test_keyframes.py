@@ -40,6 +40,7 @@ from keyframes import (
     reliability_issues,
     render_field_map,
     run_session,
+    save_manifest,
     select_keyframe_indices,
     sha256_file,
     sha256_frame,
@@ -177,6 +178,40 @@ class ExtractAndSessionTest(unittest.TestCase):
     WIDTH = 320
     HEIGHT = 180
     FRAME_COUNT = 8
+
+    def test_append_preserves_completed_entries_and_existing_files(self):
+        destination = self.root / "append"
+        path = extract_keyframes(self.video_path, destination, frames=[1, 8])
+        _, manifest = load_manifest(path)
+        manifest["keyframes"][0].update(status="feito", calibration="saved.json")
+        manifest["last_points"] = SAMPLE_POINT_NAMES
+        save_manifest(path, manifest)
+        (destination / "saved.json").write_text("keep calibration", encoding="utf-8")
+        image = destination / manifest["keyframes"][0]["image"]
+        before = image.read_bytes()
+        extract_keyframes(self.video_path, destination, frames=[1, 4, 8], append=True)
+        _, updated = load_manifest(path)
+        self.assertEqual([e["frame_index"] for e in updated["keyframes"]], [1, 4, 8])
+        self.assertEqual(updated["keyframes"][0], manifest["keyframes"][0])
+        self.assertEqual(updated["last_points"], SAMPLE_POINT_NAMES)
+        self.assertEqual(image.read_bytes(), before)
+        self.assertEqual((destination / "saved.json").read_text(), "keep calibration")
+        saved = path.read_bytes()
+        extract_keyframes(self.video_path, destination, frames=[1, 4], append=True)
+        self.assertEqual(path.read_bytes(), saved)
+
+    def test_append_refuses_another_video_and_force(self):
+        destination = self.root / "append-wrong"
+        path = extract_keyframes(self.video_path, destination, frames=[1])
+        _, manifest = load_manifest(path)
+        manifest["video"]["sha256"] = "wrong"
+        save_manifest(path, manifest)
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "outro vídeo"):
+            extract_keyframes(self.video_path, destination, frames=[4], append=True)
+        self.assertEqual(path.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "--force"):
+            extract_keyframes(self.video_path, destination, frames=[4], append=True, force=True)
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()

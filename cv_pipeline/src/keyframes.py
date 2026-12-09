@@ -378,16 +378,28 @@ def extract_keyframes(
     interval: int | None = None,
     frames: Sequence[int] | None = None,
     force: bool = False,
+    append: bool = False,
     prompt_fn: Callable[[str], str] = input,
 ) -> Path:
     """Extract selected keyframes as lossless PNGs and write ``manifest.json``."""
+    if force and append:
+        raise ValueError("--force e --append não podem ser usados juntos")
     metadata = inspect_video(video_path)
     indices = select_keyframe_indices(
         metadata.reported_frame_count, count=count, interval=interval, frames=frames
     )
     destination = Path(output_dir).expanduser() if output_dir else default_output_dir(metadata.path)
     manifest_path = destination / MANIFEST_FILENAME
-    if manifest_path.exists():
+    existing = None
+    if manifest_path.exists() and append:
+        _, existing = load_manifest(manifest_path)
+        if existing["video"]["sha256"] != sha256_file(metadata.path):
+            raise ValueError("Não é possível acrescentar quadros de outro vídeo")
+        previous = {entry["frame_index"] for entry in existing["keyframes"]}
+        indices = [index for index in indices if index not in previous]
+        if not indices:
+            return manifest_path
+    elif manifest_path.exists():
         if not force:
             raise FileExistsError(
                 f"Já existe um manifesto em {manifest_path}. "
@@ -395,9 +407,10 @@ def extract_keyframes(
                 "ou informe outra pasta em --output."
             )
         try:
-            _, existing = load_manifest(manifest_path)
+            _, old_manifest = load_manifest(manifest_path)
             print(
-                f"AVISO: manifesto existente em {manifest_path}: {format_status_summary(existing)}"
+                f"AVISO: manifesto existente em {manifest_path}: "
+                f"{format_status_summary(old_manifest)}"
             )
         except ValueError as err:
             print(f"AVISO: manifesto existente parece corrompido ({err}).")
@@ -467,6 +480,15 @@ def extract_keyframes(
         "last_points": [],
         "keyframes": entries,
     }
+    if existing is not None:
+        manifest = existing
+        manifest["keyframes"] = sorted(
+            existing["keyframes"] + entries, key=lambda entry: entry["frame_index"]
+        )
+        manifest["selection"] = {
+            "mode": "frames",
+            "value": [entry["frame_index"] for entry in manifest["keyframes"]],
+        }
     save_manifest(manifest_path, manifest)
     return manifest_path
 
@@ -1180,6 +1202,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Sobrescrever manifesto existente (faz backup automático e exige confirmação)",
     )
+    extract.add_argument(
+        "--append",
+        action="store_true",
+        help="Acrescentar quadros do mesmo vídeo, preservando imagens e calibrações existentes",
+    )
 
     calib = sub.add_parser("calibrate", help="Inicia ou retoma sessão interativa de calibração")
     calib.add_argument("target", help="Pasta do clipe ou caminho para o manifest.json")
@@ -1225,6 +1252,7 @@ def main(argv: list[str] | None = None) -> int:
                 interval=args.interval,
                 frames=args.frames,
                 force=args.force,
+                append=args.append,
             )
             _, manifest = load_manifest(manifest_path)
             print(f"Manifesto criado em: {manifest_path}")
