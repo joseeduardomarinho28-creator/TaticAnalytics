@@ -267,7 +267,7 @@ class TrackVideoTest(unittest.TestCase):
         )
         tracks, had_none = self._extract(mixed, state, mask=mask)
         self.assertFalse(had_none)
-        self.assertEqual([5, 7], [t.track_id for t in tracks])
+        self.assertEqual([5, 0], [t.track_id for t in tracks])  # the ball is always id 0
         self.assertEqual(1, state.seen_counts[5])
 
     def test_consecutive_confirmation_and_confirmed_only_rendering(self) -> None:
@@ -311,7 +311,7 @@ class TrackVideoTest(unittest.TestCase):
         self.assertEqual(0, int(blank.sum()))
         self.assertGreater(int(drawn_c[50:101, 40:91].sum()), 0)
 
-    def test_tracks_majority_class_and_reports_mixed_class_ids(self) -> None:
+    def test_ball_never_shares_a_tracker_id_with_a_person(self) -> None:
         responses = [
             _boxes([[20, 30, 50, 90]], [32], [0.8], [1.0]),
             _boxes([[20, 30, 50, 90]], [0], [0.8], [1.0]),
@@ -325,7 +325,7 @@ class TrackVideoTest(unittest.TestCase):
                 config=PipelineConfig(tracking=TrackingConfig(min_confirmed_frames=2)),
             )
             self.assertEqual(
-                (1, "person", {"person": 1}),
+                (0, "sports ball", {"sports ball": 1, "person": 1}),
                 (
                     summary.mixed_class_ids,
                     summary.tracks[0].class_name,
@@ -974,7 +974,7 @@ class TrackVideoTest(unittest.TestCase):
                 summary_json=summary_path,
             )
             self.assertEqual([0, 1, 2, 3], detector.calls[0]["classes"])
-            self.assertEqual([1, 4, 5, 6], [t.track_id for t in summary.tracks])
+            self.assertEqual([0, 4, 5, 6], [t.track_id for t in summary.tracks])
             expected_by_class = {"ball": 1, "goalkeeper": 1, "player": 1, "referee": 1}
             self.assertEqual(expected_by_class, summary.unique_ids_by_class)
             self.assertEqual(expected_by_class, summary.confirmed_ids_by_class)
@@ -1094,7 +1094,7 @@ class TrackVideoTest(unittest.TestCase):
         )
         tracks, had_none = self._extract(result, state, mask=mask)
         self.assertFalse(had_none)
-        self.assertEqual([1], [t.track_id for t in tracks])
+        self.assertEqual([0], [t.track_id for t in tracks])
         self.assertEqual("ball", tracks[0].detection.class_name)
 
         # Confirmed football tracks convert through models.Track.to_observation with proper anchors.
@@ -1116,7 +1116,7 @@ class TrackVideoTest(unittest.TestCase):
         confirmed_tracks, _ = self._extract(usable_result, conv_state, frame=1, min_c=1)
         scale = np.diag([0.1, 0.1, 1.0])
         expected_obs = {
-            10: ("ball", 2.0, 3.0),
+            0: ("ball", 2.0, 3.0),
             11: ("player", 5.0, 6.0),
             12: ("player", 8.0, 6.0),
             13: ("referee", 11.0, 6.0),
@@ -1142,9 +1142,9 @@ class TrackVideoTest(unittest.TestCase):
         self.assertGreater(int(annotated[20:61, 100:121].sum()), 0)
 
         # Majority class keeps person and ball separated when person sub-labels split.
-        # Track 1: 2 ball vs 3 person (1 player + 1 goalkeeper + 1 referee) -> person ('player').
+        # Ball boxes always become id 0, whatever tracker id they came with.
+        # Track 1: 1 player + 1 goalkeeper + 1 referee -> 'player'.
         # Track 2: 1 player + 2 goalkeeper -> 'goalkeeper'.
-        # Track 3: 3 ball + 1 player -> 'ball'.
         responses = [
             _boxes(
                 [[10, 10, 30, 50], [50, 10, 70, 50], [90, 10, 110, 30]],
@@ -1181,8 +1181,8 @@ class TrackVideoTest(unittest.TestCase):
                 config=PipelineConfig(tracking=TrackingConfig(min_confirmed_frames=2)),
             )
             by_id = {t.track_id: t.class_name for t in summary.tracks}
-            self.assertEqual({1: "player", 2: "goalkeeper", 3: "ball"}, by_id)
-            self.assertEqual(3, summary.mixed_class_ids)
+            self.assertEqual({0: "ball", 1: "player", 2: "goalkeeper", 3: "player"}, by_id)
+            self.assertEqual(2, summary.mixed_class_ids)
 
     def test_rejects_impossible_json_and_output_destinations_before_processing(self) -> None:
         with tempfile.TemporaryDirectory() as d:

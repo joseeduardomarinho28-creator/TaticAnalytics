@@ -731,7 +731,7 @@ class ClassifyVideoAndCLITest(unittest.TestCase):
             self.assertIn(by_id[2].team_id, (1, 2))
             self.assertNotEqual(by_id[1].team_id, by_id[2].team_id)
             self.assertIsNone(by_id[3].team_id)  # referee
-            self.assertIsNone(by_id[4].team_id)  # ball
+            self.assertIsNone(by_id[0].team_id)  # ball, always id 0
 
             payload = json.loads(summary_path.read_text(encoding="utf-8"))
             self.assertEqual(1, payload["confirmed_by_team"]["team_1"])
