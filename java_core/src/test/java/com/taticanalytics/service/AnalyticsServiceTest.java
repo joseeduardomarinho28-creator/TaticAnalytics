@@ -207,31 +207,37 @@ public class AnalyticsServiceTest {
     public void shouldCalculatePossessionTimePerPlayer() {
         List<FrameData> frames = new ArrayList<>();
 
-        // Frame 1: Ball is at X=10. Player 1 is at X=10.5. Player 2 is at X=14.0.
-        // Player 1 is closer (0.5m distance vs 4.0m).
+        // Frame 1 & 2: Player 1 holds the ball for 0.5 s (meets the default confirmation time)
+        // and keeps it until frame 3, when Player 2 takes over for 1 frame (not enough to confirm).
         FrameData frame1 = new FrameData(1, 0.0);
         frame1.addEntity(new Ball(1, 10.0, 10.0));
         frame1.addEntity(new Player(1, 10.5, 10.0, 10));
         frame1.addEntity(new Player(2, 14.0, 10.0, 10));
         frames.add(frame1);
 
-        FrameData frame2 = new FrameData(2, 1.0);
+        FrameData frame2 = new FrameData(2, 0.5);
         frame2.addEntity(new Ball(1, 10.0, 10.0));
-        frame2.addEntity(new Player(1, 13.0, 10.0, 10));
-        frame2.addEntity(new Player(2, 10.5, 10.0, 10));
+        frame2.addEntity(new Player(1, 10.5, 10.0, 10));
+        frame2.addEntity(new Player(2, 14.0, 10.0, 10));
         frames.add(frame2);
+
+        FrameData frame3 = new FrameData(3, 1.0);
+        frame3.addEntity(new Ball(1, 10.0, 10.0));
+        frame3.addEntity(new Player(1, 13.0, 10.0, 10));
+        frame3.addEntity(new Player(2, 10.5, 10.0, 10));
+        frames.add(frame3);
 
         AnalyticsService service = new AnalyticsService();
 
         // Pass a strict possession radius of 1.5 meters.
         Map<Integer, Double> possessionMap = service.calculatePossessionTimePerPlayer(frames, 1.5);
 
-        // Player 1 had the ball for the 1.0s interval between frame 1 and 2.
+        // Player 1 had the ball for the 1.0s span from frame 1 to frame 3.
         assertEquals(1.0, possessionMap.get(1), 0.001);
 
         // LEARNING NOTE: `getOrDefault(key, default_value)`
         // This is exactly like Python's `dictionary.get(key, default)`.
-        // If Player 2 never touched the ball, they won't even exist in the map as a key.
+        // If Player 2 never confirmed possession, they won't even exist in the map as a key.
         // Calling `.get(2)` would return `null`. `getOrDefault` safely returns 0.0 instead, 
         // preventing a NullPointerException when JUnit tries to compare it.
         assertEquals(0.0, possessionMap.getOrDefault(2, 0.0), 0.001);
@@ -248,17 +254,23 @@ public class AnalyticsServiceTest {
         frame1.addEntity(new Player(2, 14.0, 10.0, 20));
         frames.add(frame1);
 
-        FrameData frame2 = new FrameData(2, 2.0);
+        FrameData frame2 = new FrameData(2, 1.0);
         frame2.addEntity(new Ball(1, 10.0, 10.0));
-        frame2.addEntity(new Player(1, 13.0, 10.0, 10));
-        frame2.addEntity(new Player(2, 10.5, 10.0, 20));
+        frame2.addEntity(new Player(1, 10.5, 10.0, 10));
+        frame2.addEntity(new Player(2, 14.0, 10.0, 20));
         frames.add(frame2);
 
-        FrameData frame3 = new FrameData(3, 5.0);
+        FrameData frame3 = new FrameData(3, 2.0);
         frame3.addEntity(new Ball(1, 10.0, 10.0));
         frame3.addEntity(new Player(1, 13.0, 10.0, 10));
         frame3.addEntity(new Player(2, 10.5, 10.0, 20));
         frames.add(frame3);
+
+        FrameData frame4 = new FrameData(4, 5.0);
+        frame4.addEntity(new Ball(1, 10.0, 10.0));
+        frame4.addEntity(new Player(1, 13.0, 10.0, 10));
+        frame4.addEntity(new Player(2, 10.5, 10.0, 20));
+        frames.add(frame4);
 
         AnalyticsService service = new AnalyticsService();
         Map<Integer, Double> teamPossession = service.calculatePossessionTimePerTeam(frames, 1.5);
@@ -279,11 +291,17 @@ public class AnalyticsServiceTest {
         frame1.addEntity(new Player(2, 14.0, 10.0, 10));
         frames.add(frame1);
 
-        FrameData frame2 = new FrameData(2, 1.0);
+        FrameData frame2 = new FrameData(2, 0.5);
         frame2.addEntity(new Ball(1, 10.0, 10.0));
-        frame2.addEntity(new Player(1, 13.0, 10.0, 10));
-        frame2.addEntity(new Player(2, 10.5, 10.0, 10));
+        frame2.addEntity(new Player(1, 10.5, 10.0, 10));
+        frame2.addEntity(new Player(2, 14.0, 10.0, 10));
         frames.add(frame2);
+
+        FrameData frame3 = new FrameData(3, 1.0);
+        frame3.addEntity(new Ball(1, 10.0, 10.0));
+        frame3.addEntity(new Player(1, 13.0, 10.0, 10));
+        frame3.addEntity(new Player(2, 10.5, 10.0, 10));
+        frames.add(frame3);
 
         AnalyticsService service = new AnalyticsService();
 
@@ -308,17 +326,23 @@ public class AnalyticsServiceTest {
         frame1.addEntity(new Player(2, 14.0, 10.0, 20));
         frames.add(frame1);
 
-        FrameData frame2 = new FrameData(2, 2.0);
+        FrameData frame2 = new FrameData(2, 1.0);
         frame2.addEntity(new Ball(1, 10.0, 10.0));
-        frame2.addEntity(new Player(1, 13.0, 10.0, 10));
-        frame2.addEntity(new Player(2, 10.5, 10.0, 20));
+        frame2.addEntity(new Player(1, 10.5, 10.0, 10));
+        frame2.addEntity(new Player(2, 14.0, 10.0, 20));
         frames.add(frame2);
 
-        FrameData frame3 = new FrameData(3, 5.0);
+        FrameData frame3 = new FrameData(3, 2.0);
         frame3.addEntity(new Ball(1, 10.0, 10.0));
         frame3.addEntity(new Player(1, 13.0, 10.0, 10));
         frame3.addEntity(new Player(2, 10.5, 10.0, 20));
         frames.add(frame3);
+
+        FrameData frame4 = new FrameData(4, 5.0);
+        frame4.addEntity(new Ball(1, 10.0, 10.0));
+        frame4.addEntity(new Player(1, 13.0, 10.0, 10));
+        frame4.addEntity(new Player(2, 10.5, 10.0, 20));
+        frames.add(frame4);
 
         AnalyticsService service = new AnalyticsService();
 

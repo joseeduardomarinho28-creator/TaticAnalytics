@@ -4,6 +4,7 @@ import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -43,6 +44,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableView;
 import javafx.scene.layout.Pane;
+import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,7 +53,9 @@ import org.junit.jupiter.api.io.TempDir;
 class PanelNavigationIT {
     private static final String BACKEND_PROPERTY = "panelNavigation.test.backend.url";
     private static final String MATCH_ID = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
-    private static final String MATCH_LABEL = text("match.uploaded", MATCH_ID);
+    private static final String MATCH_NAME = "ta120-partida.json";
+    private static final String MATCH_LABEL = text("match.uploaded", MATCH_NAME);
+    private static final String MATCH_CODE = text("match.code", MATCH_ID);
     private static final String EXPIRED = text("match.unavailable");
     private static final Duration WAIT = Duration.ofSeconds(10);
 
@@ -180,7 +184,7 @@ class PanelNavigationIT {
 
         // 2. Uploaded match: matchId propagated to both routes, 503 local retry, cancellation on back, and 404.
         fx(() -> {
-            scenes.showDashboard(MATCH_ID);
+            scenes.showDashboard(MATCH_ID, MATCH_NAME);
             return null;
         });
         await("uploaded home", () -> playerIds().equals(List.of(81)));
@@ -197,6 +201,8 @@ class PanelNavigationIT {
                 && possessionPlayerIds().equals(List.of(81)));
         fx(() -> {
             assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertNotNull(label("#matchLabel").getTooltip());
+            assertEquals(MATCH_CODE, label("#matchLabel").getTooltip().getText());
             assertTrue(button("#sampleButton").isVisible());
             QueryStateEvidence.capture(stage.getScene(), "ta120-player-possession-uploaded");
             return null;
@@ -260,7 +266,7 @@ class PanelNavigationIT {
 
         // 2. Uploaded match: matchId propagated, 503 local retry, cancellation on back, and 404 recovery.
         fx(() -> {
-            scenes.showDashboard(MATCH_ID);
+            scenes.showDashboard(MATCH_ID, MATCH_NAME);
             return null;
         });
         await("uploaded home for team possession", () -> playerIds().equals(List.of(81)));
@@ -277,6 +283,8 @@ class PanelNavigationIT {
                 && "25,0%".equals(label("#team1PercentageLabel").getText()));
         fx(() -> {
             assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertNotNull(label("#matchLabel").getTooltip());
+            assertEquals(MATCH_CODE, label("#matchLabel").getTooltip().getText());
             assertTrue(button("#sampleButton").isVisible());
             QueryStateEvidence.capture(stage.getScene(), "ta120-team-possession-uploaded");
             return null;
@@ -337,7 +345,7 @@ class PanelNavigationIT {
 
         // 2. Uploaded match: both /players and /player/{id}/stats use matchId, local 503 retry, cancel on back, 404.
         fx(() -> {
-            scenes.showDashboard(MATCH_ID);
+            scenes.showDashboard(MATCH_ID, MATCH_NAME);
             return null;
         });
         await("uploaded home for ranking", () -> playerIds().equals(List.of(81)));
@@ -354,6 +362,8 @@ class PanelNavigationIT {
                 && rankingPlayerIds().equals(List.of(81)));
         fx(() -> {
             assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertNotNull(label("#matchLabel").getTooltip());
+            assertEquals(MATCH_LABEL + "\n" + MATCH_CODE, label("#matchLabel").getTooltip().getText());
             assertTrue(button("#sampleButton").isVisible());
             QueryStateEvidence.capture(stage.getScene(), "ta120-ranking-uploaded");
             return null;
@@ -453,9 +463,9 @@ class PanelNavigationIT {
 
         // Upload synthetic match and verify all three panels show uploaded match data.
         String uploadedId = client.uploadMatch(file, (bytes, total) -> { });
-        String uploadedLabel = text("match.uploaded", uploadedId);
+        String uploadedLabel = text("match.uploaded", "ta120-live-match.json");
         fx(() -> {
-            scenes.showDashboard(uploadedId);
+            scenes.showDashboard(uploadedId, "ta120-live-match.json");
             return null;
         });
         await("live uploaded home", () -> playerIds().equals(List.of(81, 82)));
@@ -586,7 +596,41 @@ class PanelNavigationIT {
                 return null;
             });
             expired.set(false);
+            if (size[0] == 320 && size[1] == 240) {
+                verifyLongRankingFilename(scenes);
+            }
         }
+    }
+
+    private void verifyLongRankingFilename(SceneManager scenes) throws Exception {
+        double shortNameHeight = openRankingAndMeasurePanel(scenes, MATCH_NAME);
+        String longFilename = "camp-futebol-".repeat(20) + ".json";
+        assertEquals(shortNameHeight, openRankingAndMeasurePanel(scenes, longFilename), 0.5,
+                "The 320x240 ranking panel should keep its height with a long match name");
+        fx(() -> {
+            Label match = label("#matchLabel");
+            String fullLabel = text("match.uploaded", longFilename);
+            assertTrue(((Text) match.lookup(".text")).getText().endsWith(match.getEllipsisString()));
+            assertEquals(fullLabel, match.getAccessibleText());
+            assertEquals(fullLabel + "\n" + MATCH_CODE, match.getTooltip().getText());
+            return null;
+        });
+    }
+
+    private double openRankingAndMeasurePanel(SceneManager scenes, String filename) throws Exception {
+        fx(() -> {
+            scenes.showDashboard(MATCH_ID, filename);
+            scenes.showDistanceRanking();
+            return null;
+        });
+        await("ranking results in a 320x240 scene", () -> state("#rankingState") == DataStateView.State.CONTENT);
+        return fx(() -> {
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            assertEquals(320, stage.getScene().getWidth(), 1);
+            assertEquals(240, stage.getScene().getHeight(), 1);
+            return ((ScrollPane) stage.getScene().lookup("#root")).getHeight();
+        });
     }
 
     private SceneManager openStage(AnalyticsApiClient client, int width, int height) throws Exception {

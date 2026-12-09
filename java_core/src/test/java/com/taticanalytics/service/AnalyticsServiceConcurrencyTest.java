@@ -50,8 +50,8 @@ class AnalyticsServiceConcurrencyTest {
             releaseFirst.countDown();
             assertEquals(Map.of(3, 1.0), first.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
 
-            assertEquals(List.of(new PossessionChangeEvent(1, 0.0, null, 3, 1)), firstTimeline.getEvents());
-            assertEquals(List.of(new PossessionChangeEvent(1, 0.0, null, 7, 1)), secondTimeline.getEvents());
+            assertEquals(List.of(new PossessionChangeEvent(2, 1.0, null, 3, 1)), firstTimeline.getEvents());
+            assertEquals(List.of(new PossessionChangeEvent(2, 2.0, null, 7, 1)), secondTimeline.getEvents());
         } finally {
             releaseFirst.countDown();
             worker.shutdownNow();

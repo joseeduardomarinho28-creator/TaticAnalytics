@@ -3,6 +3,8 @@ package com.taticanalytics.frontend.controller;
 import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -29,12 +31,15 @@ import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.application.Platform;
+import javafx.event.Event;
 import javafx.geometry.Bounds;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.Pane;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
@@ -42,7 +47,9 @@ import org.junit.jupiter.api.Test;
 /** Run alone on a graphical desktop. The Core API is stubbed on loopback. */
 class DashboardNavigationIT {
     private static final String MATCH_ID = "d397f39a-cf9c-4f65-b376-96ce5d0bbfc8";
-    private static final String MATCH_LABEL = text("match.uploaded", MATCH_ID);
+    private static final String MATCH_NAME = "final-campeonato-sub20.json";
+    private static final String MATCH_LABEL = text("match.uploaded", MATCH_NAME);
+    private static final String MATCH_CODE = text("match.code", MATCH_ID);
     private static final String EXPIRED = text("match.unavailable");
     private static final String HOME_MESSAGE = "#playersState .data-state-message";
     private static final Duration WAIT = Duration.ofSeconds(10);
@@ -107,12 +114,12 @@ class DashboardNavigationIT {
                     return client;
                 }
             };
-            manager.showDashboard(MATCH_ID);
+            manager.showDashboard(MATCH_ID, MATCH_NAME);
             return manager;
         });
         await(() -> playerIds().equals(List.of(81)));
         fx(() -> {
-            assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertUploadedMatchLabel();
             assertSame(players(), stage.getScene().getFocusOwner());
             assertFullLabel("#matchLabel", 0);
             expired.set(true);
@@ -122,14 +129,17 @@ class DashboardNavigationIT {
         });
         await(() -> expiredPanel("#statsState") && expiredPanel("#heatmapDataState"));
         fx(() -> {
-            assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+            assertUploadedMatchLabel();
             button("#sampleButton").fire();
             return null;
         });
         await(() -> text("match.sample").equals(label("#matchLabel").getText())
                 && playerIds().equals(List.of(17)));
         fx(() -> {
-            scenes.showDashboard(MATCH_ID);
+            assertNull(label("#matchLabel").getTooltip());
+            assertNull(label("#matchLabel").getAccessibleHelp());
+            assertFalse(label("#matchCodeLabel").isVisible());
+            scenes.showDashboard(MATCH_ID, MATCH_NAME);
             return null;
         });
         await(() -> label(HOME_MESSAGE).getText().startsWith(EXPIRED));
@@ -148,6 +158,13 @@ class DashboardNavigationIT {
                 && playerIds().equals(List.of(17)));
         if (width == 320 && height == 240) {
             verifyRetryAtSmallestSize(scenes);
+            fx(() -> {
+                assertMatchCodeReachable(MATCH_ID);
+                String otherMatchId = "b34722d3-4934-400f-a131-a8b46e656bde";
+                scenes.showDashboard(otherMatchId, MATCH_NAME);
+                assertMatchCodeReachable(otherMatchId);
+                return null;
+            });
         }
         fx(() -> {
             stage.close();
@@ -161,7 +178,7 @@ class DashboardNavigationIT {
         expired.set(false);
         unavailable.set(true);
         fx(() -> {
-            scenes.showDashboard(MATCH_ID);
+            scenes.showDashboard(MATCH_ID, MATCH_NAME);
             return null;
         });
         String failure = ApiErrorTranslator.userMessage(ApiClientException.httpError(null, 503, null, "{}"));
@@ -190,6 +207,26 @@ class DashboardNavigationIT {
             assertSame(players(), stage.getScene().getFocusOwner());
             return null;
         });
+    }
+
+    private void assertUploadedMatchLabel() {
+        Label match = label("#matchLabel");
+        assertEquals(MATCH_LABEL, match.getText());
+        assertNotNull(match.getTooltip());
+        assertEquals(MATCH_CODE, match.getTooltip().getText());
+        assertEquals(MATCH_CODE, match.getAccessibleHelp());
+    }
+
+    private void assertMatchCodeReachable(String matchId) {
+        Button navigation = button("#playerPossessionButton");
+        navigation.requestFocus();
+        Event.fireEvent(navigation, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB,
+                true, false, false, false));
+        Label code = label("#matchCodeLabel");
+        assertSame(code, stage.getScene().getFocusOwner());
+        assertEquals(MATCH_LABEL, label("#matchLabel").getText());
+        assertEquals(text("match.code", matchId), code.getText());
+        assertFullLabel("#matchCodeLabel", 0);
     }
 
     private boolean expiredPanel(String selector) {

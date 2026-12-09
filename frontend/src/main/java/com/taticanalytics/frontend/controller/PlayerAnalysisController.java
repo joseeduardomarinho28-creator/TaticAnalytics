@@ -52,8 +52,13 @@ public class PlayerAnalysisController {
     }
 
     public void configure(SceneManager sceneManager, int playerId, List<TrackedEntitySummary> players, String matchId) {
+        configure(sceneManager, playerId, players, matchId, null);
+    }
+
+    public void configure(SceneManager sceneManager, int playerId, List<TrackedEntitySummary> players,
+            String matchId, String matchName) {
         this.sceneManager = sceneManager;
-        matchLabel.setText(HomeController.formatMatch(matchId));
+        HomeController.applyMatchLabel(matchLabel, matchId, matchName);
         sampleButton.setVisible(matchId != null);
         List<TrackedEntitySummary> availablePlayers = players == null ? List.of() : List.copyOf(players);
         Supplier<AnalyticsApiClient> matchClient = () -> sceneManager.apiClient().forMatch(matchId);

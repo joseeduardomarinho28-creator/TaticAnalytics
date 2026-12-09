@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -64,10 +65,11 @@ public class MatchUploadController {
     private SceneManager sceneManager;
     private ObservableValue<Boolean> showing;
     private Function<Window, File> fileDialog = window -> createFileChooser().showOpenDialog(window);
-    private Consumer<String> onMatchUploaded = this::openDashboard;
+    private BiConsumer<String, String> onMatchUploaded = this::openDashboard;
     private UnaryOperator<UploadProgress> progressDecorator = UnaryOperator.identity();
     private Path selectedFile;
     private String confirmedMatchId;
+    private String confirmedMatchName;
     private Task<String> pendingUpload;
     private long uploadVersion;
 
@@ -99,7 +101,8 @@ public class MatchUploadController {
      * after the screen shows the result. Uploads cancelled or abandoned with the screen never call it.
      */
     public void setOnMatchUploaded(Consumer<String> onMatchUploaded) {
-        this.onMatchUploaded = Objects.requireNonNull(onMatchUploaded, "onMatchUploaded");
+        Objects.requireNonNull(onMatchUploaded, "onMatchUploaded");
+        this.onMatchUploaded = (matchId, fileName) -> onMatchUploaded.accept(matchId);
     }
 
     void setFileDialog(Function<Window, File> fileDialog) {
@@ -129,6 +132,7 @@ public class MatchUploadController {
             return;
         }
         confirmedMatchId = null;
+        confirmedMatchName = null;
         dashboardButton.setVisible(false);
         selectedFile = file.toPath();
         fileLabel.setText(file.getName());
@@ -142,6 +146,7 @@ public class MatchUploadController {
             return;
         }
         Path file = selectedFile;
+        String fileName = fileNameOf(file);
         SceneManager manager = sceneManager;
         long version = ++uploadVersion;
         UploadProgress progress = progressDecorator.apply(progressFor(version));
@@ -159,7 +164,7 @@ public class MatchUploadController {
         // The client validates size and format before it sends any request.
         pendingUpload = ApiTasks.submit(
                 () -> manager.apiClient().uploadMatch(file, progress),
-                matchId -> showSuccess(version, matchId),
+                matchId -> showSuccess(version, matchId, fileName),
                 error -> showFailure(version, error));
     }
 
@@ -185,16 +190,17 @@ public class MatchUploadController {
     @FXML
     private void handleOpenDashboard() {
         if (confirmedMatchId != null) {
-            openDashboard(confirmedMatchId);
+            openDashboard(confirmedMatchId, confirmedMatchName);
         }
     }
 
-    private void openDashboard(String matchId) {
+    private void openDashboard(String matchId, String fileName) {
         try {
-            sceneManager.showDashboard(matchId);
+            sceneManager.showDashboard(matchId, fileName);
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the uploaded match dashboard.", error);
             confirmedMatchId = matchId;
+            confirmedMatchName = fileName;
             dashboardButton.setVisible(true);
             statusLabel.setText(text("upload.dashboard.error", matchId));
         }
@@ -235,7 +241,7 @@ public class MatchUploadController {
                 String.format(PT_BR, "%.1f", bytes / MIB), String.format(PT_BR, "%.1f", total / MIB));
     }
 
-    private void showSuccess(long version, String matchId) {
+    private void showSuccess(long version, String matchId, String fileName) {
         if (version != uploadVersion || pendingUpload == null) {
             return;
         }
@@ -245,7 +251,12 @@ public class MatchUploadController {
         fileLabel.setText(text("upload.noFile"));
         showIdle();
         statusLabel.setText(text("upload.success", matchId));
-        onMatchUploaded.accept(matchId);
+        onMatchUploaded.accept(matchId, fileName);
+    }
+
+    private static String fileNameOf(Path file) {
+        Path name = file.getFileName();
+        return name == null ? file.toString() : name.toString();
     }
 
     private void showFailure(long version, Throwable error) {

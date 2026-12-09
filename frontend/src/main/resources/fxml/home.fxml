@@ -10,6 +10,7 @@
 <?import javafx.scene.layout.VBox?>
 
 <ScrollPane fx:id="root" fitToWidth="true" fitToHeight="true" prefHeight="600.0" prefWidth="800.0"
+            stylesheets="@home.css"
             style="-fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0;"
             xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.taticanalytics.frontend.controller.HomeController">
@@ -20,8 +21,13 @@
             </padding>
             <Label text="%home.title" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
                    style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
-            <Label fx:id="matchLabel" text="%match.sample" maxWidth="440.0" wrapText="true"
-                   textAlignment="CENTER" minHeight="-Infinity"/>
+            <VBox alignment="CENTER" spacing="4.0" minHeight="-Infinity">
+                <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" maxWidth="440.0" wrapText="true"
+                       textAlignment="CENTER" minHeight="-Infinity" styleClass="match-identifier"/>
+                <Label fx:id="matchCodeLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
+                       minHeight="-Infinity" focusTraversable="true" visible="false"
+                       styleClass="match-identifier"/>
+            </VBox>
             <FlowPane fx:id="panelNavigation" alignment="CENTER" hgap="8.0" vgap="8.0"
                       prefWrapLength="440.0" minHeight="-Infinity">
                 <Button fx:id="playerPossessionButton" text="%playerPossession.title"

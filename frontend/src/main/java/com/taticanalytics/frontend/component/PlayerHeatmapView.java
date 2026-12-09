@@ -11,11 +11,10 @@ import java.text.NumberFormat;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
-import java.util.stream.IntStream;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
-import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.client.ApiClientException;
+import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.HeatmapGrid;
 
@@ -23,14 +22,14 @@ import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ObservableValue;
-import javafx.collections.FXCollections;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
+import javafx.scene.Node;
 import javafx.scene.Scene;
-import javafx.scene.control.Button;
-import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
 import javafx.scene.layout.Region;
@@ -41,7 +40,7 @@ import javafx.scene.paint.Stop;
 import javafx.stage.Window;
 
 /**
- * A responsive football pitch with the selected player's heatmap and grid resolution controls.
+ * A responsive football pitch with the selected player's heatmap and map detail level controls.
  *
  * <p>Create it from code on the JavaFX Application Thread, add it to a layout (it has no padding of
  * its own) and select a player:
@@ -55,8 +54,8 @@ import javafx.stage.Window;
  * <p>Requests only run while the view belongs to a scene in a showing window. Detaching the view,
  * replacing the scene root or closing the window cancels the pending request and discards its
  * result; the host does not need to clear the selection. When the view is shown again, an
- * interrupted or deferred load starts over with the current player and resolution. A load that had
- * already finished is kept without a new request.
+ * interrupted or deferred load starts over with the current player and detail level. A load that
+ * had already finished is kept without a new request.
  *
  * <p>The window tests are opt-in and need a JavaFX-capable desktop. From the repository root:
  * {@code mvn -f frontend/pom.xml "-Dtest=PlayerHeatmapViewIT" test}. Add
@@ -65,18 +64,40 @@ import javafx.stage.Window;
  * to save snapshots from the loopback test.
  */
 public final class PlayerHeatmapView extends VBox {
-    private static final int MAX_GRID_SIZE = 100;
     private static final Locale PORTUGUESE = Locale.forLanguageTag("pt-BR");
     private static final String NO_PLAYER = text("heatmap.noPlayer");
+
+    /** Preset grid resolutions exposed as understandable detail levels. */
+    public enum DetailLevel {
+        ZONES(4, 6),
+        MEDIUM(10, 15),
+        DETAILED(20, 30);
+
+        private final int rows;
+        private final int cols;
+
+        DetailLevel(int rows, int cols) {
+            this.rows = rows;
+            this.cols = cols;
+        }
+
+        public int rows() {
+            return rows;
+        }
+
+        public int cols() {
+            return cols;
+        }
+    }
 
     @FXML
     private FieldCanvas field;
     @FXML
-    private ComboBox<Integer> rows;
+    private ToggleButton detailZones;
     @FXML
-    private ComboBox<Integer> cols;
+    private ToggleButton detailMedium;
     @FXML
-    private Button refresh;
+    private ToggleButton detailDetailed;
     @FXML
     private Label status;
     @FXML
@@ -88,6 +109,7 @@ public final class PlayerHeatmapView extends VBox {
     @FXML
     private Label maximum;
 
+    private final ToggleGroup detailGroup = new ToggleGroup();
     private Supplier<AnalyticsApiClient> client;
     private final BooleanProperty hasScale = new SimpleBooleanProperty();
     private final ObservableValue<Boolean> showing = sceneProperty()
@@ -95,6 +117,7 @@ public final class PlayerHeatmapView extends VBox {
             .flatMap(Window::showingProperty)
             .orElse(false);
 
+    private DetailLevel detailLevel = DetailLevel.MEDIUM;
     private Integer playerId;
     private Task<HeatmapLayer> pending;
     private long requestVersion;
@@ -128,13 +151,35 @@ public final class PlayerHeatmapView extends VBox {
         this.client = Objects.requireNonNull(client, "client");
     }
 
+    public DetailLevel getDetailLevel() {
+        return detailLevel;
+    }
+
+    /** Selects a detail level and reloads immediately when it changes. */
+    public void setDetailLevel(DetailLevel level) {
+        Objects.requireNonNull(level, "level");
+        detailGroup.selectToggle(toggleFor(level));
+    }
+
     @FXML
     private void initialize() {
-        configureGridSize(rows, 10);
-        configureGridSize(cols, 15);
-        refresh.setOnAction(event -> reload());
-        rows.valueProperty().addListener((observable, previous, current) -> reload());
-        cols.valueProperty().addListener((observable, previous, current) -> reload());
+        configureDetailToggle(detailZones, DetailLevel.ZONES);
+        configureDetailToggle(detailMedium, DetailLevel.MEDIUM);
+        configureDetailToggle(detailDetailed, DetailLevel.DETAILED);
+        detailGroup.selectToggle(detailMedium);
+        detailGroup.selectedToggleProperty().addListener((observable, previous, selected) -> {
+            if (selected == null) {
+                if (previous != null) {
+                    detailGroup.selectToggle(previous);
+                }
+                return;
+            }
+            DetailLevel next = (DetailLevel) selected.getUserData();
+            if (next != null && next != detailLevel) {
+                detailLevel = next;
+                reload();
+            }
+        });
 
         dataState.showEmpty(NO_PLAYER);
         status.visibleProperty().bind(dataState.stateProperty().isEqualTo(DataStateView.State.CONTENT));
@@ -155,7 +200,7 @@ public final class PlayerHeatmapView extends VBox {
     }
 
     /**
-     * Selects a player and loads them with the current grid resolution, immediately if the view is
+     * Selects a player and loads them with the current detail level, immediately if the view is
      * showing or else when it is next shown. Pass {@code null} to clear the selection and cancel
      * pending work. Selecting the current player again does nothing.
      */
@@ -176,10 +221,10 @@ public final class PlayerHeatmapView extends VBox {
         field.setHeatmap(null);
         hasScale.set(false);
         deferred = false;
+        setDetailControlsDisabled(false);
 
         if (playerId == null) {
             dataState.showEmpty(NO_PLAYER);
-            refresh.setDisable(true);
             return;
         }
         int id = playerId;
@@ -187,13 +232,11 @@ public final class PlayerHeatmapView extends VBox {
             deferred = true;
             dataState.showLoading(
                     text("heatmap.pendingDisplay", id), false);
-            refresh.setDisable(true);
             return;
         }
-        int requestedRows = rows.getValue();
-        int requestedCols = cols.getValue();
+        int requestedRows = detailLevel.rows();
+        int requestedCols = detailLevel.cols();
         dataState.showLoading(text("heatmap.loading", id), true);
-        refresh.setDisable(true);
         Supplier<AnalyticsApiClient> requestedClient = client;
         pending = ApiTasks.submit(() -> {
             var grid = requestedClient.get().getPlayerHeatmap(id, requestedRows, requestedCols, null, null);
@@ -215,8 +258,11 @@ public final class PlayerHeatmapView extends VBox {
             if (complete(version)) {
                 boolean matchUnavailable = ApiErrorTranslator.isUnavailableMatch(error);
                 dataState.setOnRetry(matchUnavailable ? null : this::reload);
-                refresh.setDisable(matchUnavailable);
                 dataState.showFailure(error);
+                if (matchUnavailable) {
+                    retainFocusFromDetailControls();
+                    setDetailControlsDisabled(true);
+                }
             }
         });
     }
@@ -226,8 +272,37 @@ public final class PlayerHeatmapView extends VBox {
             return false;
         }
         pending = null;
-        refresh.setDisable(false);
         return true;
+    }
+
+    private void configureDetailToggle(ToggleButton button, DetailLevel level) {
+        button.setToggleGroup(detailGroup);
+        button.setUserData(level);
+    }
+
+    private ToggleButton toggleFor(DetailLevel level) {
+        return switch (level) {
+            case ZONES -> detailZones;
+            case MEDIUM -> detailMedium;
+            case DETAILED -> detailDetailed;
+        };
+    }
+
+    private void setDetailControlsDisabled(boolean disabled) {
+        detailZones.setDisable(disabled);
+        detailMedium.setDisable(disabled);
+        detailDetailed.setDisable(disabled);
+    }
+
+    private void retainFocusFromDetailControls() {
+        Scene scene = getScene();
+        if (scene == null) {
+            return;
+        }
+        Node owner = scene.getFocusOwner();
+        if (owner == detailZones || owner == detailMedium || owner == detailDetailed) {
+            dataState.requestFocus();
+        }
     }
 
     /** Rejects well-formed JSON that cannot be the answer to this request. */
@@ -254,10 +329,5 @@ public final class PlayerHeatmapView extends VBox {
             format = new DecimalFormat("0.##E0", DecimalFormatSymbols.getInstance(PORTUGUESE));
         }
         return format.format(seconds) + " s";
-    }
-
-    private static void configureGridSize(ComboBox<Integer> control, int initialValue) {
-        control.setItems(FXCollections.observableArrayList(IntStream.rangeClosed(1, MAX_GRID_SIZE).boxed().toList()));
-        control.setValue(initialValue);
     }
 }

@@ -6,6 +6,8 @@ import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -41,6 +43,7 @@ import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -186,15 +189,16 @@ class MatchDashboardViewIT {
                 }
 
                 @Override
-                public void showDashboard(String matchId) throws IOException {
+                public void showDashboard(String matchId, String matchName) throws IOException {
                     if (matchId != null) {
                         attempts.incrementAndGet();
                         assertEquals(MATCH_ID, matchId);
+                        assertEquals("stub.json", matchName);
                         if (failedOpen.get()) {
                             throw new IOException("Test failure opening dashboard");
                         }
                     }
-                    super.showDashboard(matchId);
+                    super.showDashboard(matchId, matchName);
                 }
             };
             Path file = Files.writeString(files.resolve("stub.json"), "{\"frames\":[]}");
@@ -218,7 +222,11 @@ class MatchDashboardViewIT {
             fx(() -> openUpload(scenes, file));
             await("automatic dashboard against stub", () -> playerIds().equals(List.of(81)));
             fx(() -> {
-                assertEquals(text("match.uploaded", MATCH_ID), labelText("#matchLabel"));
+                Label matchLabel = (Label) stage.getScene().lookup("#matchLabel");
+                assertEquals(text("match.uploaded", "stub.json"), matchLabel.getText());
+                assertNotNull(matchLabel.getTooltip());
+                assertEquals(text("match.code", MATCH_ID), matchLabel.getTooltip().getText());
+                assertEquals(text("match.code", MATCH_ID), matchLabel.getAccessibleHelp());
                 assertSame(players(), stage.getScene().getFocusOwner());
                 return null;
             });
@@ -269,14 +277,26 @@ class MatchDashboardViewIT {
         assertNotEquals(List.of(81), samplePlayers);
 
         fx(() -> openUpload(scenes, file));
+        String expectedMatchLabel = text("match.uploaded", "partida-sintetica.json");
         await("automatic transition to the uploaded players", () ->
                 stage.getScene().lookup("#matchLabel") instanceof Label label
-                        && label.getText().startsWith(text("match.uploaded", "")) && playerIds().equals(List.of(81)));
-        String matchLabel = fx(() -> labelText("#matchLabel"));
+                        && expectedMatchLabel.equals(label.getText()) && playerIds().equals(List.of(81)));
+        String matchLabel = fx(() -> {
+            Label label = (Label) stage.getScene().lookup("#matchLabel");
+            assertNotNull(label.getTooltip());
+            assertTrue(label.getTooltip().getText().startsWith(text("match.code", "")));
+            assertEquals(label.getTooltip().getText(), label.getAccessibleHelp());
+            return label.getText();
+        });
+        String matchCode = fx(() -> ((Label) stage.getScene().lookup("#matchLabel")).getTooltip().getText());
         fx(() -> {
             players().getSelectionModel().selectFirst();
             button("#analyzeButton").fire();
-            assertEquals(matchLabel, labelText("#matchLabel"));
+            Label analysisMatch = (Label) stage.getScene().lookup("#matchLabel");
+            assertEquals(matchLabel, analysisMatch.getText());
+            assertNotNull(analysisMatch.getTooltip());
+            assertEquals(matchCode, analysisMatch.getTooltip().getText());
+            assertEquals(matchCode, analysisMatch.getAccessibleHelp());
             return null;
         });
         await("uploaded stats and heatmap", () ->
@@ -296,7 +316,10 @@ class MatchDashboardViewIT {
         for (int i = 0; i < 4; i++) {
             client.uploadMatch(file, (bytes, total) -> { });
         }
-        fire("#heatmapRefresh");
+        fx(() -> {
+            ((ToggleButton) stage.getScene().lookup("#heatmapDetailZones")).fire();
+            return null;
+        });
         await("evicted heatmap error", () -> heatmap().getState() == DataStateView.State.ERROR
                 && ((Label) heatmap().lookup(".data-state-message")).getText().startsWith(EXPIRED_MESSAGE));
         fire("#backButton");
@@ -309,7 +332,13 @@ class MatchDashboardViewIT {
         });
         fire("#sampleButton");
         await("return to sample players", () -> samplePlayers.equals(playerIds()));
-        assertEquals(text("match.sample"), fx(() -> labelText("#matchLabel")));
+        fx(() -> {
+            Label sampleMatch = (Label) stage.getScene().lookup("#matchLabel");
+            assertEquals(text("match.sample"), sampleMatch.getText());
+            assertNull(sampleMatch.getTooltip());
+            assertNull(sampleMatch.getAccessibleHelp());
+            return null;
+        });
         System.out.println(matchLabel + " | jogador 81 | 1,5 m | mapa 0,5 s | HTTP 404 após expulsão | amostra restaurada");
     }
 
