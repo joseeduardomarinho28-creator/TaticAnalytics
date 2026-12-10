@@ -186,7 +186,7 @@ class MatchUploadViewIT {
         awaitStatus(text("upload.file.frames"));
         Path large = files.resolve("grande.json");
         try (RandomAccessFile file = new RandomAccessFile(large.toFile(), "rw")) {
-            file.setLength(20L * 1024 * 1024 + 1);
+            file.setLength(640L * 1024 * 1024 + 1);
         }
         send(large);
         awaitStatus(text("upload.file.tooLarge"));

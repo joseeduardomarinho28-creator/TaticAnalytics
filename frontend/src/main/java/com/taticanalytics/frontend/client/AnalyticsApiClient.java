@@ -16,6 +16,7 @@ import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -160,8 +161,10 @@ public class AnalyticsApiClient {
 
     /**
      * Validates and uploads a local tracking JSON file, returning the match ID (a UUID) from HTTP 201.
-     * Uses {@link AnalyticsApiConfig#uploadTimeout()} (separate from query timeouts) as the deadline
-     * for the whole exchange, including the response body, and never retries automatically. Keep the file stable until this method returns. Call off the UI
+     * The deadline for the whole exchange, including the response body, is
+     * {@link AnalyticsApiConfig#uploadTimeout()} (separate from query timeouts) plus one second per
+     * whole MiB of the file; local validation happens before it starts. Never retries automatically.
+     * The file is streamed, not loaded into memory. Keep it stable until this method returns. Call off the UI
      * thread and interrupt the calling thread to request cancellation. Neither a timeout nor
      * cancellation guarantees that the server did not receive or register the match; retrying
      * blindly may register a duplicate and evict an older match from the server store. Progress
@@ -171,7 +174,7 @@ public class AnalyticsApiClient {
      * Generic transport {@link IOException}s without local file evidence are reported as
      * {@link ApiClientException.ErrorKind#TRANSPORT_ERROR} and are not classified as size errors.
      *
-     * @throws UploadValidationException for an invalid local file, one over the 20 MiB default
+     * @throws UploadValidationException for an invalid local file, one over the 640 MiB default
      *         limit, a file changed before or during publication, or a local file read failure
      * @throws ApiClientException for cancellation, upload timeout, a failed request (including
      *         HTTP 400, 413, 415 or 500), or an invalid server response
@@ -187,7 +190,7 @@ public class AnalyticsApiClient {
         String boundary = UUID.randomUUID().toString();
         try (MatchUploadBody upload = MatchUploadBody.prepare(file, boundary, progress, streamOpener)) {
             HttpRequest request = HttpRequest.newBuilder(uri)
-                    .timeout(config.uploadTimeout())
+                    .timeout(uploadDeadline(config.uploadTimeout(), upload.fileSize()))
                     .header("Accept", "application/json")
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(upload.publisher())
@@ -349,6 +352,11 @@ public class AnalyticsApiClient {
         }
     }
 
+    /** A fixed deadline would cut off large files, so each whole MiB adds one second. */
+    static Duration uploadDeadline(Duration uploadTimeout, long fileBytes) {
+        return uploadTimeout.plusSeconds(fileBytes / (1024 * 1024));
+    }
+
     private HttpResponse<String> sendUpload(HttpRequest request, MatchUploadBody upload) {
         URI uri = request.uri();
         try {
@@ -379,7 +387,8 @@ public class AnalyticsApiClient {
         CompletableFuture<HttpResponse<String>> exchange = httpClient.sendAsync(
                 request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         try {
-            return exchange.get(TimeUnit.NANOSECONDS.convert(config.uploadTimeout()), TimeUnit.NANOSECONDS);
+            Duration deadline = request.timeout().orElseThrow();
+            return exchange.get(TimeUnit.NANOSECONDS.convert(deadline), TimeUnit.NANOSECONDS);
         } catch (TimeoutException ex) {
             exchange.cancel(true);
             throw new HttpTimeoutException("Upload deadline exceeded.");
