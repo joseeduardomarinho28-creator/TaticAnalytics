@@ -226,7 +226,8 @@ class DashboardNavigationIT {
         assertSame(code, stage.getScene().getFocusOwner());
         assertEquals(MATCH_LABEL, label("#matchLabel").getText());
         assertEquals(text("match.code", matchId), code.getText());
-        assertFullLabel("#matchCodeLabel", 0);
+        // The navigation bar takes the top of the window, so the code is one short scroll away.
+        assertFullLabel("#matchCodeLabel", 0.25);
     }
 
     private boolean expiredPanel(String selector) {

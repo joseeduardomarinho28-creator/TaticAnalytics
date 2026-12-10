@@ -160,6 +160,8 @@ public class SceneManager {
         return switch (resourcePath) {
             case "/fxml/home.fxml" -> NavBar.Page.HOME;
             case "/fxml/distance-ranking-screen.fxml" -> NavBar.Page.RANKING;
+            case "/fxml/team-possession-screen.fxml" -> NavBar.Page.TEAM_POSSESSION;
+            case "/fxml/player-possession-screen.fxml" -> NavBar.Page.PLAYER_POSSESSION;
             case "/fxml/match-upload.fxml" -> NavBar.Page.UPLOAD;
             default -> NavBar.Page.OTHER;
         };

@@ -23,7 +23,7 @@ import javafx.scene.text.TextAlignment;
 public final class NavBar extends VBox {
     /** The destination a screen belongs to. */
     public enum Page {
-        HOME, RANKING, UPLOAD, OTHER
+        HOME, RANKING, TEAM_POSSESSION, PLAYER_POSSESSION, UPLOAD, OTHER
     }
 
     @FunctionalInterface
@@ -33,9 +33,13 @@ public final class NavBar extends VBox {
 
     private static final System.Logger LOGGER = System.getLogger(NavBar.class.getName());
     private static final PseudoClass CURRENT = PseudoClass.getPseudoClass("current");
+    private static final PseudoClass COMPACT = PseudoClass.getPseudoClass("compact");
+    /** Below this width the bar drops the name and tightens up, to leave room for the screen. */
+    private static final double COMPACT_WIDTH = 520;
 
     private final Button home = new Button(text("nav.home"));
     private final Button ranking = new Button(text("nav.ranking"));
+    private final Button possession = new Button(text("nav.possession"));
     private final Button upload = new Button(text("action.upload"));
     private final Label error = new Label();
     private SceneManager sceneManager;
@@ -49,19 +53,21 @@ public final class NavBar extends VBox {
         Label name = new Label(text("app.title"));
         name.getStyleClass().add("nav-name");
         name.setMinWidth(0);
-        HBox brand = new HBox(8, new Logo(), name);
+        HBox brand = new HBox(8, new Logo(28), name);
         brand.getStyleClass().add("nav-brand");
         brand.setAlignment(Pos.CENTER);
 
         item(home, "navHome", Page.HOME, SceneManager::showHome, () -> text("navigation.home.error"));
         item(ranking, "navRanking", Page.RANKING, SceneManager::showDistanceRanking,
                 () -> text("navigation.distanceRanking.error"));
+        item(possession, "navPossession", Page.TEAM_POSSESSION, SceneManager::showTeamPossession,
+                () -> text("navigation.teamPossession.error"));
         item(upload, "navUpload", Page.UPLOAD, SceneManager::showMatchUpload,
                 () -> text("navigation.upload.error"));
         upload.getStyleClass().add("nav-action");
         upload.setGraphic(Icon.UPLOAD_SIMPLE.node(14));
 
-        FlowPane bar = new FlowPane(8, 6, brand, home, ranking, upload);
+        FlowPane bar = new FlowPane(8, 6, brand, home, ranking, possession, upload);
         bar.getStyleClass().add("nav-bar");
         bar.setAlignment(Pos.CENTER);
         bar.setRowValignment(javafx.geometry.VPos.CENTER);
@@ -76,18 +82,26 @@ public final class NavBar extends VBox {
         error.managedProperty().bind(error.visibleProperty());
 
         getChildren().addAll(bar, error);
+
+        name.managedProperty().bind(name.visibleProperty());
+        widthProperty().addListener((observable, previous, width) -> {
+            boolean compact = width.doubleValue() < COMPACT_WIDTH;
+            pseudoClassStateChanged(COMPACT, compact);
+            name.setVisible(!compact);
+        });
     }
 
     public void configure(SceneManager sceneManager, Page current) {
         this.sceneManager = sceneManager;
         this.current = current;
-        mark(home, Page.HOME);
-        mark(ranking, Page.RANKING);
-        mark(upload, Page.UPLOAD);
+        mark(home, current == Page.HOME);
+        mark(ranking, current == Page.RANKING);
+        // Both possession screens belong to this item; from the player table it opens the team screen.
+        mark(possession, current == Page.TEAM_POSSESSION || current == Page.PLAYER_POSSESSION);
+        mark(upload, current == Page.UPLOAD);
     }
 
-    private void mark(Button button, Page page) {
-        boolean selected = page == current;
+    private void mark(Button button, boolean selected) {
         button.pseudoClassStateChanged(CURRENT, selected);
         button.setAccessibleHelp(selected ? text("nav.current") : null);
     }

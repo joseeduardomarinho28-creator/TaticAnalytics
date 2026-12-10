@@ -1,0 +1,119 @@
+package com.taticanalytics.frontend.controller;
+
+import static com.taticanalytics.frontend.text.UiText.text;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.concurrent.ApiTasks;
+
+import javafx.application.Platform;
+import javafx.css.PseudoClass;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.stage.Stage;
+import org.junit.jupiter.api.Test;
+
+/** Window test of the top navigation bar; run it alone with -Dtest=NavBarIT. */
+class NavBarIT {
+    private static final PseudoClass CURRENT = PseudoClass.getPseudoClass("current");
+
+    private Stage stage;
+
+    @Test
+    void opensEachDestinationKeepingTheSelectedMatch() throws Exception {
+        Platform.startup(() -> { });
+        try {
+            // Nothing listens on this port: only navigation is under test.
+            AnalyticsApiClient client = new AnalyticsApiClient(new AnalyticsApiConfig(
+                    URI.create("http://127.0.0.1:1"), Duration.ofSeconds(1), Duration.ofSeconds(1)));
+            SceneManager scenes = fx(() -> {
+                stage = new Stage();
+                SceneManager manager = new SceneManager(stage) {
+                    @Override
+                    public AnalyticsApiClient apiClient() {
+                        return client;
+                    }
+                };
+                manager.showDashboard("match-1", "jogo.json");
+                return manager;
+            });
+            String match = text("match.uploaded", "jogo.json");
+
+            assertScreen("#navHome", "#playerSelector", match);
+            fire("#navRanking");
+            assertScreen("#navRanking", "#rankingState", match);
+            fire("#navPossession");
+            assertScreen("#navPossession", "#possessionBar", match);
+            fx(() -> {
+                scenes.showPlayerPossession();
+                return null;
+            });
+            assertScreen("#navPossession", "#possessionTable", match);
+            fire("#navPossession");
+            assertScreen("#navPossession", "#possessionBar", match);
+            fire("#navUpload");
+            fx(() -> {
+                assertCurrent("#navUpload");
+                return null;
+            });
+            fire("#navHome");
+            assertScreen("#navHome", "#playerSelector", match);
+            Object home = fx(() -> stage.getScene().getRoot());
+            fire("#navHome");
+            assertSame(home, fx(() -> stage.getScene().getRoot()), "The current page is not reloaded");
+        } finally {
+            fx(() -> {
+                if (stage != null) {
+                    stage.close();
+                }
+                ApiTasks.shutdown();
+                return null;
+            });
+            Platform.exit();
+        }
+    }
+
+    private void assertScreen(String current, String content, String match) throws Exception {
+        fx(() -> {
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            assertNotNull(stage.getScene().lookup(content), content);
+            assertEquals(match, ((Label) stage.getScene().lookup("#matchLabel")).getText());
+            assertCurrent(current);
+            return null;
+        });
+    }
+
+    private void assertCurrent(String current) {
+        stage.getScene().getRoot().applyCss();
+        for (String id : List.of("#navHome", "#navRanking", "#navPossession", "#navUpload")) {
+            Button button = (Button) stage.getScene().lookup(id);
+            assertEquals(id.equals(current), button.getPseudoClassStates().contains(CURRENT), id);
+        }
+    }
+
+    private void fire(String selector) throws Exception {
+        fx(() -> {
+            stage.getScene().getRoot().applyCss();
+            ((Button) stage.getScene().lookup(selector)).fire();
+            return null;
+        });
+    }
+
+    private static <T> T fx(Callable<T> call) throws Exception {
+        FutureTask<T> task = new FutureTask<>(call);
+        Platform.runLater(task);
+        return task.get(10, TimeUnit.SECONDS);
+    }
+}

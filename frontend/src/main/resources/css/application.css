@@ -352,6 +352,26 @@
     -fx-background-color: -ta-focus, -ta-ink, -ta-red;
 }
 
+/* Narrow windows: logo only and smaller items, so the bar takes at most two rows. */
+.nav:compact {
+    -fx-padding: 4 4 0 4;
+}
+
+.nav:compact .nav-bar {
+    -fx-padding: 4;
+    -fx-hgap: 4;
+    -fx-vgap: 4;
+}
+
+.nav:compact .nav-brand {
+    -fx-padding: 0;
+}
+
+.nav:compact .button.nav-item {
+    -fx-font-size: 12px;
+    -fx-padding: 4 9;
+}
+
 /* ---- Loading, empty and error states (DataStateView) ----------------------------------------- */
 
 .data-state-panel {
