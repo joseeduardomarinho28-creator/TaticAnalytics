@@ -35,6 +35,7 @@ from pitch_filter import (
     PitchFilter,
     PitchFilterSummary,
 )
+from track_lifecycle import TrackLifecycle, format_lifecycle, summarize_lifecycle
 from video_io import FrameMask, PixelRect, open_frames
 
 DEFAULT_TRACKER = "botsort.yaml"
@@ -58,6 +59,8 @@ class TrackTrackerState:
     last_frame: dict[int, int] = field(default_factory=dict)
     classes: dict[int, Counter[str]] = field(default_factory=dict)
     confirmed: set[int] = field(default_factory=set)
+    lifecycle: TrackLifecycle | None = None
+    raw_seen: set[int] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +91,7 @@ class TrackingSummary:
     ball_frames: int = 0  # frames with a ball; frames without one omit it
     ball_source: str = "person_model"
     pitch_filter: PitchFilterSummary | None = None
+    lifecycle: dict[str, Any] | None = None
 
     @property
     def ball_detection_rate(self) -> float:
@@ -146,6 +150,8 @@ class TrackingSummary:
         ]
         if self.pitch_filter is not None:
             lines.append(self.pitch_filter.format())
+        if self.lifecycle is not None:
+            lines.append(format_lifecycle(self.lifecycle))
         return "\n".join(lines)
 
 
@@ -320,6 +326,13 @@ def _validate_output_target(raw: str | Path, label: str) -> Path:
     return dst
 
 
+def _resolve_tracker_yaml(tracker: str) -> Path:
+    """Resolve a library-provided YAML; tests can replace this I/O boundary."""
+    from ultralytics.utils.checks import check_yaml
+
+    return Path(check_yaml(tracker))
+
+
 def _find_tracker_source(tracker: str) -> Path | None:
     if _looks_like_url(tracker):
         return None
@@ -327,9 +340,7 @@ def _find_tracker_source(tracker: str) -> Path | None:
     if candidate.is_file():
         return candidate
     try:
-        from ultralytics.utils.checks import check_yaml
-
-        resolved = Path(check_yaml(tracker))
+        resolved = _resolve_tracker_yaml(tracker)
     except (ImportError, OSError, ValueError, FileNotFoundError):
         return None
     return resolved if resolved.is_file() else None
@@ -487,6 +498,7 @@ class _PreTrackerPitchHook:
         ball_confidence: float,
         class_names: Mapping[int, str],
         source: str = "yolo",
+        preserve_visual_uncalibrated: bool = False,
     ) -> None:
         self.detector = detector
         self.pitch_filter = pitch_filter
@@ -496,6 +508,7 @@ class _PreTrackerPitchHook:
         self.ball_confidence = ball_confidence
         self.class_names = class_names
         self.source = source
+        self.preserve_visual_uncalibrated = preserve_visual_uncalibrated
         self.ran_on_frame = False
         self._frame_index: int | None = None
         self._attached_lists: list[list[Any]] = []
@@ -573,7 +586,9 @@ class _PreTrackerPitchHook:
                 if _is_ball(cls_name) and det.confidence < self.ball_confidence:
                     continue
                 decision = self.pitch_filter.accept_detection(frame_index, det)
-                if calibrated and decision.accepted:
+                if (
+                    not calibrated and self.preserve_visual_uncalibrated and _is_person(cls_name)
+                ) or (calibrated and decision.accepted):
                     keep_indices.append(row_idx)
             if len(keep_indices) != len(xyxy_list):
                 results[idx] = result[keep_indices]
@@ -628,6 +643,8 @@ def extract_tracks(
     boxes = getattr(result, "boxes", None) if result is not None else None
     raw_ids = getattr(boxes, "id", None) if boxes is not None else None
     if raw_ids is None:
+        if state.lifecycle is not None:
+            state.lifecycle.update(frame_index, [])
         if pitch_filter is not None:
             pitch_filter.record_frame(frame_index)
         return [], True
@@ -664,7 +681,8 @@ def extract_tracks(
                 ball_candidates.append(det)
             continue
         if tid in frame_ids or (
-            tid not in state.seen_counts and det.confidence < person_confidence
+            tid not in (state.raw_seen if state.lifecycle is not None else state.seen_counts)
+            and det.confidence < person_confidence
         ):
             continue
         frame_ids.add(tid)
@@ -678,6 +696,25 @@ def extract_tracks(
         accepted = candidates
         effective_ball_filter = ball_candidate_filter
 
+    visual = (
+        candidates
+        if state.lifecycle is not None
+        and pitch_filter is not None
+        and not pitch_filter.is_frame_calibrated(frame_index)
+        else accepted
+    )
+    state.raw_seen.update(tid for tid, _ in visual)
+    identity_map = (
+        state.lifecycle.update(frame_index, [(tid, det.class_name) for tid, det in visual])
+        if state.lifecycle is not None
+        else {tid: tid for tid, _ in visual}
+    )
+    # Register visual observations even without a reliable calibration. Only the
+    # returned list is pitch-filtered; the lifecycle never consumes export gaps.
+    registered = {
+        tid: _register(state, identity_map[tid], det, frame_index, min_confirmed_frames)
+        for tid, det in visual
+    }
     ball = select_ball(
         ball_candidates,
         candidate_filter=(
@@ -688,8 +725,8 @@ def extract_tracks(
     )
 
     tracks: list[Track] = []
-    for tid, det in accepted:
-        tracks.append(_register(state, tid, det, frame_index, min_confirmed_frames))
+    for tid, _det in accepted:
+        tracks.append(registered[tid])
     if ball is not None:
         tracks.append(_register(state, BALL_TRACK_ID, ball, frame_index, 1))
     return tracks, False
@@ -777,12 +814,12 @@ def _effective_conf(config: PipelineConfig, conf: float | None) -> float:
 
 
 def _prepare_tracker_config(
-    tracker: str, config: PipelineConfig, effective_conf: float
+    tracker: str, config: PipelineConfig, effective_conf: float, fps: float = 30.0
 ) -> tuple[Path | None, str | None]:
     person_conf = config.detection.person_confidence
     low_thresh = min(DEFAULT_TRACK_CONF, effective_conf, person_conf)
     overrides: dict[str, int | float] = {
-        "track_buffer": config.tracking.max_lost_frames,
+        "track_buffer": config.tracking.lost_frames(fps),
         "track_high_thresh": person_conf,
         "new_track_thresh": person_conf,
         "track_low_thresh": low_thresh,
@@ -792,14 +829,12 @@ def _prepare_tracker_config(
         source_path = candidate
     else:
         try:
-            from ultralytics.utils.checks import check_yaml
-
-            source_path = Path(check_yaml(tracker))
+            source_path = _resolve_tracker_yaml(tracker)
         except ImportError as error:
             if tracker not in _BUNDLED_TRACKERS:
                 raise FileNotFoundError(f"Tracker config not found: {tracker}") from error
             if (
-                config.tracking.max_lost_frames == 30
+                config.tracking.lost_frames(fps) == 30
                 and person_conf == 0.25
                 and low_thresh == DEFAULT_TRACK_CONF
             ):
@@ -859,7 +894,9 @@ def track_video(
         tracker=tracker,
         resolved_tracker_path=resolved_tracker,
     )
-    tracker_source, tracker_yaml_text = _prepare_tracker_config(tracker, cfg, effective_conf)
+    tracker_source, tracker_yaml_text = _prepare_tracker_config(
+        tracker, cfg, effective_conf, metadata.fps
+    )
     if tracker_source is not None and tracker_source != resolved_tracker:
         _validate_io_paths(
             video_path=video_path,
@@ -906,7 +943,8 @@ def track_video(
         tmp_path.unlink(missing_ok=True)
         raise OSError(f"OpenCV could not create output video: {out_path}")
 
-    state = TrackTrackerState()
+    state = TrackTrackerState(lifecycle=TrackLifecycle(cfg.tracking.lost_frames(metadata.fps)))
+    lifecycle_records: list[dict[str, Any]] = []
     counts: list[int] = []
     frames_with_none_id = total_observations = total_frames = ball_frames = 0
     apply_mask = mask.roi is not None or bool(mask.ignored)
@@ -930,6 +968,7 @@ def track_video(
                 frame_mask=mask,
                 ball_confidence=cfg.detection.ball_confidence,
                 class_names=model_names,
+                preserve_visual_uncalibrated=True,
             ) as pre_hook,
         ):
             if tracker_source is not None and tracker_yaml_text is not None:
@@ -968,6 +1007,9 @@ def track_video(
                         class_names=model_names,
                         ball_candidate_filter=ball_candidate_filter,
                         pitch_filter=None if pre_hook.ran_on_frame else active_pitch_filter,
+                    )
+                    lifecycle_records.append(
+                        {"frame_index": frame_index, "lifecycle": state.lifecycle.event}
                     )
                     frame_uncalibrated = (
                         active_pitch_filter is not None
@@ -1060,6 +1102,17 @@ def track_video(
         ball_frames=ball_frames,
         ball_source="ball_model" if ball_detector is not None else "person_model",
         pitch_filter=active_pitch_filter.summary() if active_pitch_filter is not None else None,
+        lifecycle=summarize_lifecycle(
+            lifecycle_records,
+            fps=metadata.fps,
+            limit=cfg.tracking.lost_frames(metadata.fps),
+            configured_seconds=(
+                2.0
+                if cfg.tracking.max_lost_seconds is None and cfg.tracking.max_lost_frames is None
+                else cfg.tracking.max_lost_seconds
+            ),
+            configured_frames=cfg.tracking.max_lost_frames,
+        ),
     )
     if summary_path is not None:
         _write_json_atomic(summary_path, summary.to_dict())
@@ -1151,7 +1204,7 @@ def main(
             tracker=args.tracker,
             resolved_tracker_path=resolved_tracker,
         )
-        _prepare_tracker_config(args.tracker, config, effective_conf)
+        _prepare_tracker_config(args.tracker, config, effective_conf, metadata.fps)
         calibration: CameraCalibration | None = None
         if args.calibration is not None:
             calibration = load_camera_calibration(args.calibration, video_path=metadata.path)

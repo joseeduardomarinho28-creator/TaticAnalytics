@@ -13,6 +13,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
+from tracker_fixtures import TrackerYamlFixtureMixin
+
 from config import PipelineConfig, TeamConfig, TrackingConfig
 from exporter import FrameObservation, export_tracking_json
 from models import Detection, Track, TrackState
@@ -664,7 +666,7 @@ class TeamClassifierBehaviourTest(unittest.TestCase):
         self.assertNotIn(101, clf.fallback_tracks)
 
 
-class ClassifyVideoAndCLITest(unittest.TestCase):
+class ClassifyVideoAndCLITest(TrackerYamlFixtureMixin, unittest.TestCase):
     WIDTH = 240
     HEIGHT = 120
 

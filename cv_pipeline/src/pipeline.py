@@ -59,6 +59,7 @@ from team_classifier import (
     is_team_entity,
     resolve_entity_type,
 )
+from track_lifecycle import TrackLifecycle, format_lifecycle, summarize_lifecycle
 from track_video import (
     BALL_TRACK_ID,
     DEFAULT_TRACKER,
@@ -115,6 +116,7 @@ class PipelineSummary:
     calibration_seconds: float
     tracking_seconds: float
     export_seconds: float
+    lifecycle: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -149,6 +151,7 @@ class PipelineSummary:
                 "exported_player_ids": len(self.export_rules.player_ids),
                 "exported_referee_ids": len(self.export_rules.referee_ids),
             },
+            "lifecycle": self.lifecycle,
             "export": asdict(self.export_summary),
             "validation": {
                 "valid": self.validation_valid,
@@ -190,6 +193,7 @@ class PipelineSummary:
             f"(calib={self.calibration_seconds:.2f}s, "
             f"track={self.tracking_seconds:.2f}s, export={self.export_seconds:.2f}s)",
         ]
+        lines.append(format_lifecycle(self.lifecycle))
         if self.team_fit_warning:
             lines.append(f"WARNING: {self.team_fit_warning}")
         return "\n".join(lines)
@@ -212,6 +216,7 @@ def _run_tracking_batches(
     width: int,
     height: int,
     target_frames: int,
+    fps: float,
     frame_records: list[dict[str, Any]],
     calibration: CameraCalibration,
     active_pitch_filter: PitchFilter,
@@ -234,13 +239,20 @@ def _run_tracking_batches(
     resumed_frames = len(frame_records)
     id_offset = max(
         (
-            int(item["track_id"])
-            for frame in frame_records
-            for item in frame["tracks"]
-            if not _is_ball(item["class_name"])
+            int(identity)
+            for record in frame_records
+            for identity, _ in record["lifecycle"]["observed"]
         ),
         default=0,
     )
+    # A resumed detector has no previous tracker state. Never reuse its namespace.
+    open_ids: set[int] = set()
+    for record in frame_records:
+        event = record["lifecycle"]
+        if event.get("restart"):
+            open_ids.clear()
+        open_ids.update(identity for identity, _ in event["observed"])
+        open_ids.difference_update(event["expired"])
     tracked_classes = resolve_tracked_classes(person_det)
     model_names = _detector_class_names(person_det)
     if ball_det is not None:
@@ -248,7 +260,12 @@ def _run_tracking_batches(
     _reset_detector_tracker(person_det)
 
     feature_extractor = TeamClassifier(config.team)
-    state = TrackTrackerState()
+    state = TrackTrackerState(
+        lifecycle=TrackLifecycle(
+            config.tracking.lost_frames(fps),
+            next_id=id_offset + 1,
+        )
+    )
     apply_mask = mask.roi is not None or bool(mask.ignored)
     dedicated_ball_filter = active_pitch_filter.make_ball_candidate_filter()
     current_batch: list[dict[str, Any]] = []
@@ -265,6 +282,7 @@ def _run_tracking_batches(
             frame_mask=mask,
             ball_confidence=config.detection.ball_confidence,
             class_names=model_names,
+            preserve_visual_uncalibrated=True,
         ) as pre_hook,
     ):
         if tracker_source is not None and tracker_yaml_text is not None:
@@ -336,9 +354,7 @@ def _run_tracking_batches(
                         if not decision.accepted or decision.position is None:
                             continue
                         cname = track.detection.class_name
-                        shifted_id = (
-                            BALL_TRACK_ID if _is_ball(cname) else track.track_id + id_offset
-                        )
+                        shifted_id = BALL_TRACK_ID if _is_ball(cname) else track.track_id
                         color_feat: list[float] | None = None
                         if is_team_entity(cname):
                             extracted = feature_extractor.extract_feature(
@@ -358,7 +374,11 @@ def _run_tracking_batches(
                             }
                         )
 
+                event = dict(state.lifecycle.event)
+                if resumed_frames and frame_index == resumed_frames + 1:
+                    event.update(restart=True, restart_open_tracks=len(open_ids))
                 record = {
+                    "lifecycle": event,
                     "frame_index": frame_index,
                     "calibrated": calibrated,
                     "tracks": serialized_tracks,
@@ -576,7 +596,9 @@ def run_pipeline(
         else None
     )
 
-    tracker_source, tracker_yaml_text = _prepare_tracker_config(tracker, cfg, effective_conf)
+    tracker_source, tracker_yaml_text = _prepare_tracker_config(
+        tracker, cfg, effective_conf, metadata.fps
+    )
     target_frames = (
         min(max_frames, metadata.reported_frame_count)
         if max_frames is not None
@@ -666,6 +688,7 @@ def run_pipeline(
             width=metadata.width,
             height=metadata.height,
             target_frames=target_frames,
+            fps=metadata.fps,
             frame_records=frame_records,
             calibration=calibration,
             active_pitch_filter=active_pitch_filter,
@@ -761,6 +784,21 @@ def run_pipeline(
         calibration_seconds=calib_seconds,
         tracking_seconds=track_seconds,
         export_seconds=export_seconds,
+        lifecycle=summarize_lifecycle(
+            frame_records,
+            fps=metadata.fps,
+            limit=cfg.tracking.lost_frames(metadata.fps),
+            configured_seconds=(
+                2.0
+                if cfg.tracking.max_lost_seconds is None and cfg.tracking.max_lost_frames is None
+                else cfg.tracking.max_lost_seconds
+            ),
+            configured_frames=cfg.tracking.max_lost_frames,
+            exported={
+                "player": len(rules_report.player_ids),
+                "referee": len(rules_report.referee_ids),
+            },
+        ),
     )
     if summary_path is not None:
         _write_json_atomic(summary_path, summary.to_dict())

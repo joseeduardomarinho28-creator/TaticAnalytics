@@ -15,6 +15,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
+from tracker_fixtures import TrackerYamlFixtureMixin
+
 from config import DetectionConfig, PipelineConfig, TrackingConfig, WeightsConfig
 from models import TrackState
 from track_video import (
@@ -84,7 +86,7 @@ class _FakeDetector:
         return [SimpleNamespace(names=self._result_names, boxes=boxes)]
 
 
-class TrackVideoTest(unittest.TestCase):
+class TrackVideoTest(TrackerYamlFixtureMixin, unittest.TestCase):
     WIDTH = 160
     HEIGHT = 120
 
@@ -228,7 +230,12 @@ class TrackVideoTest(unittest.TestCase):
             )
             self.assertEqual(0.05, low_det.calls[0]["conf"])
 
-            with self.assertRaises(ImportError):
+            with (
+                patch(
+                    "track_video._resolve_tracker_yaml", side_effect=ImportError("not installed")
+                ),
+                self.assertRaises(ImportError),
+            ):
                 track_video(
                     video,
                     Path(d) / "o2.avi",

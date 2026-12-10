@@ -929,7 +929,9 @@ def classify_video(
         tracker=tracker,
         resolved_tracker_path=resolved_tracker,
     )
-    tracker_source, tracker_yaml_text = _prepare_tracker_config(tracker, cfg, effective_conf)
+    tracker_source, tracker_yaml_text = _prepare_tracker_config(
+        tracker, cfg, effective_conf, metadata.fps
+    )
     if tracker_source is not None and tracker_source != resolved_tracker:
         _validate_io_paths(
             video_path=video_path,
@@ -1220,7 +1222,7 @@ def main(
             tracker=args.tracker,
             resolved_tracker_path=resolved_tracker,
         )
-        _prepare_tracker_config(args.tracker, config, effective_conf)
+        _prepare_tracker_config(args.tracker, config, effective_conf, metadata.fps)
         calibration: CameraCalibration | None = None
         if args.calibration is not None:
             calibration = load_camera_calibration(args.calibration, video_path=metadata.path)

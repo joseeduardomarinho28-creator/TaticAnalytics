@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from math import isfinite
+from math import ceil, isfinite
 from pathlib import Path
 from typing import Any
 
@@ -47,12 +47,29 @@ class DetectionConfig:
 
 @dataclass(frozen=True, slots=True)
 class TrackingConfig:
-    max_lost_frames: int = 30  # frames without a match before a track is dropped
-    min_confirmed_frames: int = 3  # matches before a track is exported
+    max_lost_frames: int | None = None  # legacy explicit frame limit
+    min_confirmed_frames: int = 3
+    max_lost_seconds: float | None = None  # omitted: 2 seconds unless frames is set
 
     def __post_init__(self) -> None:
-        _check_count("tracking.max_lost_frames", self.max_lost_frames, 0)
+        if self.max_lost_frames is not None and self.max_lost_seconds is not None:
+            raise ConfigError("Set only one of tracking.max_lost_frames and max_lost_seconds")
+        if self.max_lost_frames is not None:
+            _check_count("tracking.max_lost_frames", self.max_lost_frames, 0)
+        if self.max_lost_seconds is not None:
+            _check_range("tracking.max_lost_seconds", self.max_lost_seconds, 0, None)
         _check_count("tracking.min_confirmed_frames", self.min_confirmed_frames, 1)
+
+    def lost_frames(self, fps: float) -> int:
+        _check_range("video.fps", fps, 0, None)
+        if fps == 0:
+            raise ConfigError("video.fps must be positive")
+        if self.max_lost_frames is not None:
+            return self.max_lost_frames
+        seconds = 2.0 if self.max_lost_seconds is None else self.max_lost_seconds
+        if not isfinite(seconds * fps):
+            raise ConfigError("tracking absence duration overflows the frame limit")
+        return ceil(seconds * fps)
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +232,15 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _build(defaults: Any, data: dict[str, Any], prefix: str) -> Any:
     if not isinstance(data, dict):
         raise ConfigError(f"{prefix.rstrip('.') or 'Configuration'} must be an object")
+    if isinstance(defaults, TrackingConfig):
+        keys = {"max_lost_frames", "max_lost_seconds"} & data.keys()
+        if len(keys) > 1:
+            raise ConfigError("Set only one of tracking.max_lost_frames and max_lost_seconds")
+        for key in keys:
+            if data[key] is None:
+                raise ConfigError(f"tracking.{key} must not be null")
+        if keys:
+            defaults = replace(defaults, max_lost_frames=None, max_lost_seconds=None)
     known = {item.name for item in fields(defaults)}
     if any(not isinstance(key, str) for key in data):
         raise ConfigError(f"{prefix.rstrip('.') or 'Configuration'} keys must be strings")
@@ -261,8 +287,9 @@ def _check_range(name: str, value: float, low: float, high: float | None) -> Non
 
 
 FULL_PIPELINE_CONFIG = PipelineConfig(
+    tracking=TrackingConfig(max_lost_seconds=2.0),
     weights=WeightsConfig(
         person="football-player-detection-v9.pt",
         ball="football-ball-detection-v2.pt",
-    )
+    ),
 )

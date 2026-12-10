@@ -367,8 +367,9 @@ para `--clamp-tolerance-metres`. O padrão de `pitch.margin_metres` é `1,0 m`.
 Sem `--config`, a CLI usa `2,0 m` por padrão, assim como a API. Para aplicar
 uma margem de configuração via API, passe `clamp_tolerance_metres` ao exportador.
 
-`track_video.py --config caminho.json` aplica `tracking.max_lost_frames` (via
-`track_buffer` no YAML),
+`track_video.py --config caminho.json` aplica `tracking.max_lost_seconds`
+(padrão de 2 segundos, convertido com `ceil(segundos × FPS)` para `track_buffer`
+no YAML; a opção antiga `tracking.max_lost_frames` continua aceita),
 `tracking.min_confirmed_frames` (confirmação consecutiva e desenho no vídeo),
 `detection.person_confidence` (`track_high_thresh`/`new_track_thresh` e admissão
 de novas trilhas), `detection.ball_confidence` (piso mínimo e admissão de bola,
@@ -1888,3 +1889,56 @@ Ao integrar `TeamClassifier` na geração do `tracking.json`:
   `1` ou `2` até a filtragem de campo (TA-108) e a distinção dedicada de papéis.
   Mesmo com `football-player-detection-v9.pt`, o árbitro central no círculo
   (`#14`) foi rotulado como `player` pelo detector e entrou em `T2`.
+
+
+## Ausência e oclusão — TA-60
+
+O tracking isolado (`track_video.py`) e o pipeline completo (`main.py --output`)
+usam o mesmo controle de identidade. Uma pessoa detectada no quadro atual pode
+manter sua trilha; uma pessoa ausente não gera uma posição no JSON. Não há
+preenchimento por repetição ou interpolação. Coordenadas iguais em dois quadros
+com detecções reais são permitidas: o jogador pode estar parado.
+
+A configuração recomendada é:
+
+```json
+{"tracking": {"max_lost_seconds": 2.0, "min_confirmed_frames": 3}}
+```
+
+O limite é `N = ceil(max_lost_seconds × FPS)`: 50, 60 e 120 quadros a 25, 30 e
+60 FPS. Até N quadros ausentes mantêm a identidade; no primeiro quadro ausente
+que ultrapassar N, a trilha é encerrada. Zero encerra na primeira ausência.
+O formato antigo `{"tracking": {"max_lost_frames": 30}}` mantém exatamente o
+limite em quadros. Configurar os dois campos, fornecer `null`, valores negativos,
+não finitos ou tipos inválidos gera erro. Sem um campo de limite, usam-se 2 s.
+
+Se o tracker devolver novamente o ID de uma trilha encerrada, o pipeline aloca
+outra identidade, reinicia a confirmação e separa as evidências de time. A regra
+vale para jogadores e árbitros. A bola conserva o ID 0 e só aparece quando
+observada. Não há reidentificação: o mesmo jogador físico pode aparecer em
+várias trilhas, cada uma com estatísticas parciais.
+
+Uma falha somente na calibração não encerra a identidade visual. As detecções de
+pessoas continuam alimentando o tracker, mas o quadro sem calibração permanece
+sem entidades no JSON métrico. Sem calibração também não é possível rejeitar
+geometricamente uma pessoa fora do campo; o resumo de observações pode incluir
+essas trilhas. Descartes posteriores por velocidade, tamanho da trilha ou limite
+de jogadores não voltam ao controle de identidade.
+
+O relatório `lifecycle` em `--summary-json` separa identidades observadas das
+exportadas (estas disponíveis no pipeline completo), encerramentos por ausência,
+retornos de IDs encerrados e quebras de retomada. Cada trilha informa primeiro e
+último quadro, número de observações, tempo observado e duração entre extremos.
+Mais de 22 identidades de jogadores ou uma de árbitro gera aviso, sem bloquear o
+arquivo: trata-se do total acumulado, que pode crescer por saída do enquadramento.
+A avaliação deve distinguir esse efeito de fragmentação excessiva do tracker.
+
+Os checkpoints são versão 3 e guardam eventos compactos por quadro. Versões
+anteriores exigem um novo `--work-dir`. Na retomada parcial, o tracker reinicia e
+os novos IDs ficam acima de todas as identidades anteriores. `restart_frames` e
+`restart_open_tracks` identificam essa quebra; ela não conta como encerramento
+por ausência. Retomar uma execução já completa reproduz o diagnóstico dos lotes.
+
+Testes específicos: `python -m unittest discover -s tests -p test_track_lifecycle.py -v`.
+O relato da execução real, seus insumos e limitações está em
+[Validação da TA-60](docs/ta60-validation.md).

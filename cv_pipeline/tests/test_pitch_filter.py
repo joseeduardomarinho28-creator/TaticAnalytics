@@ -15,6 +15,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
+from tracker_fixtures import TrackerYamlFixtureMixin
+
 from camera_motion import REPORT_SCHEMA_VERSION, CameraCalibration, Lens
 from config import DetectionConfig, PipelineConfig, PitchConfig, TeamConfig, TrackingConfig
 from export_rules import apply_export_rules
@@ -544,7 +546,7 @@ class PitchFilterUnitTest(unittest.TestCase):
             self.assertTrue(report.is_valid, report.format())
 
 
-class TrackVideoPitchFilterIntegrationTest(unittest.TestCase):
+class TrackVideoPitchFilterIntegrationTest(TrackerYamlFixtureMixin, unittest.TestCase):
     def test_reports_post_tracker_when_registered_callback_never_runs(self) -> None:
         eye = np.eye(3, dtype=np.float64)
         calibration = CameraCalibration(Lens(160, 120, k1=0.0), {1: eye})
@@ -641,8 +643,9 @@ class TrackVideoPitchFilterIntegrationTest(unittest.TestCase):
             )
             self.assertEqual(0, code)
             payload = json.loads(summary_path.read_text(encoding="utf-8"))
-            # Track 3 (bench) never enters summary.tracks; track 1 and 2 appear on frames 1, 2, 4.
-            self.assertEqual([1, 2], [t["track_id"] for t in payload["tracks"]])
+            # Without calibration, track 3 cannot be rejected geometrically. It is observed
+            # only on frame 3; it never reaches the pitch-filtered output.
+            self.assertEqual([1, 2, 3], [t["track_id"] for t in payload["tracks"]])
             self.assertEqual(6, payload["total_observations"])
             pf = payload["pitch_filter"]
             self.assertEqual(1.0, pf["margin_metres"])
@@ -878,9 +881,10 @@ class TrackVideoPitchFilterIntegrationTest(unittest.TestCase):
 
         # Callback must be detached after track_video completes.
         self.assertEqual(original_callbacks, detector.callbacks["on_predict_postprocess_end"])
-        # Tracker only ever saw the in-pitch box on frames 1 & 3, and 0 boxes on frame 2.
-        self.assertEqual([1, 0, 1], [len(inp) for inp in detector.tracker_inputs])
-        self.assertEqual([1], [t.track_id for t in summary.tracks])
+        # Without calibration the tracker still sees current people; metric export
+        # remains disabled. Geometric rejection resumes on frame 3.
+        self.assertEqual([1, 2, 1], [len(inp) for inp in detector.tracker_inputs])
+        self.assertEqual([1, 2], [t.track_id for t in summary.tracks])
         self.assertEqual(0, summary.frames_with_none_id)
         assert summary.pitch_filter is not None
         self.assertEqual("pre_tracker", summary.pitch_filter.stage)

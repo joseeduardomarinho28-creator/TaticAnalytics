@@ -5,7 +5,8 @@ moved, interpolated or invented. Movement and per-frame limits come from ``valid
 the producer id ranges come from ``exporter.EXPORT_REFEREE_ID_BASE``.
 
 Identity is ``tracker_id`` for people (players and referees) and a single one for the
-ball. A reused tracker id, even after a gap, is still the same identity.
+ball. A reused input id, even after a gap, is still the same identity here.
+TA-60 segments expired visual tracks upstream, before team voting and these rules.
 
 1. Each person gets one type for the whole sequence: the majority of its observations
    (tie: player). An observation turned into a player takes the track's usual team.
