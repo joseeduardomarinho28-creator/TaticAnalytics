@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 
 import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.controller.OverviewStub;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.component.DataStateView.State;
@@ -47,8 +48,8 @@ import javafx.geometry.Rectangle2D;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
-import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.image.PixelFormat;
@@ -101,6 +102,13 @@ class PlayerHeatmapViewIT {
                     public AnalyticsApiClient apiClient() {
                         return client;
                     }
+
+                    @Override
+                    public AnalyticsApiClient overviewClient(String matchId) {
+                        return new OverviewStub(List.of(
+                                new TrackedEntitySummary(7, "player", 1, 10),
+                                new TrackedEntitySummary(8, "player", 1, 1)));
+                    }
                 };
                 scenes.showPlayerAnalysis(7, List.of(
                         new TrackedEntitySummary(7, "player", 1, 10),
@@ -112,7 +120,7 @@ class PlayerHeatmapViewIT {
                 Label distance = onFx(() -> {
                     Label label = (Label) stage.getScene().lookup("#distanceValue");
                     label.textProperty().addListener((observable, previous, current) -> {
-                        if ("1,2 km".equals(current)) {
+                        if ("1,23 km".equals(current)) {
                             statsLoaded.countDown();
                         }
                     });
@@ -142,7 +150,7 @@ class PlayerHeatmapViewIT {
                     readRequest(current, 7, 10, 15);
                     awaitStatus(stage, text("heatmap.loaded", 7), () -> respond(current, 200, grid(10, 15, 4)));
                 }
-                assertEquals("1,2 km", onFx(distance::getText));
+                assertEquals("1,23 km", onFx(distance::getText));
                 runOnFx(() -> {
                     DataStateView heatmapState = state(view(stage));
                     assertEquals(heatmapState, stage.getScene().getFocusOwner());
@@ -159,8 +167,8 @@ class PlayerHeatmapViewIT {
                 server.setSoTimeout(WAIT_SECONDS * 1000);
                 runOnFx(() -> {
                     @SuppressWarnings("unchecked")
-                    var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
-                    selector.setValue(8);
+                    var selector = (ListView<Integer>) stage.getScene().lookup("#playerList");
+                    selector.getSelectionModel().select(Integer.valueOf(8));
                 });
                 try (Socket current = server.accept()) {
                     readRequest(current, 8, 10, 15);
@@ -497,6 +505,13 @@ class PlayerHeatmapViewIT {
                     public AnalyticsApiClient apiClient() {
                         return client;
                     }
+
+                    @Override
+                    public AnalyticsApiClient overviewClient(String id) {
+                        return new OverviewStub(List.of(
+                                new TrackedEntitySummary(7, "player", 1, 10),
+                                new TrackedEntitySummary(8, "player", 2, 10)));
+                    }
                 };
                 scenes.showDashboard(matchId, matchFile);
                 return window;
@@ -525,7 +540,7 @@ class PlayerHeatmapViewIT {
                 runOnFx(() -> {
                     Label distance = (Label) stage.getScene().lookup("#distanceValue");
                     distance.textProperty().addListener((obs, oldVal, newVal) -> {
-                        if ("1,2 km".equals(newVal)) {
+                        if ("1,23 km".equals(newVal)) {
                             statsLoaded.countDown();
                         }
                     });
@@ -592,7 +607,7 @@ class PlayerHeatmapViewIT {
 
                 // Switch detail level using keyboard Tab + Arrow without a Refresh button.
                 runOnFx(() -> {
-                    Node selector = stage.getScene().lookup("#analysisPlayerSelector");
+                    Node selector = stage.getScene().lookup("#playerList");
                     selector.requestFocus();
                     pressKey(selector, KeyCode.TAB);
                     ToggleButton medium = detailToggle(stage, "#heatmapDetailMedium");

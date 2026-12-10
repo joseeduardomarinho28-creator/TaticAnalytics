@@ -328,7 +328,7 @@ public final class DistanceRankingController {
         column.setCellValueFactory(cell -> new ReadOnlyStringWrapper(text.apply(cell.getValue())));
     }
 
-    private static <T> Runnable runOnApiTasks(Callable<T> call, Consumer<? super T> onSuccess,
+    static <T> Runnable runOnApiTasks(Callable<T> call, Consumer<? super T> onSuccess,
             Consumer<? super Throwable> onFailure) {
         Task<T> task = ApiTasks.submit(call, onSuccess, onFailure);
         return task::cancel;

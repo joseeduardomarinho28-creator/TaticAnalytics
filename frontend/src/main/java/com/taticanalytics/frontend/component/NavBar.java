@@ -23,7 +23,7 @@ import javafx.scene.text.TextAlignment;
 public final class NavBar extends VBox {
     /** The destination a screen belongs to. */
     public enum Page {
-        HOME, RANKING, TEAM_POSSESSION, PLAYER_POSSESSION, UPLOAD, OTHER
+        HOME, PLAYERS, RANKING, TEAM_POSSESSION, PLAYER_POSSESSION, UPLOAD, OTHER
     }
 
     @FunctionalInterface
@@ -38,6 +38,7 @@ public final class NavBar extends VBox {
     private static final double COMPACT_WIDTH = 520;
 
     private final Button home = new Button(text("nav.home"));
+    private final Button players = new Button(text("nav.players"));
     private final Button ranking = new Button(text("nav.ranking"));
     private final Button possession = new Button(text("nav.possession"));
     private final Button upload = new Button(text("action.upload"));
@@ -58,6 +59,8 @@ public final class NavBar extends VBox {
         brand.setAlignment(Pos.CENTER);
 
         item(home, "navHome", Page.HOME, SceneManager::showHome, () -> text("navigation.home.error"));
+        item(players, "navPlayers", Page.PLAYERS, SceneManager::showPlayers,
+                () -> text("navigation.players.error"));
         item(ranking, "navRanking", Page.RANKING, SceneManager::showDistanceRanking,
                 () -> text("navigation.distanceRanking.error"));
         item(possession, "navPossession", Page.TEAM_POSSESSION, SceneManager::showTeamPossession,
@@ -67,7 +70,7 @@ public final class NavBar extends VBox {
         upload.getStyleClass().add("nav-action");
         upload.setGraphic(Icon.UPLOAD_SIMPLE.node(14));
 
-        FlowPane bar = new FlowPane(8, 6, brand, home, ranking, possession, upload);
+        FlowPane bar = new FlowPane(8, 6, brand, home, players, ranking, possession, upload);
         bar.getStyleClass().add("nav-bar");
         bar.setAlignment(Pos.CENTER);
         bar.setRowValignment(javafx.geometry.VPos.CENTER);
@@ -95,6 +98,7 @@ public final class NavBar extends VBox {
         this.sceneManager = sceneManager;
         this.current = current;
         mark(home, current == Page.HOME);
+        mark(players, current == Page.PLAYERS);
         mark(ranking, current == Page.RANKING);
         // Both possession screens belong to this item; from the player table it opens the team screen.
         mark(possession, current == Page.TEAM_POSSESSION || current == Page.PLAYER_POSSESSION);
@@ -108,6 +112,7 @@ public final class NavBar extends VBox {
     /** Focuses the item of the current page, or the first one when the page has no item. */
     public void focusCurrent() {
         Button target = switch (current) {
+            case PLAYERS -> players;
             case RANKING -> ranking;
             case TEAM_POSSESSION, PLAYER_POSSESSION -> possession;
             case UPLOAD -> upload;

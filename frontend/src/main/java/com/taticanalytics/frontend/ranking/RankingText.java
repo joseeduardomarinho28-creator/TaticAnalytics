@@ -6,7 +6,7 @@ import java.text.NumberFormat;
 import java.util.Locale;
 
 /** Portuguese UI text for ranking rows and summaries. */
-final class RankingText {
+public final class RankingText {
     private static final Locale LOCALE = Locale.forLanguageTag("pt-BR");
     private static final String NONE = text("value.unavailable");
     /** Partial results keep the table, so the load button is the only way to repeat them. */
@@ -37,7 +37,7 @@ final class RankingText {
         return format.format(entry.distanceMeters()) + " m";
     }
 
-    static String status(RankingEntry entry) {
+    public static String status(RankingEntry entry) {
         return switch (entry.status()) {
             case MEASURED -> text("ranking.status.measured");
             case UNCONFIRMED_ZERO -> text("ranking.status.unconfirmedZero");
@@ -46,7 +46,7 @@ final class RankingText {
         };
     }
 
-    static String progress(int completed, int total) {
+    public static String progress(int completed, int total) {
         return text("ranking.progress", completed, total);
     }
 
@@ -55,7 +55,7 @@ final class RankingText {
      *
      * @param failureMessage user message for the first failed request, ignored when none failed
      */
-    static String summary(RankingLoader.Result result, String failureMessage) {
+    public static String summary(RankingLoader.Result result, String failureMessage) {
         if (result.entries().isEmpty()) {
             return text("ranking.empty.players");
         }

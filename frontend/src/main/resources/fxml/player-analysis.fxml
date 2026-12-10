@@ -2,43 +2,74 @@
 
 <?import com.taticanalytics.frontend.component.NavBar?>
 <?import com.taticanalytics.frontend.component.PlayerHeatmapView?>
+<?import com.taticanalytics.frontend.controller.PlayerSidebar?>
+<?import com.taticanalytics.frontend.controller.PossessionOverview?>
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
-<?import javafx.scene.control.ChoiceBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.GridPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
+<?import javafx.scene.text.Text?>
 
-<ScrollPane fitToWidth="true" fitToHeight="true" prefHeight="600.0" prefWidth="800.0"
+<ScrollPane fx:id="root" fitToWidth="true" fitToHeight="true" prefHeight="600.0" prefWidth="800.0"
             styleClass="app-screen"
             xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.taticanalytics.frontend.controller.PlayerAnalysisController">
     <content>
         <VBox>
             <NavBar fx:id="navBar"/>
-            <VBox VBox.vgrow="ALWAYS" alignment="TOP_CENTER" spacing="8.0">
+            <GridPane fx:id="body" VBox.vgrow="ALWAYS" hgap="12.0" vgap="12.0">
                 <padding>
-                    <Insets top="12.0" right="20.0" bottom="12.0" left="20.0"/>
+                    <Insets top="10.0" right="12.0" bottom="12.0" left="12.0"/>
                 </padding>
-                <Label text="%analysis.title" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
-                       styleClass="screen-title"/>
-                <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" maxWidth="640.0" wrapText="true"
-                       textAlignment="CENTER" minHeight="-Infinity"/>
-                <FlowPane alignment="CENTER" hgap="10.0" vgap="6.0" minHeight="-Infinity">
+                <VBox fx:id="sidebarBox" spacing="8.0" minWidth="0" styleClass="glass-panel, sidebar-panel">
                     <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample" styleClass="no-initial-focus"
-                            visible="false" wrapText="true" minHeight="-Infinity"/>
-                    <Label fx:id="playerLabel" minHeight="-Infinity" styleClass="emphasis"/>
-                </FlowPane>
-                <FlowPane fx:id="analysisPlayerSelection" alignment="CENTER" hgap="8.0" vgap="6.0"
-                          prefWrapLength="440.0" minHeight="-Infinity">
-                    <Label text="%analysis.changePlayer"/>
-                    <ChoiceBox fx:id="analysisPlayerSelector" accessibleText="%analysis.changePlayer"/>
-                </FlowPane>
-                <Label fx:id="statusLabel" maxWidth="440.0" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
-                <fx:include fx:id="playerStats" source="player-stats.fxml"/>
-                <PlayerHeatmapView fx:id="playerHeatmap" minHeight="240.0" VBox.vgrow="ALWAYS"/>
-            </VBox>
+                            visible="false" wrapText="true" maxWidth="Infinity" minHeight="-Infinity"/>
+                    <Label fx:id="statusLabel" wrapText="true" minHeight="-Infinity" styleClass="error-text"/>
+                    <PlayerSidebar fx:id="sidebar" minHeight="0" VBox.vgrow="ALWAYS"/>
+                </VBox>
+                <VBox fx:id="main" spacing="10.0" minWidth="0">
+                    <StackPane fx:id="header" styleClass="page-header, player-header" minWidth="0" minHeight="-Infinity">
+                        <!-- Decorative, so it is positioned by the controller and takes no space. -->
+                        <Text fx:id="playerNumber" styleClass="player-watermark" mouseTransparent="true" managed="false"/>
+                        <VBox spacing="2.0" minWidth="0" minHeight="-Infinity">
+                            <Label fx:id="playerLabel" styleClass="screen-title" wrapText="true" minHeight="-Infinity"/>
+                            <FlowPane hgap="12.0" vgap="2.0" minWidth="0" minHeight="-Infinity">
+                                <HBox alignment="CENTER_LEFT" spacing="6.0">
+                                    <Region fx:id="teamSwatch"/>
+                                    <Label fx:id="teamLabel" styleClass="emphasis"/>
+                                </HBox>
+                                <Label fx:id="matchLabel" text="%match.sample" wrapText="true" minHeight="-Infinity"/>
+                            </FlowPane>
+                        </VBox>
+                    </StackPane>
+                    <GridPane fx:id="cards" hgap="12.0" vgap="8.0" minWidth="0" minHeight="-Infinity">
+                        <fx:include fx:id="playerStats" source="player-stats.fxml"/>
+                        <VBox fx:id="ballCard" spacing="4.0" minWidth="0" styleClass="stat-card">
+                            <Label fx:id="ballValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity"
+                                   styleClass="stat-value"/>
+                            <Label fx:id="ballNote" wrapText="true" minHeight="-Infinity" styleClass="stat-note"/>
+                        </VBox>
+                        <VBox fx:id="rankCard" spacing="4.0" minWidth="0" styleClass="stat-card">
+                            <Label fx:id="rankValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity"
+                                   styleClass="stat-value"/>
+                            <Label fx:id="rankNote" wrapText="true" minHeight="-Infinity" styleClass="stat-note"/>
+                        </VBox>
+                    </GridPane>
+                    <GridPane fx:id="lower" hgap="12.0" vgap="12.0" minWidth="0" VBox.vgrow="ALWAYS">
+                        <VBox fx:id="heatmapPanel" spacing="6.0" minWidth="0" styleClass="glass-panel, heatmap-panel">
+                            <Label text="%heatmap.title" styleClass="section-title" minHeight="-Infinity"/>
+                            <PlayerHeatmapView fx:id="playerHeatmap" minHeight="240.0" VBox.vgrow="ALWAYS"/>
+                        </VBox>
+                        <PossessionOverview fx:id="possession" minWidth="0"/>
+                    </GridPane>
+                </VBox>
+            </GridPane>
         </VBox>
     </content>
 </ScrollPane>

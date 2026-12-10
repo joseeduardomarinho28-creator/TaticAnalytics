@@ -300,7 +300,7 @@ class MatchDashboardViewIT {
             return null;
         });
         await("uploaded stats and heatmap", () ->
-                "1,5 m".equals(labelText("#distanceValue")) && "0,5 s".equals(labelText("#heatmapMaximum"))
+                "1,50 m".equals(labelText("#distanceValue")) && "0,5 s".equals(labelText("#heatmapMaximum"))
                         && heatmap().getState() == DataStateView.State.CONTENT);
 
         fire("#navHome");

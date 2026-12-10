@@ -9,7 +9,9 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
+import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
@@ -22,7 +24,7 @@ import com.taticanalytics.frontend.model.TrackedEntitySummary;
  * another, so it is safe to run on a small shared pool. Starting a new load or cancelling
  * discards every result of the previous one, including results that were already queued.
  */
-final class RankingLoader {
+public final class RankingLoader {
 
     /** Blocking data access, invoked on worker threads. */
     interface PlayerSource {
@@ -43,7 +45,11 @@ final class RankingLoader {
     }
 
     /** Receives the events of the current load on the owner thread. */
-    interface Listener {
+    public interface Listener {
+        /** Reports the listed players, before any statistics request. */
+        default void onListed(List<TrackedEntitySummary> players) {
+        }
+
         /** Reports how many statistics requests have settled. Not called when none are needed. */
         void onProgress(int completed, int total);
 
@@ -62,7 +68,7 @@ final class RankingLoader {
      * @param failed number of those requests without a usable result
      * @param firstFailure cause of the first failed request, or {@code null}
      */
-    record Result(List<RankingEntry> entries, int requested, int failed, Throwable firstFailure) {
+    public record Result(List<RankingEntry> entries, int requested, int failed, Throwable firstFailure) {
     }
 
     private final PlayerSource source;
@@ -79,18 +85,44 @@ final class RankingLoader {
         this.maxInFlight = maxInFlight;
     }
 
-    boolean isLoading() {
+    /** A loader that reads from the given client on {@link com.taticanalytics.frontend.concurrent.ApiTasks}. */
+    public static RankingLoader forClient(Supplier<AnalyticsApiClient> client, int maxInFlight) {
+        return new RankingLoader(source(client), DistanceRankingController::runOnApiTasks, maxInFlight);
+    }
+
+    /** Like {@link #forClient(Supplier, int)}, reusing the statistics already answered for the match. */
+    public static RankingLoader forClient(Supplier<AnalyticsApiClient> client, int maxInFlight,
+            PlayerStatsCache cache, String matchId) {
+        return new RankingLoader(cache.caching(matchId, source(client)),
+                DistanceRankingController::runOnApiTasks, maxInFlight);
+    }
+
+    private static PlayerSource source(Supplier<AnalyticsApiClient> client) {
+        return new PlayerSource() {
+            @Override
+            public List<TrackedEntitySummary> listEntities() {
+                return client.get().listEntities();
+            }
+
+            @Override
+            public PlayerStats getPlayerStats(int playerId) {
+                return client.get().getPlayerStats(playerId);
+            }
+        };
+    }
+
+    public boolean isLoading() {
         return current != null;
     }
 
-    void load(Listener listener) {
+    public void load(Listener listener) {
         cancel();
         Load load = new Load(listener);
         current = load;
         load.listCancellation = runner.submit(source::listEntities, load::listed, load::listFailed);
     }
 
-    void cancel() {
+    public void cancel() {
         Load load = current;
         if (load == null) {
             return;
@@ -130,6 +162,10 @@ final class RankingLoader {
                 if ("player".equals(entity.type())) {
                     players.putIfAbsent(entity.id(), entity);
                 }
+            }
+            listener.onListed(List.copyOf(players.values()));
+            if (current != this) {
+                return;
             }
             for (TrackedEntitySummary player : players.values()) {
                 if (player.frameCount() < RankingEntry.MIN_FRAMES) {
