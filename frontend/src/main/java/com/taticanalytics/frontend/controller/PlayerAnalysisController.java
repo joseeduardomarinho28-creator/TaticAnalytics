@@ -141,7 +141,8 @@ public class PlayerAnalysisController {
         sidebar.setOnSelect(this::showPlayer);
         sidebar.setOnChange(this::refresh);
         possession.setOnChange(this::refresh);
-        sidebar.configure(overviewClient, players == null ? List.of() : List.copyOf(players));
+        sidebar.configure(overviewClient, sceneManager.playerStatsCache(), matchId,
+                players == null ? List.of() : List.copyOf(players));
         possession.setApiClient(overviewClient);
         if (playerId == null) {
             showNoPlayer();

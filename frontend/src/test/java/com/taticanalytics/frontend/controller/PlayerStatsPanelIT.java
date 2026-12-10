@@ -156,7 +156,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         }
         await(State.CONTENT);
         onFx(() -> {
-            assertValues("1,2 km", "21,8 km/h");
+            assertValues("1,23 km", "21,8 km/h");
             assertTrue(view().getContent().isVisible());
             assertFalse(label("#statsNote").isManaged());
             return null;
@@ -219,7 +219,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         onFx(() -> {
             assertEquals(callsBeforeRetry, heatmapCalls.get(), "Statistics retry must not reload the heatmap");
             assertEquals(text("heatmap.empty", 21), heatmapMessage.getText());
-            assertValues("0,0 m", "0,0 km/h");
+            assertValues("0,00 m", "0,0 km/h");
             assertEquals(text("stats.zeroNote"), label("#statsNote").getText());
             assertTrue(label("#statsNote").isManaged());
             assertSame(view(), root.getScene().getFocusOwner(), "The panel keeps the focus over its content");

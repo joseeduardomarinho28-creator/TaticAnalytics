@@ -16,6 +16,7 @@ import com.taticanalytics.frontend.controller.PlayerAnalysisController;
 import com.taticanalytics.frontend.controller.PlayerPossessionScreenController;
 import com.taticanalytics.frontend.controller.TeamPossessionScreenController;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
+import com.taticanalytics.frontend.ranking.PlayerStatsCache;
 
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
@@ -29,6 +30,7 @@ import javafx.stage.Stage;
 public class SceneManager {
     private final Stage stage;
     private final Object apiClientLock = new Object();
+    private final PlayerStatsCache playerStatsCache = new PlayerStatsCache();
     private volatile AnalyticsApiClient apiClient;
     private String selectedMatchId;
     private String selectedMatchName;
@@ -60,6 +62,11 @@ public class SceneManager {
      */
     public AnalyticsApiClient overviewClient(String matchId) {
         return apiClient().forMatch(matchId);
+    }
+
+    /** Distances of the player list, shared by every player screen of this application. */
+    public PlayerStatsCache playerStatsCache() {
+        return playerStatsCache;
     }
 
     public void show(String fxmlPath) throws IOException {

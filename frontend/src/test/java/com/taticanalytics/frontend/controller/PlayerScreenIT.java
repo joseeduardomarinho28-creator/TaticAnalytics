@@ -7,20 +7,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.AnalyticsApiConfig;
+import com.taticanalytics.frontend.component.Theme;
 import com.taticanalytics.frontend.model.HeatmapGrid;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
+import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.Test;
 
 /** Window test of the player screen; run it alone with -Dtest=PlayerScreenIT. */
@@ -34,42 +41,33 @@ class PlayerScreenIT extends TeamPossessionPanelSupport {
     @Test
     void listLoadsBesideTheChosenPlayerWithoutInventingValuesAndStopsWhenLeaving() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch blocked = new CountDownLatch(1);
         CountDownLatch interrupted = new CountDownLatch(1);
-        // The ranking is the only caller of player 2's statistics until that player is chosen.
-        CountDownLatch[] gate = {release};
+        AtomicBoolean block = new AtomicBoolean();
+        List<Integer> requested = new CopyOnWriteArrayList<>();
         AnalyticsApiClient overview = new StubClient() {
             @Override
             public PlayerStats getPlayerStats(int id) {
+                requested.add(id);
+                try {
+                    if (id == 2) {
+                        release.await();
+                    }
+                    if (id == 4 && block.get()) {
+                        blocked.countDown();
+                        new CountDownLatch(1).await();
+                    }
+                } catch (InterruptedException error) {
+                    interrupted.countDown();
+                    throw new IllegalStateException(error);
+                }
                 if (id == 4) {
                     throw new IllegalStateException("stub failure");
-                }
-                if (id == 2) {
-                    try {
-                        gate[0].await();
-                    } catch (InterruptedException error) {
-                        interrupted.countDown();
-                        throw new IllegalStateException(error);
-                    }
                 }
                 return stats(id);
             }
         };
-        AnalyticsApiClient panels = new StubClient();
-        SceneManager scenes = onFx(() -> {
-            SceneManager manager = new SceneManager(stage) {
-                @Override
-                public AnalyticsApiClient apiClient() {
-                    return panels;
-                }
-
-                @Override
-                public AnalyticsApiClient overviewClient(String matchId) {
-                    return overview;
-                }
-            };
-            manager.showPlayers();
-            return manager;
-        });
+        SceneManager scenes = openPlayers(overview);
 
         await(() -> list().getItems().equals(List.of(1, 2, 3, 4)));
         onFx(() -> {
@@ -81,7 +79,7 @@ class PlayerScreenIT extends TeamPossessionPanelSupport {
         });
 
         // The chosen player is complete while the ranking still waits for player 2.
-        await(() -> label("#distanceValue").equals("500,0 m")
+        await(() -> label("#distanceValue").equals("500,00 m")
                 && label("#overviewTeam1Percentage").equals("75,0%")
                 && label("#ballNote").equals(text("card.noPossession")));
         onFx(() -> {
@@ -99,6 +97,9 @@ class PlayerScreenIT extends TeamPossessionPanelSupport {
             assertEquals(text("rank.partial"), label("#rankNote"));
             assertTrue(stage.getScene().lookup("#sidebarStatus").isVisible(), "The partial failure is visible");
             assertTrue(stage.getScene().lookup("#sidebarReload").isVisible());
+            assertEquals(text("players.failures", 1, 3), label("#sidebarStatus"));
+            assertTrue(((Label) stage.getScene().lookup("#sidebarStatus")).getTooltip().getText()
+                    .startsWith(text("ranking.partial")), "The full explanation stays available");
             list().getSelectionModel().select(Integer.valueOf(3));
             assertEquals(text("value.unavailable"), label("#rankValue"));
             assertEquals(text("ranking.status.insufficient"), label("#rankNote"));
@@ -110,17 +111,119 @@ class PlayerScreenIT extends TeamPossessionPanelSupport {
             return null;
         });
 
+        // In a small window the failure summary leaves room for the list and the reload button.
+        resize(360, 640);
+        await(() -> stage.getScene().getWidth() < 420 && visibleRows() >= 3);
+        resize(1000, 600);
+        await(() -> stage.getScene().getWidth() > 720 && visibleRows() >= 3
+                && bottom("#sidebarReload") <= stage.getScene().getHeight());
+
         onFx(() -> {
-            gate[0] = new CountDownLatch(1);
+            requested.clear();
+            block.set(true);
             ((Button) stage.getScene().lookup("#sidebarReload")).fire();
             return null;
         });
-        await(() -> label("#sidebarStatus").equals(text("ranking.progress", 1, 3)));
+        assertTrue(blocked.await(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS), "The failure is requested again");
+        await(() -> label("#sidebarStatus").equals(text("ranking.progress", 2, 3)));
         onFx(() -> {
             scenes.showHome();
             return null;
         });
         assertTrue(interrupted.await(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS), "Leaving cancels the ranking");
+        assertEquals(List.of(4), requested, "The answered players are not requested again");
+    }
+
+    @Test
+    void distancesAreReusedWhenReturningButNotByAnotherMatch() throws Exception {
+        List<Integer> requested = new CopyOnWriteArrayList<>();
+        AnalyticsApiClient overview = new StubClient() {
+            @Override
+            public PlayerStats getPlayerStats(int id) {
+                requested.add(id);
+                return stats(id);
+            }
+        };
+        SceneManager scenes = openPlayers(overview);
+        List<Integer> ranked = List.of(2, 1, 4, 3);
+        await(() -> list().getItems().equals(ranked));
+        assertEquals(List.of(1, 2, 4), requested);
+
+        requested.clear();
+        onFx(() -> {
+            list().getSelectionModel().select(Integer.valueOf(2));
+            list().getSelectionModel().select(Integer.valueOf(1));
+            scenes.showHome();
+            scenes.showPlayerAnalysis(4);
+            return null;
+        });
+        await(() -> list().getItems().equals(ranked));
+        assertEquals(List.of(), requested);
+
+        onFx(() -> {
+            scenes.showDashboard("upload-1");
+            scenes.showPlayers();
+            return null;
+        });
+        await(() -> list().getItems().equals(ranked));
+        assertEquals(List.of(1, 2, 4), requested);
+
+        requested.clear();
+        onFx(() -> {
+            scenes.showDashboard(null);
+            scenes.showPlayers();
+            return null;
+        });
+        await(() -> list().getItems().equals(ranked));
+        assertEquals(List.of(), requested);
+    }
+
+    private SceneManager openPlayers(AnalyticsApiClient overview) throws Exception {
+        AnalyticsApiClient panels = new StubClient();
+        // The first window and style sheet of the JVM take seconds. Opening them in their own step
+        // keeps that one-time cost out of the time allowed to open the screen.
+        onFx(() -> {
+            Scene scene = new Scene(new StackPane(), 800, 600);
+            Theme.apply(scene);
+            stage.setScene(scene);
+            stage.show();
+            scene.getRoot().applyCss();
+            return null;
+        });
+        return onFx(() -> {
+            SceneManager manager = new SceneManager(stage) {
+                @Override
+                public AnalyticsApiClient apiClient() {
+                    return panels;
+                }
+
+                @Override
+                public AnalyticsApiClient overviewClient(String matchId) {
+                    return overview;
+                }
+            };
+            manager.showPlayers();
+            return manager;
+        });
+    }
+
+    private void resize(double width, double height) throws Exception {
+        onFx(() -> {
+            stage.setWidth(width);
+            stage.setHeight(height);
+            return null;
+        });
+    }
+
+    /** How many whole rows the player list can show. */
+    private int visibleRows() {
+        Region cell = (Region) list().lookup(".list-cell");
+        return cell == null || cell.getHeight() == 0 ? 0 : (int) (list().getHeight() / cell.getHeight());
+    }
+
+    private double bottom(String id) {
+        Node node = stage.getScene().lookup(id);
+        return node.localToScene(node.getBoundsInLocal()).getMaxY();
     }
 
     private static PlayerStats stats(int id) {

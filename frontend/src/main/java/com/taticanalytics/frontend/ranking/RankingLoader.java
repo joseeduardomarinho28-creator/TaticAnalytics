@@ -87,7 +87,18 @@ public final class RankingLoader {
 
     /** A loader that reads from the given client on {@link com.taticanalytics.frontend.concurrent.ApiTasks}. */
     public static RankingLoader forClient(Supplier<AnalyticsApiClient> client, int maxInFlight) {
-        return new RankingLoader(new PlayerSource() {
+        return new RankingLoader(source(client), DistanceRankingController::runOnApiTasks, maxInFlight);
+    }
+
+    /** Like {@link #forClient(Supplier, int)}, reusing the statistics already answered for the match. */
+    public static RankingLoader forClient(Supplier<AnalyticsApiClient> client, int maxInFlight,
+            PlayerStatsCache cache, String matchId) {
+        return new RankingLoader(cache.caching(matchId, source(client)),
+                DistanceRankingController::runOnApiTasks, maxInFlight);
+    }
+
+    private static PlayerSource source(Supplier<AnalyticsApiClient> client) {
+        return new PlayerSource() {
             @Override
             public List<TrackedEntitySummary> listEntities() {
                 return client.get().listEntities();
@@ -97,7 +108,7 @@ public final class RankingLoader {
             public PlayerStats getPlayerStats(int playerId) {
                 return client.get().getPlayerStats(playerId);
             }
-        }, DistanceRankingController::runOnApiTasks, maxInFlight);
+        };
     }
 
     public boolean isLoading() {

@@ -13,6 +13,7 @@ import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
+import com.taticanalytics.frontend.ranking.PlayerStatsCache;
 import com.taticanalytics.frontend.ranking.RankingEntry;
 import com.taticanalytics.frontend.ranking.RankingLoader;
 import com.taticanalytics.frontend.ranking.RankingText;
@@ -26,6 +27,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -101,7 +103,8 @@ public final class PlayerSidebar extends VBox {
         progress.setVisible(false);
         status.setVisible(false);
         reload.setVisible(false);
-        getChildren().addAll(title, subtitle, state, progress, status, reload);
+        // Above the list: the analysis beside it can make the page taller than the window.
+        getChildren().addAll(title, subtitle, progress, status, reload, state);
 
         state.showLoading(text("players.loading"), true);
         showing.addListener((observable, wasShowing, isShowing) -> {
@@ -114,9 +117,10 @@ public final class PlayerSidebar extends VBox {
     }
 
     /** Lists the players the host already has and sets the client of the ranking load. */
-    void configure(Supplier<AnalyticsApiClient> client, List<TrackedEntitySummary> knownPlayers) {
+    void configure(Supplier<AnalyticsApiClient> client, PlayerStatsCache cache, String matchId,
+            List<TrackedEntitySummary> knownPlayers) {
         Objects.requireNonNull(client, "client");
-        loader = RankingLoader.forClient(client, MAX_IN_FLIGHT);
+        loader = RankingLoader.forClient(client, MAX_IN_FLIGHT, cache, matchId);
         showPlayers(knownPlayers);
         if (showing.getValue()) {
             loadLater();
@@ -208,8 +212,7 @@ public final class PlayerSidebar extends VBox {
             public void onProgress(int completed, int total) {
                 progressText = RankingText.progress(completed, total);
                 progress.setProgress((double) completed / total);
-                status.setText(progressText);
-                status.setVisible(true);
+                showStatus(progressText, null);
                 onChange.run();
             }
 
@@ -254,10 +257,12 @@ public final class PlayerSidebar extends VBox {
         }
         // The rows already describe each player; the summary is only for results that need a retry.
         boolean incomplete = finished.failed() > 0;
-        status.setText(incomplete
-                ? RankingText.summary(finished, ApiErrorTranslator.report(finished.firstFailure()))
-                : "");
-        status.setVisible(incomplete);
+        if (incomplete) {
+            showStatus(text("players.failures", finished.failed(), finished.requested()),
+                    RankingText.summary(finished, ApiErrorTranslator.report(finished.firstFailure())));
+        } else {
+            status.setVisible(false);
+        }
         reload.setVisible(incomplete);
         onChange.run();
     }
@@ -275,8 +280,7 @@ public final class PlayerSidebar extends VBox {
         } else {
             // The known players stay usable; only their distances are missing.
             list.refresh();
-            status.setText(message);
-            status.setVisible(true);
+            showStatus(text("players.failures.list"), message);
             reload.setVisible(true);
         }
         onChange.run();
@@ -299,6 +303,24 @@ public final class PlayerSidebar extends VBox {
             updating = false;
         }
         list.refresh();
+    }
+
+    /**
+     * Shows a short line under the list, which has little height in small windows; the full
+     * explanation, when there is one, goes to the tooltip and the accessible text.
+     */
+    private void showStatus(String line, String details) {
+        status.setText(line);
+        status.setTooltip(details == null ? null : wrapped(details));
+        status.setAccessibleText(details == null ? null : details);
+        status.setVisible(true);
+    }
+
+    private static Tooltip wrapped(String details) {
+        Tooltip tooltip = new Tooltip(details);
+        tooltip.setWrapText(true);
+        tooltip.setMaxWidth(320);
+        return tooltip;
     }
 
     private String distance(RankingEntry entry) {

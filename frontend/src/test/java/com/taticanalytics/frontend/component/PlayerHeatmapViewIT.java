@@ -120,7 +120,7 @@ class PlayerHeatmapViewIT {
                 Label distance = onFx(() -> {
                     Label label = (Label) stage.getScene().lookup("#distanceValue");
                     label.textProperty().addListener((observable, previous, current) -> {
-                        if ("1,2 km".equals(current)) {
+                        if ("1,23 km".equals(current)) {
                             statsLoaded.countDown();
                         }
                     });
@@ -150,7 +150,7 @@ class PlayerHeatmapViewIT {
                     readRequest(current, 7, 10, 15);
                     awaitStatus(stage, text("heatmap.loaded", 7), () -> respond(current, 200, grid(10, 15, 4)));
                 }
-                assertEquals("1,2 km", onFx(distance::getText));
+                assertEquals("1,23 km", onFx(distance::getText));
                 runOnFx(() -> {
                     DataStateView heatmapState = state(view(stage));
                     assertEquals(heatmapState, stage.getScene().getFocusOwner());
@@ -540,7 +540,7 @@ class PlayerHeatmapViewIT {
                 runOnFx(() -> {
                     Label distance = (Label) stage.getScene().lookup("#distanceValue");
                     distance.textProperty().addListener((obs, oldVal, newVal) -> {
-                        if ("1,2 km".equals(newVal)) {
+                        if ("1,23 km".equals(newVal)) {
                             statsLoaded.countDown();
                         }
                     });

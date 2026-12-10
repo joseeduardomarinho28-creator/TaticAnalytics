@@ -116,8 +116,8 @@ public class PlayerStatsController {
 
     static String formatDistance(double meters) {
         return meters > 1000
-                ? String.format(PT_BR, "%.1f km", meters / 1000)
-                : String.format(PT_BR, "%.1f m", meters);
+                ? String.format(PT_BR, "%.2f km", meters / 1000)
+                : String.format(PT_BR, "%.2f m", meters);
     }
 
     private void showFailure(long version, Throwable error) {
