@@ -772,7 +772,7 @@ sequenceDiagram
 
 **Osserva.**
 
-- Prima di ogni richiesta, `TrackingFileValidator` verifica che il file abbia estensione `.json`, sia un file regolare e non superi 20 MiB. Controlla la sintassi JSON e la struttura al livello radice, che deve essere un oggetto con un array `frames`. Il controllo dei fotogrammi e delle entità spetta al server. Il validatore confronta anche la dimensione e la data di modifica del file prima e dopo il controllo.
+- Prima di ogni richiesta, `TrackingFileValidator` verifica che il file abbia estensione `.json`, sia un file regolare e non superi 640 MiB. Controlla la sintassi JSON e la struttura al livello radice, che deve essere un oggetto con un array `frames`. Il controllo dei fotogrammi e delle entità spetta al server. Il validatore confronta anche la dimensione e la data di modifica del file prima e dopo il controllo.
 - Quando il client HTTP apre lo stream, `MatchUploadBody` controlla di nuovo che il file sia rimasto invariato. Verifica anche il numero di byte letti durante l'invio.
 - L'avanzamento misura i byte consegnati al client HTTP. Raggiungere il 100% non significa che il server abbia ricevuto o elaborato il file.
 - Il client non riprova automaticamente. Dopo un timeout o un annullamento, il server potrebbe comunque registrare la partita. Un nuovo tentativo può creare un duplicato e causare la rimozione di una partita precedente.

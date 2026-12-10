@@ -772,7 +772,7 @@ sequenceDiagram
 
 **Beobachte:**
 
-- Vor jeder Anfrage prüft `TrackingFileValidator`, dass die Datei die Endung `.json` hat, eine reguläre Datei ist und höchstens 20 MiB groß ist. Er liest die JSON-Syntax und die Struktur der obersten Ebene: ein Objekt, das ein Array `frames` hat. Die Frames und die Entitäten prüft er nicht, denn das erledigt der Server. Er vergleicht außerdem Größe und Änderungszeit vor und nach dieser Prüfung.
+- Vor jeder Anfrage prüft `TrackingFileValidator`, dass die Datei die Endung `.json` hat, eine reguläre Datei ist und höchstens 640 MiB groß ist. Er liest die JSON-Syntax und die Struktur der obersten Ebene: ein Objekt, das ein Array `frames` hat. Die Frames und die Entitäten prüft er nicht, denn das erledigt der Server. Er vergleicht außerdem Größe und Änderungszeit vor und nach dieser Prüfung.
 - Wenn der HTTP-Client den Stream öffnet, prüft `MatchUploadBody` erneut, dass sich die Datei nicht geändert hat. Außerdem prüft er die Anzahl der Bytes, die beim Senden gelesen wurden.
 - Der Fortschritt ergibt sich aus der Anzahl der Bytes, die an den HTTP-Client übergeben wurden. Das Erreichen von 100 % bedeutet nicht, dass der Server die Datei empfangen oder verarbeitet hat.
 - Es gibt keine automatische Wiederholung. Nach einem Timeout oder einem Abbruch kann der Server die Partie trotzdem noch registrieren, und eine Wiederholung kann ein Duplikat erzeugen und eine ältere Partie verdrängen.

@@ -772,7 +772,7 @@ sequenceDiagram
 
 **À observer :**
 
-- Avant toute requête, `TrackingFileValidator` vérifie que le fichier porte l’extension `.json`, qu’il s’agit d’un fichier ordinaire et qu’il fait au plus 20 MiB. Il vérifie la syntaxe du JSON et sa structure au premier niveau : un objet contenant un tableau `frames`. Le serveur se charge de vérifier les images et les entités. Le validateur compare également la taille et l’heure de modification avant et après cette vérification.
+- Avant toute requête, `TrackingFileValidator` vérifie que le fichier porte l’extension `.json`, qu’il s’agit d’un fichier ordinaire et qu’il fait au plus 640 MiB. Il vérifie la syntaxe du JSON et sa structure au premier niveau : un objet contenant un tableau `frames`. Le serveur se charge de vérifier les images et les entités. Le validateur compare également la taille et l’heure de modification avant et après cette vérification.
 - Quand le client HTTP ouvre le flux, `MatchUploadBody` vérifie de nouveau que le fichier n’a pas changé. Il vérifie également le nombre d’octets lus pendant l’envoi.
 - La progression compte les octets transmis au client HTTP. Atteindre 100 % ne garantit ni la réception ni le traitement du fichier par le serveur.
 - Il n’y a pas de nouvelle tentative automatique. Après l’expiration d’un délai d’attente ou une annulation, le serveur peut quand même enregistrer le match. Un nouvel envoi peut créer un doublon et évincer un match plus ancien.

@@ -772,7 +772,7 @@ sequenceDiagram
 
 **Observe:**
 
-- Before any request, `TrackingFileValidator` checks that the file has the extension `.json`, is a regular file, and is at most 20 MiB. It reads the JSON syntax and the top-level structure: an object that has a `frames` array. It does not check the frames or the entities, because the server does that. It also compares the size and the modification time before and after this check.
+- Before any request, `TrackingFileValidator` checks that the file has the extension `.json`, is a regular file, and is at most 640 MiB. It reads the JSON syntax and the top-level structure: an object that has a `frames` array. It does not check the frames or the entities, because the server does that. It also compares the size and the modification time before and after this check.
 - When the HTTP client opens the stream, `MatchUploadBody` checks again that the file did not change. It also checks the number of bytes read during sending.
 - Progress counts bytes handed to the HTTP client. Reaching 100% does not mean the server received or processed the file.
 - There is no automatic retry. After a timeout or a cancel, the server may still register the match, and a repeat can create a duplicate and evict an older match.

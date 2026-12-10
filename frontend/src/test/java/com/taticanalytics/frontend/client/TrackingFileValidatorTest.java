@@ -62,25 +62,39 @@ class TrackingFileValidatorTest {
     }
 
     @Test
+    void defaultLimitMatchesJavaCore() {
+        assertEquals(671_088_640L, TrackingFileValidator.MAX_FILE_BYTES);
+    }
+
+    @Test
     void rejectsOneByteOverDefaultLimitBeforeParsing() throws IOException {
-        Path file = write("too-large.json", "");
-        try (var oversized = new RandomAccessFile(file.toFile(), "rw")) {
-            oversized.setLength(TrackingFileValidator.MAX_FILE_BYTES + 1);
-        }
+        Path file = fileOfSize("too-large.json", TrackingFileValidator.MAX_FILE_BYTES + 1);
 
         var error = assertThrows(UploadValidationException.class, () -> TrackingFileValidator.validate(file));
 
         assertEquals(FILE_TOO_LARGE, error.getKind());
+        assertEquals(text("upload.file.tooLarge"), error.getMessage());
     }
 
     @Test
-    void acceptsFileExactlyAtDefaultLimit() throws Exception {
-        Path file = write("exact.json", "{\"frames\":[]}");
-        padToDefaultLimit(file);
+    void sizeCheckAllowsFileExactlyAtDefaultLimit() throws IOException {
+        // The unwritten content is not JSON, so reaching the parser proves the size was accepted.
+        Path file = fileOfSize("exact.json", TrackingFileValidator.MAX_FILE_BYTES);
 
-        ValidatedFile validated = TrackingFileValidator.validate(file);
+        var error = assertThrows(UploadValidationException.class, () -> TrackingFileValidator.validate(file));
 
-        assertEquals(TrackingFileValidator.MAX_FILE_BYTES, validated.size());
+        assertEquals(INVALID_FILE, error.getKind());
+    }
+
+    @Test
+    void limitIsInclusive() throws Exception {
+        Path file = write("tracking.json", "{\"frames\":[]}");
+        long size = Files.size(file);
+
+        assertEquals(size, TrackingFileValidator.validate(file, size).size());
+        var error = assertThrows(UploadValidationException.class,
+                () -> TrackingFileValidator.validate(file, size - 1));
+        assertEquals(FILE_TOO_LARGE, error.getKind());
     }
 
     @Test
@@ -128,8 +142,8 @@ class TrackingFileValidatorTest {
         assertInstanceOf(IOException.class, error.getCause());
     }
 
-    static void padToDefaultLimit(Path file) throws IOException {
-        long remaining = TrackingFileValidator.MAX_FILE_BYTES - Files.size(file);
+    static void pad(Path file, long targetSize) throws IOException {
+        long remaining = targetSize - Files.size(file);
         byte[] spaces = new byte[8192];
         Arrays.fill(spaces, (byte) ' ');
         try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.APPEND)) {
@@ -139,6 +153,14 @@ class TrackingFileValidatorTest {
                 remaining -= count;
             }
         }
+    }
+
+    private Path fileOfSize(String filename, long size) throws IOException {
+        Path file = write(filename, "");
+        try (var sized = new RandomAccessFile(file.toFile(), "rw")) {
+            sized.setLength(size);
+        }
+        return file;
     }
 
     private void assertInvalid(Path file) {

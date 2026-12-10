@@ -128,7 +128,7 @@ Os valores padrão ficam em `frontend/src/main/resources/application.properties`
 | `taticanalytics.api.base-url` | `TATICANALYTICS_API_BASE_URL` | `http://localhost:8080` | URL base do servidor da API (sem `/api/v1/analytics`; barras finais são normalizadas). |
 | `taticanalytics.api.connect-timeout-ms` | `TATICANALYTICS_API_CONNECT_TIMEOUT_MS` | `5000` | Timeout de conexão HTTP em milissegundos (inteiro positivo). |
 | `taticanalytics.api.request-timeout-ms` | `TATICANALYTICS_API_REQUEST_TIMEOUT_MS` | `10000` | Timeout das consultas (GET) em milissegundos (inteiro positivo). |
-| `taticanalytics.api.upload-timeout-ms` | `TATICANALYTICS_API_UPLOAD_TIMEOUT_MS` | `60000` | Prazo total do upload de partida, incluindo envio, processamento no Core e recebimento da resposta, em milissegundos (inteiro positivo). |
+| `taticanalytics.api.upload-timeout-ms` | `TATICANALYTICS_API_UPLOAD_TIMEOUT_MS` | `60000` | Prazo base do upload de partida, em milissegundos (inteiro positivo). O prazo total, que cobre envio, processamento no Core e recebimento da resposta, soma a ele 1 s por MiB inteiro do arquivo. |
 
 ### Precedência de override
 
@@ -170,7 +170,9 @@ As propriedades de sistema (`-Dtaticanalytics.api.base-url=http://localhost:8081
 
 ### Upload de partida
 
-`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 20 MiB em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201, que precisa ser um UUID no formato 8-4-4-4-12; outro valor gera `DESERIALIZATION_ERROR`. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
+`uploadMatch(Path, UploadProgress)` envia um arquivo `.json` de até 640 MiB (671.088.640 bytes, o limite padrão por arquivo do Java Core) em `POST /api/v1/analytics/matches` e devolve o `matchId` da resposta 201, que precisa ser um UUID no formato 8-4-4-4-12; outro valor gera `DESERIALIZATION_ERROR`. A chamada é bloqueante: execute-a fora da JavaFX Application Thread e interrompa a thread chamadora para cancelar. O progresso conta os bytes do arquivo entregues ao cliente HTTP; chegar a 100% não confirma recepção nem processamento pelo servidor. Mantenha o arquivo estável até o método retornar.
+
+O arquivo é lido em blocos, na validação e no envio, sem ser carregado inteiro na memória. O prazo do envio é o prazo base (`upload-timeout-ms`, 60 s por padrão) mais 1 s por MiB inteiro do arquivo: 700 s para 640 MiB. Em conexões que não sustentem esse ritmo, aumente o prazo base. A validação local acontece antes de o prazo começar a contar.
 
 Não há retry automático. Timeout, cancelamento ou falha sem resposta **não garantem que o servidor deixou de registrar a partida**: ele pode já tê-la registrado ou ainda registrá-la. Repetir o envio pode criar uma duplicata e remover uma partida mais antiga do armazenamento do Core.
 

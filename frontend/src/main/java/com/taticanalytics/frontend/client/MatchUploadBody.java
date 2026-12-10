@@ -62,6 +62,10 @@ final class MatchUploadBody implements AutoCloseable {
         return publisher;
     }
 
+    long fileSize() {
+        return validated.size();
+    }
+
     Throwable localFailure() {
         return localFailure.get();
     }

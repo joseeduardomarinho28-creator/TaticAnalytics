@@ -20,14 +20,18 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
 
 final class TrackingFileValidator {
-    // Java Core's documented default per-file limit.
-    static final long MAX_FILE_BYTES = 20L * 1024 * 1024;
+    // Java Core's default per-file limit (spring.servlet.multipart.max-file-size=640MB); inclusive.
+    static final long MAX_FILE_BYTES = 640L * 1024 * 1024;
     private static final JsonFactory JSON = new JsonFactory();
 
     private TrackingFileValidator() {
     }
 
     static ValidatedFile validate(Path file) throws InterruptedException {
+        return validate(file, MAX_FILE_BYTES);
+    }
+
+    static ValidatedFile validate(Path file, long maxBytes) throws InterruptedException {
         checkInterrupted();
         if (file == null || file.getFileName() == null
                 || !file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json")) {
@@ -39,12 +43,12 @@ final class TrackingFileValidator {
             if (!original.isRegularFile()) {
                 throw invalidFile(text("upload.file.regular"), null);
             }
-            checkSize(original.size());
+            checkSize(original.size(), maxBytes);
             validateTrackingJson(file);
 
             BasicFileAttributes current = Files.readAttributes(file, BasicFileAttributes.class);
             long size = current.size();
-            checkSize(size);
+            checkSize(size, maxBytes);
             if (!current.isRegularFile() || original.size() != size
                     || !original.lastModifiedTime().equals(current.lastModifiedTime())) {
                 throw fileChanged(text("upload.file.changedDuringValidation"), null);
@@ -103,8 +107,8 @@ final class TrackingFileValidator {
         throw invalidFile(text("upload.file.frames"), null);
     }
 
-    private static void checkSize(long size) {
-        if (size > MAX_FILE_BYTES) {
+    private static void checkSize(long size, long maxBytes) {
+        if (size > maxBytes) {
             throw new UploadValidationException(FILE_TOO_LARGE, text("upload.file.tooLarge"), null);
         }
     }

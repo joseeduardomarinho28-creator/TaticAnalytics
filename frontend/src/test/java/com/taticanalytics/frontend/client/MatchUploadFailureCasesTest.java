@@ -289,14 +289,42 @@ class MatchUploadFailureCasesTest {
     }
 
     @Test
-    void uploadsExact20MiBFileAndClosesStream() throws Exception {
+    void uploadsFileAboveFormer20MiBLimitAndClosesStream() throws Exception {
         server.registerOk();
-        Path file = write(directory, "exact.json", "{\"frames\":[]}");
-        TrackingFileValidatorTest.padToDefaultLimit(file);
+        Path file = write(directory, "large.json", "{\"frames\":[]}");
+        TrackingFileValidatorTest.pad(file, 21L * 1024 * 1024);
         var opener = new SpyStreamOpener();
 
         assertEquals(MATCH_ID, client.uploadMatch(file, (published, total) -> { }, opener));
         assertTrue(opener.allClosed());
+    }
+
+    @Test
+    void uploadDeadlineGrowsWithFileSize() {
+        Duration base = Duration.ofSeconds(60);
+
+        assertEquals(base, AnalyticsApiClient.uploadDeadline(base, 1024 * 1024 - 1));
+        assertEquals(Duration.ofSeconds(700),
+                AnalyticsApiClient.uploadDeadline(base, TrackingFileValidator.MAX_FILE_BYTES));
+    }
+
+    @Test
+    void largeFileMayOutliveTheBaseUploadTimeout() throws Exception {
+        server.register(exchange -> {
+            drain(exchange);
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            reply(exchange, 201, MatchUploadTestSupport.CREATED);
+        });
+        Path file = write(directory, "slow.json", "{\"frames\":[]}");
+        TrackingFileValidatorTest.pad(file, 8L * 1024 * 1024);
+        AnalyticsApiClient shortBase = server.clientWithTimeouts(
+                Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofSeconds(1));
+
+        assertEquals(MATCH_ID, shortBase.uploadMatch(file, (published, total) -> { }));
     }
 
     /** Sends response headers and one body byte, then waits for the client to drop the connection. */
