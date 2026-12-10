@@ -382,9 +382,8 @@ limitado pelo `new_track_thresh` único do tracker), `detection.agnostic_nms` e
 pipeline completo, em `track_video.py` e em `team_classifier.py`: caixas
 sobrepostas são suprimidas mesmo quando as classes diferem (por exemplo,
 jogador e árbitro sobre a mesma pessoa), e fica a de maior confiança. O limiar
-de sobreposição é o padrão do Ultralytics, não `detection.nms_iou`. A opção não
-tem efeito em modelos end-to-end, como o `yolo26n.pt`. Use `false` para voltar
-à supressão por classe.
+de sobreposição é o padrão do Ultralytics, não `detection.nms_iou`. Use `false`
+para voltar à supressão por classe.
 
 O detector de quadro único usa COCO para desenvolvimento, com `yolo26n.pt` por
 padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
