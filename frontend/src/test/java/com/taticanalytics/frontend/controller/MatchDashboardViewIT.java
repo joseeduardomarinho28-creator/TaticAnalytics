@@ -241,8 +241,8 @@ class MatchDashboardViewIT {
             fire("#dashboardButton");
             assertEquals(3, attempts.get());
             assertEquals(4, posts.get(), "Opening the dashboard again must not repeat the POST");
-            assertEquals(text("action.back"), fx(() -> button("#backButton").getText()));
-            fire("#backButton");
+            assertEquals(text("nav.home"), fx(() -> button("#navHome").getText()));
+            fire("#navHome");
             await("previous dashboard after persistent failure", () -> playerIds().equals(List.of(17)));
             assertEquals(3, attempts.get());
         } finally {
@@ -303,7 +303,7 @@ class MatchDashboardViewIT {
                 "1,5 m".equals(labelText("#distanceValue")) && "0,5 s".equals(labelText("#heatmapMaximum"))
                         && heatmap().getState() == DataStateView.State.CONTENT);
 
-        fire("#backButton");
+        fire("#navHome");
         await("Home still showing the uploaded match", () ->
                 matchLabel.equals(labelText("#matchLabel")) && playerIds().equals(List.of(81)));
         fx(() -> {
@@ -322,7 +322,7 @@ class MatchDashboardViewIT {
         });
         await("evicted heatmap error", () -> heatmap().getState() == DataStateView.State.ERROR
                 && ((Label) heatmap().lookup(".data-state-message")).getText().startsWith(EXPIRED_MESSAGE));
-        fire("#backButton");
+        fire("#navHome");
         await("evicted match error", () -> labelText("#playersState .data-state-message").startsWith(EXPIRED_MESSAGE));
         fx(() -> {
             assertEquals(matchLabel, labelText("#matchLabel"));

@@ -7,6 +7,7 @@ import java.io.IOException;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.ranking.DistanceRankingController;
 
+import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
 import javafx.fxml.FXML;
 import javafx.scene.Scene;
@@ -18,8 +19,13 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 public class DistanceRankingScreenController {
+    /** Height the screen keeps below the navigation bar before the whole window scrolls. */
+    private static final double MIN_SCREEN_HEIGHT = 360.0;
+
     private static final System.Logger LOGGER = System.getLogger(DistanceRankingScreenController.class.getName());
 
+    @FXML
+    private ScrollPane screenScroll;
     @FXML
     private VBox screenRoot;
     @FXML
@@ -45,8 +51,12 @@ public class DistanceRankingScreenController {
         navigationError.managedProperty().bind(navigationError.visibleProperty());
         sampleButton.managedProperty().bind(sampleButton.visibleProperty());
         distanceRanking.setMinHeight(0.0);
+        // Shorter windows give the panel their whole height, one scroll below the bar.
+        screenRoot.minHeightProperty().bind(Bindings.createDoubleBinding(
+                () -> Math.min(screenScroll.getViewportBounds().getHeight(), MIN_SCREEN_HEIGHT),
+                screenScroll.viewportBoundsProperty()));
 
-        showing = screenRoot.sceneProperty()
+        showing = screenScroll.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
                 .orElse(false);
@@ -93,16 +103,6 @@ public class DistanceRankingScreenController {
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
             navigationError.setText(text("navigation.sample.error"));
-        }
-    }
-
-    @FXML
-    private void handleBack() {
-        try {
-            sceneManager.showHome();
-        } catch (IOException error) {
-            LOGGER.log(System.Logger.Level.ERROR, "Failed to return to Home.", error);
-            navigationError.setText(text("navigation.home.error"));
         }
     }
 }

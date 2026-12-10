@@ -11,7 +11,7 @@
 <?import javafx.scene.layout.VBox?>
 
 <VBox fx:id="rootPane" styleClass="possession-panel" spacing="10.0" minWidth="280.0" prefWidth="480.0" maxWidth="Infinity"
-      stylesheets="@../css/team-possession-panel.css"
+      stylesheets="@../css/application.css"
       xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
       fx:controller="com.taticanalytics.frontend.controller.TeamPossessionController">
     <VBox spacing="4.0">

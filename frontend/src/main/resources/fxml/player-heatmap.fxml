@@ -11,7 +11,7 @@
 <?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
 
-<fx:root type="VBox" spacing="6.0" stylesheets="@player-heatmap.css"
+<fx:root type="VBox" spacing="6.0" styleClass="player-heatmap" stylesheets="@../css/application.css"
          xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1">
     <FlowPane fx:id="detailControls" alignment="CENTER_LEFT" hgap="8.0" vgap="6.0"
               minWidth="0" minHeight="-Infinity">

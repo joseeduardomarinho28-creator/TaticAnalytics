@@ -17,6 +17,7 @@ import java.util.function.UnaryOperator;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.client.UploadProgress;
+import com.taticanalytics.frontend.component.NavBar;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 
 import javafx.application.Platform;
@@ -58,7 +59,7 @@ public class MatchUploadController {
     @FXML
     private Label statusLabel;
     @FXML
-    private Button backButton;
+    private NavBar navBar;
     @FXML
     private Button dashboardButton;
 
@@ -94,6 +95,7 @@ public class MatchUploadController {
 
     public void setSceneManager(SceneManager sceneManager) {
         this.sceneManager = sceneManager;
+        navBar.configure(sceneManager, NavBar.Page.UPLOAD);
     }
 
     /**
@@ -154,7 +156,7 @@ public class MatchUploadController {
         chooseButton.setDisable(true);
         sendButton.setDisable(true);
         // Leaving mid-upload goes through Cancel, so the user reads what cancelling does not guarantee.
-        backButton.setDisable(true);
+        navBar.setDisable(true);
         cancelButton.setVisible(true);
         progressBox.setVisible(true);
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -174,16 +176,6 @@ public class MatchUploadController {
         if (pendingUpload != null && pendingUpload.cancel()) {
             finishUpload();
             statusLabel.setText(ApiErrorTranslator.UPLOAD_CANCELLED);
-        }
-    }
-
-    @FXML
-    private void handleBack() {
-        try {
-            sceneManager.showHome();
-        } catch (IOException error) {
-            LOGGER.log(System.Logger.Level.ERROR, "Failed to open home.", error);
-            statusLabel.setText(text("navigation.home.error"));
         }
     }
 
@@ -286,7 +278,7 @@ public class MatchUploadController {
     private void showIdle() {
         chooseButton.setDisable(false);
         sendButton.setDisable(selectedFile == null);
-        backButton.setDisable(false);
+        navBar.setDisable(false);
         cancelButton.setVisible(false);
         progressBox.setVisible(false);
     }

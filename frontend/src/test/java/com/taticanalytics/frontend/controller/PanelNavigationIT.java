@@ -179,7 +179,7 @@ class PanelNavigationIT {
             return null;
         });
         assertTrue(requests.stream().noneMatch(req -> req.contains("matchId=")), requests.toString());
-        fire("#backButton");
+        fire("#navHome");
         await("back to sample home", () -> playerIds().equals(List.of(17)));
 
         // 2. Uploaded match: matchId propagated to both routes, 503 local retry, cancellation on back, and 404.
@@ -215,7 +215,7 @@ class PanelNavigationIT {
         try {
             fire("#possessionRefresh");
             assertTrue(holdStarted.await(WAIT.toSeconds(), TimeUnit.SECONDS));
-            fire("#backButton");
+            fire("#navHome");
             await("home after cancelling player possession", () -> playerIds().equals(List.of(81)));
             assertEquals(MATCH_LABEL, fx(() -> label("#matchLabel").getText()));
         } finally {
@@ -261,7 +261,7 @@ class PanelNavigationIT {
             return null;
         });
         assertTrue(requests.stream().noneMatch(req -> req.contains("matchId=")), requests.toString());
-        fire("#backButton");
+        fire("#navHome");
         await("back to sample home from team possession", () -> playerIds().equals(List.of(17)));
 
         // 2. Uploaded match: matchId propagated, 503 local retry, cancellation on back, and 404 recovery.
@@ -296,7 +296,7 @@ class PanelNavigationIT {
         try {
             fire("#refreshButton");
             assertTrue(holdStarted.await(WAIT.toSeconds(), TimeUnit.SECONDS));
-            fire("#backButton");
+            fire("#navHome");
             await("home after cancelling team possession", () -> playerIds().equals(List.of(81)));
             assertEquals(MATCH_LABEL, fx(() -> label("#matchLabel").getText()));
         } finally {
@@ -340,7 +340,7 @@ class PanelNavigationIT {
             return null;
         });
         assertTrue(requests.stream().noneMatch(req -> req.contains("matchId=")), requests.toString());
-        fire("#backButton");
+        fire("#navHome");
         await("back to sample home from ranking", () -> playerIds().equals(List.of(17)));
 
         // 2. Uploaded match: both /players and /player/{id}/stats use matchId, local 503 retry, cancel on back, 404.
@@ -375,7 +375,7 @@ class PanelNavigationIT {
         try {
             fire("#loadButton");
             assertTrue(holdStarted.await(WAIT.toSeconds(), TimeUnit.SECONDS));
-            fire("#backButton");
+            fire("#navHome");
             await("home after cancelling ranking", () -> playerIds().equals(List.of(81)));
             assertEquals(MATCH_LABEL, fx(() -> label("#matchLabel").getText()));
         } finally {
@@ -395,7 +395,7 @@ class PanelNavigationIT {
             return null;
         });
         expiredStatsOnly.set(false);
-        fire("#backButton");
+        fire("#navHome");
         await("home before ranking list 404", () -> playerIds().equals(List.of(81)));
 
         // List 404 shows standard unavailable match message and returns cleanly to sample.
@@ -446,19 +446,19 @@ class PanelNavigationIT {
         await("live sample player possession", () -> state("#possessionState") == DataStateView.State.CONTENT
                 && !possessionPlayerIds().isEmpty());
         assertFalse(fx(() -> possessionPlayerIds().contains(81)));
-        fire("#backButton");
+        fire("#navHome");
         await("live sample home after player possession", () -> samplePlayers.equals(playerIds()));
 
         fire("#teamPossessionButton");
         await("live sample team possession", () -> state("#possessionState") == DataStateView.State.CONTENT);
-        fire("#backButton");
+        fire("#navHome");
         await("live sample home after team possession", () -> samplePlayers.equals(playerIds()));
 
         fire("#distanceRankingButton");
         await("live sample ranking", () -> state("#rankingState") == DataStateView.State.CONTENT
                 && !rankingPlayerIds().isEmpty());
         assertFalse(fx(() -> rankingPlayerIds().contains(81)));
-        fire("#backButton");
+        fire("#navHome");
         await("live sample home after ranking", () -> samplePlayers.equals(playerIds()));
 
         // Upload synthetic match and verify all three panels show uploaded match data.
@@ -482,7 +482,7 @@ class PanelNavigationIT {
             QueryStateEvidence.capture(stage.getScene(), "ta120-live-player-possession");
             return null;
         });
-        fire("#backButton");
+        fire("#navHome");
         await("live uploaded home after player possession", () -> playerIds().equals(List.of(81, 82)));
 
         fire("#teamPossessionButton");
@@ -493,7 +493,7 @@ class PanelNavigationIT {
             QueryStateEvidence.capture(stage.getScene(), "ta120-live-team-possession");
             return null;
         });
-        fire("#backButton");
+        fire("#navHome");
         await("live uploaded home after team possession", () -> playerIds().equals(List.of(81, 82)));
 
         fire("#distanceRankingButton");
@@ -504,7 +504,7 @@ class PanelNavigationIT {
             QueryStateEvidence.capture(stage.getScene(), "ta120-live-ranking");
             return null;
         });
-        fire("#backButton");
+        fire("#navHome");
         await("live uploaded home after ranking", () -> playerIds().equals(List.of(81, 82)));
 
         // Evict the uploaded match (Core keeps 4 uploaded matches) and check 404 across all three panels.
@@ -515,14 +515,14 @@ class PanelNavigationIT {
         await("live evicted player possession 404", () -> state("#possessionState") == DataStateView.State.ERROR
                 && EXPIRED.equals(label("#possessionState .data-state-message").getText()));
         assertFalse(fx(() -> button("#possessionState .data-state-retry").isVisible()));
-        fire("#backButton");
+        fire("#navHome");
         await("live evicted home", () -> state("#playersState") == DataStateView.State.ERROR);
 
         fire("#teamPossessionButton");
         await("live evicted team possession 404", () -> state("#possessionState") == DataStateView.State.ERROR
                 && EXPIRED.equals(label("#possessionState .data-state-message").getText()));
         assertFalse(fx(() -> button("#possessionState .data-state-retry").isVisible()));
-        fire("#backButton");
+        fire("#navHome");
         await("live evicted home before ranking", () -> state("#playersState") == DataStateView.State.ERROR);
 
         fire("#distanceRankingButton");
@@ -552,12 +552,12 @@ class PanelNavigationIT {
             fx(() -> {
                 ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
                 assertScrollableReachable(scroll, "#matchLabel", 0);
-                assertScrollableReachable(scroll, "#backButton", 0);
+                assertScrollableReachable(scroll, "#navHome", 0);
                 assertScrollableReachable(scroll, "#sampleButton", 0);
                 assertScrollableReachable(scroll, "#possessionState .data-state-message", 1);
                 QueryStateEvidence.capture(stage.getScene(),
                         "ta120-player-possession-404-" + size[0] + "x" + size[1]);
-                button("#backButton").fire();
+                button("#navHome").fire();
                 return null;
             });
             await("home 404 before team possession at " + size[0] + "x" + size[1],
@@ -569,12 +569,12 @@ class PanelNavigationIT {
             fx(() -> {
                 ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
                 assertScrollableReachable(scroll, "#matchLabel", 0);
-                assertScrollableReachable(scroll, "#backButton", 0);
+                assertScrollableReachable(scroll, "#navHome", 0);
                 assertScrollableReachable(scroll, "#sampleButton", 0);
                 assertScrollableReachable(scroll, "#possessionState .data-state-message", 0.7);
                 QueryStateEvidence.capture(stage.getScene(),
                         "ta120-team-possession-404-" + size[0] + "x" + size[1]);
-                button("#backButton").fire();
+                button("#navHome").fire();
                 return null;
             });
             await("home 404 before ranking at " + size[0] + "x" + size[1],
@@ -586,8 +586,12 @@ class PanelNavigationIT {
             fx(() -> {
                 stage.getScene().getRoot().applyCss();
                 stage.getScene().getRoot().layout();
+                assertInScene("#navHome");
+                // Below the navigation bar, the screen gets the whole height of a short window.
+                ScrollPane screen = (ScrollPane) stage.getScene().getRoot();
+                screen.setVvalue(screen.getVmax());
+                screen.layout();
                 assertInScene("#matchLabel");
-                assertInScene("#backButton");
                 assertInScene("#sampleButton");
                 ScrollPane scroll = (ScrollPane) stage.getScene().lookup("#root");
                 assertScrollableReachable(scroll, "#rankingState .data-state-message", 0.5);

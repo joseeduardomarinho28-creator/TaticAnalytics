@@ -7,6 +7,8 @@ import java.net.URL;
 import java.util.List;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.component.NavBar;
+import com.taticanalytics.frontend.component.Theme;
 import com.taticanalytics.frontend.controller.DistanceRankingScreenController;
 import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.MatchUploadController;
@@ -16,8 +18,12 @@ import com.taticanalytics.frontend.controller.TeamPossessionScreenController;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.fxml.FXMLLoader;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Control;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.stage.Stage;
 
 public class SceneManager {
@@ -134,10 +140,18 @@ public class SceneManager {
             ranking.configure(this, matchId, matchName);
         }
 
+        NavBar navBar = loader.getNamespace().get("navBar") instanceof NavBar bar ? bar : null;
+        if (navBar != null) {
+            navBar.configure(this, pageOf(resourcePath));
+        }
+
         Scene scene = stage.getScene();
         if (scene == null) {
-            stage.setScene(new Scene(root));
+            scene = new Scene(root);
+            Theme.apply(scene);
+            stage.setScene(scene);
         } else {
+            Theme.apply(scene);
             scene.setRoot(root);
         }
 
@@ -145,6 +159,46 @@ public class SceneManager {
             stage.show();
         }
         root.applyCss();
+        // The bar comes first in every screen and would otherwise take the focus. A screen that picks
+        // its own focus does so later, so this does not override it.
+        if (navBar != null && !focusFirstControl(root)) {
+            navBar.focusCurrent();
+        }
+    }
+
+    /**
+     * Focuses the first usable control outside the navigation bar. Text is not a control to act on,
+     * and {@code no-initial-focus} marks actions that would undo what the user just opened.
+     */
+    private static boolean focusFirstControl(Node node) {
+        if (node instanceof NavBar || !node.isVisible()) {
+            return false;
+        }
+        if (node instanceof Control control && !(node instanceof ScrollPane) && !(node instanceof Label)
+                && control.isFocusTraversable() && !control.isDisabled()
+                && !control.getStyleClass().contains("no-initial-focus")) {
+            control.requestFocus();
+            return true;
+        }
+        if (node instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                if (focusFirstControl(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static NavBar.Page pageOf(String resourcePath) {
+        return switch (resourcePath) {
+            case "/fxml/home.fxml" -> NavBar.Page.HOME;
+            case "/fxml/distance-ranking-screen.fxml" -> NavBar.Page.RANKING;
+            case "/fxml/team-possession-screen.fxml" -> NavBar.Page.TEAM_POSSESSION;
+            case "/fxml/player-possession-screen.fxml" -> NavBar.Page.PLAYER_POSSESSION;
+            case "/fxml/match-upload.fxml" -> NavBar.Page.UPLOAD;
+            default -> NavBar.Page.OTHER;
+        };
     }
 
     private static String normalizeMatchName(String matchId, String matchName) {

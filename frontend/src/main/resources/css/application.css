@@ -1,0 +1,578 @@
+/*
+ * The only stylesheet of the application (TA-102). Theme.apply adds it to the scene; reusable
+ * components also declare it, so they keep their states when a host loads them alone.
+ *
+ * Brand red is a surface or accent colour: never use it for small text.
+ * Team colours never stand alone: always show the team's name beside them.
+ */
+
+/* ---- Tokens ---------------------------------------------------------------------------------- */
+
+.root,
+.data-state,
+.player-heatmap,
+.player-possession,
+.possession-panel,
+.distance-ranking,
+.nav {
+    -ta-ink: #111111;
+    -ta-paper: #f4f2ed;
+    -ta-red: #e30613;
+    -ta-red-hover: #c40510;
+    -ta-gray: #4a4a47;
+    -ta-team1: #4c8dff;
+    -ta-team2: #f2a93b;
+
+    -ta-text: #f4f2ed;
+    -ta-muted: #c6c4be;
+    -ta-error: #ff9a92;
+    -ta-surface: #1b1b1a;
+    -ta-control: #353533;
+    -ta-control-hover: #454542;
+    -ta-glass: rgba(255, 255, 255, 0.07);
+    -ta-glass-border: rgba(255, 255, 255, 0.15);
+    -ta-focus: #9cc3ff;
+}
+
+/* ---- Dark theme and typography --------------------------------------------------------------- */
+
+.root {
+    -fx-font-family: "Inter Tight";
+    -fx-base: #2b2b29;
+    -fx-background: #111111;
+    -fx-control-inner-background: #1b1b1a;
+    -fx-accent: #4a4a47;
+    -fx-selection-bar: #4a4a47;
+    -fx-focus-color: #9cc3ff;
+    -fx-faint-focus-color: rgba(156, 195, 255, 0.2);
+}
+
+/* The darkened stadium behind each screen. Popups are also roots, so this is a separate class. */
+.app-screen {
+    -fx-background-color: -ta-ink;
+    -fx-background-image: url("../images/estadio-escuro.jpg");
+    -fx-background-size: cover;
+    -fx-background-position: center center;
+    -fx-background-repeat: no-repeat;
+}
+
+.scroll-pane.distance-ranking {
+    -fx-background-color: transparent;
+}
+
+.scroll-pane.app-screen {
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+
+.scroll-pane.app-screen > .viewport,
+.scroll-pane.distance-ranking > .viewport {
+    -fx-background-color: transparent;
+}
+
+/* ---- Titles and text ------------------------------------------------------------------------- */
+
+.screen-title {
+    -fx-font-family: "Oswald";
+    -fx-font-weight: bold;
+    -fx-font-size: 28px;
+    -fx-text-fill: -ta-text;
+}
+
+.section-title {
+    -fx-font-family: "Oswald SemiBold";
+    -fx-font-size: 18px;
+    -fx-text-fill: -ta-text;
+}
+
+.emphasis {
+    -fx-font-family: "Inter Tight SemiBold";
+}
+
+.muted {
+    -fx-text-fill: -ta-muted;
+}
+
+.error-text {
+    -fx-text-fill: -ta-error;
+}
+
+.icon {
+    -fx-fill: -ta-text;
+}
+
+.focusable-text:focused {
+    -fx-border-color: -ta-focus;
+    -fx-border-radius: 2;
+    -fx-border-insets: -2;
+}
+
+/* ---- Surfaces -------------------------------------------------------------------------------- */
+
+.glass-panel {
+    -fx-background-color: -ta-glass;
+    -fx-background-radius: 18;
+    -fx-border-color: -ta-glass-border;
+    -fx-border-radius: 18;
+    -fx-padding: 16 20;
+}
+
+/* Light header with the red stripe on the left. */
+.page-header {
+    -fx-background-color: -ta-red, -ta-paper;
+    -fx-background-radius: 18;
+    -fx-background-insets: 0, 0 0 0 10;
+    -fx-padding: 18 28 18 36;
+}
+
+.page-header .label {
+    -fx-text-fill: -ta-gray;
+}
+
+.page-header .screen-title {
+    -fx-font-size: 40px;
+    -fx-text-fill: -ta-ink;
+}
+
+.stat-card {
+    -fx-background-color: -ta-glass;
+    -fx-background-radius: 16;
+    -fx-border-color: -ta-glass-border;
+    -fx-border-radius: 16;
+    -fx-padding: 10 16;
+}
+
+.stat-label {
+    -fx-text-fill: -ta-muted;
+}
+
+.stat-value {
+    -fx-font-family: "Oswald";
+    -fx-font-weight: bold;
+    -fx-font-size: 26px;
+    -fx-text-fill: -ta-text;
+}
+
+/* ---- Buttons and pills ----------------------------------------------------------------------- */
+
+/* Secondary is the default; add "primary" for the main action of a screen. */
+.button,
+.button.secondary,
+.toggle-button {
+    -fx-background-color: -ta-control;
+    -fx-background-radius: 16;
+    -fx-background-insets: 0;
+    -fx-padding: 5 14;
+    -fx-text-fill: -ta-text;
+    -fx-cursor: hand;
+}
+
+.button:hover,
+.button.secondary:hover,
+.toggle-button:hover {
+    -fx-background-color: -ta-control-hover;
+}
+
+.button.primary,
+.toggle-button:selected {
+    -fx-font-family: "Inter Tight SemiBold";
+    -fx-background-color: -ta-red;
+    -fx-text-fill: white;
+}
+
+.button.primary:hover,
+.toggle-button:selected:hover {
+    -fx-background-color: -ta-red-hover;
+}
+
+.button:focused,
+.button.secondary:focused,
+.button.primary:focused,
+.toggle-button:focused,
+.toggle-button:selected:focused {
+    -fx-background-color: -ta-focus, -ta-ink, -ta-control;
+    -fx-background-insets: 0, 2, 3;
+    -fx-background-radius: 16, 14, 13;
+}
+
+.button.primary:focused,
+.toggle-button:selected:focused {
+    -fx-background-color: -ta-focus, -ta-ink, -ta-red;
+}
+
+.pill {
+    -fx-background-color: -ta-control;
+    -fx-background-radius: 20;
+    -fx-padding: 4 12;
+    -fx-text-fill: -ta-text;
+}
+
+.team-swatch {
+    -fx-min-width: 10px;
+    -fx-pref-width: 10px;
+    -fx-max-width: 10px;
+    -fx-min-height: 10px;
+    -fx-pref-height: 10px;
+    -fx-max-height: 10px;
+    -fx-background-radius: 5;
+}
+
+.team1-swatch {
+    -fx-background-color: -ta-team1;
+}
+
+.team2-swatch {
+    -fx-background-color: -ta-team2;
+}
+
+/* ---- Fields ---------------------------------------------------------------------------------- */
+
+.text-field,
+.combo-box-base,
+.choice-box {
+    -fx-background-color: -ta-glass-border, -ta-surface;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 10, 9;
+}
+
+.text-field {
+    -fx-text-fill: -ta-text;
+    -fx-prompt-text-fill: -ta-muted;
+    -fx-padding: 5 10;
+}
+
+.text-field:focused,
+.combo-box-base:focused,
+.choice-box:focused {
+    -fx-background-color: -ta-focus, -ta-surface;
+    -fx-background-insets: 0, 2;
+}
+
+/* ---- Progress -------------------------------------------------------------------------------- */
+
+.progress-bar > .track {
+    -fx-background-color: -ta-control;
+    -fx-background-radius: 8;
+    -fx-background-insets: 0;
+}
+
+.progress-bar > .bar {
+    -fx-background-color: -ta-red;
+    -fx-background-radius: 8;
+    -fx-background-insets: 0;
+    -fx-padding: 5;
+}
+
+.progress-indicator {
+    -fx-progress-color: -ta-paper;
+}
+
+/* ---- Tables ---------------------------------------------------------------------------------- */
+
+.table-view {
+    -fx-background-color: -ta-glass-border, -ta-surface;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 12, 11;
+    -fx-padding: 1;
+}
+
+.table-view:focused {
+    -fx-background-color: -ta-focus, -ta-surface;
+    -fx-background-insets: 0, 2;
+}
+
+.table-view .column-header-background,
+.table-view .column-header,
+.table-view .filler {
+    -fx-background-color: transparent;
+}
+
+.table-view .column-header .label {
+    -fx-font-family: "Inter Tight Medium";
+    -fx-text-fill: -ta-muted;
+}
+
+/* ---- Navigation bar -------------------------------------------------------------------------- */
+
+.nav {
+    -fx-padding: 10 8 2 8;
+    -fx-spacing: 4;
+}
+
+.nav-bar {
+    -fx-background-color: -ta-glass;
+    -fx-background-radius: 26;
+    -fx-padding: 8;
+}
+
+.nav-brand {
+    -fx-padding: 0 12 0 0;
+}
+
+.nav-name {
+    -fx-font-family: "Oswald";
+    -fx-font-weight: bold;
+    -fx-font-size: 18px;
+    -fx-text-fill: -ta-text;
+}
+
+.button.nav-item {
+    -fx-padding: 6 14;
+}
+
+.button.nav-action {
+    -fx-font-family: "Inter Tight SemiBold";
+    -fx-background-color: -ta-paper;
+    -fx-text-fill: -ta-ink;
+}
+
+.button.nav-action:hover {
+    -fx-background-color: white;
+}
+
+.button.nav-action .icon {
+    -fx-fill: -ta-ink;
+}
+
+.button.nav-item:current {
+    -fx-font-family: "Inter Tight SemiBold";
+    -fx-background-color: -ta-red;
+    -fx-text-fill: white;
+}
+
+.button.nav-item:current .icon {
+    -fx-fill: white;
+}
+
+.button.nav-action:focused {
+    -fx-background-color: -ta-focus, -ta-ink, -ta-paper;
+}
+
+.button.nav-item:current:focused {
+    -fx-background-color: -ta-focus, -ta-ink, -ta-red;
+}
+
+/* Narrow windows: logo only and smaller items, so the bar takes at most two rows. */
+.nav:compact {
+    -fx-padding: 4 4 0 4;
+}
+
+.nav:compact .nav-bar {
+    -fx-padding: 4;
+    -fx-hgap: 4;
+    -fx-vgap: 4;
+}
+
+.nav:compact .nav-brand {
+    -fx-padding: 0;
+}
+
+.nav:compact .button.nav-item {
+    -fx-font-size: 12px;
+    -fx-padding: 4 9;
+}
+
+/* ---- Loading, empty and error states (DataStateView) ----------------------------------------- */
+
+.data-state-panel {
+    -fx-padding: 12;
+    -fx-border-color: transparent;
+    -fx-border-width: 2;
+    -fx-border-radius: 4;
+}
+
+.data-state:focused > .data-state-panel {
+    -fx-border-color: -fx-focus-color;
+}
+
+/* The status panel is hidden over content, so the view outlines itself while it keeps the focus.
+   The negative insets draw outside the bounds and leave the layout unchanged. */
+.data-state:content:focused {
+    -fx-border-color: -fx-focus-color;
+    -fx-border-width: 2;
+    -fx-border-radius: 4;
+    -fx-border-insets: -4;
+}
+
+.data-state-indicator {
+    -fx-max-width: 40;
+    -fx-max-height: 40;
+}
+
+/* A round badge: "i" for empty data and "!" for failures. */
+.data-state-icon {
+    -fx-min-width: 32;
+    -fx-min-height: 32;
+    -fx-alignment: center;
+    -fx-background-color: -ta-gray;
+    -fx-background-radius: 16;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+    -fx-font-size: 18;
+}
+
+.data-state-panel:error .data-state-icon {
+    -fx-background-color: #b00020;
+}
+
+.data-state-panel:error .data-state-message {
+    -fx-text-fill: -ta-error;
+}
+
+/* ---- Heatmap --------------------------------------------------------------------------------- */
+
+#heatmapDataState > .data-state-panel {
+    -fx-background-color: -ta-surface;
+    -fx-background-radius: 12;
+}
+
+/* ---- Player possession table ----------------------------------------------------------------- */
+
+/* The row of the player selected on the host screen, distinct from the table's own selection. */
+.possession-table .table-row-cell:dashboard-selected {
+    -fx-background-color: #9a4d00, #ffe08a;
+    -fx-background-insets: 0, 0 0 1 3;
+}
+
+.possession-table .table-row-cell:dashboard-selected .table-cell {
+    -fx-text-fill: #1a1a1a;
+    -fx-font-weight: bold;
+}
+
+/* ---- Distance ranking ------------------------------------------------------------------------ */
+
+.distance-ranking .ranking-note {
+    -fx-text-fill: -ta-muted;
+    -fx-font-size: 11px;
+}
+
+/* Gold, silver and bronze rows for the first three positions. */
+.distance-ranking .table-row-cell:first {
+    -fx-background-color: #ffe08a;
+}
+
+.distance-ranking .table-row-cell:second {
+    -fx-background-color: #dde1e6;
+}
+
+.distance-ranking .table-row-cell:third {
+    -fx-background-color: #efc7a0;
+}
+
+.distance-ranking .table-row-cell:first .table-cell,
+.distance-ranking .table-row-cell:second .table-cell,
+.distance-ranking .table-row-cell:third .table-cell {
+    -fx-text-fill: #1c1c1c;
+    -fx-font-weight: bold;
+}
+
+.distance-ranking .table-row-cell:first:selected,
+.distance-ranking .table-row-cell:second:selected,
+.distance-ranking .table-row-cell:third:selected {
+    -fx-border-color: #0b66c3;
+    -fx-border-width: 2px;
+    -fx-border-insets: 0;
+}
+
+/* ---- Team possession panel ------------------------------------------------------------------- */
+
+.possession-panel {
+    -fx-background-color: -ta-glass;
+    -fx-border-color: -ta-glass-border;
+    -fx-border-width: 1;
+    -fx-border-radius: 18;
+    -fx-background-radius: 18;
+    -fx-padding: 14 20 14 20;
+}
+
+.panel-title {
+    -fx-font-family: "Oswald SemiBold";
+    -fx-font-size: 18px;
+    -fx-text-fill: -ta-text;
+}
+
+.panel-subtitle,
+.detail-note {
+    -fx-font-size: 12px;
+    -fx-text-fill: -ta-muted;
+}
+
+.refresh-button {
+    -fx-font-size: 12px;
+}
+
+.possession-bar:focused,
+.unattributed-note:focused {
+    -fx-effect: dropshadow(gaussian, -ta-focus, 4, 0.6, 0, 0);
+}
+
+.team-name {
+    -fx-font-family: "Inter Tight SemiBold";
+    -fx-font-size: 13px;
+    -fx-text-fill: -ta-text;
+}
+
+.team-percentage {
+    -fx-font-family: "Oswald";
+    -fx-font-weight: bold;
+    -fx-font-size: 28px;
+}
+
+.team1-percentage {
+    -fx-text-fill: -ta-team1;
+}
+
+.team2-percentage {
+    -fx-text-fill: -ta-team2;
+}
+
+.team-duration {
+    -fx-font-family: "Inter Tight SemiBold";
+    -fx-font-size: 13px;
+    -fx-text-fill: -ta-muted;
+}
+
+.total-caption {
+    -fx-font-size: 11px;
+    -fx-text-fill: -ta-muted;
+}
+
+.total-duration {
+    -fx-font-family: "Inter Tight SemiBold";
+    -fx-font-size: 14px;
+    -fx-text-fill: -ta-text;
+}
+
+.possession-bar {
+    -fx-background-color: -ta-control;
+    -fx-background-radius: 12;
+}
+
+.team1-segment {
+    -fx-background-color: -ta-team1;
+}
+
+.team2-segment {
+    -fx-background-color: -ta-team2;
+}
+
+.bar-segment-left {
+    -fx-background-radius: 12 0 0 12;
+}
+
+.bar-segment-right {
+    -fx-background-radius: 0 12 12 0;
+}
+
+.bar-segment-full {
+    -fx-background-radius: 12;
+    -fx-border-width: 0;
+}
+
+.unattributed-note {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -ta-muted;
+    -fx-background-color: -ta-glass;
+    -fx-background-radius: 8;
+    -fx-padding: 10 12 10 12;
+}

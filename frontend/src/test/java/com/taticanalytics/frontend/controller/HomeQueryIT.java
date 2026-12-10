@@ -240,7 +240,7 @@ class HomeQueryIT {
         try (Socket outdated = acceptAnalysisStats(server, 7)) {
             onFx(() -> {
                 var analysis = analysisScene.getRoot();
-                button(stage, "#backButton").fire();
+                button(stage, "#navHome").fire();
                 assertSame(analysisScene, stage.getScene());
                 assertNotSame(analysis, analysisScene.getRoot());
                 return null;
@@ -376,7 +376,7 @@ class HomeQueryIT {
                             "Short viewport should preserve full content height and enable scrolling");
                     scrollPane.setVvalue(1.0);
                     root.layout();
-                    Button back = button(stage, "#backButton");
+                    Button back = button(stage, "#navHome");
                     assertTrue(back.getHeight() >= back.prefHeight(-1) - 1.0,
                             "Back button should preserve full height at " + width + "x" + height);
                     scrollPane.setVvalue(0.0);

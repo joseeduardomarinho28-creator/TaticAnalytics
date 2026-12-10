@@ -91,8 +91,8 @@ public final class DataStateView extends StackPane {
     /** Creates a view without content or retry action, for use from FXML. */
     public DataStateView() {
         getStyleClass().add("data-state");
-        getStylesheets().add(Objects.requireNonNull(DataStateView.class.getResource("/component/data-state.css"),
-                "Missing /component/data-state.css").toExternalForm());
+        getStylesheets().add(Objects.requireNonNull(DataStateView.class.getResource("/css/application.css"),
+                "Missing /css/application.css").toExternalForm());
 
         indicator.getStyleClass().add("data-state-indicator");
         icon.getStyleClass().add("data-state-icon");

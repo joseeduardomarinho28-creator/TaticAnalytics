@@ -156,7 +156,7 @@ class MatchUploadViewIT {
             assertFalse(button("#cancelButton").isVisible());
             assertEquals(List.of("*.json"),
                     MatchUploadController.createFileChooser().getExtensionFilters().get(0).getExtensions());
-            button("#backButton").fire();
+            button("#navHome").fire();
             button("#uploadButton").fire();
             return null;
         });
@@ -211,7 +211,7 @@ class MatchUploadViewIT {
             assertTrue(progress > 0 && progress < 1, "Unexpected progress " + progress);
             assertTrue(button("#chooseButton").isDisabled());
             assertTrue(button("#sendButton").isDisabled());
-            assertTrue(button("#backButton").isDisabled());
+            assertTrue(button("#navHome").isDisabled());
             assertTrue(button("#cancelButton").isVisible());
             // Neither the disabled button nor a direct second activation starts another upload.
             Task<String> first = controller.pendingUpload();
@@ -230,7 +230,7 @@ class MatchUploadViewIT {
         onFx(() -> {
             assertTrue(button("#sendButton").isDisabled(), "A new selection is required after success");
             assertFalse(button("#cancelButton").isVisible());
-            assertFalse(button("#backButton").isDisabled());
+            assertFalse(button("#navHome").isDisabled());
             return null;
         });
         assertEquals(List.of("d397f39a-cf9c-4f65-b376-96ce5d0bbfc8"), uploaded);
@@ -416,7 +416,7 @@ class MatchUploadViewIT {
         send(Files.writeString(files.resolve("lenta.json"), "{\"frames\":[]}"));
         awaitStatusContaining(text("upload.timeout"));
         onFx(() -> {
-            assertFalse(button("#backButton").isDisabled());
+            assertFalse(button("#navHome").isDisabled());
             return null;
         });
         snapshot("11-prazo");

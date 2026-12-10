@@ -12,17 +12,17 @@
 <?import javafx.scene.layout.VBox?>
 
 <ScrollPane fx:id="root" prefHeight="600.0" prefWidth="800.0" fitToWidth="true" fitToHeight="true"
-            hbarPolicy="NEVER" styleClass="distance-ranking, edge-to-edge" stylesheets="@distance-ranking.css"
+            hbarPolicy="NEVER" styleClass="distance-ranking, edge-to-edge" stylesheets="@../../css/application.css"
             xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.taticanalytics.frontend.ranking.DistanceRankingController">
     <VBox spacing="10.0">
         <padding>
             <Insets top="12.0" right="16.0" bottom="12.0" left="16.0"/>
         </padding>
-        <Label styleClass="ranking-title" text="%ranking.title"/>
+        <Label styleClass="section-title" text="%ranking.title"/>
         <HBox spacing="8.0">
-            <Button fx:id="loadButton" text="%ranking.load" onAction="#handleLoad"/>
-            <Button fx:id="cancelButton" text="%action.cancel" disable="true" onAction="#handleCancel"/>
+            <Button fx:id="loadButton" text="%ranking.load" onAction="#handleLoad" styleClass="primary"/>
+            <Button fx:id="cancelButton" text="%action.cancel" disable="true" onAction="#handleCancel" styleClass="no-initial-focus"/>
         </HBox>
         <ProgressBar fx:id="progressBar" maxWidth="1.7976931348623157E308" visible="false" managed="false"/>
         <Label fx:id="statusLabel" text="%ranking.idle" wrapText="true" minHeight="-Infinity"/>
@@ -35,7 +35,7 @@
                     <Label text="%ranking.table.empty"/>
                 </placeholder>
                 <columns>
-                    <TableColumn fx:id="positionColumn" text="%ranking.column.position" prefWidth="65.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="positionColumn" text="%ranking.column.position" minWidth="34.0" prefWidth="65.0" sortable="false" reorderable="false"/>
                     <TableColumn fx:id="playerColumn" text="%label.player" prefWidth="100.0" sortable="false" reorderable="false"/>
                     <TableColumn fx:id="teamColumn" text="%label.team" prefWidth="115.0" sortable="false" reorderable="false"/>
                     <TableColumn fx:id="distanceColumn" text="%ranking.column.distance" prefWidth="95.0" sortable="false" reorderable="false"/>

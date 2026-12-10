@@ -56,14 +56,4 @@ public class PlayerPossessionScreenController {
             statusLabel.setText(text("navigation.sample.error"));
         }
     }
-
-    @FXML
-    private void handleBack() {
-        try {
-            sceneManager.showHome();
-        } catch (IOException error) {
-            LOGGER.log(System.Logger.Level.ERROR, "Failed to return to Home.", error);
-            statusLabel.setText(text("navigation.home.error"));
-        }
-    }
 }
