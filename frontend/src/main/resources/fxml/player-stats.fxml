@@ -1,24 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <?import com.taticanalytics.frontend.component.DataStateView?>
+<?import com.taticanalytics.frontend.controller.CardRow?>
 <?import javafx.scene.control.Label?>
-<?import javafx.scene.layout.FlowPane?>
 <?import javafx.scene.layout.VBox?>
 
-<DataStateView fx:id="statsState" maxWidth="440.0" minHeight="-Infinity"
+<DataStateView fx:id="statsState" minWidth="0" minHeight="-Infinity"
                xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
                fx:controller="com.taticanalytics.frontend.controller.PlayerStatsController">
-    <VBox alignment="CENTER" spacing="8.0" minHeight="-Infinity">
-        <FlowPane alignment="CENTER" hgap="12.0" vgap="8.0" prefWrapLength="440.0" minHeight="-Infinity">
-            <VBox alignment="CENTER" spacing="4.0" minWidth="200.0" minHeight="-Infinity" styleClass="stat-card">
-                <Label text="%stats.distance" styleClass="stat-label" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+    <VBox spacing="8.0" minHeight="-Infinity">
+        <CardRow VBox.vgrow="ALWAYS">
+            <VBox fx:id="distanceCard" spacing="4.0" minWidth="0" minHeight="-Infinity" styleClass="stat-card">
                 <Label fx:id="distanceValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
             </VBox>
-            <VBox alignment="CENTER" spacing="4.0" minWidth="200.0" minHeight="-Infinity" styleClass="stat-card">
-                <Label text="%stats.speed" styleClass="stat-label" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+            <VBox fx:id="speedCard" spacing="4.0" minWidth="0" minHeight="-Infinity" styleClass="stat-card">
                 <Label fx:id="speedValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
             </VBox>
-        </FlowPane>
-        <Label fx:id="statsNote" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+        </CardRow>
+        <Label fx:id="statsNote" wrapText="true" textAlignment="CENTER" minHeight="-Infinity" styleClass="stat-note"/>
     </VBox>
 </DataStateView>

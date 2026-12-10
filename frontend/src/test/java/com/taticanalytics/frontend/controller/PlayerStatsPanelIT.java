@@ -49,8 +49,8 @@ import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
-import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
 import javafx.scene.image.WritableImage;
 import org.junit.jupiter.api.Test;
 
@@ -121,15 +121,21 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
             PlayerAnalysisController analysis = loader.getController();
             stage.setScene(new Scene(root, 520, 480));
             stage.show();
+            List<TrackedEntitySummary> players = List.of(
+                    new TrackedEntitySummary(7, "player", 0, 100),
+                    new TrackedEntitySummary(3, "player", 1, 1),
+                    new TrackedEntitySummary(21, "player", null, 50));
             analysis.configure(new SceneManager(stage) {
                 @Override
                 public AnalyticsApiClient apiClient() {
                     return client;
                 }
-            }, 7, List.of(
-                    new TrackedEntitySummary(7, "player", 0, 100),
-                    new TrackedEntitySummary(3, "player", 1, 1),
-                    new TrackedEntitySummary(21, "player", null, 50)));
+
+                @Override
+                public AnalyticsApiClient overviewClient(String matchId) {
+                    return new OverviewStub(players);
+                }
+            }, 7, players);
             controller = (PlayerStatsController) loader.getNamespace().get("playerStatsController");
             return null;
         });
@@ -258,7 +264,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         FutureTask<Void> replace = new FutureTask<>(() -> {
             blocked.countDown();
             assertTrue(completed.await(SOCKET_WAIT_MS, TimeUnit.MILLISECONDS));
-            selector().setValue(3);
+            choose(3);
             return null;
         });
         try (Socket request = server.accept()) {
@@ -287,7 +293,7 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
     private void select(int id) throws Exception {
         onFx(() -> {
             selector().requestFocus();
-            selector().setValue(id);
+            choose(id);
             return null;
         });
     }
@@ -368,8 +374,12 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
     }
 
     @SuppressWarnings("unchecked")
-    private ChoiceBox<Integer> selector() {
-        return (ChoiceBox<Integer>) root.lookup("#analysisPlayerSelector");
+    private ListView<Integer> selector() {
+        return (ListView<Integer>) root.lookup("#playerList");
+    }
+
+    private void choose(int id) {
+        selector().getSelectionModel().select(Integer.valueOf(id));
     }
 
     private void capture(String name) throws Exception {

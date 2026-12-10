@@ -576,3 +576,113 @@
     -fx-background-radius: 8;
     -fx-padding: 10 12 10 12;
 }
+
+/* ---- Player screen --------------------------------------------------------------------------- */
+
+.sidebar-panel {
+    -fx-padding: 12 10;
+}
+
+.page-header.player-header {
+    -fx-padding: 8 24 10 28;
+}
+
+.page-header .player-watermark {
+    -fx-font-family: "Oswald";
+    -fx-font-weight: bold;
+    -fx-font-size: 76px;
+    -fx-fill: rgba(17, 17, 17, 0.07);
+}
+
+.heatmap-panel {
+    -fx-padding: 10 14;
+}
+
+.stat-icon {
+    -fx-min-width: 30;
+    -fx-min-height: 30;
+    -fx-max-width: 30;
+    -fx-max-height: 30;
+    -fx-background-color: -ta-control;
+    -fx-background-radius: 15;
+}
+
+.stat-note {
+    -fx-font-size: 11px;
+    -fx-text-fill: -ta-muted;
+}
+
+.player-list,
+.possession-list {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-padding: 2;
+}
+
+.player-list:focused,
+.possession-list:focused {
+    -fx-background-color: -ta-focus, -ta-surface;
+    -fx-background-insets: 0, 2;
+    -fx-background-radius: 10, 8;
+}
+
+.player-list .list-cell,
+.possession-list .list-cell {
+    -fx-background-color: transparent;
+    -fx-background-radius: 16;
+    -fx-padding: 5 10;
+}
+
+.player-list .list-cell:filled {
+    -fx-cursor: hand;
+}
+
+.player-list .list-cell:filled:hover {
+    -fx-background-color: -ta-control;
+}
+
+.player-list .list-cell:filled:selected {
+    -fx-background-color: -ta-red;
+}
+
+.possession-list .list-cell:filled:selected {
+    -fx-background-color: -ta-control;
+}
+
+.player-name {
+    -fx-font-family: "Inter Tight Medium";
+    -fx-text-fill: -ta-text;
+}
+
+.player-detail {
+    -fx-font-size: 11px;
+    -fx-text-fill: -ta-muted;
+}
+
+.player-distance {
+    -fx-font-family: "Oswald SemiBold";
+    -fx-text-fill: -ta-text;
+}
+
+.player-list .list-cell:selected .label {
+    -fx-text-fill: white;
+}
+
+/* The chosen player keeps the full team colour among dimmed bars, and bold text. */
+.possession-list .share-fill {
+    -fx-background-radius: 5;
+    -fx-opacity: 0.45;
+}
+
+.possession-list .list-cell:dashboard-selected .share-fill {
+    -fx-opacity: 1;
+}
+
+.possession-list .list-cell:dashboard-selected .label {
+    -fx-font-weight: bold;
+    -fx-text-fill: -ta-text;
+}
+
+.no-team-swatch {
+    -fx-background-color: #8d8b85;
+}

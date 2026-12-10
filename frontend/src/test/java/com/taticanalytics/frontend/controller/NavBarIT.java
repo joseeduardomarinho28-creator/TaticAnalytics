@@ -56,6 +56,9 @@ class NavBarIT {
 
             assertScreen("#navHome", "#playerSelector", match);
             assertFocus("#matchLabel");
+            fire("#navPlayers");
+            assertScreen("#navPlayers", "#playerList", match);
+            assertEquals(text("players.choose"), fx(() -> ((Label) stage.getScene().lookup("#playerLabel")).getText()));
             fire("#navRanking");
             assertScreen("#navRanking", "#rankingState", match);
             // Only Cancel is enabled while the ranking loads.
@@ -123,7 +126,7 @@ class NavBarIT {
 
     private void assertCurrent(String current) {
         stage.getScene().getRoot().applyCss();
-        for (String id : List.of("#navHome", "#navRanking", "#navPossession", "#navUpload")) {
+        for (String id : List.of("#navHome", "#navPlayers", "#navRanking", "#navPossession", "#navUpload")) {
             Button button = (Button) stage.getScene().lookup(id);
             assertEquals(id.equals(current), button.getPseudoClassStates().contains(CURRENT), id);
         }

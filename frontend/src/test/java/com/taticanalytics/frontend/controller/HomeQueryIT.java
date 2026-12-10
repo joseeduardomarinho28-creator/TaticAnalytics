@@ -38,9 +38,9 @@ import javafx.concurrent.Worker;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
-import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.text.Text;
 import javafx.stage.Stage;
@@ -98,7 +98,15 @@ class HomeQueryIT {
         });
         assertTrue(started.await(WAIT_MS, TimeUnit.MILLISECONDS));
         Stage stage = onFx(Stage::new);
-        SceneManager scenes = new SceneManager(stage);
+        SceneManager scenes = new SceneManager(stage) {
+            @Override
+            public AnalyticsApiClient overviewClient(String matchId) {
+                return new OverviewStub(List.of(
+                        new TrackedEntitySummary(3, "player", 0, 1),
+                        new TrackedEntitySummary(7, "player", 1, 100),
+                        new TrackedEntitySummary(21, "player", null, 50)));
+            }
+        };
 
         try {
             System.setProperty(REQUEST_TIMEOUT, "30000");
@@ -275,11 +283,7 @@ class HomeQueryIT {
         awaitStats(stage, "");
         assertStats(stage, "1,2 km", "21,8 km/h", "");
         onFx(() -> {
-            @SuppressWarnings("unchecked")
-            var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
-            assertEquals(text("player.withTeam", text("player.id", 3), text("team.id", 0)), selector.getConverter().toString(3));
-            assertEquals(text("player.withTeam", text("player.id", 7), text("team.id", 1)), selector.getConverter().toString(7));
-            assertEquals(text("player.withTeam", text("player.id", 21), text("team.unknown")), selector.getConverter().toString(21));
+            assertEquals(text("team.id", 1), label(stage, "#teamLabel").getText());
             Label analysisStatus = label(stage, "#statusLabel");
             assertFalse(analysisStatus.isVisible());
             assertFalse(analysisStatus.isManaged());
@@ -417,8 +421,8 @@ class HomeQueryIT {
     @SuppressWarnings("unchecked")
     private static void selectAnalysisPlayer(Stage stage, int id) throws Exception {
         onFx(() -> {
-            var selector = (ChoiceBox<Integer>) stage.getScene().lookup("#analysisPlayerSelector");
-            selector.setValue(id);
+            var selector = (ListView<Integer>) stage.getScene().lookup("#playerList");
+            selector.getSelectionModel().select(Integer.valueOf(id));
             assertEquals(text("player.id", id), label(stage, "#playerLabel").getText());
             return null;
         });

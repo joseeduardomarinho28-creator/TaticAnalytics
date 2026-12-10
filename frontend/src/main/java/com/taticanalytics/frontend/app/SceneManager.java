@@ -54,6 +54,14 @@ public class SceneManager {
         return client;
     }
 
+    /**
+     * Client of the panels that describe the whole match around one player: the player list with
+     * distances and the possession summary.
+     */
+    public AnalyticsApiClient overviewClient(String matchId) {
+        return apiClient().forMatch(matchId);
+    }
+
     public void show(String fxmlPath) throws IOException {
         show(fxmlPath, null, List.of(), selectedMatchId, selectedMatchName);
     }
@@ -77,6 +85,11 @@ public class SceneManager {
 
     public void showMatchUpload() throws IOException {
         show("/fxml/match-upload.fxml");
+    }
+
+    /** Opens the player screen with the match's player list and no player chosen. */
+    public void showPlayers() throws IOException {
+        show("/fxml/player-analysis.fxml");
     }
 
     public void showPlayerAnalysis(int playerId) throws IOException {
@@ -128,9 +141,6 @@ public class SceneManager {
         } else if (loader.getController() instanceof MatchUploadController upload) {
             upload.setSceneManager(this);
         } else if (loader.getController() instanceof PlayerAnalysisController analysis) {
-            if (playerId == null) {
-                throw new IllegalArgumentException("Informe o ID do jogador para abrir a análise.");
-            }
             analysis.configure(this, playerId, players, matchId, matchName);
         } else if (loader.getController() instanceof PlayerPossessionScreenController possession) {
             possession.configure(this, matchId, matchName, playerId);
@@ -193,6 +203,7 @@ public class SceneManager {
     private static NavBar.Page pageOf(String resourcePath) {
         return switch (resourcePath) {
             case "/fxml/home.fxml" -> NavBar.Page.HOME;
+            case "/fxml/player-analysis.fxml" -> NavBar.Page.PLAYERS;
             case "/fxml/distance-ranking-screen.fxml" -> NavBar.Page.RANKING;
             case "/fxml/team-possession-screen.fxml" -> NavBar.Page.TEAM_POSSESSION;
             case "/fxml/player-possession-screen.fxml" -> NavBar.Page.PLAYER_POSSESSION;

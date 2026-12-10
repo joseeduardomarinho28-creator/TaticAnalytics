@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
+import com.taticanalytics.frontend.component.Icon;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
 
@@ -16,6 +17,7 @@ import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
+import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 public class PlayerStatsController {
@@ -29,6 +31,10 @@ public class PlayerStatsController {
     @FXML
     private DataStateView statsState;
 
+    @FXML
+    private VBox distanceCard;
+    @FXML
+    private VBox speedCard;
     @FXML
     private Label distanceValue;
     @FXML
@@ -46,6 +52,8 @@ public class PlayerStatsController {
     @FXML
     private void initialize() {
         statsNote.managedProperty().bind(statsNote.textProperty().isNotEmpty());
+        distanceCard.getChildren().add(0, StatCard.heading(Icon.PERSON_SIMPLE_RUN, text("stats.distance")));
+        speedCard.getChildren().add(0, StatCard.heading(Icon.LIGHTNING, text("stats.speed")));
         showing = statsState.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
@@ -100,12 +108,16 @@ public class PlayerStatsController {
         pendingQuery = null;
         double meters = stats.totalDistance();
         double speedKmh = stats.maxSpeedKmh();
-        distanceValue.setText(meters > 1000
-                ? String.format(PT_BR, "%.1f km", meters / 1000)
-                : String.format(PT_BR, "%.1f m", meters));
+        distanceValue.setText(formatDistance(meters));
         speedValue.setText(String.format(PT_BR, "%.1f km/h", speedKmh));
         statsNote.setText(meters == 0 && speedKmh == 0 ? AMBIGUOUS_ZERO_MESSAGE : "");
         statsState.showContent();
+    }
+
+    static String formatDistance(double meters) {
+        return meters > 1000
+                ? String.format(PT_BR, "%.1f km", meters / 1000)
+                : String.format(PT_BR, "%.1f m", meters);
     }
 
     private void showFailure(long version, Throwable error) {

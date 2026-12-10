@@ -50,7 +50,10 @@ mvn clean javafx:run
 
 Ao abrir, a tela inicial consulta `GET /api/v1/analytics/players` em segundo plano e lista somente as entidades do tipo `player`, como `Jogador 7 (Time 1)` (ou `Jogador 21 (Time não informado)` quando o time é nulo). Enquanto carrega, exibe `Carregando jogadores…` com o seletor e o botão desabilitados. Partidas sem jogadores mostram `Nenhum jogador encontrado nesta partida.`, e falhas exibem a mensagem do erro com **Tentar novamente**.
 
-Selecione um jogador e clique em **Analisar jogador** para abrir `player-analysis.fxml`. A tela exibe o ID escolhido, o seletor **Trocar jogador** com os times quando há mais de um jogador e dois painéis que carregam em segundo plano.
+Selecione um jogador e clique em **Analisar jogador** para abrir `player-analysis.fxml`. **Jogadores**, na barra superior, abre a mesma tela sem jogador escolhido: ela mostra a lista e pede a escolha. À esquerda fica a lista de jogadores da partida, com o time de cada um; clicar (ou usar as setas) troca o jogador. À direita ficam o cabeçalho, quatro cartões (distância total, velocidade máxima, tempo com a bola e posição no ranking de distância), o mapa de calor e a posse de bola por time e por jogador. Tudo carrega em segundo plano, e sair da tela cancela as consultas. Em janelas estreitas, os painéis se empilham com rolagem.
+
+- **Lista e ranking** reutilizam a carga do [ranking de distância](#ranking-de-distância), uma consulta por vez, para não atrasar a análise do jogador escolhido. A lista é reordenada por distância quando a carga termina. Jogadores sem distância medida mostram `—` e a situação; falhas parciais aparecem abaixo da lista, com **Carregar ranking**.
+- **Tempo com a bola** e a **posse de bola** usam o raio padrão da API (o ajuste de raio continua em **Posse por jogador**). Um jogador que a API não lista na posse mostra `—`, não zero.
 
 - **Estatísticas** consulta `GET /api/v1/analytics/player/{id}/stats` e mostra **Distância total** (`m`, ou `km` acima de `1000 m`, em `pt-BR`) e **Velocidade máxima** (`km/h`). Para menos de dois quadros (`frame_count < 2`), exibe `—` com aviso de dados insuficientes sem chamar `/stats`. Quando a API retorna zero nas duas métricas, preserva `0,0 m` e `0,0 km/h` e informa que não há evidência de trecho consecutivo.
 - **Mapa de calor** consulta `GET /api/v1/analytics/player/{id}/heatmap` e sobrepõe ao campo o tempo acumulado por célula. O controle **Detalhe do mapa** oferece três níveis (**Zonas** `4 × 6`, **Médio** `10 × 15` como padrão e **Detalhado** `20 × 30`), aplicados imediatamente ao selecionar. O campo se ajusta à altura disponível mantendo a proporção `105 × 68 m` para aparecer inteiro sem rolagem em uma janela de `1000 × 780`, enquanto janelas menores continuam utilizáveis com rolagem. Uma grade zerada exibe a mensagem de ausência de tempo registrado no campo.
@@ -66,7 +69,7 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 | Pacote | Responsabilidade |
 | --- | --- |
 | `app` | Entrada JavaFX, troca da raiz FXML da `Scene` e compartilhamento sob demanda do cliente HTTP pelo `SceneManager`. |
-| `controller` | O `HomeController` carrega e seleciona jogadores. O `MatchUploadController` seleciona e envia o arquivo de uma partida. O `PlayerAnalysisController` atualiza as estatísticas e o mapa de calor ao trocar de jogador e permite voltar. O `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
+| `controller` | O `HomeController` carrega e seleciona jogadores. O `MatchUploadController` seleciona e envia o arquivo de uma partida. O `PlayerAnalysisController` monta a tela do jogador: a lista (`PlayerSidebar`), os cartões, o mapa de calor e a posse (`PossessionOverview`). O `PlayerStatsController` consulta e formata distância total e velocidade máxima em `player-stats.fxml`. |
 | `client` | Comunicação HTTP com a API REST (`AnalyticsApiClient`), configuração externalizada (`AnalyticsApiConfig`) e erros reportáveis (`ApiClientException` e `ApiErrorResponse`). |
 | `ranking` | Componente do ranking de distância percorrida: carga (`RankingLoader`), ordenação (`DistanceRanking`), textos e controller. Veja [Ranking de distância](#ranking-de-distância). |
 | `concurrent` | Execução das chamadas síncronas em tarefas JavaFX e entrega dos resultados na thread da interface. |
@@ -75,12 +78,12 @@ Os pacotes Java ficam em `src/main/java/com/taticanalytics/frontend/`.
 
 Os arquivos das telas ficam em `src/main/resources/fxml/` e a configuração padrão do cliente HTTP fica em `src/main/resources/application.properties`, ambos carregados do classpath.
 
-Passe o caminho a partir da raiz do classpath, como `sceneManager.show("/fxml/home.fxml")`. A barra inicial é opcional. `sceneManager.show("fxml/home.fxml")` encontra o mesmo arquivo. Para navegar para a tela inicial ou para a análise, use `showHome()`, `showPlayerAnalysis(id)` ou `showPlayerAnalysis(id, players)`; `show` sem ID não abre `player-analysis.fxml`.
+Passe o caminho a partir da raiz do classpath, como `sceneManager.show("/fxml/home.fxml")`. A barra inicial é opcional. `sceneManager.show("fxml/home.fxml")` encontra o mesmo arquivo. Para navegar para a tela inicial ou para a análise, use `showHome()`, `showPlayers()` (sem jogador escolhido), `showPlayerAnalysis(id)` ou `showPlayerAnalysis(id, players)`.
 
 ## Base visual
 
 - `src/main/resources/css/application.css` é a única folha de estilo: cores (`-ta-*`), tipografia e as classes reutilizáveis `screen-title`, `section-title`, `muted`, `error-text`, `glass-panel`, `page-header`, `stat-card` (com `stat-label` e `stat-value`), `pill`, `team-swatch` (com `team1-swatch` ou `team2-swatch`) e `primary` para o botão principal. Botões sem classe são secundários. O vermelho da marca não é usado em texto pequeno e a cor do time aparece sempre com o nome do time.
-- `component/Theme` carrega as fontes, aplica a folha à cena e define o ícone da janela. `component/NavBar` é a barra superior (`<NavBar fx:id="navBar"/>`), conectada pelo `SceneManager`: **Início**, **Ranking**, **Posse de bola** (abre a posse por time; a posse por jogador continua na tela inicial) e **Enviar partida**. Ao trocar de tela, o foco vai para o primeiro controle do conteúdo (**Cancelar** do ranking e **Voltar para a partida de amostra** dos painéis ficam de fora) ou, se não houver nenhum disponível, para o item atual da barra; a tela inicial de uma partida enviada mantém o foco no nome da partida. Teste de janela: `mvn -f frontend/pom.xml "-Dtest=NavBarIT" test`. `component/Logo` e `component/Icon` desenham a marca e os ícones.
+- `component/Theme` carrega as fontes, aplica a folha à cena e define o ícone da janela. `component/NavBar` é a barra superior (`<NavBar fx:id="navBar"/>`), conectada pelo `SceneManager`: **Início**, **Jogadores**, **Ranking**, **Posse de bola** (abre a posse por time; a posse por jogador continua na tela inicial) e **Enviar partida**. Ao trocar de tela, o foco vai para o primeiro controle do conteúdo (**Cancelar** do ranking e **Voltar para a partida de amostra** dos painéis ficam de fora) ou, se não houver nenhum disponível, para o item atual da barra; a tela inicial de uma partida enviada mantém o foco no nome da partida. Teste de janela: `mvn -f frontend/pom.xml "-Dtest=NavBarIT" test`. `component/Logo` e `component/Icon` desenham a marca e os ícones.
 - `fonts/` traz instâncias estáticas de Oswald (600 e 700) e Inter Tight (400, 500, 600 e 700), geradas com `fontTools.varLib.instancer` (`updateFontNames=True`) a partir das fontes variáveis de [google/fonts](https://github.com/google/fonts/tree/0563c9ef06e118672be21b6b403b34676762d00a/ofl), com as licenças OFL. Os pesos 500 e 600 são famílias próprias no CSS (`"Inter Tight Medium"`, `"Inter Tight SemiBold"`, `"Oswald SemiBold"`).
 - Os ícones são do [Phosphor](https://github.com/phosphor-icons/core) (MIT, `icons/LICENSE-Phosphor.txt`). `images/estadio-escuro.jpg` é o fundo do estádio, já desfocado e escurecido. A imagem foi gerada pela ferramenta de IA de imagem do Canva a pedido do autor do projeto, sem marcas nem pessoas identificáveis.
 
@@ -259,7 +262,7 @@ mvn -f frontend/pom.xml "-Dtest=DistanceRankingViewIT" test
 3. No painel **Document**, expanda **Controller** e confira a classe `com.taticanalytics.frontend.controller.HomeController`.
 4. Selecione o `ComboBox` e confira `playerSelector` no campo **fx:id** da seção **Code** do Inspector.
 5. Selecione o botão **Analisar jogador** e confira o vínculo de **On Action** com `handleAnalyze` na mesma seção. No FXML, esse vínculo aparece como `onAction="#handleAnalyze"`.
-6. Na tela inicial, confira o `DataStateView` `playersState`, que envolve o seletor e o botão **Analisar jogador**. O controller configura **Tentar novamente** para recarregar a lista de jogadores. Em `player-analysis.fxml`, confira `PlayerAnalysisController`, `playerLabel`, `analysisPlayerSelector`, `statusLabel`, a barra `navBar` (`NavBar`), o painel incluído `player-stats.fxml` e `playerHeatmap` (`PlayerHeatmapView`, definido em `player-heatmap.fxml`).
+6. Na tela inicial, confira o `DataStateView` `playersState`, que envolve o seletor e o botão **Analisar jogador**. O controller configura **Tentar novamente** para recarregar a lista de jogadores. Em `player-analysis.fxml`, confira `PlayerAnalysisController`, `playerLabel`, `sidebar` (`PlayerSidebar`), `possession` (`PossessionOverview`), `statusLabel`, a barra `navBar` (`NavBar`), o painel incluído `player-stats.fxml` e `playerHeatmap` (`PlayerHeatmapView`, definido em `player-heatmap.fxml`).
 7. Confira `statsState`, `distanceValue`, `speedValue` e `statsNote` em `player-stats.fxml`. `statsState` e o estado do heatmap (`heatmapDataState` no CSS) são controles `DataStateView`. Os painéis vinculam **Tentar novamente** em Java com `setOnRetry`. A abertura dos controles próprios no Scene Builder não foi verificada. Se as classes não forem resolvidas, gere o JAR do frontend e tente importá-lo em **JAR/FXML Manager**.
 
 ## Verificar a consulta em segundo plano
@@ -272,6 +275,7 @@ mvn -f frontend/pom.xml clean test
 mvn -f frontend/pom.xml "-Dtest=HomeQueryIT" test
 mvn -f frontend/pom.xml "-Dtest=PlayerStatsPanelIT" test
 mvn -f frontend/pom.xml "-Dtest=PlayerHeatmapViewIT" test
+mvn -f frontend/pom.xml "-Dtest=PlayerScreenIT" test
 ```
 
 Rode uma classe de teste de janela por invocação do Maven.
