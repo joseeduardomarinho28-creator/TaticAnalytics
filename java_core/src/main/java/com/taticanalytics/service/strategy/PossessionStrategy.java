@@ -1,10 +1,12 @@
 package com.taticanalytics.service.strategy;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import com.taticanalytics.model.Ball;
@@ -105,6 +107,19 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
      * @param observer receiver for this calculation, or {@code null} for none
      */
     public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params, PossessionObserver observer) {
+        return calculate(frames, params, observer, null);
+    }
+
+    /**
+     * Same calculation, also reporting the running totals after each frame, in a single pass (TA-128).
+     *
+     * <p>The totals reported after frame N are what a calculation over the first N frames returns. The map
+     * is a read-only view that keeps changing: copy what must outlive the call.
+     *
+     * @param afterFrame receiver of each frame and the totals up to it, or {@code null} for none
+     */
+    public Map<Integer, Double> calculate(List<FrameData> frames, MetricParams params, PossessionObserver observer,
+            BiConsumer<FrameData, Map<Integer, Double>> afterFrame) {
         Objects.requireNonNull(params, "params");
 
         // The old methods received the radius as a parameter. Now it arrives packed in `params`,
@@ -121,6 +136,7 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
                 - Math.min(ROUNDING_TOLERANCE_SECONDS, confirmationSeconds * 1e-6);
 
         Map<Integer, Double> possessionMap = new HashMap<>();
+        Map<Integer, Double> totalsView = Collections.unmodifiableMap(possessionMap);
 
         // TA-127 state machine:
         // - `confirmedKey` / `confirmedPlayerId`: the currently confirmed possessor (null = nobody).
@@ -241,6 +257,9 @@ public class PossessionStrategy implements MetricCalculationStrategy<Map<Integer
             previousFrameId = frame.getFrameId();
             previousTimestamp = frame.getTimestamp();
             previousBallVisible = ballVisible;
+            if (afterFrame != null) {
+                afterFrame.accept(frame, totalsView);
+            }
         }
         return possessionMap;
     }
