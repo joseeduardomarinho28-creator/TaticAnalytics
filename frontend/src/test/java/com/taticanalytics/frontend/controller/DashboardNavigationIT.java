@@ -86,7 +86,7 @@ class DashboardNavigationIT {
             assertTrue(started.await(WAIT.toSeconds(), TimeUnit.SECONDS));
             URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
             var client = new AnalyticsApiClient(new AnalyticsApiConfig(base, WAIT, WAIT));
-            for (int[] size : List.of(new int[] {480, 360}, new int[] {400, 300},
+            for (int[] size : List.of(new int[] {480, 360}, new int[] {360, 420}, new int[] {400, 300},
                     new int[] {320, 300}, new int[] {320, 240})) {
                 verifyHomeAtSize(client, size[0], size[1]);
             }
@@ -121,6 +121,8 @@ class DashboardNavigationIT {
         fx(() -> {
             assertUploadedMatchLabel();
             assertSame(players(), stage.getScene().getFocusOwner());
+            // The focus that moves once the players arrive must not land below the fold.
+            assertInViewport("#playerSelector");
             assertFullLabel("#matchLabel", 0);
             expired.set(true);
             players().getSelectionModel().selectFirst();
@@ -149,6 +151,8 @@ class DashboardNavigationIT {
             assertFalse(button("#playersState .data-state-retry").isVisible());
             assertFullLabel("#matchLabel", 0);
             assertFullLabel(HOME_MESSAGE, 1);
+            // The sample button sits under the title, above the match and its message.
+            scrollTo("#sampleButton");
             assertInViewport("#sampleButton");
             QueryStateEvidence.capture(stage.getScene(), "home-05-unavailable-" + width + "x" + height);
             button("#sampleButton").fire();
@@ -187,6 +191,8 @@ class DashboardNavigationIT {
             ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
             assertEquals(320, stage.getScene().getWidth(), 1);
             assertEquals(240, stage.getScene().getHeight(), 1);
+            assertSame(stage.getScene().lookup("#playersState"), stage.getScene().getFocusOwner());
+            assertInViewport("#playersState");
             scroll.setVvalue(0);
             scroll.applyCss();
             scroll.layout();
@@ -245,6 +251,17 @@ class DashboardNavigationIT {
         Label label = label(selector);
         assertTrue(label.getHeight() >= label.prefHeight(label.getWidth()) - 1, label.getText());
         assertInViewport(selector);
+    }
+
+    private void scrollTo(String selector) {
+        ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
+        var content = scroll.getContent();
+        var node = scroll.lookup(selector);
+        double hidden = content.getLayoutBounds().getHeight() - viewportBounds().getHeight();
+        double top = content.sceneToLocal(node.localToScene(node.getLayoutBounds())).getMinY();
+        scroll.setVvalue(hidden > 0 ? Math.max(0, Math.min(1, top / hidden)) : 0);
+        scroll.applyCss();
+        scroll.layout();
     }
 
     private void assertInViewport(String selector) {

@@ -9,6 +9,7 @@ import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
+import com.taticanalytics.frontend.component.Icon;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
@@ -16,7 +17,10 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
+import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
+import javafx.geometry.Bounds;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
@@ -24,11 +28,20 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.text.TextFlow;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 
 public class HomeController {
     private static final System.Logger LOGGER = System.getLogger(HomeController.class.getName());
+    private static final PseudoClass COMPACT = PseudoClass.getPseudoClass("compact");
+    private static final PseudoClass NARROW = PseudoClass.getPseudoClass("narrow");
+    /** The tilted cards only show when they fit beside the title. */
+    private static final double CARDS_MIN_WIDTH = 1150;
+    /** Below this height the badge and the title give their room to the controls. */
+    private static final double TITLE_MIN_HEIGHT = 420;
 
     @FXML
     private ScrollPane root;
@@ -46,6 +59,22 @@ public class HomeController {
     private Label matchCodeLabel;
     @FXML
     private Button sampleButton;
+    @FXML
+    private Button uploadButton;
+    @FXML
+    private VBox page;
+    @FXML
+    private Label heroBadge;
+    @FXML
+    private TextFlow heroTitle;
+    @FXML
+    private VBox runCard;
+    @FXML
+    private VBox possessionCard;
+    @FXML
+    private StackPane runIcon;
+    @FXML
+    private StackPane possessionIcon;
 
     private SceneManager sceneManager;
     private String matchId;
@@ -81,7 +110,9 @@ public class HomeController {
         navigationError.managedProperty().bind(navigationError.visibleProperty());
         playersState.setEmptyMessage(text("home.players.empty"));
         matchCodeLabel.managedProperty().bind(matchCodeLabel.visibleProperty());
-        sampleButton.managedProperty().bind(sampleButton.visibleProperty());
+        initializeHero();
+        heroBadge.managedProperty().bind(heroBadge.visibleProperty());
+        heroTitle.managedProperty().bind(heroTitle.visibleProperty());
 
         showing = root.sceneProperty()
                 .flatMap(Scene::windowProperty)
@@ -94,6 +125,7 @@ public class HomeController {
                     Platform.runLater(() -> {
                         if (showing.getValue()) {
                             matchLabel.requestFocus();
+                            reveal(matchLabel);
                         }
                     });
                 }
@@ -102,6 +134,32 @@ public class HomeController {
                 cancelQuery();
             }
         });
+    }
+
+    private void initializeHero() {
+        uploadButton.setGraphic(Icon.ARROW_RIGHT.node(18));
+        sampleButton.setGraphic(Icon.PLAY_CIRCLE.node(20));
+        runIcon.getChildren().add(Icon.PERSON_SIMPLE_RUN.node(24));
+        possessionIcon.getChildren().add(Icon.SOCCER_BALL.node(24));
+        root.widthProperty().addListener((observable, previous, width) -> adaptToSize());
+        root.heightProperty().addListener((observable, previous, height) -> adaptToSize());
+    }
+
+    private void adaptToSize() {
+        double width = root.getWidth();
+        page.pseudoClassStateChanged(COMPACT, width < 900 || root.getHeight() < 760);
+        page.pseudoClassStateChanged(NARROW, width < 520);
+        boolean title = root.getHeight() >= TITLE_MIN_HEIGHT;
+        heroBadge.setVisible(title);
+        heroTitle.setVisible(title);
+        boolean cards = width >= CARDS_MIN_WIDTH && title;
+        runCard.setVisible(cards);
+        possessionCard.setVisible(cards);
+        double offset = Math.min(500, width / 2 - 130);
+        runCard.setTranslateX(-offset);
+        runCard.setTranslateY(140);
+        possessionCard.setTranslateX(offset);
+        possessionCard.setTranslateY(105);
     }
 
     public void setSceneManager(SceneManager sceneManager) {
@@ -120,7 +178,6 @@ public class HomeController {
         matchCodeLabel.setText(showCode ? text("match.code", matchId) : "");
         matchCodeLabel.setVisible(showCode);
         matchLabel.setFocusTraversable(matchId != null && !showCode);
-        sampleButton.setVisible(matchId != null);
     }
 
     Task<List<TrackedEntitySummary>> pendingQuery() {
@@ -205,6 +262,7 @@ public class HomeController {
             var focusOwner = root.getScene().getFocusOwner();
             if (!players.isEmpty() && (focusOwner == matchLabel || focusOwner == playersState)) {
                 playerSelector.requestFocus();
+                reveal(playerSelector);
             }
         }
     }
@@ -218,6 +276,7 @@ public class HomeController {
             playersState.showFailure(error);
             if (matchLabel == root.getScene().getFocusOwner()) {
                 playersState.requestFocus();
+                reveal(playersState);
             }
         }
     }
@@ -238,17 +297,55 @@ public class HomeController {
             sceneManager.showMatchUpload();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open match upload.", error);
-            navigationError.setText(text("navigation.upload.error"));
+            showNavigationError(text("navigation.upload.error"));
         }
+    }
+
+    /** The message sits at the end of the panel, which small windows leave below the fold. */
+    private void showNavigationError(String message) {
+        navigationError.setText(message);
+        reveal(navigationError);
     }
 
     @FXML
     private void handleSample() {
+        if (matchId == null) {
+            focusPlayerChoice();
+            return;
+        }
         try {
             sceneManager.showDashboard(null);
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
-            navigationError.setText(text("navigation.sample.error"));
+            showNavigationError(text("navigation.sample.error"));
+        }
+    }
+
+    /** The sample is already open: take the user to the next step, choosing a player. */
+    private void focusPlayerChoice() {
+        // While there are no players the state view takes the focus, and hands it to the selector later.
+        Node target = playerSelector.isDisabled() ? playersState : playerSelector;
+        reveal(playersState);
+        target.requestFocus();
+    }
+
+    /** Scrolls just enough for the node to be seen; the title pushes it down in small windows. */
+    private void reveal(Node node) {
+        root.applyCss();
+        root.layout();
+        Node content = root.getContent();
+        double viewport = root.getViewportBounds().getHeight();
+        double hidden = content.getLayoutBounds().getHeight() - viewport;
+        if (hidden <= 0) {
+            return;
+        }
+        Bounds bounds = content.sceneToLocal(node.localToScene(node.getLayoutBounds()));
+        double top = root.getVvalue() * hidden;
+        if (bounds.getMinY() < top) {
+            root.setVvalue(Math.max(0, bounds.getMinY() / hidden));
+        } else if (bounds.getMaxY() > top + viewport) {
+            // A node taller than the window keeps its start in sight.
+            root.setVvalue(Math.min(1, Math.min(bounds.getMinY(), bounds.getMaxY() - viewport) / hidden));
         }
     }
 
@@ -259,7 +356,7 @@ public class HomeController {
             sceneManager.showPlayerPossession(player == null ? null : player.id());
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player possession.", error);
-            navigationError.setText(text("navigation.playerPossession.error"));
+            showNavigationError(text("navigation.playerPossession.error"));
         }
     }
 
@@ -269,7 +366,7 @@ public class HomeController {
             sceneManager.showTeamPossession();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open team possession.", error);
-            navigationError.setText(text("navigation.teamPossession.error"));
+            showNavigationError(text("navigation.teamPossession.error"));
         }
     }
 
@@ -279,7 +376,7 @@ public class HomeController {
             sceneManager.showDistanceRanking();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open distance ranking.", error);
-            navigationError.setText(text("navigation.distanceRanking.error"));
+            showNavigationError(text("navigation.distanceRanking.error"));
         }
     }
 
@@ -294,7 +391,7 @@ public class HomeController {
             sceneManager.showPlayerAnalysis(player.id(), List.copyOf(playerSelector.getItems()));
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player analysis.", error);
-            navigationError.setText(text("navigation.analysis.error"));
+            showNavigationError(text("navigation.analysis.error"));
         }
     }
 }

@@ -89,7 +89,13 @@ class NavBarIT {
                 scenes.showDashboard(null);
                 return null;
             });
-            assertFocus("#playerPossessionButton");
+            assertFocus("#uploadButton");
+            // On the sample the button keeps the screen and leads to the player choice.
+            Object sample = fx(() -> stage.getScene().getRoot());
+            fire("#sampleButton");
+            assertSame(sample, fx(() -> stage.getScene().getRoot()), "The sample is not reloaded");
+            // The server is silent, so the players are still loading.
+            assertFocus("#playersState");
         } finally {
             fx(() -> {
                 if (stage != null) {
