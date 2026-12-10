@@ -65,7 +65,7 @@ A API mantém as quatro partidas enviadas mais recentemente por instância, alé
 
 Para manter quatro partidas de 90 minutos com perfil semelhante ao do teste abaixo, configure pelo menos **1,5 GiB de heap** (`-Xmx1536m`). Use **2 GiB** (`-Xmx2g`) para ter folga durante novos uploads e consultas. Os limites multipart restringem bytes recebidos e o `MatchStore` limita a quantidade de partidas, sem um teto de heap para os objetos em construção ou mantidos por consultas. Arquivos com mais quadros ou entidades podem exigir mais heap. A opção `-XX:+ExitOnOutOfMemoryError` encerra a JVM se a memória se esgotar. Ao reiniciar, a API começa sem os uploads anteriores.
 
-O cliente JavaFX ainda seleciona arquivos `.json` de até 20 MiB. Seu progresso conta os bytes do arquivo entregues ao cliente HTTP, e o prazo de upload padrão de 60 s inclui o envio e a resposta do servidor. Para enviar uma partida maior hoje, use diretamente o endpoint multipart, por exemplo `curl.exe --fail-with-body -F "file=@partida.json;type=application/json" "$api/matches"`. Para disponibilizar o mesmo upload no JavaFX, é preciso alinhar a validação local e os textos da interface aos limites do servidor e revisar o prazo para a velocidade da conexão.
+O cliente JavaFX aceita arquivos `.json` de até 640 MiB. Seu progresso conta os bytes do arquivo entregues ao cliente HTTP, e o prazo do upload, que inclui o envio e a resposta do servidor, é o prazo base de 60 s mais 1 s por MiB inteiro do arquivo.
 
 ### Limites de upload e clientes HTTP/1.1 (Java 17)
 
