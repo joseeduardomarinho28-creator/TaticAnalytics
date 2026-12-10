@@ -1894,9 +1894,11 @@ Ao integrar `TeamClassifier` na geração do `tracking.json`:
 
 O pipeline ponta a ponta foi executado no Kaggle (GPU T4 x2) sobre o clipe oficial `teste_partida.mp4` (1.248 quadros, 30 fps, 41,6 s) em duas configurações, ambas aprovadas no `validate_output.py` e no Java Core com as regras vigentes (limite de velocidade de **40 km/h**, posse com raio de 2,0 m, confirmação de 0,3 s e tolerância de ausência de 0,2 s):
 
+> Os números abaixo foram medidos antes da regra de ausência e oclusão da TA-60 (#189) e não foram medidos de novo com o código atual.
+
 | Configuração | Modelos | Cobertura de bola | Posse total (Java Core) | Validação |
 | --- | --- | --- | --- | --- |
-| **A (padrão confirmado)** | `football-player-detection-v9.pt` + `ball-detection-v2.pt` | **62,02%** (774 / 1.248 quadros) | **10,300 s** (Time 1: 2,232 s; Time 2: 8,068 s) | Aprovada (`validate_output.py` + Java Core) |
+| **A (padrão confirmado)** | `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | **62,02%** (774 / 1.248 quadros) | **10,300 s** (Time 1: 2,232 s; Time 2: 8,068 s) | Aprovada (`validate_output.py` + Java Core) |
 | **B (baseline)** | `yolo26n.pt` | 3,37% | 0,000 s | Aprovada (`validate_output.py` + Java Core) |
 
 - **Padrão confirmado:** a configuração **A (`football v9` + `bola v2`)** é o padrão do pipeline de CV.
