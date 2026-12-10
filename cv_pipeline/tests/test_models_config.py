@@ -221,6 +221,7 @@ class ConfigTest(unittest.TestCase):
             ("detection", DetectionConfig, "person_confidence", float("nan")),
             ("detection", DetectionConfig, "ball_confidence", True),
             ("detection", DetectionConfig, "nms_iou", float("-inf")),
+            ("detection", DetectionConfig, "agnostic_nms", 1),
             ("tracking", TrackingConfig, "max_lost_frames", True),
             ("tracking", TrackingConfig, "max_lost_frames", 1.5),
             ("tracking", TrackingConfig, "min_confirmed_frames", "3"),

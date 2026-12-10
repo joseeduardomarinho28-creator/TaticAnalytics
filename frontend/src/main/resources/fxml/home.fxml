@@ -2,59 +2,88 @@
 
 <?import com.taticanalytics.frontend.component.NavBar?>
 <?import com.taticanalytics.frontend.component.DataStateView?>
-<?import javafx.geometry.Insets?>
+<?import com.taticanalytics.frontend.component.HomeShowcase?>
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
+<?import javafx.scene.text.Text?>
+<?import javafx.scene.text.TextFlow?>
 
 <ScrollPane fx:id="root" fitToWidth="true" fitToHeight="true" prefHeight="600.0" prefWidth="800.0"
             styleClass="app-screen"
             xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.taticanalytics.frontend.controller.HomeController">
     <content>
-        <VBox minHeight="-Infinity">
+        <VBox fx:id="page" minHeight="-Infinity" styleClass="home">
             <NavBar fx:id="navBar"/>
-            <VBox VBox.vgrow="ALWAYS" alignment="CENTER" minHeight="-Infinity" spacing="16.0">
-                <padding>
-                    <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
-                </padding>
-                <Label text="%home.title" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
-                       styleClass="screen-title"/>
-                <VBox alignment="CENTER" spacing="4.0" minHeight="-Infinity">
-                    <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" maxWidth="440.0" wrapText="true"
-                           textAlignment="CENTER" minHeight="-Infinity" styleClass="match-identifier, focusable-text"/>
-                    <Label fx:id="matchCodeLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
-                           minHeight="-Infinity" focusTraversable="true" visible="false"
-                           styleClass="match-identifier, focusable-text"/>
-                </VBox>
-                <FlowPane fx:id="panelNavigation" alignment="CENTER" hgap="8.0" vgap="8.0"
-                          prefWrapLength="440.0" minHeight="-Infinity">
-                    <Button fx:id="playerPossessionButton" text="%playerPossession.title"
-                            onAction="#handlePlayerPossession"/>
-                    <Button fx:id="teamPossessionButton" text="%teamPossession.title"
-                            onAction="#handleTeamPossession"/>
-                    <Button fx:id="distanceRankingButton" text="%home.distanceRanking"
-                            onAction="#handleDistanceRanking"/>
-                </FlowPane>
-                <DataStateView fx:id="playersState" minWidth="0" maxWidth="440.0" minHeight="-Infinity">
-                    <VBox alignment="CENTER" spacing="16.0">
-                        <VBox alignment="CENTER_LEFT" maxWidth="300.0" spacing="6.0">
-                            <Label text="%label.player"/>
-                            <ComboBox fx:id="playerSelector" promptText="%home.players.prompt" accessibleText="%label.player"
-                                      maxWidth="Infinity"/>
+            <StackPane alignment="TOP_CENTER" minHeight="-Infinity">
+                <VBox alignment="TOP_CENTER" minHeight="-Infinity" styleClass="hero">
+                    <Label fx:id="heroBadge" text="%home.hero.badge" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
+                           styleClass="hero-badge"/>
+                    <TextFlow fx:id="heroTitle" textAlignment="CENTER" minHeight="-Infinity" maxWidth="720.0"
+                              accessibleRole="TEXT" accessibleText="%home.hero.title" styleClass="hero-title">
+                        <Text text="%home.hero.title.before" styleClass="hero-word"/>
+                        <Text text="%home.hero.title.highlight" styleClass="hero-word, hero-highlight"/>
+                        <Text text="%home.hero.title.after" styleClass="hero-word"/>
+                    </TextFlow>
+                    <FlowPane alignment="CENTER" hgap="14.0" vgap="8.0" prefWrapLength="440.0" minHeight="-Infinity">
+                        <Button fx:id="uploadButton" text="%action.upload" onAction="#handleUpload"
+                                contentDisplay="RIGHT" styleClass="primary, hero-action"/>
+                        <Button fx:id="sampleButton" text="%home.sample.open" onAction="#handleSample"
+                                contentDisplay="RIGHT" styleClass="hero-action, light"/>
+                    </FlowPane>
+                    <VBox alignment="TOP_CENTER" maxWidth="640.0" minHeight="-Infinity"
+                          styleClass="glass-panel, home-panel">
+                        <VBox alignment="CENTER" spacing="2.0" minHeight="-Infinity">
+                            <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" maxWidth="440.0"
+                                   wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
+                                   styleClass="match-identifier, focusable-text, emphasis"/>
+                            <Label fx:id="matchCodeLabel" alignment="CENTER" maxWidth="440.0" wrapText="true"
+                                   textAlignment="CENTER" minHeight="-Infinity" focusTraversable="true"
+                                   visible="false" styleClass="match-identifier, focusable-text, muted"/>
                         </VBox>
-                        <Button fx:id="analyzeButton" text="%home.analyze" onAction="#handleAnalyze" styleClass="primary"/>
+                        <FlowPane fx:id="panelNavigation" alignment="CENTER" hgap="8.0" vgap="8.0"
+                                  prefWrapLength="440.0" minHeight="-Infinity">
+                            <Button fx:id="playerPossessionButton" text="%playerPossession.title"
+                                    onAction="#handlePlayerPossession"/>
+                            <Button fx:id="teamPossessionButton" text="%teamPossession.title"
+                                    onAction="#handleTeamPossession"/>
+                            <Button fx:id="distanceRankingButton" text="%home.distanceRanking"
+                                    onAction="#handleDistanceRanking"/>
+                        </FlowPane>
+                        <DataStateView fx:id="playersState" minWidth="0" maxWidth="440.0" minHeight="-Infinity">
+                            <FlowPane alignment="CENTER" hgap="8.0" vgap="8.0" prefWrapLength="440.0">
+                                <HBox alignment="CENTER" spacing="8.0">
+                                    <Label text="%label.player" minWidth="-Infinity"/>
+                                    <ComboBox fx:id="playerSelector" promptText="%home.players.prompt"
+                                              accessibleText="%label.player" prefWidth="220.0" minWidth="150.0"/>
+                                </HBox>
+                                <Button fx:id="analyzeButton" text="%home.analyze" onAction="#handleAnalyze"/>
+                            </FlowPane>
+                        </DataStateView>
+                        <Label fx:id="navigationError" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
+                               minHeight="-Infinity" visible="false" styleClass="error-text"/>
                     </VBox>
-                </DataStateView>
-                <Label fx:id="navigationError" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
-                       minHeight="-Infinity" visible="false"/>
-                <Button fx:id="uploadButton" text="%action.upload" onAction="#handleUpload" styleClass="primary"/>
-                <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample"
-                        visible="false" wrapText="true" minHeight="-Infinity"/>
-            </VBox>
+                </VBox>
+                <VBox fx:id="runCard" maxWidth="216.0" maxHeight="-Infinity" mouseTransparent="true"
+                      visible="false" rotate="-12.0" styleClass="hero-card">
+                    <StackPane fx:id="runIcon" styleClass="hero-card-icon"/>
+                    <Label text="%home.card.run.title" styleClass="section-title"/>
+                    <Label text="%home.card.run.text" styleClass="muted"/>
+                </VBox>
+                <VBox fx:id="possessionCard" maxWidth="216.0" maxHeight="-Infinity" mouseTransparent="true"
+                      visible="false" rotate="12.0" styleClass="hero-card">
+                    <StackPane fx:id="possessionIcon" styleClass="hero-card-icon"/>
+                    <Label text="%home.card.possession.title" styleClass="section-title"/>
+                    <Label text="%home.card.possession.text" styleClass="muted"/>
+                </VBox>
+            </StackPane>
+            <HomeShowcase VBox.vgrow="ALWAYS"/>
         </VBox>
     </content>
 </ScrollPane>

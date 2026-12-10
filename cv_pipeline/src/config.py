@@ -28,6 +28,7 @@ class DetectionConfig:
     ball_tile_size: int = 640  # ball search tiles in pixels; 0 uses the whole frame
     ball_tile_overlap: int = 64  # minimum overlap in pixels between adjacent tiles
     ball_max_box_ratio: float = 0.009  # longest ball box side over the frame width
+    agnostic_nms: bool = True  # tracking: suppress overlapping boxes across classes
 
     def __post_init__(self) -> None:
         _check_range("detection.person_confidence", self.person_confidence, 0, 1)
@@ -43,6 +44,11 @@ class DetectionConfig:
                 f"got {self.ball_tile_overlap} >= {self.ball_tile_size}"
             )
         _check_range("detection.ball_max_box_ratio", self.ball_max_box_ratio, 0, 1)
+        if not isinstance(self.agnostic_nms, bool):
+            raise ConfigError(
+                "detection.agnostic_nms has an invalid type: "
+                f"{type(self.agnostic_nms).__name__} ({self.agnostic_nms!r})"
+            )
 
 
 @dataclass(frozen=True, slots=True)
