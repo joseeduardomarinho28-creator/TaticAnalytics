@@ -772,7 +772,7 @@ sequenceDiagram
 
 **Observe:**
 
-- Antes de qualquer requisição, o `TrackingFileValidator` confere se o arquivo tem a extensão `.json`, é um arquivo comum e tem no máximo 20 MiB. Ele lê a sintaxe JSON e a estrutura de nível superior: um objeto que tem um array `frames`. Ele não confere os frames nem as entidades, porque isso é trabalho do servidor. Ele também compara o tamanho e a data de modificação antes e depois dessa verificação.
+- Antes de qualquer requisição, o `TrackingFileValidator` confere se o arquivo tem a extensão `.json`, é um arquivo comum e tem no máximo 640 MiB. Ele lê a sintaxe JSON e a estrutura de nível superior: um objeto que tem um array `frames`. Ele não confere os frames nem as entidades, porque isso é trabalho do servidor. Ele também compara o tamanho e a data de modificação antes e depois dessa verificação.
 - Quando o cliente HTTP abre o stream, o `MatchUploadBody` confere de novo que o arquivo não mudou. Ele também confere o número de bytes lidos durante o envio.
 - O progresso conta os bytes entregues ao cliente HTTP. Chegar a 100% não significa que o servidor recebeu ou processou o arquivo.
 - Não há nova tentativa automática. Depois de um timeout ou de um cancelamento, o servidor ainda pode registrar a partida, e uma repetição pode criar uma duplicata e remover uma partida mais antiga.
