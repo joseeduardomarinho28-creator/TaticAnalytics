@@ -309,6 +309,7 @@ def _run_tracking_batches(
                     imgsz=imgsz,
                     conf=effective_conf,
                     classes=list(tracked_classes),
+                    agnostic_nms=config.detection.agnostic_nms,
                     device=resolved_device,
                     verbose=False,
                 )

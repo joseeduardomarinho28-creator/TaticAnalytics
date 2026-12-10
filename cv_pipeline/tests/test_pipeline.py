@@ -122,9 +122,11 @@ class _FakeFootballDetector:
         self.fail_on_call = fail_on_call
         self.calls = 0
         self.devices: list[str] = []
+        self.agnostic_nms: list[bool] = []
 
     def track(self, frame, **kwargs):
         self.calls += 1
+        self.agnostic_nms.append(kwargs["agnostic_nms"])
         self.devices.append(kwargs.get("device", ""))
         if self.fail_on_call is not None and self.calls == self.fail_on_call:
             raise RuntimeError("simulated interruption")
@@ -351,6 +353,7 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         )
         self.assertEqual(10, summary.resumed_frames)
         self.assertEqual(10, det_resume.calls)
+        self.assertEqual([True] * 10, det_resume.agnostic_nms)
         self.assertTrue(validate_file(out_json).is_valid)
         progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
         self.assertEqual("completed", progress["stage"])
@@ -415,11 +418,14 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertEqual(sha256_file(self.calib), meta["calibration_sha256"])
         self.assertEqual(asdict(config.team), meta["team"])
         self.assertEqual(sha256_file(tracker), meta["tracker_sha256"])
+        self.assertIs(True, meta["detection"]["agnostic_nms"])
 
         changed_calib = self.root / "changed_calibration.json"
         changed_calib.write_bytes(self.calib.read_bytes() + b"\n")
         changed_team = replace(config, team=replace(config.team, crop_top_ratio=0.25))
+        per_class = replace(config, detection=replace(config.detection, agnostic_nms=False))
         changes = [
+            ("detection", self.calib, per_class),
             ("calibration_sha256", changed_calib, config),
             ("team", self.calib, changed_team),
             ("tracker_sha256", self.calib, config),

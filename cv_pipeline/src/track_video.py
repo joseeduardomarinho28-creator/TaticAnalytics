@@ -991,6 +991,7 @@ def track_video(
                         imgsz=imgsz,
                         conf=effective_conf,
                         classes=list(tracked_classes),
+                        agnostic_nms=cfg.detection.agnostic_nms,
                         device=device,
                         verbose=False,
                     )
