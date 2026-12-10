@@ -10,17 +10,13 @@
                fx:controller="com.taticanalytics.frontend.controller.PlayerStatsController">
     <VBox alignment="CENTER" spacing="8.0" minHeight="-Infinity">
         <FlowPane alignment="CENTER" hgap="12.0" vgap="8.0" prefWrapLength="440.0" minHeight="-Infinity">
-            <VBox alignment="CENTER" spacing="4.0" minWidth="200.0" minHeight="-Infinity"
-                  style="-fx-background-color: -fx-control-inner-background; -fx-background-radius: 8; -fx-padding: 10 16;">
-                <Label text="%stats.distance" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
-                <Label fx:id="distanceValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity"
-                       style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
+            <VBox alignment="CENTER" spacing="4.0" minWidth="200.0" minHeight="-Infinity" styleClass="stat-card">
+                <Label text="%stats.distance" styleClass="stat-label" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+                <Label fx:id="distanceValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
             </VBox>
-            <VBox alignment="CENTER" spacing="4.0" minWidth="200.0" minHeight="-Infinity"
-                  style="-fx-background-color: -fx-control-inner-background; -fx-background-radius: 8; -fx-padding: 10 16;">
-                <Label text="%stats.speed" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
-                <Label fx:id="speedValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity"
-                       style="-fx-font-size: 24px; -fx-font-weight: bold;"/>
+            <VBox alignment="CENTER" spacing="4.0" minWidth="200.0" minHeight="-Infinity" styleClass="stat-card">
+                <Label text="%stats.speed" styleClass="stat-label" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>
+                <Label fx:id="speedValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
             </VBox>
         </FlowPane>
         <Label fx:id="statsNote" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"/>

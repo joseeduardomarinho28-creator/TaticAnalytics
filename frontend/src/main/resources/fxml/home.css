@@ -1,5 +1,0 @@
-.match-identifier:focused {
-    -fx-border-color: -fx-focus-color;
-    -fx-border-radius: 2;
-    -fx-border-insets: -2;
-}

@@ -37,7 +37,7 @@ class MatchUploadLayoutIT {
     private static final String LONG_NAME = "partida-" + "muito-longa-".repeat(18) + "final.json";
 
     @Test
-    void keepsEveryTextAndTheBackButtonReachableInSmallWindows() throws Exception {
+    void keepsEveryTextAndTheHomeButtonReachableInSmallWindows() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         Platform.startup(() -> {
             Platform.setImplicitExit(false);
@@ -79,7 +79,7 @@ class MatchUploadLayoutIT {
                 Parent root = stage.getScene().getRoot();
                 root.applyCss();
                 root.layout();
-                Node back = stage.getScene().lookup("#backButton");
+                Node home = stage.getScene().lookup("#navHome");
                 if (root instanceof ScrollPane scroll) {
                     scroll.setVvalue(scroll.getVmax());
                     root.layout();
@@ -88,17 +88,22 @@ class MatchUploadLayoutIT {
                         assertFalse(bar.isVisible(), "A regular window must not scroll");
                     }
                 }
-                Bounds bounds = back.localToScene(back.getBoundsInLocal());
+                // The navigation bar is at the top of the scrolled content.
+                if (root instanceof ScrollPane scroll) {
+                    scroll.setVvalue(scroll.getVmin());
+                    root.layout();
+                }
+                Bounds bounds = home.localToScene(home.getBoundsInLocal());
                 assertTrue(bounds.getMinY() >= 0 && bounds.getMaxY() <= stage.getScene().getHeight() + 0.5,
-                        name + " cuts the back button: " + bounds);
+                        name + " cuts the home button: " + bounds);
                 assertTrue(bounds.getMinX() >= 0 && bounds.getMaxX() <= stage.getScene().getWidth() + 0.5,
-                        name + " cuts the back button: " + bounds);
+                        name + " cuts the home button: " + bounds);
                 for (String id : new String[] {"#fileLabel", "#statusLabel"}) {
                     Label label = (Label) stage.getScene().lookup(id);
                     assertTrue(label.getHeight() + 0.5 >= label.prefHeight(label.getWidth()),
                             name + " truncates " + id + ": " + label.getHeight());
                 }
-                for (String id : new String[] {"#chooseButton", "#sendButton", "#backButton"}) {
+                for (String id : new String[] {"#chooseButton", "#sendButton", "#navHome"}) {
                     Button button = (Button) stage.getScene().lookup(id);
                     assertTrue(button.getWidth() + 0.5 >= button.prefWidth(-1), name + " truncates " + id);
                 }

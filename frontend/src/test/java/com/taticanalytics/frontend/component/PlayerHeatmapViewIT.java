@@ -171,7 +171,7 @@ class PlayerHeatmapViewIT {
                 try (Socket current = server.accept()) {
                     var request = readRequest(current, 8, 20, 30);
                     runOnFx(() -> {
-                        Button back = (Button) stage.getScene().lookup("#backButton");
+                        Button back = (Button) stage.getScene().lookup("#navHome");
                         stage.getScene().getRoot().layout();
                         assertTrue(back.localToScene(back.getBoundsInLocal()).getMaxY() <= stage.getScene().getHeight(),
                                 "Back should be visible when analysis opens");

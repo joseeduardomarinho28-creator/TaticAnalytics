@@ -7,6 +7,8 @@ import java.net.URL;
 import java.util.List;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
+import com.taticanalytics.frontend.component.NavBar;
+import com.taticanalytics.frontend.component.Theme;
 import com.taticanalytics.frontend.controller.DistanceRankingScreenController;
 import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.MatchUploadController;
@@ -134,10 +136,17 @@ public class SceneManager {
             ranking.configure(this, matchId, matchName);
         }
 
+        if (loader.getNamespace().get("navBar") instanceof NavBar navBar) {
+            navBar.configure(this, pageOf(resourcePath));
+        }
+
         Scene scene = stage.getScene();
         if (scene == null) {
-            stage.setScene(new Scene(root));
+            scene = new Scene(root);
+            Theme.apply(scene);
+            stage.setScene(scene);
         } else {
+            Theme.apply(scene);
             scene.setRoot(root);
         }
 
@@ -145,6 +154,15 @@ public class SceneManager {
             stage.show();
         }
         root.applyCss();
+    }
+
+    private static NavBar.Page pageOf(String resourcePath) {
+        return switch (resourcePath) {
+            case "/fxml/home.fxml" -> NavBar.Page.HOME;
+            case "/fxml/distance-ranking-screen.fxml" -> NavBar.Page.RANKING;
+            case "/fxml/match-upload.fxml" -> NavBar.Page.UPLOAD;
+            default -> NavBar.Page.OTHER;
+        };
     }
 
     private static String normalizeMatchName(String matchId, String matchName) {

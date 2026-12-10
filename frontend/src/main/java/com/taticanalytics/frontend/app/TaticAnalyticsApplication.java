@@ -4,6 +4,7 @@ import static com.taticanalytics.frontend.text.UiText.text;
 
 import java.io.IOException;
 
+import com.taticanalytics.frontend.component.Theme;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 
 import javafx.application.Application;
@@ -13,6 +14,7 @@ public class TaticAnalyticsApplication extends Application {
     @Override
     public void start(Stage stage) throws IOException {
         stage.setTitle(text("app.title"));
+        Theme.setWindowIcons(stage);
         new SceneManager(stage).showHome();
     }
 
