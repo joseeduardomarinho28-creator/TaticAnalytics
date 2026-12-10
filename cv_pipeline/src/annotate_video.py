@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -36,13 +38,35 @@ TRAIL_SECONDS = 1.5
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 _CIRCLE = np.linspace(0.0, 2.0 * np.pi, 33)
 _NO_MASK = FrameMask()
+VIDEO_SUFFIXES = (".mp4", ".m4v", ".mov", ".avi", ".mkv")
+
+
+def _read_object(path: Path, label: str) -> dict:
+    """Read a JSON file whose root must be an object."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"The {label} is not valid JSON: {path} ({error})") from error
+    if not isinstance(document, dict):
+        raise ValueError(f"The {label} must be a JSON object: {path}")
+    return document
 
 
 def load_tracking(path: str | Path) -> tuple[float, dict[int, list[dict]]]:
     """Return ``(frame_rate, {frame_id: entities})`` of a contract-v1 document."""
-    document = json.loads(Path(path).read_text(encoding="utf-8"))
-    frame_rate = float(document["match_info"]["frame_rate"])
-    return frame_rate, {frame["frame_id"]: frame["entities"] for frame in document["frames"]}
+    document = _read_object(Path(path), "tracking result")
+    try:
+        frame_rate = float(document["match_info"]["frame_rate"])
+        frames = {frame["frame_id"]: frame["entities"] for frame in document["frames"]}
+    except (KeyError, TypeError) as error:
+        raise ValueError(
+            f"The tracking result is not a contract-v1 document: {path} (problem at {error})"
+        ) from error
+    if not (math.isfinite(frame_rate) and frame_rate > 0):
+        raise ValueError(f"The tracking result has an invalid frame_rate: {path}")
+    if not frames:
+        raise ValueError(f"The tracking result has no frames: {path}")
+    return frame_rate, frames
 
 
 def find_calibration(run_dir: Path, explicit: Path | None) -> Path:
@@ -53,16 +77,57 @@ def find_calibration(run_dir: Path, explicit: Path | None) -> Path:
             f"Camera calibration not found: {path}. Pass --calibration with the "
             "camera_calibration.json used by the pipeline run."
         )
+    payload = _read_object(path, "camera calibration")
     meta_path = run_dir / "work" / "checkpoint_meta.json"
     if meta_path.is_file():
-        expected = json.loads(meta_path.read_text(encoding="utf-8")).get("calibration_sha256")
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        expected = _read_object(meta_path, "checkpoint metadata").get("calibration_sha256")
         if expected and expected not in (
             sha256_file(path),
             payload.get("calibration_manifest_sha256"),
         ):
             raise ValueError(f"{path} is not the calibration used by the run in {run_dir}")
     return path
+
+
+def load_calibration(path: Path, video_path: Path) -> CameraCalibration:
+    """``load_camera_calibration`` with a readable message for a malformed file."""
+    try:
+        return load_camera_calibration(path, video_path=video_path)
+    except KeyError as error:
+        raise ValueError(f"The camera calibration has no field {error}: {path}") from error
+    except (TypeError, AttributeError) as error:
+        raise ValueError(f"The camera calibration is malformed: {path} ({error})") from error
+
+
+def check_outputs(output: Path, stills: Sequence[int], inputs: Sequence[Path]) -> None:
+    """Refuse an unusable output, or one that is an input under any name.
+
+    ``samefile`` also catches hard links, symbolic links and other spellings.
+    """
+    if output.is_dir() or output.suffix.lower() not in VIDEO_SUFFIXES:
+        raise ValueError(f"--output must be a video file ({', '.join(VIDEO_SUFFIXES)}): {output}")
+    for target in (output, *(_still_path(output, index) for index in stills)):
+        for source in inputs:
+            if target.resolve() == source.resolve() or (
+                target.exists() and source.exists() and os.path.samefile(target, source)
+            ):
+                raise ValueError(f"{target} would overwrite the input {source}")
+
+
+def _still_path(output: Path, index: int) -> Path:
+    return output.parent / f"{output.stem}_quadro_{index:06d}.jpg"
+
+
+def frame_range(frames: Mapping[int, object], first: int, last: int | None) -> range:
+    """Frames ``first..last`` clipped to the result; all of them must exist."""
+    end = max(frames)
+    last = end if last is None else min(last, end)
+    if not 1 <= first <= last:
+        raise ValueError(f"Nothing to render: it starts at frame {first}, the result ends at {end}")
+    missing = next((i for i in range(first, last + 1) if i not in frames), None)
+    if missing is not None:
+        raise ValueError(f"The tracking result has no frame {missing}")
+    return range(first, last + 1)
 
 
 def to_pixels(calibration: CameraCalibration, frame_index: int, metres) -> list:
@@ -150,7 +215,9 @@ def _draw_people(image, entities, calibration, frame_index, scale) -> None:
             _label(image, str(entity["id"]), (foot[0], foot[1] + 8), colour, 0.55 * scale)
 
 
-def _draw_scoreboard(image, possession: Possession, notes: list[str], scale: float) -> None:
+def _draw_scoreboard(
+    image, possession: Possession, holder: int | None, notes: list[str], scale: float
+) -> None:
     def px(value: float) -> int:
         return round(value * scale)
 
@@ -174,7 +241,6 @@ def _draw_scoreboard(image, possession: Possession, notes: list[str], scale: flo
             0.7 * scale,
             NEUTRAL,
         )
-    holder = possession.holder_team
     _text(
         image,
         f"com a bola: {f'TIME {holder}' if holder else '--'}",
@@ -197,25 +263,26 @@ def annotate_frame(
     """Draw one frame in place and return it."""
     scale = image.shape[1] / 1920
     entities = frames[frame_index]
+    ball = _ball(entities)
+    # The core keeps the holder through short detection gaps; do not show one without a ball.
+    holder = None if ball is None else possession[frame_index].holder_team
     notes = []
     if calibration.matrices.get(frame_index) is None:
         notes.append("sem mapa do campo neste quadro")
     else:
-        for start, end, holder, recency in trail_segments(
+        for start, end, team, recency in trail_segments(
             frames, possession, calibration, frame_index, trail_length
         ):
-            colour = TEAM_COLOURS.get(holder, NEUTRAL)
+            colour = TEAM_COLOURS.get(team, NEUTRAL)
             cv2.line(image, start, end, colour, max(1, round(6 * recency * scale)), cv2.LINE_AA)
         _draw_people(image, entities, calibration, frame_index, scale)
-        ball = _ball(entities)
         if ball is None:
             notes.append("sem bola neste quadro")
         elif (pixel := to_pixels(calibration, frame_index, [ball])[0]) is not None:
-            holder = possession[frame_index].holder_team
             radius = max(3, round(BALL_RADIUS_PIXELS * scale))
             cv2.circle(image, pixel, radius + 2, PANEL, 2, cv2.LINE_AA)
             cv2.circle(image, pixel, radius, TEAM_COLOURS.get(holder, NEUTRAL), 2, cv2.LINE_AA)
-    _draw_scoreboard(image, possession[frame_index], notes, scale)
+    _draw_scoreboard(image, possession[frame_index], holder, notes, scale)
     return image
 
 
@@ -232,14 +299,12 @@ def render(
     stills: Sequence[int] = (),
 ) -> int:
     """Write frames ``first..last`` to ``output`` and return how many were written."""
-    last = min(last or max(frames), max(frames))
-    if not 1 <= first <= last:
-        raise ValueError(f"Nothing to render between frames {first} and {last}")
-    if output.resolve() == video_path.resolve():
-        raise ValueError("The output would overwrite the input video")
-    missing = [i for i in range(first, last + 1) if i not in frames or i not in possession]
-    if missing:
-        raise ValueError(f"The tracking result has no frame {missing[0]}")
+    selected = frame_range(frames, first, last)
+    first, last = selected[0], selected[-1]
+    check_outputs(output, stills, [video_path])
+    missing = next((i for i in selected if i not in possession), None)
+    if missing is not None:
+        raise ValueError(f"The possession timeline has no frame {missing}")
     output.parent.mkdir(parents=True, exist_ok=True)
     trail_length = round(TRAIL_SECONDS * frame_rate)
     writer = None
@@ -263,7 +328,7 @@ def render(
                 annotate_frame(image, index, frames, possession, calibration, trail_length)
                 writer.write(image)
                 if index in stills:
-                    still = output.parent / f"{output.stem}_quadro_{index:06d}.jpg"
+                    still = _still_path(output, index)
                     if not cv2.imwrite(str(still), image):
                         raise RuntimeError(f"OpenCV could not write {still}")
                 written += 1
@@ -305,15 +370,18 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--start must be >= 0 and --duration > 0")
         tracking = args.run_dir / "tracking.json"
         frame_rate, frames = load_tracking(tracking)
-        calibration = load_camera_calibration(
-            find_calibration(args.run_dir, args.calibration), video_path=args.video
-        )
-        print("Calculating possession with the Java Core...", flush=True)
-        possession = possession_timeline(tracking, args.java_classpath)
+        calibration_path = find_calibration(args.run_dir, args.calibration)
+        # Everything that can be refused is refused before Maven and Java run.
+        meta = args.run_dir / "work" / "checkpoint_meta.json"
+        check_outputs(args.output, args.stills, [args.video, tracking, calibration_path, meta])
         first = round(args.start * frame_rate) + 1
         last = (
             None if args.duration is None else first + max(1, round(args.duration * frame_rate)) - 1
         )
+        frame_range(frames, first, last)
+        calibration = load_calibration(calibration_path, args.video)
+        print("Calculating possession with the Java Core...", flush=True)
+        possession = possession_timeline(tracking, args.java_classpath)
         written = render(
             args.video,
             frames,
@@ -325,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
             last=last,
             stills=args.stills,
         )
-    except (OSError, ValueError, RuntimeError, KeyError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}")
         return 1
     final = possession[max(possession)]

@@ -1621,8 +1621,14 @@ python src/annotate_video.py \
 - **Posse:** não há regra de posse em Python. `java/PossessionTimeline.java` roda
   o próprio Java Core (mesmo parser, raio, confirmação por tempo mínimo e
   tolerância sem bola). O placar de um quadro é o que o core devolve para os
-  quadros até ele; o do último é igual ao de `/possession/teams`. O percentual é
-  arredondado como no painel desktop.
+  quadros até ele; o do último é igual ao de `/possession/teams`. O cálculo é uma
+  única passada pelo arquivo inteiro. O percentual é arredondado como no painel
+  desktop.
+- "com a bola" mostra `--` em quadro sem bola, mesmo que o core ainda mantenha a
+  posse durante a tolerância. A troca de time só aparece depois da confirmação:
+  por instantes a bola pode estar junto de um jogador com a cor do outro time.
+- `--output` precisa ser um arquivo de vídeo (`.mp4`, `.m4v`, `.mov`, `.avi` ou
+  `.mkv`) e não pode ser nenhuma das entradas, nem por link.
 - Quadro sem bola não ganha marcador de bola e o rastro não liga lacunas. Quadro
   sem calibração mostra só o placar e o aviso.
 

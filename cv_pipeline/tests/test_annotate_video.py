@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 import annotate_video as av
 import possession_timeline as pt
-from camera_motion import CameraCalibration, Lens
+from camera_motion import REPORT_SCHEMA_VERSION, CameraCalibration, Lens
 from keyframes import sha256_file
 
 # 10 pixels per metre, no lens distortion.
@@ -94,6 +95,11 @@ class AnnotateFrameTest(unittest.TestCase):
         image = self.draw([], pt.Possession(0, 0, None))
         self.assertEqual(int(image[220:].max()), 0)
 
+    def test_frame_without_ball_shows_no_holder(self):
+        held = self.draw([], pt.Possession(1.0, 0, 1))
+        nobody = self.draw([], pt.Possession(1.0, 0, None))
+        np.testing.assert_array_equal(held, nobody)
+
 
 class PercentageTest(unittest.TestCase):
     def test_no_attributed_time_shows_no_number(self):
@@ -145,23 +151,89 @@ class RenderTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "out_quadro_000003.jpg").is_file())
 
 
-def _core_classpath() -> str | None:
-    if not (shutil.which("java") and shutil.which("mvn")):
-        return None
-    return pt.build_core_classpath()
+class CommandRefusalTest(unittest.TestCase):
+    """Bad inputs end with a clear message, before Maven or Java run."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.video = self.root / "clip.mp4"
+        self.video.write_bytes(b"video")
+        self.tracking = self.root / "tracking.json"
+        self.write_tracking([{"frame_id": 1, "entities": []}])
+        self.calibration = self.root / "calibration.mp4"
+        self.calibration.write_text("{}", encoding="utf-8")
+
+    def write_tracking(self, frames):
+        document = {"match_info": {"frame_rate": 30}, "frames": frames}
+        self.tracking.write_text(json.dumps(document), encoding="utf-8")
+
+    def refusal(self, output, *extra) -> str:
+        inputs = (self.video, self.tracking, self.calibration)
+        before = [path.read_bytes() for path in inputs]
+        argv = ["--video", str(self.video), "--run-dir", str(self.root)]
+        argv += ["--calibration", str(self.calibration), "--output", str(output), *extra]
+        with (
+            mock.patch.object(av, "possession_timeline") as java,
+            mock.patch("builtins.print") as printed,
+        ):
+            self.assertEqual(av.main(argv), 1)
+        java.assert_not_called()
+        self.assertEqual([path.read_bytes() for path in inputs], before)
+        return printed.call_args.args[0]
+
+    def test_output_that_is_an_input_under_any_name(self):
+        for source in (self.video, self.tracking, self.calibration):
+            alias = self.root / f"alias_of_{source.stem}.mp4"
+            os.link(source, alias)
+            self.assertIn("would overwrite the input", self.refusal(alias))
+        self.assertIn("would overwrite the input", self.refusal(self.calibration))
+
+    def test_still_that_is_an_input(self):
+        os.link(self.video, self.root / "out_quadro_000001.jpg")
+        message = self.refusal(self.root / "out.mp4", "--stills", "1")
+        self.assertIn("would overwrite the input", message)
+
+    def test_output_that_is_not_a_video_file(self):
+        folder = self.root / "folder.mp4"
+        folder.mkdir()
+        for output in (self.root / "no_extension", folder):
+            self.assertIn("must be a video file", self.refusal(output))
+
+    def test_start_after_the_end(self):
+        message = self.refusal(self.root / "out.mp4", "--start", "9")
+        self.assertIn("Nothing to render", message)
+
+    def test_tracking_without_frames(self):
+        self.write_tracking([])
+        self.assertIn("has no frames", self.refusal(self.root / "out.mp4"))
+
+    def test_malformed_calibration(self):
+        for text, expected in (
+            ("[]", "must be a JSON object"),
+            ("{", "is not valid JSON"),
+            (json.dumps({"schema_version": REPORT_SCHEMA_VERSION}), "no field 'video_sha256'"),
+        ):
+            self.calibration.write_text(text, encoding="utf-8")
+            self.assertIn(expected, self.refusal(self.root / "out.mp4"))
 
 
 class JavaCorePossessionTest(unittest.TestCase):
-    """Runs the real Java Core; skipped where Java or Maven is missing."""
+    """Runs the real Java Core.
+
+    Without Java and Maven it is skipped on a developer machine and fails in CI.
+    A core that does not build always fails.
+    """
 
     @classmethod
     def setUpClass(cls):
-        try:
-            cls.classpath = _core_classpath()
-        except RuntimeError as error:
-            raise unittest.SkipTest(f"java_core could not be built: {error}") from error
-        if cls.classpath is None:
-            raise unittest.SkipTest("Java and Maven are required")
+        if not (shutil.which("java") and shutil.which("mvn")):
+            message = "Java Core possession NOT tested: Java 17 and Maven are not in PATH"
+            if os.environ.get("CI"):
+                raise AssertionError(message)
+            raise unittest.SkipTest(message)
+        cls.classpath = pt.build_core_classpath()
 
     def test_confirmation_time_comes_from_the_core(self):
         # Player of team 1 on the ball for 1 s at 10 fps, then an opponent for 0.2 s,
