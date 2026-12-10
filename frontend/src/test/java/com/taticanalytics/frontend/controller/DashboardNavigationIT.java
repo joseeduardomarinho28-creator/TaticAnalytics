@@ -86,7 +86,7 @@ class DashboardNavigationIT {
             assertTrue(started.await(WAIT.toSeconds(), TimeUnit.SECONDS));
             URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
             var client = new AnalyticsApiClient(new AnalyticsApiConfig(base, WAIT, WAIT));
-            for (int[] size : List.of(new int[] {480, 360}, new int[] {400, 300},
+            for (int[] size : List.of(new int[] {480, 360}, new int[] {360, 420}, new int[] {400, 300},
                     new int[] {320, 300}, new int[] {320, 240})) {
                 verifyHomeAtSize(client, size[0], size[1]);
             }
@@ -121,6 +121,8 @@ class DashboardNavigationIT {
         fx(() -> {
             assertUploadedMatchLabel();
             assertSame(players(), stage.getScene().getFocusOwner());
+            // The focus that moves once the players arrive must not land below the fold.
+            assertInViewport("#playerSelector");
             assertFullLabel("#matchLabel", 0);
             expired.set(true);
             players().getSelectionModel().selectFirst();
@@ -189,6 +191,8 @@ class DashboardNavigationIT {
             ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
             assertEquals(320, stage.getScene().getWidth(), 1);
             assertEquals(240, stage.getScene().getHeight(), 1);
+            assertSame(stage.getScene().lookup("#playersState"), stage.getScene().getFocusOwner());
+            assertInViewport("#playersState");
             scroll.setVvalue(0);
             scroll.applyCss();
             scroll.layout();

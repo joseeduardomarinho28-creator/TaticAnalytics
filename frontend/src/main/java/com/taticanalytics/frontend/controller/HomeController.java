@@ -39,7 +39,7 @@ public class HomeController {
     private static final PseudoClass COMPACT = PseudoClass.getPseudoClass("compact");
     private static final PseudoClass NARROW = PseudoClass.getPseudoClass("narrow");
     /** The tilted cards only show when they fit beside the title. */
-    private static final double CARDS_MIN_WIDTH = 1100;
+    private static final double CARDS_MIN_WIDTH = 1150;
     /** Below this height the badge and the title give their room to the controls. */
     private static final double TITLE_MIN_HEIGHT = 420;
 
@@ -262,6 +262,7 @@ public class HomeController {
             var focusOwner = root.getScene().getFocusOwner();
             if (!players.isEmpty() && (focusOwner == matchLabel || focusOwner == playersState)) {
                 playerSelector.requestFocus();
+                reveal(playerSelector);
             }
         }
     }
@@ -275,6 +276,7 @@ public class HomeController {
             playersState.showFailure(error);
             if (matchLabel == root.getScene().getFocusOwner()) {
                 playersState.requestFocus();
+                reveal(playersState);
             }
         }
     }
@@ -295,8 +297,14 @@ public class HomeController {
             sceneManager.showMatchUpload();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open match upload.", error);
-            navigationError.setText(text("navigation.upload.error"));
+            showNavigationError(text("navigation.upload.error"));
         }
+    }
+
+    /** The message sits at the end of the panel, which small windows leave below the fold. */
+    private void showNavigationError(String message) {
+        navigationError.setText(message);
+        reveal(navigationError);
     }
 
     @FXML
@@ -309,7 +317,7 @@ public class HomeController {
             sceneManager.showDashboard(null);
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open the sample dashboard.", error);
-            navigationError.setText(text("navigation.sample.error"));
+            showNavigationError(text("navigation.sample.error"));
         }
     }
 
@@ -336,7 +344,8 @@ public class HomeController {
         if (bounds.getMinY() < top) {
             root.setVvalue(Math.max(0, bounds.getMinY() / hidden));
         } else if (bounds.getMaxY() > top + viewport) {
-            root.setVvalue(Math.min(1, (bounds.getMaxY() - viewport) / hidden));
+            // A node taller than the window keeps its start in sight.
+            root.setVvalue(Math.min(1, Math.min(bounds.getMinY(), bounds.getMaxY() - viewport) / hidden));
         }
     }
 
@@ -347,7 +356,7 @@ public class HomeController {
             sceneManager.showPlayerPossession(player == null ? null : player.id());
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player possession.", error);
-            navigationError.setText(text("navigation.playerPossession.error"));
+            showNavigationError(text("navigation.playerPossession.error"));
         }
     }
 
@@ -357,7 +366,7 @@ public class HomeController {
             sceneManager.showTeamPossession();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open team possession.", error);
-            navigationError.setText(text("navigation.teamPossession.error"));
+            showNavigationError(text("navigation.teamPossession.error"));
         }
     }
 
@@ -367,7 +376,7 @@ public class HomeController {
             sceneManager.showDistanceRanking();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open distance ranking.", error);
-            navigationError.setText(text("navigation.distanceRanking.error"));
+            showNavigationError(text("navigation.distanceRanking.error"));
         }
     }
 
@@ -382,7 +391,7 @@ public class HomeController {
             sceneManager.showPlayerAnalysis(player.id(), List.copyOf(playerSelector.getItems()));
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player analysis.", error);
-            navigationError.setText(text("navigation.analysis.error"));
+            showNavigationError(text("navigation.analysis.error"));
         }
     }
 }
