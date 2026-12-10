@@ -93,8 +93,10 @@ class _FakeDetector:
         self.predictor: Any = None
         self._idx = 0
         self.calls = 0
+        self.agnostic_nms: list[bool] = []
 
     def track(self, source: np.ndarray, **kwargs: Any) -> list[Any]:
+        self.agnostic_nms.append(kwargs["agnostic_nms"])
         if self.predictor is None or not hasattr(self.predictor, "trackers"):
             self.predictor = SimpleNamespace(trackers=[str(kwargs["tracker"])], vid_path=[None])
             self._idx = 0
@@ -727,6 +729,7 @@ class ClassifyVideoAndCLITest(TrackerYamlFixtureMixin, unittest.TestCase):
             self.assertTrue(summary.fitted)
             self.assertEqual(4, summary.total_frames)
             self.assertEqual(4, detector.calls)
+            self.assertEqual([True] * 4, detector.agnostic_nms)
 
             by_id = {t.track_id: t for t in summary.tracks}
             self.assertIn(by_id[1].team_id, (1, 2))

@@ -373,9 +373,17 @@ no YAML; a opção antiga `tracking.max_lost_frames` continua aceita),
 `tracking.min_confirmed_frames` (confirmação consecutiva e desenho no vídeo),
 `detection.person_confidence` (`track_high_thresh`/`new_track_thresh` e admissão
 de novas trilhas), `detection.ball_confidence` (piso mínimo e admissão de bola,
-limitado pelo `new_track_thresh` único do tracker) e `weights.person`.
+limitado pelo `new_track_thresh` único do tracker), `detection.agnostic_nms` e
+`weights.person`.
 `export.min_player_trail_frames` é usado pelas
 [regras de exportação](#regras-de-exportação-ta-122).
+
+`detection.agnostic_nms` (padrão `true`, TA-130) vale para o rastreamento no
+pipeline completo, em `track_video.py` e em `team_classifier.py`: caixas
+sobrepostas são suprimidas mesmo quando as classes diferem (por exemplo,
+jogador e árbitro sobre a mesma pessoa), e fica a de maior confiança. O limiar
+de sobreposição é o padrão do Ultralytics, não `detection.nms_iou`. Use `false`
+para voltar à supressão por classe.
 
 O detector de quadro único usa COCO para desenvolvimento, com `yolo26n.pt` por
 padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
@@ -1949,8 +1957,10 @@ arquivo: trata-se do total acumulado, que pode crescer por saída do enquadramen
 A avaliação deve distinguir esse efeito de fragmentação excessiva do tracker.
 
 Os checkpoints são versão 3 e guardam eventos compactos por quadro. Versões
-anteriores exigem um novo `--work-dir`. Na retomada parcial, o tracker reinicia e
-os novos IDs ficam acima de todas as identidades anteriores. `restart_frames` e
+anteriores exigem um novo `--work-dir`, assim como pastas criadas antes de
+`detection.agnostic_nms` existir ou com outro valor dessa opção. Na retomada
+parcial, o tracker reinicia e os novos IDs ficam acima de todas as identidades
+anteriores. `restart_frames` e
 `restart_open_tracks` identificam essa quebra; ela não conta como encerramento
 por ausência. Retomar uma execução já completa reproduz o diagnóstico dos lotes.
 
