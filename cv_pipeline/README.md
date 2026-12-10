@@ -1605,6 +1605,47 @@ Confira também a taxa de detecção de bola enquanto a câmera se move e o
 comportamento de `camera_motion` em quadros sem calibração quando o pipeline
 parte da pasta de 12 quadros-chave.
 
+## Vídeo anotado a partir do resultado (TA-128)
+
+Um comando gera o vídeo com marcador no pé de cada jogador (cor do time e id),
+árbitros em cinza, rastro da bola na cor do time com a posse e placar de posse
+que avança quadro a quadro. Nenhum modelo é carregado. Requer Java 17 e Maven no
+`PATH`, além das dependências do pipeline.
+
+```bash
+# A partir de cv_pipeline/
+python src/annotate_video.py \
+  --video "$CLIP" \
+  --run-dir "$RUN" \
+  --calibration "$CALIB/camera_calibration.json" \
+  --output "$SAIDA/anotado.mp4" \
+  --start 10 --duration 8 --stills 313 415   # opcionais: trecho e quadros em .jpg
+```
+
+- `--run-dir` é a pasta da execução, com `tracking.json` e `work/`.
+- `--calibration` é o `camera_calibration.json` usado na execução. Pode ser
+  omitido quando o pipeline partiu dos quadros-chave (fica em
+  `work/camera_motion/`). O hash do vídeo e o do checkpoint são conferidos.
+- **Posse:** não há regra de posse em Python. `java/PossessionTimeline.java` roda
+  o próprio Java Core (mesmo parser, raio, confirmação por tempo mínimo e
+  tolerância sem bola). O placar de um quadro é o que o core devolve para os
+  quadros até ele; o do último é igual ao de `/possession/teams`. O cálculo é uma
+  única passada pelo arquivo inteiro. O percentual é arredondado como no painel
+  desktop.
+- "com a bola" mostra `--` em quadro sem bola, mesmo que o core ainda mantenha a
+  posse durante a tolerância. A troca de time só aparece depois da confirmação:
+  por instantes a bola pode estar junto de um jogador com a cor do outro time.
+- `--output` precisa ser um arquivo de vídeo (`.mp4`, `.m4v`, `.mov`, `.avi` ou
+  `.mkv`) e não pode ser nenhuma das entradas, nem por link.
+- Quadro sem bola não ganha marcador de bola e o rastro não liga lacunas. Quadro
+  sem calibração mostra só o placar e o aviso.
+
+Limites: o `tracking.json` v1 guarda posições em metros, não caixas, então o
+marcador é um círculo no gramado projetado de volta na imagem. Posições que a
+exportação ajustou para dentro do campo aparecem na borda. O rastro supõe a bola
+no chão e pode se deslocar em bolas aéreas quando a câmera se move. O vídeo sai
+sem áudio.
+
 ## Solução de problemas
 
 - **`Video not found`**: confira o caminho e mantenha aspas quando houver

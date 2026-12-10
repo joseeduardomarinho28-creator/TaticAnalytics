@@ -82,6 +82,16 @@ jobs:
         with:
           python-version-file: cv_pipeline/.python-version
 
+      # TA-128: the possession test runs the real Java Core and fails here
+      # without Java and Maven.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'maven'
+          cache-dependency-path: java_core/pom.xml
+
       - name: Install test dependencies
         run: python -m pip install numpy==2.4.6 opencv-python-headless==4.14.0.94 ruff==0.16.9
 
