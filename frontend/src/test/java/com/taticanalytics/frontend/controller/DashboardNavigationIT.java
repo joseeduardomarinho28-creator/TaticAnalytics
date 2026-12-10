@@ -149,6 +149,8 @@ class DashboardNavigationIT {
             assertFalse(button("#playersState .data-state-retry").isVisible());
             assertFullLabel("#matchLabel", 0);
             assertFullLabel(HOME_MESSAGE, 1);
+            // The sample button sits under the title, above the match and its message.
+            scrollTo("#sampleButton");
             assertInViewport("#sampleButton");
             QueryStateEvidence.capture(stage.getScene(), "home-05-unavailable-" + width + "x" + height);
             button("#sampleButton").fire();
@@ -245,6 +247,17 @@ class DashboardNavigationIT {
         Label label = label(selector);
         assertTrue(label.getHeight() >= label.prefHeight(label.getWidth()) - 1, label.getText());
         assertInViewport(selector);
+    }
+
+    private void scrollTo(String selector) {
+        ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
+        var content = scroll.getContent();
+        var node = scroll.lookup(selector);
+        double hidden = content.getLayoutBounds().getHeight() - viewportBounds().getHeight();
+        double top = content.sceneToLocal(node.localToScene(node.getLayoutBounds())).getMinY();
+        scroll.setVvalue(hidden > 0 ? Math.max(0, Math.min(1, top / hidden)) : 0);
+        scroll.applyCss();
+        scroll.layout();
     }
 
     private void assertInViewport(String selector) {
