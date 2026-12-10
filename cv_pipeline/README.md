@@ -1890,6 +1890,19 @@ Ao integrar `TeamClassifier` na geração do `tracking.json`:
   Mesmo com `football-player-detection-v9.pt`, o árbitro central no círculo
   (`#14`) foi rotulado como `player` pelo detector e entrou em `T2`.
 
+## Resultados ponta a ponta e padrão de modelos (TA-63)
+
+O pipeline ponta a ponta foi executado no Kaggle (GPU T4 x2) sobre o clipe oficial `teste_partida.mp4` (1.248 quadros, 30 fps, 41,6 s) em duas configurações, ambas aprovadas no `validate_output.py` e no Java Core com as regras vigentes (limite de velocidade de **40 km/h**, posse com raio de 2,0 m, confirmação de 0,3 s e tolerância de ausência de 0,2 s):
+
+| Configuração | Modelos | Cobertura de bola | Posse total (Java Core) | Validação |
+| --- | --- | --- | --- | --- |
+| **A (padrão confirmado)** | `football-player-detection-v9.pt` + `ball-detection-v2.pt` | **62,02%** (774 / 1.248 quadros) | **10,300 s** (Time 1: 2,232 s; Time 2: 8,068 s) | Aprovada (`validate_output.py` + Java Core) |
+| **B (baseline)** | `yolo26n.pt` | 3,37% | 0,000 s | Aprovada (`validate_output.py` + Java Core) |
+
+- **Padrão confirmado:** a configuração **A (`football v9` + `bola v2`)** é o padrão do pipeline de CV.
+- **Limite de velocidade da bola (40 km/h mantido):** o replay dos lotes reais de A mostrou que 40 km/h descartou 229 quadros de bola por velocidade (`speed_jump`), enquanto 100 km/h recuperou 134 quadros (908 quadros com bola; posse de 11,732 s), com 24/24 acertos em amostra estratificada visual. Ainda assim, **40 km/h permanece como limite vigente** até a conclusão da [TA-129](https://linear.app/taticanalytics/issue/TA-129/auditar-falsos-positivos-da-bola-e-revisar-limite-de-velocidade-100), que auditará falsos positivos fora dos 134 quadros recuperados e os trechos de posse nova antes de alterar exportador e validador.
+
+
 
 ## Ausência e oclusão — TA-60
 
