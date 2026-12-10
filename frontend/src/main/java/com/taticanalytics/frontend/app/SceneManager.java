@@ -18,8 +18,12 @@ import com.taticanalytics.frontend.controller.TeamPossessionScreenController;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 
 import javafx.fxml.FXMLLoader;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Control;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.stage.Stage;
 
 public class SceneManager {
@@ -136,7 +140,8 @@ public class SceneManager {
             ranking.configure(this, matchId, matchName);
         }
 
-        if (loader.getNamespace().get("navBar") instanceof NavBar navBar) {
+        NavBar navBar = loader.getNamespace().get("navBar") instanceof NavBar bar ? bar : null;
+        if (navBar != null) {
             navBar.configure(this, pageOf(resourcePath));
         }
 
@@ -154,6 +159,35 @@ public class SceneManager {
             stage.show();
         }
         root.applyCss();
+        // The bar comes first in every screen and would otherwise take the focus. A screen that picks
+        // its own focus does so later, so this does not override it.
+        if (navBar != null && !focusFirstControl(root)) {
+            navBar.focusCurrent();
+        }
+    }
+
+    /**
+     * Focuses the first usable control outside the navigation bar. Text is not a control to act on,
+     * and {@code no-initial-focus} marks actions that would undo what the user just opened.
+     */
+    private static boolean focusFirstControl(Node node) {
+        if (node instanceof NavBar || !node.isVisible()) {
+            return false;
+        }
+        if (node instanceof Control control && !(node instanceof ScrollPane) && !(node instanceof Label)
+                && control.isFocusTraversable() && !control.isDisabled()
+                && !control.getStyleClass().contains("no-initial-focus")) {
+            control.requestFocus();
+            return true;
+        }
+        if (node instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                if (focusFirstControl(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static NavBar.Page pageOf(String resourcePath) {

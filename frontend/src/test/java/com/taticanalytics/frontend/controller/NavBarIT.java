@@ -3,8 +3,11 @@ package com.taticanalytics.frontend.controller;
 import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
@@ -33,10 +36,11 @@ class NavBarIT {
     @Test
     void opensEachDestinationKeepingTheSelectedMatch() throws Exception {
         Platform.startup(() -> { });
-        try {
-            // Nothing listens on this port: only navigation is under test.
+        // Connections are never answered, so every screen stays loading and the focus cannot move later.
+        try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             AnalyticsApiClient client = new AnalyticsApiClient(new AnalyticsApiConfig(
-                    URI.create("http://127.0.0.1:1"), Duration.ofSeconds(1), Duration.ofSeconds(1)));
+                    URI.create("http://127.0.0.1:" + silent.getLocalPort()), Duration.ofSeconds(30),
+                    Duration.ofSeconds(30)));
             SceneManager scenes = fx(() -> {
                 stage = new Stage();
                 SceneManager manager = new SceneManager(stage) {
@@ -51,27 +55,41 @@ class NavBarIT {
             String match = text("match.uploaded", "jogo.json");
 
             assertScreen("#navHome", "#playerSelector", match);
+            assertFocus("#matchLabel");
             fire("#navRanking");
             assertScreen("#navRanking", "#rankingState", match);
+            // Only Cancel is enabled while the ranking loads.
+            assertFocus("#navRanking");
             fire("#navPossession");
             assertScreen("#navPossession", "#possessionBar", match);
+            // Refresh is disabled while loading.
+            assertFocus("#navPossession");
             fx(() -> {
                 scenes.showPlayerPossession();
                 return null;
             });
             assertScreen("#navPossession", "#possessionTable", match);
+            assertFocus("#possessionRadiusField");
+            assertNull(fx(() -> stage.getScene().lookup("#navPossession").getAccessibleHelp()));
             fire("#navPossession");
             assertScreen("#navPossession", "#possessionBar", match);
             fire("#navUpload");
             fx(() -> {
                 assertCurrent("#navUpload");
+                assertEquals(text("nav.current"), stage.getScene().lookup("#navUpload").getAccessibleHelp());
                 return null;
             });
+            assertFocus("#chooseButton");
             fire("#navHome");
             assertScreen("#navHome", "#playerSelector", match);
             Object home = fx(() -> stage.getScene().getRoot());
             fire("#navHome");
             assertSame(home, fx(() -> stage.getScene().getRoot()), "The current page is not reloaded");
+            fx(() -> {
+                scenes.showDashboard(null);
+                return null;
+            });
+            assertFocus("#playerPossessionButton");
         } finally {
             fx(() -> {
                 if (stage != null) {
@@ -91,6 +109,14 @@ class NavBarIT {
             assertNotNull(stage.getScene().lookup(content), content);
             assertEquals(match, ((Label) stage.getScene().lookup("#matchLabel")).getText());
             assertCurrent(current);
+            return null;
+        });
+    }
+
+    /** Runs after the focus requests a screen queues while it is being shown. */
+    private void assertFocus(String selector) throws Exception {
+        fx(() -> {
+            assertSame(stage.getScene().lookup(selector), stage.getScene().getFocusOwner(), selector);
             return null;
         });
     }

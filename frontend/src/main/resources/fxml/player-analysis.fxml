@@ -26,7 +26,7 @@
                 <Label fx:id="matchLabel" text="%match.sample" alignment="CENTER" maxWidth="640.0" wrapText="true"
                        textAlignment="CENTER" minHeight="-Infinity"/>
                 <FlowPane alignment="CENTER" hgap="10.0" vgap="6.0" minHeight="-Infinity">
-                    <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample"
+                    <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample" styleClass="no-initial-focus"
                             visible="false" wrapText="true" minHeight="-Infinity"/>
                     <Label fx:id="playerLabel" minHeight="-Infinity" styleClass="emphasis"/>
                 </FlowPane>

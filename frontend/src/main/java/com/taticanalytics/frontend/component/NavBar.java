@@ -99,6 +99,21 @@ public final class NavBar extends VBox {
         // Both possession screens belong to this item; from the player table it opens the team screen.
         mark(possession, current == Page.TEAM_POSSESSION || current == Page.PLAYER_POSSESSION);
         mark(upload, current == Page.UPLOAD);
+        if (current == Page.PLAYER_POSSESSION) {
+            // The item still navigates from here, so it must not be announced as the current page.
+            possession.setAccessibleHelp(null);
+        }
+    }
+
+    /** Focuses the item of the current page, or the first one when the page has no item. */
+    public void focusCurrent() {
+        Button target = switch (current) {
+            case RANKING -> ranking;
+            case TEAM_POSSESSION, PLAYER_POSSESSION -> possession;
+            case UPLOAD -> upload;
+            case HOME, OTHER -> home;
+        };
+        target.requestFocus();
     }
 
     private void mark(Button button, boolean selected) {
