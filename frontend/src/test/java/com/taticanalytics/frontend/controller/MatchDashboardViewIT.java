@@ -135,7 +135,7 @@ class MatchDashboardViewIT {
             await("sample players", () -> playerIds().equals(List.of(17)));
             fx(() -> {
                 assertTrue(previousSelector.getItems().isEmpty());
-                assertFalse(button("#sampleButton").isVisible());
+                assertTrue(button("#sampleButton").isVisible());
                 assertEquals(text("match.sample"), labelText("#matchLabel"));
                 return null;
             });

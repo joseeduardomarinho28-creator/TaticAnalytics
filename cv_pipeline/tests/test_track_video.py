@@ -219,6 +219,7 @@ class TrackVideoTest(TrackerYamlFixtureMixin, unittest.TestCase):
             )
             self.assertEqual([1], [t.track_id for t in summary.tracks])
             self.assertTrue(summary.tracks[0].confirmed)
+            self.assertIs(True, detector.calls[0]["agnostic_nms"])
 
             low_det = _FakeDetector([None, None])
             track_video(
@@ -226,9 +227,12 @@ class TrackVideoTest(TrackerYamlFixtureMixin, unittest.TestCase):
                 Path(d) / "low.avi",
                 detector=low_det,
                 tracker=str(yaml_path),
-                config=PipelineConfig(detection=DetectionConfig(ball_confidence=0.05)),
+                config=PipelineConfig(
+                    detection=DetectionConfig(ball_confidence=0.05, agnostic_nms=False)
+                ),
             )
             self.assertEqual(0.05, low_det.calls[0]["conf"])
+            self.assertIs(False, low_det.calls[0]["agnostic_nms"])
 
             with (
                 patch(

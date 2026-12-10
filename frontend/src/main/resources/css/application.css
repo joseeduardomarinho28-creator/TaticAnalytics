@@ -372,6 +372,126 @@
     -fx-padding: 4 9;
 }
 
+/* ---- Home screen ----------------------------------------------------------------------------- */
+
+.hero {
+    -fx-padding: 14 24 14 24;
+    -fx-spacing: 14;
+}
+
+.hero-badge {
+    -fx-background-color: rgba(227, 6, 19, 0.18);
+    -fx-background-radius: 20;
+    -fx-border-color: -ta-red;
+    -fx-border-radius: 20;
+    -fx-padding: 6 28;
+}
+
+.hero-title {
+    -fx-line-spacing: -26;
+}
+
+.hero-word {
+    -fx-font-family: "Oswald";
+    -fx-font-weight: bold;
+    -fx-font-size: 72px;
+    -fx-fill: -ta-text;
+}
+
+.hero-word.hero-highlight {
+    -fx-fill: -ta-red;
+}
+
+.button.hero-action {
+    -fx-font-family: "Inter Tight SemiBold";
+    -fx-font-size: 16px;
+    -fx-background-radius: 26;
+    -fx-padding: 13 28;
+    -fx-graphic-text-gap: 22;
+}
+
+.button.hero-action:focused {
+    -fx-background-radius: 26, 24, 23;
+}
+
+.button.light {
+    -fx-background-color: white;
+    -fx-text-fill: -ta-ink;
+}
+
+.button.light:hover {
+    -fx-background-color: -ta-paper;
+}
+
+.button.light .icon {
+    -fx-fill: -ta-ink;
+}
+
+.button.light:focused {
+    -fx-background-color: -ta-focus, -ta-ink, white;
+}
+
+.button.primary .icon {
+    -fx-fill: white;
+}
+
+.glass-panel.home-panel {
+    -fx-padding: 10 16;
+    -fx-spacing: 8;
+}
+
+.hero-card {
+    -fx-background-color: -ta-glass;
+    -fx-background-radius: 22;
+    -fx-border-color: -ta-glass-border;
+    -fx-border-radius: 22;
+    -fx-padding: 22 20;
+    -fx-spacing: 6;
+}
+
+.hero-card-icon {
+    -fx-background-color: -ta-glass;
+    -fx-background-radius: 24;
+    -fx-min-width: 48;
+    -fx-min-height: 48;
+    -fx-max-width: 48;
+    -fx-max-height: 48;
+}
+
+.hero-watermark {
+    -fx-font-family: "Oswald";
+    -fx-font-weight: bold;
+    -fx-font-size: 100px;
+    -fx-fill: rgba(255, 255, 255, 0.06);
+}
+
+/* Short or narrow windows: a smaller title, so the controls come sooner. */
+.home:compact .hero {
+    -fx-padding: 8 16 10 16;
+    -fx-spacing: 10;
+}
+
+.home:compact .hero-title {
+    -fx-line-spacing: -14;
+}
+
+.home:compact .hero-word {
+    -fx-font-size: 40px;
+}
+
+.home:compact .button.hero-action {
+    -fx-font-size: 14px;
+    -fx-padding: 8 20;
+}
+
+.home:narrow .hero-title {
+    -fx-line-spacing: -8;
+}
+
+.home:narrow .hero-word {
+    -fx-font-size: 28px;
+}
+
 /* ---- Loading, empty and error states (DataStateView) ----------------------------------------- */
 
 .data-state-panel {
