@@ -1,6 +1,6 @@
 {
   "detection": {"person_confidence": 0.25, "ball_confidence": 0.15, "nms_iou": 0.4, "dedicated_ball_confidence": 0.4, "ball_imgsz": 640, "ball_tile_size": 640, "ball_tile_overlap": 64, "ball_max_box_ratio": 0.009},
-  "tracking": {"max_lost_frames": 30, "min_confirmed_frames": 3},
+  "tracking": {"max_lost_seconds": 2.0, "min_confirmed_frames": 3},
   "pitch": {"margin_metres": 1.0, "max_rmse_metres": 1.0, "min_inliers": 4},
   "weights": {"person": "football-player-detection-v9.pt", "ball": "football-ball-detection-v2.pt"},
   "export": {"min_player_trail_frames": 15},

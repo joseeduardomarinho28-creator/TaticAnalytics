@@ -13,6 +13,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
+from tracker_fixtures import TrackerYamlFixtureMixin
+
 from ball_detector import (
     ball_class_ids,
     detect_ball,
@@ -221,7 +223,7 @@ class DetectBallTest(unittest.TestCase):
                 DetectionConfig(**bad)
 
 
-class TrackVideoBallTest(unittest.TestCase):
+class TrackVideoBallTest(TrackerYamlFixtureMixin, unittest.TestCase):
     def _write_video(self, directory: str, frames: int) -> Path:
         path = Path(directory) / "synthetic.avi"
         writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (1920, 1080))

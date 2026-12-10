@@ -25,7 +25,7 @@ from keyframes import MANIFEST_FILENAME, resolve_manifest_path, sha256_file
 from track_video import _paths_refer_to_same_target, _write_json_atomic
 from video_io import FrameMask
 
-CHECKPOINT_SCHEMA_VERSION = 2
+CHECKPOINT_SCHEMA_VERSION = 3
 DEFAULT_BATCH_SIZE = 100
 DEFAULT_DEVICE = "auto"
 META_FILENAME = "checkpoint_meta.json"
@@ -302,6 +302,11 @@ def load_resumed_batches(
         for expected_idx, item in enumerate(frames, start=start):
             if not isinstance(item, dict) or item.get("frame_index") != expected_idx:
                 raise ValueError(f"Frame index mismatch in batch checkpoint {path}")
+            event = item.get("lifecycle")
+            if not isinstance(event, dict) or any(
+                not isinstance(event.get(key), list) for key in ("observed", "expired", "reopened")
+            ):
+                raise ValueError(f"Missing lifecycle data in {path}. Use a new --work-dir.")
         loaded.extend(frames)
         start = end + 1
     return loaded

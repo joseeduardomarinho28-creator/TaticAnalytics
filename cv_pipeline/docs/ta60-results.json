@@ -1,0 +1,89 @@
+{
+  "frames": 900,
+  "fps": 30,
+  "duration_seconds": 30,
+  "video_sha256": "b103b2f0712495ca35138ea925a20e0b9e4dd74a84d693b38279e899782dbe03",
+  "person_model_sha256": "75b09c377fbf9d0791d23f6cfb689f5aed6eaa43a6818bd1fb884cf7507fffaf",
+  "calibration_sha256": "f8c0f037a94f9071edfa504e2032d1f0da93f59232911559ac3ae411c67e3045",
+  "tracking_sha256": "c3bde07139888e93f001d9227504007903dfdff9ae02f70380ba88667058c70d",
+  "validation": {
+    "valid": true,
+    "errors": 0,
+    "warnings": 34,
+    "metrics": {
+      "total_frames": 900,
+      "empty_frames": 9,
+      "empty_frames_percent": 1.0,
+      "maximum_players_per_frame": 22,
+      "unique_player_ids": 33,
+      "unique_ball_ids": 1,
+      "unique_referee_ids": 23
+    }
+  },
+  "observed_unique_ids": {
+    "player": 57,
+    "referee": 33
+  },
+  "exported_unique_ids": {
+    "player": 33,
+    "referee": 23
+  },
+  "expired_by_absence": 63,
+  "reopened_raw_ids": 0,
+  "restart_frames": [],
+  "median_observed_frames": 16.0,
+  "max_observed_frames": 900,
+  "short_tracks_under_15_frames": 44,
+  "calibrated_frames": 892,
+  "uncalibrated_frames": 8,
+  "export_rules": {
+    "omitted": {
+      "speed_jump": {
+        "player": 352,
+        "referee": 12
+      },
+      "short_trail": {
+        "player": 107
+      }
+    },
+    "total_omitted": 471,
+    "retyped": 463,
+    "exported_player_ids": 33,
+    "exported_referee_ids": 23
+  },
+  "all_exported_people_observed_in_same_frame": true,
+  "all_uncalibrated_output_frames_empty": true,
+  "all_retirements_at_61st_missing_frame": true,
+  "short_gap_review": {
+    "identity": 48,
+    "last_before_gap": 65,
+    "return_frame": 102,
+    "missing_frames": 36,
+    "exported_id": null
+  },
+  "timings": {
+    "elapsed_seconds": 376.918,
+    "calibration_seconds": 0.023,
+    "tracking_seconds": 376.26,
+    "export_seconds": 0.624
+  },
+  "limitations": [
+    "Dedicated ball detector disabled for this people-lifecycle validation.",
+    "Same 30s screen recording and camera file as TA-59; not the canonical teste_partida.mp4.",
+    "TA-59 metric calibration acceptance remains pending; JSON validity does not prove metric accuracy."
+  ],
+  "warning_categories": {
+    "quality.empty_frames": 1,
+    "quality.repeated_position": 33
+  },
+  "automated_checks": {
+    "unittest_tests": 368,
+    "skipped": 1,
+    "ruff": "passed",
+    "git_diff_check": "passed",
+    "environments": [
+      "Python 3.12.14 with CI-only dependencies; no ultralytics or torch",
+      "Python 3.14.6 with full ML dependencies"
+    ]
+  }
+}

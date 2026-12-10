@@ -16,6 +16,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
+from tracker_fixtures import TrackerYamlFixtureMixin
+
 import main as main_cli
 import pipeline_cli
 from config import DetectionConfig, ExportConfig, PipelineConfig, PitchConfig, TeamConfig
@@ -163,8 +165,9 @@ class _FakeBallDetector:
         return [SimpleNamespace(boxes=SimpleNamespace(xyxy=xyxy, conf=conf))]
 
 
-class PipelineEndToEndTest(unittest.TestCase):
+class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
     def setUp(self) -> None:
+        super().setUp()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
