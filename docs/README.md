@@ -698,7 +698,7 @@ Both Java entry points load the [bundled sample](../java_core/src/main/resources
 
 ### Tracking JSON v1 contract
 
-The [Python exporter](../cv_pipeline/src/exporter.py) writes files for the Java core. The [Python validator](../cv_pipeline/src/validate_output.py) checks the producer contract before ingestion. Both samples provide a complete example.
+The [Python exporter](../cv_pipeline/src/exporter.py) writes files for the Java core. The [Python validator](../cv_pipeline/src/validate_output.py) checks the producer contract before ingestion. The [full v1 contract](tracking-json-v1.md) records the format agreement, a worked example, and the differences between exporter, validator, and reader behavior.
 
 | Object | Fields and rules |
 | --- | --- |

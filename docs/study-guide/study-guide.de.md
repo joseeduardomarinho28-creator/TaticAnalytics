@@ -212,7 +212,7 @@ Lass Terminal A für die nächsten Schritte geöffnet. Beende die API in Termina
 
 **Ziel:** das Eingabeformat so gut kennen, dass du von Hand eine gültige Datei schreiben kannst.
 
-**Lies:** den [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) in `docs/README.md`, die ausführlichere [Formatvereinbarung und offene Lücken](../../README.md#tracking-json-v1-contract) im README im Wurzelverzeichnis und die mitgelieferte Datei [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json).
+**Lies:** den [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) in `docs/README.md`, die ausführlichere [Formatvereinbarung und offene Lücken](../tracking-json-v1.md#tracking-json-v1-contract) im README im Wurzelverzeichnis und die mitgelieferte Datei [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json).
 
 **Beobachte:**
 
@@ -657,7 +657,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 - Die Kalibrierung berechnet eine Transformation von Pixelpunkten auf bekannte Spielfeldpunkte. Bei einem Spieler wird der Fußpunkt (Mitte der Unterkante des Erkennungsrahmens) umgerechnet, nie die Mitte der Box.
 - Der Exporter erzeugt `frame_id` und `timestamp` selbst und weigert sich, eine Datei zu schreiben, die seinen eigenen Validator nicht besteht.
-- Die Python-Seite ist strenger als die Java-Seite: Zum Beispiel ist eine Geschwindigkeit über 40 km/h zwischen Frames ein Fehler, auch für den Ball. Die [offenen Lücken](../../README.md#tracking-json-v1-contract) im README im Wurzelverzeichnis listen die Folgen auf.
+- Die Python-Seite ist strenger als die Java-Seite: Zum Beispiel ist eine Geschwindigkeit über 40 km/h zwischen Frames ein Fehler, auch für den Ball. Die [offenen Lücken](../tracking-json-v1.md#tracking-json-v1-contract) im README im Wurzelverzeichnis listen die Folgen auf.
 - Die Umwandlung der Teamklassen `0` und `1` in die Team-IDs `1` und `2` ist nicht automatisch. Sie braucht die ausdrückliche Option `--team-ids-zero-based`. Das Projekt hat keinen Teamklassifikator: Die Option wandelt nur IDs um, die ein Klassifikator liefert, den du bereitstellst.
 
 **Übung:** Führe zuerst die Tests des Exporters und des Validators aus, die keine Installation brauchen. Vom Stammverzeichnis des Repositorys aus:
@@ -803,7 +803,7 @@ Mit diesem Plan baust du ein ähnliches Projekt in kleinen Schritten nach. Jeder
 | # | Baue | Prüfe mit | Vergleiche mit |
 | --- | --- | --- | --- |
 | 1 | Das Maven-Projekt aus der obigen Einrichtung. Ein Modell mit `Entity`, `Player`, `Ball` und `FrameData`. | Ein Test, der einen Frame von Hand aufbaut und wieder ausliest. | [`FrameDataTest`](../../java_core/src/test/java/com/taticanalytics/model/FrameDataTest.java) |
-| 2 | Ein Parser von einem Tracking-JSON-String zu einer Liste von Frames, über DTO-Records. Beginne mit dem [gültigen Beispiel](../../README.md#valid-example) des v1-Vertrags. | Ein Test, der das Beispiel parst und die Anzahl der Entitäten prüft. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java), [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
+| 2 | Ein Parser von einem Tracking-JSON-String zu einer Liste von Frames, über DTO-Records. Beginne mit dem [gültigen Beispiel](../tracking-json-v1.md#valid-example) des v1-Vertrags. | Ein Test, der das Beispiel parst und die Anzahl der Entitäten prüft. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java), [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
 | 3 | Eingabevalidierung: ein fehlendes Pflichtfeld ablehnen, eine Entität weit außerhalb des Spielfelds verwerfen und kleine Überschreitungen begrenzen. | Ein Test pro Regel in [Validation on load](../README.md#validation-on-load-ta-76). | [`CoordinateSanitizerTest`](../../java_core/src/test/java/com/taticanalytics/validation/CoordinateSanitizerTest.java) |
 | 4 | Eine erste Metrik: die Gesamtdistanz eines Spielers, direkt in einer Service-Klasse geschrieben. Wende die Kontinuitätsregel von Anfang an an. | Ein Test mit einer Partie aus zwei Frames und bekannter Distanz und ein zweiter Test mit einer Lücke in den Frame-IDs. | [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) |
 | 5 | Strategy. Lagere die Berechnung der Metrik so aus, dass der Aufruf über ein Interface erfolgt. Füge dann Höchstgeschwindigkeit, Heatmap und Ballbesitz als Strategien hinzu. Ballbesitz pro Spieler und pro Team sollen eine Klasse teilen. | Die alten Tests bestehen unverändert, und neue Tests rufen jede Strategie direkt auf. | [`service.strategy`](../../java_core/src/main/java/com/taticanalytics/service/strategy/) |
@@ -841,10 +841,10 @@ Zu jeder Entscheidung gibt es den Abschnitt der Dokumentation, der ihre Gründe 
 | Pixel statt Meter | Eine frühe Beispielpartie hatte Pixelkoordinaten. Die Heatmap blieb leer, und die Distanzen waren falsch. Es gab keine Fehlermeldung. | [Coordinate units](../README.md#coordinate-units-ta-43) |
 | Fehlende Entitäten | Ein Spieler, der verdeckt ist oder das Bild verlässt, fehlt im Frame. Wiederhole oder interpoliere keine Positionen und behandle eine Lücke nicht als Stillstand. | [Contract](../README.md#tracking-json-v1-contract), [continuity](../README.md#frame-continuity-rule) |
 | Frames, die nicht aufeinanderfolgen | In die Summen gehen nur Intervalle zwischen aufeinanderfolgenden Frame-IDs ein, wenn beide Frames den Status `IN_PLAY` haben. Eine Lücke senkt die Summen. | [Continuity rule](../README.md#frame-continuity-rule) |
-| IDs | Der Ball hat 0, Spieler beginnen bei 1, Schiedsrichter beginnen bei 1000. Eine Spieler-ID, die 1000 erreicht, kann mit einem Schiedsrichter kollidieren, und der Exporter bricht ab. Eine nach einer Lücke wiederverwendete ID fügt zwei Spuren zu einem Spieler zusammen. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| IDs | Der Ball hat 0, Spieler beginnen bei 1, Schiedsrichter beginnen bei 1000. Eine Spieler-ID, die 1000 erreicht, kann mit einem Schiedsrichter kollidieren, und der Exporter bricht ab. Eine nach einer Lücke wiederverwendete ID fügt zwei Spuren zu einem Spieler zusammen. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Keine Re-Identifikation | Der Vertrag hat keine Regel, um Spuren zu verbinden. Wenn ein Erzeuger, der Objekte verfolgt, eines verliert, erhält das Objekt bei der Rückkehr eine neue ID, und die Metriken der beiden Spuren bleiben getrennt. Dieses Repository verfolgt Objekte noch nicht über Frames hinweg. | [Contract](../README.md#tracking-json-v1-contract) |
-| Falsche Teamnummerierung | Ein Teamklassifikator kann 0 und 1 liefern, und der Vertrag verlangt 1 und 2. Die Umwandlung ist ausdrücklich (`--team-ids-zero-based`). | [Format agreement](../../README.md#format-agreement-ta-50) |
-| Geschwindigkeitsgrenzen für jeden Typ | Der Python-Validator lehnt mehr als 40 km/h für jede Entität ab, sodass ein gewöhnlicher Pass den Export blockiert. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| Falsche Teamnummerierung | Ein Teamklassifikator kann 0 und 1 liefern, und der Vertrag verlangt 1 und 2. Die Umwandlung ist ausdrücklich (`--team-ids-zero-based`). | [Format agreement](../tracking-json-v1.md#format-agreement-ta-50) |
+| Geschwindigkeitsgrenzen für jeden Typ | Der Python-Validator lehnt mehr als 40 km/h für jede Entität ab, sodass ein gewöhnlicher Pass den Export blockiert. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Ränder der Heatmap | Eine Position genau auf dem fernen Rand wurde verworfen, und ein kleiner negativer Wert landete in Spalte 0, weil die Umwandlung in `int` zur Null hin abschneidet. | [`HeatmapGrid`](../README.md#heatmapgrid) |
 | Standardwerte primitiver Typen | Eine fehlende Zahl, die in einen primitiven Typ gelesen wird, wird stillschweigend zu null. Verwende für Eingaben Wrapper-Typen. | [DTO](../README.md#data-transfer-object-dto) |
 | Gemeinsamer veränderlicher Zustand | Ein Observer, der an einer gemeinsamen Strategie registriert ist, erhält die Ereignisse jeder Berechnung, sodass die Zeitleiste Berechnungen vermischt. Übergib stattdessen einen neuen Observer an einen Aufruf. | [Observing possession](../README.md#observing-possession-ta-83) |
@@ -852,7 +852,7 @@ Zu jeder Entscheidung gibt es den Abschnitt der Dokumentation, der ihre Gründe 
 | Zu große Uploads | Der Server kann die Verbindung nach dem Schreiben von `413` schließen, und der `HttpClient` von JDK 17 kann eine `IOException` auslösen, bevor er sie liest. Prüfe die Größe lokal. | [REST API](../README.md#rest-api) |
 | Den UI-Thread blockieren | Die Aufrufe des Clients blockieren. Führe sie in Hintergrundaufgaben aus und ignoriere veraltete Ergebnisse. | [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java) |
 | Einen Upload wiederholen | Ein Timeout beweist nicht, dass der Server die Datei übersprungen hat, sodass eine automatische Wiederholung sie doppelt registrieren könnte. | Frontend-README, „Upload de partida“ |
-| BOM im JSON | Der Validator lehnt UTF-8 mit BOM ab, und `Set-Content -Encoding utf8` in Windows PowerShell 5.1 schreibt eines. | [How to validate the example](../../README.md#how-to-validate-the-example) |
+| BOM im JSON | Der Validator lehnt UTF-8 mit BOM ab, und `Set-Content -Encoding utf8` in Windows PowerShell 5.1 schreibt eines. | [How to validate the example](../tracking-json-v1.md#how-to-validate-the-example) |
 
 ---
 
