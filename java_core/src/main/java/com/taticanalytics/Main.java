@@ -145,7 +145,7 @@ public class Main {
         System.out.println("--------------------------------------------------");
         // We pass the entire list of frames and the ID of the player we want to analyze.
         PlayerStats statsPlayer1 = analyticsService.calculatePlayerStats(frames, 1);
-        System.out.printf("Total distance of Player 1: %.2f meters%n", statsPlayer1.getTotalDistance());
+        System.out.printf("Approximate total distance of Player 1: %.2f meters%n", statsPlayer1.getTotalDistance());
         Double maxSpeed = statsPlayer1.getMaxSpeed();
         String speed = maxSpeed == null ? "unavailable"
                 : String.format("%.2f m/s (%.2f km/h)", maxSpeed, statsPlayer1.getMaxSpeedKmh());

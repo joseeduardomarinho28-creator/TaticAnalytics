@@ -1,6 +1,7 @@
 package com.taticanalytics.service.strategy;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
@@ -19,6 +20,8 @@ import com.taticanalytics.model.PlayerStats;
 public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerStats> {
 
     private static final double SPEED_WINDOW_SECONDS = 0.5;
+    // Half of the centered 0.2 s window that smooths positions for distance (TA-133).
+    private static final double SMOOTHING_HALF_WINDOW_SECONDS = 0.1;
     // The exporter rounds each endpoint to milliseconds. A difference can lose up to 1 ms.
     private static final double TIMESTAMP_TOLERANCE_SECONDS = 0.001 + 1e-12;
 
@@ -39,11 +42,15 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
         double previousTimestamp = 0.0;
         // Each valid sample can start a window. The queue keeps pending starts in frame order.
         Deque<Sample> windowStarts = new ArrayDeque<>();
+        // The current uninterrupted stretch of observations. Distance is measured one stretch at a time.
+        List<Sample> stretch = new ArrayList<>();
 
         for (FrameData frame : frames) {
             if (frame.getGameStatus() != GameStatus.IN_PLAY) {
                 previousPlayer = null;
                 windowStarts.clear();
+                totalDistance += smoothedLength(stretch);
+                stretch.clear();
                 continue;
             }
             for (Entity entity : frame.getEntities()) {
@@ -59,13 +66,16 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
                 double timestamp = frame.getTimestamp();
                 // LOGIC CONCEPT - Frame continuity
                 // Distance adds a step only between adjacent in-play frames containing the player.
+                // A gap or a stoppage closes the stretch, so neither steps nor smoothing cross it.
                 // Connecting positions across a gap, such as an occlusion, would invent movement.
                 // The same gap breaks pending speed windows. Invalid or decreasing timestamps
                 // also break speed windows, which need a valid elapsed time.
                 boolean consecutive = previousPlayer != null && (long) frameId - previousFrameId == 1;
-                if (consecutive) {
-                    totalDistance += distance(previousPlayer, player);
+                if (!consecutive) {
+                    totalDistance += smoothedLength(stretch);
+                    stretch.clear();
                 }
+                stretch.add(new Sample(timestamp, player));
                 boolean validTimestamp = Double.isFinite(timestamp);
                 if (!consecutive || !validTimestamp || timestamp < previousTimestamp) {
                     windowStarts.clear();
@@ -91,7 +101,58 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
                 previousTimestamp = timestamp;
             }
         }
+        totalDistance += smoothedLength(stretch);
         return new PlayerStats(totalDistance, maxSpeed);
+    }
+
+    // LOGIC CONCEPT - Centered moving average (TA-133)
+    // Tracked positions tremble by a few centimeters from frame to frame, and adding every tremble
+    // inflates the distance. Each position is replaced by the average of the positions up to 0.1 s
+    // before and after it (7 frames at 30 fps) before the steps are added. The window is chosen by
+    // timestamps, so it covers about the same time at any frame rate.
+    // Near the edges of a stretch the window shrinks equally on both sides: the first and last
+    // positions stay as observed. It also stops at timestamps that do not increase.
+    // Smoothing reduces the noise but also cuts real curves, so the distance is approximate.
+    // Maximum speed does not use these smoothed positions.
+    private static double smoothedLength(List<Sample> stretch) {
+        double length = 0.0;
+        double previousX = 0.0;
+        double previousY = 0.0;
+        for (int center = 0; center < stretch.size(); center++) {
+            int half = 0;
+            while (fitsSmoothingWindow(stretch, center, half + 1)) {
+                half++;
+            }
+            double sumX = 0.0;
+            double sumY = 0.0;
+            for (int i = center - half; i <= center + half; i++) {
+                sumX += stretch.get(i).player().getX();
+                sumY += stretch.get(i).player().getY();
+            }
+            double x = sumX / (2 * half + 1);
+            double y = sumY / (2 * half + 1);
+            if (center > 0) {
+                length += Math.hypot(x - previousX, y - previousY);
+            }
+            previousX = x;
+            previousY = y;
+        }
+        return length;
+    }
+
+    private static boolean fitsSmoothingWindow(List<Sample> stretch, int center, int half) {
+        if (center - half < 0 || center + half >= stretch.size()) {
+            return false;
+        }
+        double time = stretch.get(center).timestamp();
+        double first = stretch.get(center - half).timestamp();
+        double last = stretch.get(center + half).timestamp();
+        double limit = SMOOTHING_HALF_WINDOW_SECONDS + TIMESTAMP_TOLERANCE_SECONDS;
+        // Comparisons with NaN are false, so an invalid timestamp also stops the window.
+        return first < stretch.get(center - half + 1).timestamp()
+                && last > stretch.get(center + half - 1).timestamp()
+                && time - first <= limit
+                && last - time <= limit;
     }
 
     private static double distance(Player start, Player end) {

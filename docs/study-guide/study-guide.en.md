@@ -206,7 +206,7 @@ curl.exe http://127.0.0.1:18081/api/v1/analytics/player/7/stats
 
 Keep terminal A open for the next steps. Stop it with Ctrl+C at the end of [Step 8](#step-8-uploads-concurrency-and-frozen-matches), or earlier if a step tells you to restart it.
 
-**Checkpoint:** `mvn test` ends with `BUILD SUCCESS`, and the request returns a JSON object with `totalDistance` (meters), `maxSpeed` (m/s), and `maxSpeedKmh`, the fields of [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). For player 7 of the sample, `totalDistance` is about `2.118139`.
+**Checkpoint:** `mvn test` ends with `BUILD SUCCESS`, and the request returns a JSON object with `totalDistance` (meters), `maxSpeed` (m/s), and `maxSpeedKmh`, the fields of [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). For player 7 of the sample, `totalDistance` is about `1.993929`.
 
 ### Step 1: The tracking JSON v1 contract
 
@@ -356,7 +356,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 
 **Observe:**
 
-- Distance is the sum of straight-line steps between consecutive frames. A step counts only if the frame IDs are consecutive, both frames are `IN_PLAY`, and the player is in both.
+- Distance is the sum of straight-line steps between consecutive frames. A step counts only if the frame IDs are consecutive, both frames are `IN_PLAY`, and the player is in both. The distance is approximate: before the steps are added, each position is averaged with its neighbors within 0.1 s on each side, to reduce tracking noise. This smoothing does not cross a gap or a stoppage, and speed does not use it.
 - For each starting frame, the speed window ends at the first frame that reaches 0.5 s, with a 1 ms tolerance for timestamp rounding. The player must appear in every frame of the window, with consecutive frame IDs and `IN_PLAY` status throughout. Divide the straight-line displacement between the endpoints by the actual elapsed time. Maximum speed is the highest of these values and is `null` if no window qualifies.
 - Matching uses `instanceof Player`, so a referee or the ball with the same ID is never counted as a player ([entity matching](../README.md#entity-matching-ta-107)).
 
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-The expected `totalDistance` is about `2.001042`, compared with `2.118139` for the full sample. The difference, about `0.117097` m, is the sum of the two removed steps. The gap interrupts the 0.5 s windows, reducing `maxSpeed` from about 2.705 to 0.715 m/s. The existing test case `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) checks the other side of the rule: a missing frame ID.
+The expected `totalDistance` is about `1.923502`, compared with `1.993929` for the full sample. The difference, about `0.070427` m, comes from the two removed steps and from the smoothing, which now stops at the gap. The gap interrupts the 0.5 s windows, reducing `maxSpeed` from about 2.705 to 0.715 m/s. The existing test case `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) checks the other side of the rule: a missing frame ID.
 
 **Checkpoint:**
 

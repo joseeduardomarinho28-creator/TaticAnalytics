@@ -72,7 +72,14 @@ O cliente JavaFX aceita arquivos `.json` de até 640 MiB. Seu progresso conta os
 ### Estatísticas por jogador
 
 `GET /api/v1/analytics/player/{id}/stats` retorna `totalDistance` em metros,
-`maxSpeed` em m/s e `maxSpeedKmh` em km/h. A velocidade máxima sustentada é o
+`maxSpeed` em m/s e `maxSpeedKmh` em km/h.
+
+A distância é aproximada. Antes de somar os passos, cada posição vira a média
+das posições até 0,1 s antes e depois dela (7 quadros a 30 fps). A janela não
+atravessa lacunas de `frame_id` nem paradas e encolhe nas bordas de cada trecho.
+Velocidade, posse e mapa de calor usam as posições observadas.
+
+A velocidade máxima sustentada é o
 maior valor de deslocamento em linha reta dividido pelo tempo entre os
 timestamps. Para cada quadro inicial, a primeira observação que alcança 0,5 s
 encerra a janela. A tolerância de 1 ms compensa o arredondamento dos timestamps

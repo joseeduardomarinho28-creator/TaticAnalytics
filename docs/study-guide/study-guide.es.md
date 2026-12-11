@@ -206,7 +206,7 @@ curl.exe http://127.0.0.1:18081/api/v1/analytics/player/7/stats
 
 Mantén abierta la terminal A para los pasos siguientes. Detenla con Ctrl+C al final del [Paso 8](#paso-8-subidas-concurrencia-y-partidos-congelados), o antes si un paso te indica reiniciarla.
 
-**Punto de verificación:** `mvn test` termina con `BUILD SUCCESS`, y la solicitud devuelve un objeto JSON con `totalDistance` (metros), `maxSpeed` (m/s) y `maxSpeedKmh`, los campos de [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Para el jugador 7 del ejemplo, `totalDistance` es aproximadamente `2.118139`.
+**Punto de verificación:** `mvn test` termina con `BUILD SUCCESS`, y la solicitud devuelve un objeto JSON con `totalDistance` (metros), `maxSpeed` (m/s) y `maxSpeedKmh`, los campos de [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Para el jugador 7 del ejemplo, `totalDistance` es aproximadamente `1.993929`.
 
 ### Paso 1: El contrato del tracking JSON v1
 
@@ -356,7 +356,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 
 **Observa:**
 
-- La distancia es la suma de tramos rectos entre fotogramas consecutivos. Un tramo cuenta solo si los ID de los fotogramas son consecutivos, ambos fotogramas están `IN_PLAY` y el jugador aparece en los dos.
+- La distancia es la suma de tramos rectos entre fotogramas consecutivos. Un tramo cuenta solo si los ID de los fotogramas son consecutivos, ambos fotogramas están `IN_PLAY` y el jugador aparece en los dos. La distancia es aproximada: antes de sumar los tramos, cada posición se promedia con las vecinas hasta 0,1 s antes y después, para reducir el ruido del seguimiento. Este suavizado no cruza huecos ni interrupciones del juego, y la velocidad no lo usa.
 - Para cada fotograma inicial, la ventana de velocidad termina en el primer fotograma que alcanza los 0,5 s, con una tolerancia de 1 ms por el redondeo de las marcas de tiempo. El jugador debe aparecer en todos los fotogramas de la ventana, que deben tener ID consecutivos y estar `IN_PLAY`. Divide el desplazamiento en línea recta entre los extremos por el tiempo que realmente ha transcurrido. La velocidad máxima es el mayor de estos valores y es `null` si ninguna ventana cumple la regla.
 - La búsqueda de coincidencias usa `instanceof Player`, así que un árbitro o el balón con el mismo ID nunca se cuenta como jugador ([entity matching](../README.md#entity-matching-ta-107)).
 
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-El `totalDistance` esperado es aproximadamente `2.001042`, frente a `2.118139` del ejemplo completo. La diferencia, unos `0.117097` m, es la suma de los dos tramos eliminados. El hueco interrumpe las ventanas de 0,5 s y reduce `maxSpeed` de unos 2,705 a 0,715 m/s. El caso de prueba existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` de [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) comprueba el otro lado de la regla: un ID de fotograma ausente.
+El `totalDistance` esperado es aproximadamente `1.923502`, frente a `1.993929` del ejemplo completo. La diferencia, unos `0.070427` m, se debe a los dos tramos eliminados y al suavizado, que ahora se detiene en el hueco. El hueco interrumpe las ventanas de 0,5 s y reduce `maxSpeed` de unos 2,705 a 0,715 m/s. El caso de prueba existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` de [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) comprueba el otro lado de la regla: un ID de fotograma ausente.
 
 **Punto de verificación:**
 
