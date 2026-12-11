@@ -234,7 +234,7 @@ curl.exe http://127.0.0.1:18081/api/v1/analytics/player/7/stats
 
 **الهدف:** إتقان تنسيق الإدخال بالقدر الكافي لكتابة ملف سليم يدوياً.
 
-**اقرأ:** قسم [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) في `docs/README.md`، وقسم [اتفاقية التنسيق والثغرات المفتوحة](../../README.md#tracking-json-v1-contract) الأوسع في ملف README الجذري (كلاهما بالإنجليزية)، والملف المرفق [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json).
+**اقرأ:** قسم [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) في `docs/README.md`، وقسم [اتفاقية التنسيق والثغرات المفتوحة](../tracking-json-v1.md#tracking-json-v1-contract) الأوسع في ملف README الجذري (كلاهما بالإنجليزية)، والملف المرفق [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json).
 
 **لاحظ:**
 
@@ -679,7 +679,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 - تحسب المعايرة تحويلاً من نقاط البكسل إلى نقاط معروفة في الملعب. وبالنسبة للاعب، تُحوَّل نقطة القدمين (مركز أسفل مربع الكشف)، وليس مركز المربع أبداً.
 - يولّد المصدّر قيمتي `frame_id` و`timestamp` بنفسه، ويرفض كتابة أي ملف يفشل في متحقّقه الخاص.
-- يتشدّد جانب Python أكثر من جانب Java؛ فعلى سبيل المثال، تُعدّ السرعة التي تتجاوز 40 كم/س بين إطارين خطأً، حتى بالنسبة للكرة. وتعرض [الثغرات المفتوحة](../../README.md#tracking-json-v1-contract) في ملف README الجذري (بالإنجليزية) تبعات ذلك.
+- يتشدّد جانب Python أكثر من جانب Java؛ فعلى سبيل المثال، تُعدّ السرعة التي تتجاوز 40 كم/س بين إطارين خطأً، حتى بالنسبة للكرة. وتعرض [الثغرات المفتوحة](../tracking-json-v1.md#tracking-json-v1-contract) في ملف README الجذري (بالإنجليزية) تبعات ذلك.
 - لا يتم التحويل من فئتي الفريقين `0` و`1` إلى معرّفي الفريقين `1` و`2` تلقائياً، بل يتطلب الخيار الصريح ‎`--team-ids-zero-based`. ولا يحتوي المشروع على مصنّف فرق؛ إذ يحوّل هذا الخيار فقط المعرّفات التي ينتجها مصنّف توفّره أنت.
 
 **التمرين:** شغّل أولاً اختبارات المصدّر والمتحقّق، فهي لا تتطلب تثبيت أي حزم. من المجلد الجذري للمستودع:
@@ -827,7 +827,7 @@ mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
 | # | ما تبنيه | كيف تتحقق منه | قارن مع |
 | --- | --- | --- | --- |
 | 1 | مشروع Maven من الإعداد أعلاه، مع نموذج يضم `Entity` و`Player` و`Ball` و`FrameData`. | اختبار يبني إطاراً يدوياً ثم يقرأه مجدداً. | [`FrameDataTest`](../../java_core/src/test/java/com/taticanalytics/model/FrameDataTest.java) |
-| 2 | محلّل يحوّل نص Tracking JSON إلى قائمة إطارات عبر سجلات DTO. ابدأ بـ [المثال الصالح](../../README.md#valid-example) (بالإنجليزية) في عقد v1. | اختبار يحلّل المثال ويتحقق من أعداد الكيانات. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java)، [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
+| 2 | محلّل يحوّل نص Tracking JSON إلى قائمة إطارات عبر سجلات DTO. ابدأ بـ [المثال الصالح](../tracking-json-v1.md#valid-example) (بالإنجليزية) في عقد v1. | اختبار يحلّل المثال ويتحقق من أعداد الكيانات. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java)، [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
 | 3 | التحقق من المدخلات: رفض الحقل الإلزامي المفقود، واستبعاد الكيان البعيد خارج الملعب، وتقييد التجاوزات الصغيرة ضمن الحدود. | اختبار واحد لكل قاعدة في [Validation on load](../README.md#validation-on-load-ta-76) (بالإنجليزية). | [`CoordinateSanitizerTest`](../../java_core/src/test/java/com/taticanalytics/validation/CoordinateSanitizerTest.java) |
 | 4 | أول مقياس: المسافة الإجمالية للاعب واحد، مكتوبةً مباشرةً في صنف خدمة، مع تطبيق قاعدة الاستمرارية منذ البداية. | اختبار بمباراة من إطارين ومسافة معروفة، واختبار ثانٍ بوجود فجوة في معرّفات الإطارات. | [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) |
 | 5 | نمط Strategy: استخرج المقياس خلف واجهة، ثم أضف السرعة القصوى والـ heatmap والاستحواذ بوصفها استراتيجيات، بحيث يتشارك الاستحواذ لكل لاعب ولكل فريق صنفاً واحداً. | تستمر الاختبارات القديمة بالنجاح دون تعديل، وتستدعي الاختبارات الجديدة كل استراتيجية مباشرةً. | [`service.strategy`](../../java_core/src/main/java/com/taticanalytics/service/strategy/) |
@@ -869,10 +869,10 @@ mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
 | البكسلات بدلاً من الأمتار | احتوت عيّنة قديمة على إحداثيات بالبكسل؛ فعادت الـ heatmap فارغة بصمت وجاءت المسافات خاطئة دون أي رسالة خطأ. | [Coordinate units](../README.md#coordinate-units-ta-43) |
 | الكيانات الغائبة | اللاعب المحجوب أو الخارج عن نطاق الرؤية يغيب عن الإطار. لا تكرّر المواضع ولا تستكملها بالتقريب، ولا تعامل الفجوة على أنها حركة صفرية. | [Contract](../README.md#tracking-json-v1-contract)، [continuity](../README.md#frame-continuity-rule) |
 | الإطارات غير المتتالية | تتراكم المجاميع فقط بين معرّفات إطارات متتالية يكون كلاهما في حالة اللعب الجاري؛ وأي فجوة تُنقص المجاميع. | [Continuity rule](../README.md#frame-continuity-rule) |
-| المعرّفات | الكرة تحمل 0، وتبدأ معرّفات اللاعبين من 1، والحكّام من 1000. قد يتصادم معرّف لاعب يصل إلى 1000 مع حكم، فيوقف المصدّر العملية. كما أن إعادة استخدام معرّف بعد فجوة يجمع مسارين (tracks) في لاعب واحد. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| المعرّفات | الكرة تحمل 0، وتبدأ معرّفات اللاعبين من 1، والحكّام من 1000. قد يتصادم معرّف لاعب يصل إلى 1000 مع حكم، فيوقف المصدّر العملية. كما أن إعادة استخدام معرّف بعد فجوة يجمع مسارين (tracks) في لاعب واحد. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | غياب إعادة التعرّف على الهوية | لا يتضمن العقد قاعدة لدمج المسارات. إذا فقد مُنتِجٌ يتتبّع الكائنات أحدها، يحصل الكائن على معرّف جديد عند عودته، وتبقى مقاييس المسارين منفصلتين. ولا يتتبّع هذا المستودع الكائنات عبر الإطارات بعد. | [Contract](../README.md#tracking-json-v1-contract) |
-| ترقيم خاطئ للفرق | قد يُنتج مصنّف الفرق القيمتين 0 و1، بينما يشترط العقد 1 و2؛ والتحويل صريح عبر ‎`--team-ids-zero-based`. | [Format agreement](../../README.md#format-agreement-ta-50) |
-| حدود السرعة على جميع الأنواع | يرفض متحقّق Python أي سرعة تتجاوز 40 كم/س لأي كيان، مما يجعل تمريرة عادية توقف التصدير. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| ترقيم خاطئ للفرق | قد يُنتج مصنّف الفرق القيمتين 0 و1، بينما يشترط العقد 1 و2؛ والتحويل صريح عبر ‎`--team-ids-zero-based`. | [Format agreement](../tracking-json-v1.md#format-agreement-ta-50) |
+| حدود السرعة على جميع الأنواع | يرفض متحقّق Python أي سرعة تتجاوز 40 كم/س لأي كيان، مما يجعل تمريرة عادية توقف التصدير. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | حواف الـ heatmap | كان الموضع الواقع تماماً على الحافة البعيدة يُستبعَد، وكانت القيمة السالبة الصغيرة تقع في العمود 0 لأن التحويل إلى `int` يقتطع باتجاه الصفر. | [`HeatmapGrid`](../README.md#heatmapgrid) |
 | القيم الافتراضية للأنواع الأولية | يتحول الرقم المفقود المقروء في نوع أولي (primitive) إلى صفر بصمت؛ استخدم الأنواع المغلّفة (wrapper types) للمدخلات. | [DTO](../README.md#data-transfer-object-dto) |
 | الحالة القابلة للتغيير المشتركة | يتلقّى المراقب المسجَّل (subscribed) في استراتيجية مشتركة أحداث كل عملية حساب، فيخلط الخط الزمني بين الحسابات؛ مرّر مراقباً جديداً لكل استدعاء بدلاً من ذلك. | [Observing possession](../README.md#observing-possession-ta-83) |
@@ -880,7 +880,7 @@ mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
 | الملفات المرفوعة كبيرة الحجم | قد يغلق الخادم الاتصال بعد كتابة `413`، وقد يُطلق `HttpClient` في JDK 17 استثناء `IOException` قبل قراءتها؛ لذا افحص الحجم محلياً. | [REST API](../README.md#rest-api) |
 | حجز خيط الواجهة | استدعاءات العميل حاجزة؛ شغّلها في مهام خلفية وتجاهل النتائج القديمة. | [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java) |
 | إعادة محاولة الرفع | لا يثبت انتهاء المهلة أن الخادم تجاهل الملف، فقد تسجّله إعادة المحاولة التلقائية مرتين. | ملف README للواجهة الأمامية، قسم "Upload de partida" |
-| علامة BOM في JSON | يرفض المتحقّق ملفات UTF-8 التي تحوي BOM، بينما يكتب الأمر `Set-Content -Encoding utf8` في Windows PowerShell 5.1 هذه العلامة. | [How to validate the example](../../README.md#how-to-validate-the-example) |
+| علامة BOM في JSON | يرفض المتحقّق ملفات UTF-8 التي تحوي BOM، بينما يكتب الأمر `Set-Content -Encoding utf8` في Windows PowerShell 5.1 هذه العلامة. | [How to validate the example](../tracking-json-v1.md#how-to-validate-the-example) |
 
 </div>
 
