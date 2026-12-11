@@ -357,7 +357,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 **Osserva.**
 
 - La distanza è la somma dei tratti rettilinei tra fotogrammi consecutivi. Un tratto conta solo se gli identificativi dei fotogrammi sono consecutivi, entrambi i fotogrammi sono `IN_PLAY` e il giocatore compare in entrambi.
-- La velocità è la lunghezza di un tratto divisa per il tempo trascorso e si calcola solo se il tempo trascorso è positivo.
+- Per ogni fotogramma iniziale, la finestra di velocità termina al primo fotogramma che raggiunge 0,5 s, con una tolleranza di 1 ms per l’arrotondamento dei riferimenti temporali. Il giocatore deve comparire in tutti i fotogrammi della finestra, che devono avere identificativi consecutivi ed essere `IN_PLAY`. Dividi lo spostamento in linea retta tra gli estremi per il tempo effettivamente trascorso. La velocità massima è il maggiore di questi valori e vale `null` se nessuna finestra soddisfa le condizioni.
 - L'abbinamento usa `instanceof Player`. Un arbitro o la palla con lo stesso identificativo non vengono mai conteggiati come giocatori ([abbinamento delle entità](../README.md#entity-matching-ta-107)).
 
 **Esercizio.** Rimuovi il giocatore 7 dal fotogramma 14 di una copia dell'esempio e prevedi la nuova distanza totale prima di eseguire i comandi. Il fotogramma resta nel file e scompare soltanto il giocatore. I tratti dal fotogramma 13 al 14 e dal 14 al 15 non contribuiscono più al totale. I fotogrammi 13 e 15 rimangono separati nel calcolo. Usa `edit_sample.py` della [Tappa 1](#tappa-1--il-contratto-json-di-tracciamento-v1) e l'API della [Tappa 0](#tappa-0--esegui-il-progetto) (terminale A). Nel terminale B, esegui questi comandi in PowerShell:

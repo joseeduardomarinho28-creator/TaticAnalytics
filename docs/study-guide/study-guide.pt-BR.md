@@ -357,7 +357,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 **Observe:**
 
 - A distância é a soma dos passos em linha reta entre frames consecutivos. Um passo só conta se os IDs dos frames forem consecutivos, os dois frames estiverem `IN_PLAY` e o jogador estiver nos dois.
-- A velocidade é a distância de um passo dividida pelo tempo decorrido, e só para um tempo decorrido positivo.
+- Para cada frame inicial, a janela de velocidade termina no primeiro frame que atinge 0,5 s, com tolerância de 1 ms para o arredondamento dos timestamps. O jogador precisa estar presente em todos os frames da janela, que devem ter IDs consecutivos e estar `IN_PLAY`. Divida o deslocamento em linha reta entre os extremos pelo tempo efetivamente decorrido. A velocidade máxima é o maior desses valores e fica `null` se nenhuma janela atender à regra.
 - A correspondência usa `instanceof Player`, então um árbitro ou a bola com o mesmo ID nunca é contado como jogador ([entity matching](../README.md#entity-matching-ta-107)).
 
 **Exercício:** remova o jogador 7 do frame 14 de uma cópia do exemplo e preveja a nova distância total antes de executar qualquer coisa. O frame continua no arquivo, só o jogador some. Os passos do frame 13 para o 14 e do 14 para o 15 deixam de contar, e o frame 13 não é ligado ao frame 15. Use o `edit_sample.py` da [Etapa 1](#etapa-1-o-contrato-do-tracking-json-v1) e a API da [Etapa 0](#etapa-0-execute-o-projeto) (terminal A). No terminal B, PowerShell:

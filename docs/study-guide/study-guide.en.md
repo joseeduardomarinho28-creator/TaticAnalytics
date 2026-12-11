@@ -357,7 +357,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 **Observe:**
 
 - Distance is the sum of straight-line steps between consecutive frames. A step counts only if the frame IDs are consecutive, both frames are `IN_PLAY`, and the player is in both.
-- Speed is a step distance divided by the elapsed time, and only for a positive elapsed time.
+- For each starting frame, the speed window ends at the first frame that reaches 0.5 s, with a 1 ms tolerance for timestamp rounding. The player must appear in every frame of the window, with consecutive frame IDs and `IN_PLAY` status throughout. Divide the straight-line displacement between the endpoints by the actual elapsed time. Maximum speed is the highest of these values and is `null` if no window qualifies.
 - Matching uses `instanceof Player`, so a referee or the ball with the same ID is never counted as a player ([entity matching](../README.md#entity-matching-ta-107)).
 
 **Exercise:** remove player 7 from frame 14 of a copy of the sample, and predict the new total distance before you run anything. The frame stays in the file, only the player is missing. The steps from frame 13 to 14 and from 14 to 15 no longer count, and frame 13 is not joined to frame 15. Use `edit_sample.py` from [Step 1](#step-1-the-tracking-json-v1-contract) and the API from [Step 0](#step-0-run-it) (terminal A). In terminal B, PowerShell:

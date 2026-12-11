@@ -51,7 +51,7 @@ class PlayerSpeedWindowTest {
     }
 
     @Test
-    void suppressesAnIsolatedTrackingJitterAndPreservesDistance() {
+    void interiorTrackingJitterAffectsDistanceButNotTheOnlyCompleteWindow() {
         PlayerStats stats = stats(List.of(
                 frame(1, 0, 10),
                 frame(2, 0.1, 10),
