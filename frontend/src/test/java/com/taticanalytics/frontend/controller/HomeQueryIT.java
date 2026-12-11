@@ -281,7 +281,7 @@ class HomeQueryIT {
                     """);
         }
         awaitStats(stage, "");
-        assertStats(stage, "1,23 km", "21,8 km/h", "");
+        assertStats(stage, "1.235 m", "21,8 km/h", "");
         onFx(() -> {
             assertEquals(text("team.id", 1), label(stage, "#teamLabel").getText());
             Label analysisStatus = label(stage, "#statusLabel");
@@ -320,7 +320,7 @@ class HomeQueryIT {
                     """);
         }
         awaitStats(stage, STATS_SPEED_UNAVAILABLE);
-        assertStats(stage, "0,00 m", text("value.unavailable"), STATS_SPEED_UNAVAILABLE);
+        assertStats(stage, "0 m", text("value.unavailable"), STATS_SPEED_UNAVAILABLE);
         assertNotTruncatedAtSize(stage, 800, 320, "#statsNote");
         assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsNote");
 
@@ -336,7 +336,7 @@ class HomeQueryIT {
             }
         }
         awaitStats(stage, "");
-        assertStats(stage, "1000,00 m", "0,0 km/h", "");
+        assertStats(stage, "1.000 m", "0,0 km/h", "");
         assertNotTruncatedAtSize(stage, 300, 600, "#distanceValue", "#speedValue");
     }
 

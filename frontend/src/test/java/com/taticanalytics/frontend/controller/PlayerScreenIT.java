@@ -79,7 +79,7 @@ class PlayerScreenIT extends TeamPossessionPanelSupport {
         });
 
         // The chosen player is complete while the ranking still waits for player 2.
-        await(() -> label("#distanceValue").equals("500,00 m")
+        await(() -> label("#distanceValue").equals("500 m")
                 && label("#overviewTeam1Percentage").equals("75,0%")
                 && label("#ballNote").equals(text("card.noPossession")));
         onFx(() -> {

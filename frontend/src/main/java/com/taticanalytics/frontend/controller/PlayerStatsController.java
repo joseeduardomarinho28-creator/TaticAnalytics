@@ -11,6 +11,7 @@ import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.component.Icon;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
+import com.taticanalytics.frontend.ranking.RankingText;
 
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
@@ -106,17 +107,11 @@ public class PlayerStatsController {
         pendingQuery = null;
         double meters = stats.totalDistance();
         Double speedKmh = stats.maxSpeedKmh();
-        distanceValue.setText(formatDistance(meters));
+        distanceValue.setText(RankingText.meters(meters));
         speedValue.setText(speedKmh == null ? text("value.unavailable")
                 : String.format(PT_BR, "%.1f km/h", speedKmh));
         statsNote.setText(speedKmh == null ? text("stats.speedUnavailable") : "");
         statsState.showContent();
-    }
-
-    static String formatDistance(double meters) {
-        return meters > 1000
-                ? String.format(PT_BR, "%.2f km", meters / 1000)
-                : String.format(PT_BR, "%.2f m", meters);
     }
 
     private void showFailure(long version, Throwable error) {

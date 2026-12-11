@@ -677,7 +677,7 @@ class PanelNavigationIT {
             for (int column = 1; column <= 3; column++) {
                 pressKey(table, KeyCode.RIGHT);
             }
-            assertFocusedRankingCell(table, "#distanceColumn", "145,50 m");
+            assertFocusedRankingCell(table, "#distanceColumn", "146 m");
             pressKey(table, KeyCode.RIGHT);
             assertFocusedRankingCell(table, "#framesColumn", "4");
             pressKey(table, KeyCode.RIGHT);

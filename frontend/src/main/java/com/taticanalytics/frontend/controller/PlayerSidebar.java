@@ -329,7 +329,7 @@ public final class PlayerSidebar extends VBox {
         }
         // A zero that the API cannot confirm is not shown as a distance.
         return entry.status() == RankingEntry.Status.MEASURED
-                ? PlayerStatsController.formatDistance(entry.distanceMeters())
+                ? RankingText.meters(entry.distanceMeters())
                 : text("value.unavailable");
     }
 

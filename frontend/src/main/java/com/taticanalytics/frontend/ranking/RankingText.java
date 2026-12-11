@@ -2,6 +2,7 @@ package com.taticanalytics.frontend.ranking;
 
 import static com.taticanalytics.frontend.text.UiText.text;
 
+import java.math.RoundingMode;
 import java.text.NumberFormat;
 import java.util.Locale;
 
@@ -28,13 +29,14 @@ public final class RankingText {
     }
 
     static String distance(RankingEntry entry) {
-        if (entry.distanceMeters() == null) {
-            return NONE;
-        }
-        NumberFormat format = NumberFormat.getNumberInstance(LOCALE);
-        format.setMinimumFractionDigits(2);
-        format.setMaximumFractionDigits(2);
-        return format.format(entry.distanceMeters()) + " m";
+        return entry.distanceMeters() == null ? NONE : meters(entry.distanceMeters());
+    }
+
+    /** A distance as the screens show it: whole meters, because the measurement is approximate. */
+    public static String meters(double distance) {
+        NumberFormat format = NumberFormat.getIntegerInstance(LOCALE);
+        format.setRoundingMode(RoundingMode.HALF_UP);
+        return format.format(distance) + " m";
     }
 
     public static String status(RankingEntry entry) {

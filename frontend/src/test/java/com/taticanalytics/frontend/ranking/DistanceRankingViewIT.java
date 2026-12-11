@@ -227,7 +227,7 @@ class DistanceRankingViewIT {
                 assertFalse(hasRowState(view, 6, state));
             }
             assertEquals(text("value.unavailable"), table.getColumns().get(0).getCellData(3));
-            assertEquals("0,00 m", table.getColumns().get(3).getCellData(3));
+            assertEquals("0 m", table.getColumns().get(3).getCellData(3));
             assertEquals(text("ranking.status.unconfirmedZero"), table.getColumns().get(5).getCellData(3));
             assertEquals(text("table.team.unknown"), table.getColumns().get(2).getCellData(2));
             assertEquals(text("ranking.status.failed"), table.getColumns().get(5).getCellData(4));
@@ -271,9 +271,9 @@ class DistanceRankingViewIT {
                 assertFalse(hasRowState(view, 2, state));
                 assertFalse(hasRowState(view, 3, state));
             }
-            assertEquals("0,00 m", table.getColumns().get(3).getCellData(2));
+            assertEquals("0 m", table.getColumns().get(3).getCellData(2));
             assertEquals(text("ranking.status.unconfirmedZero"), table.getColumns().get(5).getCellData(2));
-            assertEquals("0,00 m", table.getColumns().get(3).getCellData(3));
+            assertEquals("0 m", table.getColumns().get(3).getCellData(3));
             assertEquals(text("ranking.status.unconfirmedZero"), table.getColumns().get(5).getCellData(3));
             assertEquals(text("value.unavailable"), table.getColumns().get(3).getCellData(4));
             assertEquals(text("ranking.status.insufficient"), table.getColumns().get(5).getCellData(4));
