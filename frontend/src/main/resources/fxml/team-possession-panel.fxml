@@ -33,23 +33,10 @@
                     <ColumnConstraints percentWidth="50.0"/>
                     <ColumnConstraints percentWidth="50.0"/>
                 </columnConstraints>
-                <VBox alignment="TOP_LEFT" spacing="2.0">
-                    <HBox alignment="CENTER_LEFT" spacing="6.0">
-                        <Region styleClass="team-swatch, team1-swatch"/>
-                        <Label styleClass="team-name" text="%teamPossession.team1"/>
-                    </HBox>
-                    <Label fx:id="team1PercentageLabel" styleClass="team-percentage, team1-percentage" text="%value.zeroPercent"/>
-                    <Label fx:id="team1TimeLabel" styleClass="team-duration" text="%value.zeroDuration" wrapText="true"/>
-                </VBox>
-
-                <VBox alignment="TOP_RIGHT" spacing="2.0" GridPane.columnIndex="1">
-                    <HBox alignment="CENTER_RIGHT" spacing="6.0">
-                        <Label styleClass="team-name" text="%teamPossession.team2"/>
-                        <Region styleClass="team-swatch, team2-swatch"/>
-                    </HBox>
-                    <Label fx:id="team2PercentageLabel" styleClass="team-percentage, team2-percentage" text="%value.zeroPercent"/>
-                    <Label fx:id="team2TimeLabel" styleClass="team-duration" text="%value.zeroDuration" wrapText="true"/>
-                </VBox>
+                <Label fx:id="team1PercentageLabel" styleClass="team-percentage, team1-percentage"
+                       text="%value.zeroPercent" GridPane.halignment="LEFT"/>
+                <Label fx:id="team2PercentageLabel" styleClass="team-percentage, team2-percentage"
+                       text="%value.zeroPercent" GridPane.columnIndex="1" GridPane.halignment="RIGHT"/>
             </GridPane>
 
             <GridPane fx:id="possessionBar" styleClass="possession-bar"
@@ -73,7 +60,28 @@
                 </children>
             </GridPane>
 
-            <VBox spacing="2.0" alignment="CENTER">
+            <GridPane hgap="8.0">
+                <columnConstraints>
+                    <ColumnConstraints percentWidth="50.0"/>
+                    <ColumnConstraints percentWidth="50.0"/>
+                </columnConstraints>
+                <VBox alignment="TOP_LEFT" spacing="2.0">
+                    <HBox alignment="CENTER_LEFT" spacing="6.0">
+                        <Region styleClass="team-swatch, team1-swatch"/>
+                        <Label styleClass="team-name" text="%teamPossession.team1"/>
+                    </HBox>
+                    <Label fx:id="team1TimeLabel" styleClass="team-duration" text="%value.zeroDuration" wrapText="true"/>
+                </VBox>
+                <VBox alignment="TOP_RIGHT" spacing="2.0" GridPane.columnIndex="1">
+                    <HBox alignment="CENTER_RIGHT" spacing="6.0">
+                        <Label styleClass="team-name" text="%teamPossession.team2"/>
+                        <Region styleClass="team-swatch, team2-swatch"/>
+                    </HBox>
+                    <Label fx:id="team2TimeLabel" styleClass="team-duration" text="%value.zeroDuration" wrapText="true"/>
+                </VBox>
+            </GridPane>
+
+            <VBox spacing="2.0" alignment="CENTER" styleClass="possession-total">
                 <Label styleClass="total-caption" text="%teamPossession.attributed"/>
                 <Label fx:id="totalAttributedTimeLabel" styleClass="total-duration" text="%value.zeroDuration" wrapText="true"/>
             </VBox>

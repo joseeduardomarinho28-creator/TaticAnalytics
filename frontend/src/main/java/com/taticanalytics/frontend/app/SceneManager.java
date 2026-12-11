@@ -13,8 +13,7 @@ import com.taticanalytics.frontend.controller.DistanceRankingScreenController;
 import com.taticanalytics.frontend.controller.HomeController;
 import com.taticanalytics.frontend.controller.MatchUploadController;
 import com.taticanalytics.frontend.controller.PlayerAnalysisController;
-import com.taticanalytics.frontend.controller.PlayerPossessionScreenController;
-import com.taticanalytics.frontend.controller.TeamPossessionScreenController;
+import com.taticanalytics.frontend.controller.PossessionScreenController;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
 import com.taticanalytics.frontend.ranking.PlayerStatsCache;
 
@@ -112,11 +111,11 @@ public class SceneManager {
     }
 
     public void showPlayerPossession(Integer selectedPlayerId) throws IOException {
-        show("/fxml/player-possession-screen.fxml", selectedPlayerId, List.of(), selectedMatchId, selectedMatchName);
+        show("/fxml/possession-screen.fxml", selectedPlayerId, List.of(), selectedMatchId, selectedMatchName);
     }
 
     public void showTeamPossession() throws IOException {
-        show("/fxml/team-possession-screen.fxml");
+        showPlayerPossession();
     }
 
     public void showDistanceRanking() throws IOException {
@@ -130,6 +129,10 @@ public class SceneManager {
         }
 
         String resourcePath = fxmlPath.startsWith("/") ? fxmlPath : "/" + fxmlPath;
+        if (resourcePath.equals("/fxml/team-possession-screen.fxml")
+                || resourcePath.equals("/fxml/player-possession-screen.fxml")) {
+            resourcePath = "/fxml/possession-screen.fxml";
+        }
         URL location = SceneManager.class.getResource(resourcePath);
         if (location == null) {
             throw new FileNotFoundException("FXML não encontrado: " + resourcePath);
@@ -149,10 +152,8 @@ public class SceneManager {
             upload.setSceneManager(this);
         } else if (loader.getController() instanceof PlayerAnalysisController analysis) {
             analysis.configure(this, playerId, players, matchId, matchName);
-        } else if (loader.getController() instanceof PlayerPossessionScreenController possession) {
+        } else if (loader.getController() instanceof PossessionScreenController possession) {
             possession.configure(this, matchId, matchName, playerId);
-        } else if (loader.getController() instanceof TeamPossessionScreenController teamPossession) {
-            teamPossession.configure(this, matchId, matchName);
         } else if (loader.getController() instanceof DistanceRankingScreenController ranking) {
             ranking.configure(this, matchId, matchName);
         }
@@ -212,8 +213,7 @@ public class SceneManager {
             case "/fxml/home.fxml" -> NavBar.Page.HOME;
             case "/fxml/player-analysis.fxml" -> NavBar.Page.PLAYERS;
             case "/fxml/distance-ranking-screen.fxml" -> NavBar.Page.RANKING;
-            case "/fxml/team-possession-screen.fxml" -> NavBar.Page.TEAM_POSSESSION;
-            case "/fxml/player-possession-screen.fxml" -> NavBar.Page.PLAYER_POSSESSION;
+            case "/fxml/possession-screen.fxml" -> NavBar.Page.POSSESSION;
             case "/fxml/match-upload.fxml" -> NavBar.Page.UPLOAD;
             default -> NavBar.Page.OTHER;
         };

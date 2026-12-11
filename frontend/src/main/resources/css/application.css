@@ -806,3 +806,346 @@
 .no-team-swatch {
     -fx-background-color: #8d8b85;
 }
+
+/* ---- Ranking and possession screens ---------------------------------------------------------- */
+
+.report-body {
+    -fx-padding: 16 20 20;
+}
+
+.page-header.report-header {
+    -fx-padding: 16 22 16 26;
+}
+
+.report-header:compact .screen-title {
+    -fx-font-size: 28px;
+}
+
+.ranking-screen .data-state-panel:error .data-state-message,
+.possession-screen .data-state-panel:error .data-state-message,
+.ranking-screen .error-text,
+.possession-screen .error-text {
+    -fx-text-fill: -ta-text;
+}
+
+.report-header .button {
+    -fx-padding: 8 18;
+}
+
+.ranking-screen:wide .nav,
+.possession-screen:wide .nav,
+.upload-screen:wide .nav {
+    -fx-padding: 22 8 6;
+}
+
+.ranking-screen:wide .nav-item,
+.possession-screen:wide .nav-item,
+.upload-screen:wide .nav-item {
+    -fx-font-size: 14px;
+    -fx-padding: 9 18;
+}
+
+.ranking-screen:wide .report-header .screen-title,
+.possession-screen:wide .report-header .screen-title {
+    -fx-font-size: 48px;
+}
+
+.ranking-screen:wide .report-header .button,
+.possession-screen:wide .report-header .button {
+    -fx-font-size: 14px;
+    -fx-padding: 11 22;
+}
+
+.report-header .text-field {
+    -fx-background-color: #c9c9c5, white;
+    -fx-text-fill: -ta-ink;
+    -fx-prompt-text-fill: -ta-gray;
+    -fx-padding: 8 10;
+}
+
+.report-header .text-field:focused {
+    -fx-background-color: #2d5da2, white;
+}
+
+.report-header .error-text {
+    -fx-text-fill: -ta-ink;
+    -fx-font-family: "Inter Tight SemiBold";
+}
+
+.ranking-screen .ranking-content {
+    -fx-padding: 0 0 8;
+}
+
+.ranking-screen .ranking-note {
+    -fx-max-width: infinity;
+    -fx-alignment: center;
+    -fx-text-alignment: center;
+}
+
+.ranking-screen .table-view,
+.possession-screen .table-view {
+    -fx-background-color: -ta-glass-border, rgba(28, 27, 31, 0.90);
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 16, 15;
+    -fx-padding: 7;
+    -fx-fixed-cell-size: 42;
+}
+
+.ranking-screen:wide .table-view,
+.possession-screen:wide .table-view {
+    -fx-fixed-cell-size: 56;
+    -fx-font-size: 14px;
+}
+
+.ranking-screen:wide .table-view {
+    -fx-padding: 12 20;
+}
+
+.ranking-screen:wide .metric-bar > .bar,
+.possession-screen:wide .metric-bar > .bar {
+    -fx-padding: 7 0;
+}
+
+.ranking-screen .table-view:focused,
+.possession-screen .table-view:focused {
+    -fx-background-color: -ta-focus, -ta-surface;
+}
+
+.ranking-screen .table-row-cell,
+.possession-screen .table-row-cell {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+
+.ranking-screen .table-cell,
+.possession-screen .table-cell {
+    -fx-alignment: center-left;
+    -fx-border-color: transparent;
+    -fx-text-fill: -ta-text;
+}
+
+.ranking-screen .table-view .column-header .label,
+.possession-screen .table-view .column-header .label {
+    -fx-alignment: center-left;
+    -fx-padding: 4 4;
+}
+
+.ranking-screen .distance-ranking .table-row-cell:first,
+.ranking-screen .distance-ranking .table-row-cell:second,
+.ranking-screen .distance-ranking .table-row-cell:third {
+    -fx-background-color: transparent;
+}
+
+.ranking-screen .distance-ranking .table-row-cell:first .table-cell,
+.ranking-screen .distance-ranking .table-row-cell:second .table-cell,
+.ranking-screen .distance-ranking .table-row-cell:third .table-cell {
+    -fx-text-fill: -ta-text;
+    -fx-font-weight: normal;
+}
+
+.ranking-screen .table-row-cell:filled:selected,
+.possession-screen .table-row-cell:filled:selected,
+.possession-screen .possession-table .table-row-cell:dashboard-selected {
+    -fx-background-color: -ta-control-hover;
+    -fx-background-radius: 8;
+}
+
+.possession-screen .possession-table .table-row-cell:dashboard-selected .table-cell {
+    -fx-text-fill: white;
+}
+
+.ranking-screen .ranking-position.table-cell,
+.metric-value {
+    -fx-font-family: "Oswald SemiBold";
+    -fx-font-size: 15px;
+}
+
+.metric-bar > .track {
+    -fx-background-color: transparent;
+}
+
+.metric-bar > .bar {
+    -fx-background-color: #8d8b85;
+    -fx-padding: 5 0;
+}
+
+.metric-bar.metric-team1 > .bar {
+    -fx-background-color: -ta-team1;
+}
+
+.metric-bar.metric-team2 > .bar {
+    -fx-background-color: -ta-team2;
+}
+
+.possession-screen .possession-panel,
+.possession-screen .player-possession {
+    -fx-padding: 16 20;
+    -fx-background-color: rgba(28, 27, 31, 0.84);
+}
+
+.possession-screen .player-possession {
+    -fx-border-color: -ta-glass-border;
+    -fx-background-radius: 18;
+    -fx-border-radius: 18;
+}
+
+.possession-screen .player-possession .table-view {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.possession-screen .player-possession .table-view:focused {
+    -fx-border-color: -ta-focus;
+    -fx-border-radius: 8;
+}
+
+.possession-screen .panel-title {
+    -fx-font-size: 22px;
+}
+
+.possession-screen .team-percentage {
+    -fx-font-size: 30px;
+    -fx-text-fill: white;
+}
+
+.possession-screen .possession-panel:wide .team-percentage {
+    -fx-font-size: 62px;
+}
+
+.possession-screen .possession-panel:wide #comparisonContainer {
+    -fx-spacing: 14;
+}
+
+.possession-screen:wide .possession-panel,
+.possession-screen:wide .player-possession {
+    -fx-padding: 22 28;
+}
+
+.possession-screen:wide .possession-panel:wide .team-percentage {
+    -fx-font-size: 70px;
+}
+
+.possession-screen:wide .possession-panel:wide #comparisonContainer {
+    -fx-padding: 18 0 0;
+    -fx-spacing: 20;
+}
+
+.possession-screen .possession-total {
+    -fx-padding: 12 0 0;
+}
+
+.possession-screen .possession-total .total-duration {
+    -fx-font-family: "Oswald SemiBold";
+    -fx-font-size: 22px;
+}
+
+.possession-screen .unattributed-note {
+    -fx-background-color: transparent;
+    -fx-padding: 2 0;
+    -fx-alignment: center;
+    -fx-text-alignment: center;
+}
+
+.possession-screen:wide .unattributed-note {
+    -fx-padding: 16 16 0;
+}
+
+/* ---- Match upload screen --------------------------------------------------------------------- */
+
+.upload-screen .screen-title {
+    -fx-font-size: 50px;
+}
+
+.upload-help {
+    -fx-font-size: 16px;
+    -fx-text-fill: -ta-muted;
+}
+
+.glass-panel.upload-card {
+    -fx-background-color: rgba(35, 34, 37, 0.84);
+    -fx-padding: 24 36;
+    -fx-background-radius: 24;
+    -fx-border-radius: 24;
+}
+
+.upload-icon {
+    -fx-min-width: 62;
+    -fx-min-height: 62;
+    -fx-max-width: 62;
+    -fx-max-height: 62;
+    -fx-background-color: -ta-red;
+    -fx-background-radius: 40;
+}
+
+.upload-filename {
+    -fx-font-family: "Oswald SemiBold";
+    -fx-font-size: 19px;
+}
+
+.upload-card .button {
+    -fx-padding: 8 18;
+}
+
+.upload-card .upload-choose {
+    -fx-background-color: -ta-paper;
+    -fx-text-fill: -ta-ink;
+}
+
+.upload-card .upload-choose:focused {
+    -fx-background-color: -ta-focus, -ta-ink, -ta-paper;
+}
+
+.upload-card .upload-cancel {
+    -fx-border-color: -ta-muted;
+    -fx-border-radius: 16;
+}
+
+.upload-screen:compact .screen-title {
+    -fx-font-size: 30px;
+}
+
+.upload-screen:compact .upload-card {
+    -fx-padding: 14 12;
+}
+
+.upload-screen:compact .upload-body {
+    -fx-padding: 12 10 16;
+    -fx-spacing: 10;
+}
+
+.upload-screen:compact .upload-icon {
+    -fx-min-width: 46;
+    -fx-min-height: 46;
+    -fx-max-width: 46;
+    -fx-max-height: 46;
+}
+
+.upload-screen:wide .upload-body {
+    -fx-padding: 42 20 28;
+    -fx-spacing: 24;
+}
+
+.upload-screen:wide .screen-title {
+    -fx-font-size: 64px;
+}
+
+.upload-screen:wide .upload-card {
+    -fx-padding: 34 56;
+    -fx-spacing: 28;
+}
+
+.upload-screen:wide .upload-card .upload-filename {
+    -fx-font-size: 25px;
+}
+
+.upload-screen:wide .upload-icon {
+    -fx-min-width: 76;
+    -fx-min-height: 76;
+    -fx-max-width: 76;
+    -fx-max-height: 76;
+}
+
+.upload-screen:wide .upload-card .button {
+    -fx-font-size: 14px;
+    -fx-padding: 13 28;
+}

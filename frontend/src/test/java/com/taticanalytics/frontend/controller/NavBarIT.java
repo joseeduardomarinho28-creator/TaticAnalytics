@@ -3,7 +3,6 @@ package com.taticanalytics.frontend.controller;
 import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.net.InetAddress;
@@ -65,17 +64,19 @@ class NavBarIT {
             assertFocus("#navRanking");
             fire("#navPossession");
             assertScreen("#navPossession", "#possessionBar", match);
-            // Refresh is disabled while loading.
-            assertFocus("#navPossession");
+            assertScreen("#navPossession", "#possessionTable", match);
+            assertFocus("#possessionRadiusField");
             fx(() -> {
                 scenes.showPlayerPossession();
                 return null;
             });
             assertScreen("#navPossession", "#possessionTable", match);
-            assertFocus("#possessionRadiusField");
-            assertNull(fx(() -> stage.getScene().lookup("#navPossession").getAccessibleHelp()));
-            fire("#navPossession");
             assertScreen("#navPossession", "#possessionBar", match);
+            assertFocus("#possessionRadiusField");
+            assertEquals(text("nav.current"), fx(() -> stage.getScene().lookup("#navPossession").getAccessibleHelp()));
+            Object possession = fx(() -> stage.getScene().getRoot());
+            fire("#navPossession");
+            assertSame(possession, fx(() -> stage.getScene().getRoot()));
             fire("#navUpload");
             fx(() -> {
                 assertCurrent("#navUpload");

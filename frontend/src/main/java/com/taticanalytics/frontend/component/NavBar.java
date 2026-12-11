@@ -23,7 +23,7 @@ import javafx.scene.text.TextAlignment;
 public final class NavBar extends VBox {
     /** The destination a screen belongs to. */
     public enum Page {
-        HOME, PLAYERS, RANKING, TEAM_POSSESSION, PLAYER_POSSESSION, UPLOAD, OTHER
+        HOME, PLAYERS, RANKING, POSSESSION, UPLOAD, OTHER
     }
 
     @FunctionalInterface
@@ -63,7 +63,7 @@ public final class NavBar extends VBox {
                 () -> text("navigation.players.error"));
         item(ranking, "navRanking", Page.RANKING, SceneManager::showDistanceRanking,
                 () -> text("navigation.distanceRanking.error"));
-        item(possession, "navPossession", Page.TEAM_POSSESSION, SceneManager::showTeamPossession,
+        item(possession, "navPossession", Page.POSSESSION, SceneManager::showTeamPossession,
                 () -> text("navigation.teamPossession.error"));
         item(upload, "navUpload", Page.UPLOAD, SceneManager::showMatchUpload,
                 () -> text("navigation.upload.error"));
@@ -100,13 +100,8 @@ public final class NavBar extends VBox {
         mark(home, current == Page.HOME);
         mark(players, current == Page.PLAYERS);
         mark(ranking, current == Page.RANKING);
-        // Both possession screens belong to this item; from the player table it opens the team screen.
-        mark(possession, current == Page.TEAM_POSSESSION || current == Page.PLAYER_POSSESSION);
+        mark(possession, current == Page.POSSESSION);
         mark(upload, current == Page.UPLOAD);
-        if (current == Page.PLAYER_POSSESSION) {
-            // The item still navigates from here, so it must not be announced as the current page.
-            possession.setAccessibleHelp(null);
-        }
     }
 
     /** Focuses the item of the current page, or the first one when the page has no item. */
@@ -114,7 +109,7 @@ public final class NavBar extends VBox {
         Button target = switch (current) {
             case PLAYERS -> players;
             case RANKING -> ranking;
-            case TEAM_POSSESSION, PLAYER_POSSESSION -> possession;
+            case POSSESSION -> possession;
             case UPLOAD -> upload;
             case HOME, OTHER -> home;
         };
