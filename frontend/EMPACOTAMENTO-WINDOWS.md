@@ -21,6 +21,8 @@ A imagem fica em `frontend\target\windows-app\TaticAnalytics`. Para gerar outra 
 
 `mvn clean` no frontend (sem o perfil de empacotamento) remove `frontend\target` por completo, incluindo a saída padrão `target\windows-app`. Não versione nem publique os binários gerados (`frontend/target/` é ignorado pelo Git).
 
+O script passa `--icon` ao `jpackage` para incorporar a logo 3×3 do app ao `TaticAnalytics.exe`. O arquivo `src/main/resources/images/taticanalytics.ico` reúne as versões de 16, 32, 48 e 256 pixels da logo.
+
 ## Iniciar o backend separadamente
 
 No host do backend, use um terminal com JDK 17 e Maven e execute este comando na raiz do repositório para restringir a API ao loopback local (`127.0.0.1`):

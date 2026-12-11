@@ -69,6 +69,7 @@ try {
     # HTTP, Jackson's SQL type support, the EC provider for HTTPS and pt/en locale data are also included.
     $packageArguments = @(
         '--type', 'app-image', '--name', 'TaticAnalytics', '--dest', $destinationPath
+        '--icon', (Join-Path $PSScriptRoot 'src/main/resources/images/taticanalytics.ico')
         '--input', (Join-Path $staging 'app'), '--main-jar', 'TaticAnalytics.jar'
         '--main-class', 'com.taticanalytics.frontend.app.TaticAnalyticsApplication'
         '--module-path', (Join-Path $staging 'javafx')
