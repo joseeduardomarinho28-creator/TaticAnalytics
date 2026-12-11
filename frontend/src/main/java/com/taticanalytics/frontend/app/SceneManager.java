@@ -35,10 +35,15 @@ public class SceneManager {
     private String selectedMatchName;
 
     public SceneManager(Stage stage) {
+        this(stage, null);
+    }
+
+    SceneManager(Stage stage, AnalyticsApiClient apiClient) {
         if (stage == null) {
             throw new IllegalArgumentException("O Stage não pode ser nulo.");
         }
         this.stage = stage;
+        this.apiClient = apiClient;
     }
 
     public AnalyticsApiClient apiClient() {

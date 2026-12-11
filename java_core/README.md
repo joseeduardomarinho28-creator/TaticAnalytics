@@ -9,6 +9,8 @@ mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --se
 
 Para executar apenas a integração HTTP, use `mvn "-Dtest=MatchUploadIntegrationTest" test`. O teste sobe o servidor em uma porta livre de loopback e cobre as consultas, os limites de multipart e os uploads concorrentes. Encerre a API iniciada manualmente com Ctrl+C.
 
+Na [imagem do aplicativo para Windows](../frontend/EMPACOTAMENTO-WINDOWS.md), o frontend inicia o JAR executável com o runtime incluído e restringe a API a `127.0.0.1:8080`. A imagem utiliza um canal de entrada padrão para vincular a duração do servidor ao processo do aplicativo. A execução manual do JAR ou via Maven usa o ciclo de vida habitual do Spring Boot.
+
 ### Uso local e política CORS
 
 Para desenvolvimento e apresentações locais, execute a API em loopback com `--server.address=127.0.0.1`, como no comando acima. Sem esse argumento, o Spring Boot escuta em todas as interfaces de rede. O JavaFX usa o cliente HTTP nativo e funciona sem configuração de CORS.

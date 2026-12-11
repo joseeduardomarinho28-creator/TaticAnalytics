@@ -211,7 +211,22 @@ public class AnalyticsApiClient {
 
     public List<TrackedEntitySummary> listEntities() {
         URI uri = buildQueryUri("/players", Map.of());
-        String body = sendGet(uri);
+        return readEntities(uri, sendGet(uri));
+    }
+
+    /** Checks the local server against the v1 sample-query contract within the request deadlines. */
+    public void checkCompatibility() {
+        URI playersUri = buildQueryUri("/players", Map.of());
+        readEntities(playersUri, sendGet(playersUri, true));
+        URI ballUri = buildQueryUri("/ball-in-play", Map.of());
+        String body = sendGet(ballUri, true);
+        JsonNode seconds = deserialize(ballUri, body, JsonNode.class).path("ballInPlaySeconds");
+        if (!seconds.isNumber() || !Double.isFinite(seconds.doubleValue()) || seconds.doubleValue() < 0) {
+            throw ApiClientException.deserializationError(ballUri, body, "Invalid ballInPlaySeconds", null);
+        }
+    }
+
+    private List<TrackedEntitySummary> readEntities(URI uri, String body) {
         List<TrackedEntitySummary> entities = deserialize(uri, body, entityListType);
         for (TrackedEntitySummary entity : entities) {
             if (entity == null) {
@@ -329,19 +344,24 @@ public class AnalyticsApiClient {
     }
 
     private String sendGet(URI uri) {
+        return sendGet(uri, false);
+    }
+
+    private String sendGet(URI uri, boolean requireCompleteResponseWithinDeadline) {
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .GET()
                 .timeout(config.requestTimeout())
                 .header("Accept", "application/json")
                 .build();
 
-        return requireSuccess(send(request), uri, 200, 299);
+        return requireSuccess(send(request, requireCompleteResponseWithinDeadline), uri, 200, 299);
     }
 
-    private HttpResponse<String> send(HttpRequest request) {
+    private HttpResponse<String> send(HttpRequest request, boolean requireCompleteResponseWithinDeadline) {
         URI uri = request.uri();
         try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return requireCompleteResponseWithinDeadline ? sendWithinDeadline(request)
+                    : httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (HttpTimeoutException ex) {
             throw ApiClientException.timeout(uri, ex);
         } catch (IOException ex) {
@@ -360,7 +380,7 @@ public class AnalyticsApiClient {
     private HttpResponse<String> sendUpload(HttpRequest request, MatchUploadBody upload) {
         URI uri = request.uri();
         try {
-            return sendWithinUploadTimeout(request);
+            return sendWithinDeadline(request);
         } catch (HttpTimeoutException ex) {
             throw ApiClientException.timeout(uri, ex);
         } catch (IOException ex) {
@@ -382,7 +402,7 @@ public class AnalyticsApiClient {
      * {@link HttpRequest#timeout()} stops counting once the response headers arrive, so the deadline
      * is also applied to the complete response. Abandoning the wait cancels the exchange.
      */
-    private HttpResponse<String> sendWithinUploadTimeout(HttpRequest request)
+    private HttpResponse<String> sendWithinDeadline(HttpRequest request)
             throws IOException, InterruptedException {
         CompletableFuture<HttpResponse<String>> exchange = httpClient.sendAsync(
                 request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -391,7 +411,7 @@ public class AnalyticsApiClient {
             return exchange.get(TimeUnit.NANOSECONDS.convert(deadline), TimeUnit.NANOSECONDS);
         } catch (TimeoutException ex) {
             exchange.cancel(true);
-            throw new HttpTimeoutException("Upload deadline exceeded.");
+            throw new HttpTimeoutException("Response deadline exceeded.");
         } catch (InterruptedException ex) {
             exchange.cancel(true);
             throw ex;
@@ -406,7 +426,7 @@ public class AnalyticsApiClient {
             if (cause instanceof Error error) {
                 throw error;
             }
-            throw new IOException("Upload request failed.", cause);
+            throw new IOException("HTTP request failed.", cause);
         }
     }
 
