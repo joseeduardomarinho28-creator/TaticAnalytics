@@ -212,7 +212,7 @@ Keep terminal A open for the next steps. Stop it with Ctrl+C at the end of [Step
 
 **Goal:** know the input format well enough to write a valid file by hand.
 
-**Read:** the [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) in `docs/README.md`, the longer [format agreement and open gaps](../../README.md#tracking-json-v1-contract) in the root README, and the bundled [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json).
+**Read:** the [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) in `docs/README.md`, the longer [format agreement and open gaps](../tracking-json-v1.md#tracking-json-v1-contract) in the root README, and the bundled [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json).
 
 **Observe:**
 
@@ -657,7 +657,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 - Calibration computes a transform from pixel points to known pitch points. For a player, the foot point (bottom center of the box) is converted, never the box center.
 - The exporter generates `frame_id` and `timestamp` itself and refuses to write a file that fails its own validator.
-- The Python side is stricter than the Java side, for example a speed above 40 km/h between frames is an error, even for the ball. The [open gaps](../../README.md#tracking-json-v1-contract) in the root README list the consequences.
+- The Python side is stricter than the Java side, for example a speed above 40 km/h between frames is an error, even for the ball. The [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) in the root README list the consequences.
 - Conversion from team classes `0` and `1` to team IDs `1` and `2` is not automatic. It needs the explicit option `--team-ids-zero-based`. The project has no team classifier: the option only converts IDs produced by a classifier that you provide.
 
 **Exercise:** first run the exporter and validator tests, which need no installation. From the repository root:
@@ -803,7 +803,7 @@ This roadmap rebuilds a similar project in small steps. Each milestone compiles 
 | # | Build | Verify with | Compare with |
 | --- | --- | --- | --- |
 | 1 | The Maven project from the setup above. A model with `Entity`, `Player`, `Ball`, and `FrameData`. | A test that builds a frame by hand and reads it back. | [`FrameDataTest`](../../java_core/src/test/java/com/taticanalytics/model/FrameDataTest.java) |
-| 2 | A parser from a tracking JSON string to a list of frames, through DTO records. Start with the [valid example](../../README.md#valid-example) of the v1 contract. | A test that parses the example and checks the entity counts. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java), [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
+| 2 | A parser from a tracking JSON string to a list of frames, through DTO records. Start with the [valid example](../tracking-json-v1.md#valid-example) of the v1 contract. | A test that parses the example and checks the entity counts. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java), [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
 | 3 | Input validation: reject a missing required field, discard an entity far outside the pitch, and clamp small overshoots. | One test per rule in [Validation on load](../README.md#validation-on-load-ta-76). | [`CoordinateSanitizerTest`](../../java_core/src/test/java/com/taticanalytics/validation/CoordinateSanitizerTest.java) |
 | 4 | A first metric: total distance of one player, written directly in a service class. Apply the continuity rule from the start. | A test with a two-frame match and a known distance, and a second test with a gap in frame IDs. | [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) |
 | 5 | Strategy. Extract the metric behind an interface, then add maximum speed, heatmap, and possession as strategies. Possession per player and per team should share one class. | The old tests still pass unchanged, and new tests call each strategy directly. | [`service.strategy`](../../java_core/src/main/java/com/taticanalytics/service/strategy/) |
@@ -841,10 +841,10 @@ Each decision has the documentation section that records its reasons and costs.
 | Pixels instead of meters | An early sample had pixel coordinates. The heatmap silently came back empty and distances were wrong without any error. | [Coordinate units](../README.md#coordinate-units-ta-43) |
 | Absent entities | A player that is occluded or leaves the view is missing from the frame. Do not repeat or interpolate positions, and do not treat a gap as zero movement. | [Contract](../README.md#tracking-json-v1-contract), [continuity](../README.md#frame-continuity-rule) |
 | Frames that are not consecutive | Totals accumulate only between consecutive frame IDs that are both in play. A gap lowers the totals. | [Continuity rule](../README.md#frame-continuity-rule) |
-| IDs | The ball is 0, players start at 1, referees start at 1000. A player ID that reaches 1000 can collide with a referee, and the exporter aborts. An ID reused after a gap adds two tracks into one player. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| IDs | The ball is 0, players start at 1, referees start at 1000. A player ID that reaches 1000 can collide with a referee, and the exporter aborts. An ID reused after a gap adds two tracks into one player. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | No re-identification | The contract has no rule to join tracks. If a producer that tracks objects loses one, the object gets a new ID on return, and the metrics of the two tracks stay separate. This repository does not track objects across frames yet. | [Contract](../README.md#tracking-json-v1-contract) |
-| Wrong team numbering | A team classifier may produce 0 and 1, and the contract requires 1 and 2. The conversion is explicit (`--team-ids-zero-based`). | [Format agreement](../../README.md#format-agreement-ta-50) |
-| Speed limits on every type | The Python validator rejects more than 40 km/h for any entity, so an ordinary pass blocks the export. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| Wrong team numbering | A team classifier may produce 0 and 1, and the contract requires 1 and 2. The conversion is explicit (`--team-ids-zero-based`). | [Format agreement](../tracking-json-v1.md#format-agreement-ta-50) |
+| Speed limits on every type | The Python validator rejects more than 40 km/h for any entity, so an ordinary pass blocks the export. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Heatmap edges | A position exactly on the far edge was dropped, and a small negative value landed in column 0 because casting to `int` truncates toward zero. | [`HeatmapGrid`](../README.md#heatmapgrid) |
 | Primitive defaults | A missing number read into a primitive type becomes zero silently. Use wrapper types for input. | [DTO](../README.md#data-transfer-object-dto) |
 | Shared mutable state | An observer subscribed to a shared strategy receives events of every calculation, so the timeline mixes calculations. Pass a new observer to one call instead. | [Observing possession](../README.md#observing-possession-ta-83) |
@@ -852,7 +852,7 @@ Each decision has the documentation section that records its reasons and costs.
 | Oversized uploads | The server may close the connection after writing `413`, and the JDK 17 `HttpClient` can raise an `IOException` before it reads it. Check the size locally. | [REST API](../README.md#rest-api) |
 | Blocking the UI thread | The client calls block. Run them in background tasks and ignore stale results. | [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java) |
 | Retrying an upload | A timeout does not prove the server skipped the file, so an automatic retry could register it twice. | Frontend README, "Upload de partida" |
-| BOM in JSON | The validator rejects UTF-8 with a BOM, and Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes one. | [How to validate the example](../../README.md#how-to-validate-the-example) |
+| BOM in JSON | The validator rejects UTF-8 with a BOM, and Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes one. | [How to validate the example](../tracking-json-v1.md#how-to-validate-the-example) |
 
 ---
 

@@ -212,7 +212,7 @@ Mantén abierta la terminal A para los pasos siguientes. Detenla con Ctrl+C al f
 
 **Objetivo:** conocer el formato de entrada lo bastante bien como para escribir a mano un archivo válido.
 
-**Lee:** el [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) en `docs/README.md`, el [format agreement and open gaps](../../README.md#tracking-json-v1-contract) más extenso del README de la raíz, y el [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json) incluido en el proyecto.
+**Lee:** el [Tracking JSON v1 contract](../README.md#tracking-json-v1-contract) en `docs/README.md`, el [format agreement and open gaps](../tracking-json-v1.md#tracking-json-v1-contract) más extenso del README de la raíz, y el [`tracking_sample.json`](../../java_core/src/main/resources/tracking_sample.json) incluido en el proyecto.
 
 **Observa:**
 
@@ -657,7 +657,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 - La calibración calcula una transformación de puntos en píxeles a puntos conocidos del terreno de juego. Para un jugador se convierte el punto de los pies (el centro de la base de la caja), nunca el centro de la caja.
 - El exportador genera `frame_id` y `timestamp` por sí mismo y se niega a escribir un archivo que no pase su propio validador.
-- El lado de Python es más estricto que el de Java; por ejemplo, una velocidad superior a 40 km/h entre fotogramas es un error, incluso para el balón. Las [open gaps](../../README.md#tracking-json-v1-contract) del README de la raíz enumeran las consecuencias.
+- El lado de Python es más estricto que el de Java; por ejemplo, una velocidad superior a 40 km/h entre fotogramas es un error, incluso para el balón. Las [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) del README de la raíz enumeran las consecuencias.
 - La conversión de las clases de equipo `0` y `1` a los ID de equipo `1` y `2` no es automática. Necesita la opción explícita `--team-ids-zero-based`. El proyecto no tiene un clasificador de equipos: la opción solo convierte los ID producidos por un clasificador que tú aportes.
 
 **Ejercicio:** primero ejecuta las pruebas del exportador y del validador, que no necesitan instalación. Desde la raíz del repositorio:
@@ -803,7 +803,7 @@ Esta hoja de ruta reconstruye un proyecto similar en pasos pequeños. Cada hito 
 | # | Qué construir | Cómo verificar | Con qué comparar |
 | --- | --- | --- | --- |
 | 1 | El proyecto Maven de la preparación anterior. Un modelo con `Entity`, `Player`, `Ball` y `FrameData`. | Una prueba que construye un fotograma a mano y lo lee de vuelta. | [`FrameDataTest`](../../java_core/src/test/java/com/taticanalytics/model/FrameDataTest.java) |
-| 2 | Un parser de una cadena de tracking JSON a una lista de fotogramas, mediante records DTO. Empieza con el [valid example](../../README.md#valid-example) del contrato v1. | Una prueba que lee el ejemplo y comprueba la cantidad de entidades. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java), [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
+| 2 | Un parser de una cadena de tracking JSON a una lista de fotogramas, mediante records DTO. Empieza con el [valid example](../tracking-json-v1.md#valid-example) del contrato v1. | Una prueba que lee el ejemplo y comprueba la cantidad de entidades. | [`JsonFrameParser`](../../java_core/src/main/java/com/taticanalytics/io/JsonFrameParser.java), [`JsonFrameParserTest`](../../java_core/src/test/java/com/taticanalytics/io/JsonFrameParserTest.java) |
 | 3 | Validación de la entrada: rechazar un campo obligatorio ausente, descartar una entidad muy fuera del terreno de juego y ajustar al límite los excesos pequeños. | Una prueba por cada regla de [Validation on load](../README.md#validation-on-load-ta-76). | [`CoordinateSanitizerTest`](../../java_core/src/test/java/com/taticanalytics/validation/CoordinateSanitizerTest.java) |
 | 4 | Una primera métrica: la distancia total de un jugador, escrita directamente en una clase de servicio. Aplica la regla de continuidad desde el principio. | Una prueba con un partido de dos fotogramas y una distancia conocida, y una segunda prueba con un hueco en los ID de los fotogramas. | [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) |
 | 5 | Strategy. Extrae la métrica detrás de una interfaz y luego agrega la velocidad máxima, el heatmap y la posesión como estrategias. La posesión por jugador y por equipo debe compartir una sola clase. | Las pruebas antiguas siguen pasando sin cambios, y las pruebas nuevas llaman a cada estrategia directamente. | [`service.strategy`](../../java_core/src/main/java/com/taticanalytics/service/strategy/) |
@@ -841,10 +841,10 @@ Cada decisión indica la sección de la documentación que registra sus razones 
 | Píxeles en lugar de metros | Un ejemplo temprano tenía coordenadas en píxeles. El heatmap salía vacío sin avisar y las distancias eran incorrectas sin ningún error. | [Coordinate units](../README.md#coordinate-units-ta-43) |
 | Entidades ausentes | Un jugador ocluido o que sale de la vista falta en el fotograma. No repitas ni interpoles posiciones, y no trates un hueco como movimiento cero. | [Contract](../README.md#tracking-json-v1-contract), [continuity](../README.md#frame-continuity-rule) |
 | Fotogramas no consecutivos | Los totales se acumulan solo entre ID de fotogramas consecutivos que están ambos en juego. Un hueco reduce los totales. | [Continuity rule](../README.md#frame-continuity-rule) |
-| ID | El balón es 0, los jugadores empiezan en 1 y los árbitros empiezan en 1000. Un ID de jugador que llega a 1000 puede chocar con el de un árbitro, y el exportador aborta. Un ID reutilizado tras un hueco une dos trayectorias en un solo jugador. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| ID | El balón es 0, los jugadores empiezan en 1 y los árbitros empiezan en 1000. Un ID de jugador que llega a 1000 puede chocar con el de un árbitro, y el exportador aborta. Un ID reutilizado tras un hueco une dos trayectorias en un solo jugador. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Sin reidentificación | El contrato no tiene ninguna regla para unir trayectorias. Si un productor que sigue objetos pierde uno, el objeto recibe un ID nuevo al volver, y las métricas de las dos trayectorias quedan separadas. Este repositorio aún no sigue objetos entre fotogramas. | [Contract](../README.md#tracking-json-v1-contract) |
-| Numeración de equipos incorrecta | Un clasificador de equipos puede producir 0 y 1, y el contrato exige 1 y 2. La conversión es explícita (`--team-ids-zero-based`). | [Format agreement](../../README.md#format-agreement-ta-50) |
-| Límites de velocidad para todos los tipos | El validador de Python rechaza más de 40 km/h para cualquier entidad, así que un pase normal bloquea la exportación. | [Open gaps](../../README.md#open-gaps-in-the-v1-agreement-ta-50) |
+| Numeración de equipos incorrecta | Un clasificador de equipos puede producir 0 y 1, y el contrato exige 1 y 2. La conversión es explícita (`--team-ids-zero-based`). | [Format agreement](../tracking-json-v1.md#format-agreement-ta-50) |
+| Límites de velocidad para todos los tipos | El validador de Python rechaza más de 40 km/h para cualquier entidad, así que un pase normal bloquea la exportación. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Bordes del heatmap | Una posición justo en el borde lejano se descartaba, y un valor negativo pequeño caía en la columna 0 porque la conversión a `int` trunca hacia cero. | [`HeatmapGrid`](../README.md#heatmapgrid) |
 | Valores por defecto de los tipos primitivos | Un número ausente leído en un tipo primitivo se convierte en cero sin avisar. Usa tipos envoltorio para la entrada. | [DTO](../README.md#data-transfer-object-dto) |
 | Estado mutable compartido | Un observador suscrito a una estrategia compartida recibe los eventos de todos los cálculos, así que la línea de tiempo mezcla cálculos. En su lugar, pasa un observador nuevo a una sola llamada. | [Observing possession](../README.md#observing-possession-ta-83) |
@@ -852,7 +852,7 @@ Cada decisión indica la sección de la documentación que registra sus razones 
 | Subidas demasiado grandes | El servidor puede cerrar la conexión después de escribir `413`, y el `HttpClient` de JDK 17 puede lanzar una `IOException` antes de leerlo. Comprueba el tamaño de forma local. | [REST API](../README.md#rest-api) |
 | Bloquear el hilo de la interfaz | Las llamadas del cliente son bloqueantes. Ejecútalas en tareas en segundo plano e ignora los resultados obsoletos. | [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java) |
 | Reintentar una subida | Un tiempo de espera agotado no prueba que el servidor haya ignorado el archivo, así que un reintento automático podría registrarlo dos veces. | README del frontend, "Upload de partida" |
-| BOM en el JSON | El validador rechaza UTF-8 con BOM, y `Set-Content -Encoding utf8` de Windows PowerShell 5.1 escribe uno. | [How to validate the example](../../README.md#how-to-validate-the-example) |
+| BOM en el JSON | El validador rechaza UTF-8 con BOM, y `Set-Content -Encoding utf8` de Windows PowerShell 5.1 escribe uno. | [How to validate the example](../tracking-json-v1.md#how-to-validate-the-example) |
 
 ---
 
