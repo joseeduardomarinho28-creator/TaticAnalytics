@@ -2,7 +2,7 @@
 
 TaticAnalytics is a Windows desktop app for exploring football tracking data. It shows distance covered, top speed over a 0.5-second window, player heatmaps, and estimated ball possession by team and player. Open the bundled sample match or import a tracking JSON file produced by the Python computer vision pipeline.
 
-**Demo video** · Link coming soon.
+**Demo video** · [Watch on LinkedIn](https://lnkd.in/p/eaqiwd_B)
 
 ## Screenshots
 
