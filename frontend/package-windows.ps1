@@ -71,10 +71,6 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Server packaging failed with exit code $LASTEXITCODE."
     }
-    $serverInput = Join-Path $staging 'app/server'
-    New-Item -ItemType Directory -Path $serverInput | Out-Null
-    Copy-Item -LiteralPath (Join-Path $serverStaging 'TaticAnalyticsServer.jar') -Destination $serverInput
-
     # JavaFX is part of the runtime so the launcher can start the Application subclass.
     # Include the JDK dependencies of the server JAR (jdeps on BOOT-INF/lib), HTTPS and pt/en locale data.
     $packageArguments = @(
@@ -92,6 +88,9 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "jpackage failed with exit code $LASTEXITCODE."
     }
+    $serverFolder = Join-Path $image 'app/server'
+    New-Item -ItemType Directory -Path $serverFolder | Out-Null
+    Copy-Item -LiteralPath (Join-Path $serverStaging 'TaticAnalyticsServer.jar') -Destination $serverFolder
 
     Write-Output (Join-Path $image 'TaticAnalytics.exe')
 } finally {

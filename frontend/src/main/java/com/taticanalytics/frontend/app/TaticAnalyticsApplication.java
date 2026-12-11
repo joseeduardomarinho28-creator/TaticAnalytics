@@ -14,6 +14,7 @@ import com.taticanalytics.frontend.concurrent.ApiTasks;
 
 import javafx.application.Application;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
 import javafx.stage.Stage;
 
 public class TaticAnalyticsApplication extends Application {
@@ -53,6 +54,15 @@ public class TaticAnalyticsApplication extends Application {
                 status.showError(text("server.homeFailed"));
             }
         }, error -> {
+            if (error instanceof EmbeddedServer.AlreadyRunning) {
+                Alert alert = new Alert(Alert.AlertType.INFORMATION, text("server.alreadyRunning"));
+                alert.initOwner(stage);
+                alert.setTitle(text("app.title"));
+                alert.setHeaderText(null);
+                alert.showAndWait();
+                stage.close();
+                return;
+            }
             LOGGER.log(System.Logger.Level.ERROR, "Could not start the embedded server.", error);
             if (error instanceof EmbeddedServer.PortInUse) {
                 status.showError(text("server.portInUse"));
@@ -83,7 +93,11 @@ public class TaticAnalyticsApplication extends Application {
     @Override
     public void stop() {
         if (server != null) {
-            server.close();
+            try {
+                server.close();
+            } catch (IOException error) {
+                LOGGER.log(System.Logger.Level.WARNING, "Could not release the desktop lock.", error);
+            }
         }
         ApiTasks.shutdown();
     }
