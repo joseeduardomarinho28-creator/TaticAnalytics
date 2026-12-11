@@ -43,6 +43,15 @@ The app starts its local analytics server and opens the sample match. Choose **A
 - Team classification relies on kit colour, so goalkeepers, who wear a different colour, can be assigned to the wrong team. A referee can also be classified as a player of one of the teams. Their positions then count towards that team's figures.
 - Distance is approximate. Frame-to-frame jitter in estimated positions can inflate it, while missed observations leave parts of a player's movement unmeasured.
 - Pitch calibration depends on manually clicked landmarks. Camera movement and inaccurate clicks can affect the projected positions. [Camera-motion validation](docs/camera-motion-ta109.md)
+- Only what the camera sees is measured. Players outside the frame are not tracked, so per-player and team totals are partial.
+- Stoppages are not detected: the pipeline treats every frame as ball in play.
+- Calibration may not carry from the clicked keyframes to the whole video. On one 60-second test clip only about a third of the frames were calibrated, and the rest produced no positions.
+- When two players cross, their tracking IDs can swap, which assigns part of one player's movement to the other, possibly on the other team.
+- The ball detector also produces false positives.
+- Maximum speed is the fastest value sustained over 0.5 s, which smooths out shorter real peaks. Positions implying more than 40 km/h are dropped on export, leaving gaps.
+- There are no event statistics such as passes or shots, and teams are identified only as 1 and 2.
+- Processing needs a GPU in practice. On a T4, a 42-second clip took about 28 minutes. [Processing cost notes](docs/custo-de-processamento.md)
+- Only footage from a tactical camera has been tested. The app is in Portuguese, runs on Windows, and has not yet been tried on a clean machine or with a screen reader.
 - Validation covers only a few clips. Treat the figures as experimental estimates. They are not official match statistics. [Pipeline validation notes](cv_pipeline/docs/ta60-validation.md)
 
 ## Documentation and contributing
