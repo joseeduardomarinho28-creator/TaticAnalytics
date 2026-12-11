@@ -64,7 +64,7 @@ public final class NavBar extends VBox {
         item(ranking, "navRanking", Page.RANKING, SceneManager::showDistanceRanking,
                 () -> text("navigation.distanceRanking.error"));
         item(possession, "navPossession", Page.POSSESSION, SceneManager::showTeamPossession,
-                () -> text("navigation.teamPossession.error"));
+                () -> text("navigation.possession.error"));
         item(upload, "navUpload", Page.UPLOAD, SceneManager::showMatchUpload,
                 () -> text("navigation.upload.error"));
         upload.getStyleClass().add("nav-action");

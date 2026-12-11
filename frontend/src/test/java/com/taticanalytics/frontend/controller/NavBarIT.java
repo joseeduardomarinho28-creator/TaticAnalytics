@@ -4,7 +4,9 @@ import static com.taticanalytics.frontend.text.UiText.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -23,6 +25,7 @@ import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 
@@ -31,6 +34,7 @@ class NavBarIT {
     private static final PseudoClass CURRENT = PseudoClass.getPseudoClass("current");
 
     private Stage stage;
+    private boolean failNavigation;
 
     @Test
     void opensEachDestinationKeepingTheSelectedMatch() throws Exception {
@@ -46,6 +50,22 @@ class NavBarIT {
                     @Override
                     public AnalyticsApiClient apiClient() {
                         return client;
+                    }
+
+                    @Override
+                    public void showHome() throws IOException {
+                        if (failNavigation) {
+                            throw new IOException("Simulated home navigation failure");
+                        }
+                        super.showHome();
+                    }
+
+                    @Override
+                    public void showTeamPossession() throws IOException {
+                        if (failNavigation) {
+                            throw new IOException("Simulated possession navigation failure");
+                        }
+                        super.showTeamPossession();
                     }
                 };
                 manager.showDashboard("match-1", "jogo.json");
@@ -84,6 +104,7 @@ class NavBarIT {
                 return null;
             });
             assertFocus("#chooseButton");
+            verifyUploadNavigationErrors();
             fire("#navHome");
             assertScreen("#navHome", "#playerSelector", match);
             Object home = fx(() -> stage.getScene().getRoot());
@@ -110,6 +131,30 @@ class NavBarIT {
             });
             Platform.exit();
         }
+    }
+
+    private void verifyUploadNavigationErrors() throws Exception {
+        fx(() -> {
+            failNavigation = true;
+            var upload = stage.getScene().getRoot();
+            try {
+                ((Button) upload.lookup("#navHome")).fire();
+                upload.applyCss();
+                var error = (Label) upload.lookup(".nav .error-text");
+                assertTrue(error.isVisible());
+                assertEquals(text("navigation.home.error"), error.getText());
+                assertEquals(Color.web("#f4f2ed"), error.getTextFill());
+                assertSame(upload, stage.getScene().getRoot());
+
+                ((Button) upload.lookup("#navPossession")).fire();
+                assertEquals("Não foi possível abrir a tela de posse de bola. Tente novamente.", error.getText());
+                assertSame(upload, stage.getScene().getRoot());
+                assertCurrent("#navUpload");
+            } finally {
+                failNavigation = false;
+            }
+            return null;
+        });
     }
 
     private void assertScreen(String current, String content, String match) throws Exception {

@@ -824,7 +824,8 @@
 .ranking-screen .data-state-panel:error .data-state-message,
 .possession-screen .data-state-panel:error .data-state-message,
 .ranking-screen .error-text,
-.possession-screen .error-text {
+.possession-screen .error-text,
+.upload-screen .nav .error-text {
     -fx-text-fill: -ta-text;
 }
 
@@ -943,7 +944,7 @@
     -fx-font-weight: normal;
 }
 
-.ranking-screen .table-row-cell:filled:selected,
+.ranking-screen .table-view:focused .table-cell:filled:focused,
 .possession-screen .table-row-cell:filled:selected,
 .possession-screen .possession-table .table-row-cell:dashboard-selected {
     -fx-background-color: -ta-control-hover;

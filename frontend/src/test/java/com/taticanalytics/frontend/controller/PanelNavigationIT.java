@@ -35,6 +35,7 @@ import com.taticanalytics.frontend.model.TrackedEntitySummary;
 import com.taticanalytics.frontend.ranking.RankingEntry;
 
 import javafx.application.Platform;
+import javafx.event.Event;
 import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -42,8 +43,11 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.text.Text;
 import javafx.stage.Stage;
@@ -635,6 +639,7 @@ class PanelNavigationIT {
             expired.set(false);
             if (size[0] == 320 && size[1] == 240) {
                 verifyLongRankingFilename(scenes);
+                verifyRankingColumnsByKeyboard();
             }
         }
     }
@@ -652,6 +657,60 @@ class PanelNavigationIT {
             assertEquals(fullLabel + "\n" + MATCH_CODE, match.getTooltip().getText());
             return null;
         });
+    }
+
+    private void verifyRankingColumnsByKeyboard() throws Exception {
+        fx(() -> {
+            Scene scene = stage.getScene();
+            var table = (TableView<?>) scene.lookup("#table");
+            assertFalse(table.getItems().isEmpty());
+            button("#loadButton").requestFocus();
+            for (int tab = 0; scene.getFocusOwner() != table && tab < 8; tab++) {
+                pressKey(scene.getFocusOwner(), KeyCode.TAB);
+            }
+            assertEquals(table, scene.getFocusOwner());
+
+            for (int column = 0; column < table.getColumns().size(); column++) {
+                pressKey(table, KeyCode.LEFT);
+            }
+            assertEquals(0, table.getFocusModel().getFocusedCell().getColumn());
+            for (int column = 1; column <= 3; column++) {
+                pressKey(table, KeyCode.RIGHT);
+            }
+            assertFocusedRankingCell(table, "#distanceColumn", "145,50 m");
+            pressKey(table, KeyCode.RIGHT);
+            assertFocusedRankingCell(table, "#framesColumn", "4");
+            pressKey(table, KeyCode.RIGHT);
+            assertFocusedRankingCell(table, "#statusColumn", text("ranking.status.measured"));
+            pressKey(table, KeyCode.LEFT);
+            assertFocusedRankingCell(table, "#framesColumn", "4");
+            return null;
+        });
+    }
+
+    private void assertFocusedRankingCell(TableView<?> table, String columnId, String value) {
+        table.getScene().getRoot().layout();
+        var position = table.getFocusModel().getFocusedCell();
+        assertEquals(columnId.substring(1), position.getTableColumn().getId());
+        var cell = table.lookupAll(columnId).stream()
+                .filter(node -> node instanceof TableCell<?, ?> candidate
+                        && candidate.getIndex() == position.getRow() && !candidate.isEmpty())
+                .map(node -> (TableCell<?, ?>) node)
+                .findFirst().orElseThrow();
+        assertTrue(cell.isFocused());
+        assertEquals(value, cell.getAccessibleText() == null ? cell.getText() : cell.getAccessibleText());
+        Node viewport = table.lookup(".clipped-container");
+        Bounds limits = viewport.localToScene(viewport.getClip().getBoundsInParent());
+        Bounds bounds = cell.localToScene(cell.getLayoutBounds());
+        assertTrue(bounds.getMinX() >= limits.getMinX() - 1 && bounds.getMaxX() <= limits.getMaxX() + 1
+                        && bounds.getMinY() >= limits.getMinY() - 1 && bounds.getMaxY() <= limits.getMaxY() + 1
+                        && bounds.getMinY() >= 0 && bounds.getMaxY() <= table.getScene().getHeight(),
+                () -> columnId + ": " + bounds + " outside " + limits);
+    }
+
+    private static void pressKey(Node target, KeyCode code) {
+        Event.fireEvent(target, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", code, false, false, false, false));
+        Event.fireEvent(target, new KeyEvent(KeyEvent.KEY_RELEASED, "", "", code, false, false, false, false));
     }
 
     private double openRankingAndMeasurePanel(SceneManager scenes, String filename) throws Exception {

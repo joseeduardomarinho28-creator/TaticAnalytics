@@ -202,6 +202,8 @@ public final class DistanceRankingController {
         cancelButton.visibleProperty().bind(cancelButton.disabledProperty().not());
         cancelButton.managedProperty().bind(cancelButton.visibleProperty());
         table.setAccessibleText(text("ranking.title"));
+        table.setAccessibleHelp(text("ranking.table.accessibleHelp"));
+        table.getSelectionModel().setCellSelectionEnabled(true);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
         positionColumn.getStyleClass().add("ranking-position");
         positionColumn.setPrefWidth(75);
@@ -213,6 +215,8 @@ public final class DistanceRankingController {
             if (narrow != (table.getColumnResizePolicy() == TableView.UNCONSTRAINED_RESIZE_POLICY)) {
                 table.setColumnResizePolicy(narrow ? TableView.UNCONSTRAINED_RESIZE_POLICY
                         : TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+                // Keep the bar and its label within the viewport when keyboard focus scrolls to this column.
+                distanceColumn.setPrefWidth(narrow ? 210 : 330);
             }
         });
         distanceColumn.setCellFactory(column -> new TableCell<>() {
