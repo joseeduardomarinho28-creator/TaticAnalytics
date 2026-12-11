@@ -48,7 +48,7 @@ The app starts its local analytics server and opens the sample match. Choose **A
 - Calibration may not carry from the clicked keyframes to the whole video. On one 60-second test clip only about a third of the frames were calibrated, and the rest produced no positions.
 - When two players cross, their tracking IDs can swap, which assigns part of one player's movement to the other, possibly on the other team.
 - The ball detector also produces false positives.
-- Maximum speed is the fastest value sustained over 0.5 s, which smooths out shorter real peaks. Positions implying more than 40 km/h are dropped on export, leaving gaps.
+- Maximum speed is the fastest value sustained over 0.5 s, which smooths out shorter real peaks. Positions implying more than 40 km/h for players and referees, or more than 100 km/h for the ball, are dropped on export, leaving gaps.
 - There are no event statistics such as passes or shots, and teams are identified only as 1 and 2.
 - Processing needs a GPU in practice. On a T4, a 42-second clip took about 28 minutes. [Processing cost notes](docs/custo-de-processamento.md)
 - Only footage from a tactical camera has been tested. The app is in Portuguese, runs on Windows, and has not yet been tried on a clean machine or with a screen reader.
