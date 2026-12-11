@@ -123,6 +123,10 @@ public record AnalyticsApiConfig(
         return new AnalyticsApiConfig(baseUrl, connectTimeout, requestTimeout, uploadTimeout);
     }
 
+    public AnalyticsApiConfig withBaseUrl(URI baseUrl) {
+        return new AnalyticsApiConfig(baseUrl, connectTimeout, requestTimeout, uploadTimeout);
+    }
+
     private static Properties loadClasspathProperties(String resourcePath) {
         Properties properties = new Properties();
         try (InputStream stream = AnalyticsApiConfig.class.getResourceAsStream(resourcePath)) {

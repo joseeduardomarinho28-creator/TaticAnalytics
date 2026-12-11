@@ -174,4 +174,16 @@
         </plugins>
     </build>
 
+    <profiles>
+        <profile>
+            <id>windows-app-image</id>
+            <properties>
+                <windows.package.staging>${project.basedir}/target/windows-package</windows.package.staging>
+            </properties>
+            <build>
+                <directory>${windows.package.staging}</directory>
+                <finalName>TaticAnalyticsServer</finalName>
+            </build>
+        </profile>
+    </profiles>
 </project>

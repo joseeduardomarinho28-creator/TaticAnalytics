@@ -62,20 +62,31 @@ try {
     $env:JAVA_HOME = $jdk
     & $maven -B -f (Join-Path $PSScriptRoot 'pom.xml') -Pwindows-app-image "-Dwindows.package.staging=$staging" clean package
     if ($LASTEXITCODE -ne 0) {
-        throw "Maven packaging failed with exit code $LASTEXITCODE."
+        throw "Frontend packaging failed with exit code $LASTEXITCODE."
     }
 
+    $serverPom = Join-Path (Split-Path -Parent $PSScriptRoot) 'java_core/pom.xml'
+    $serverStaging = Join-Path $staging 'server'
+    & $maven -B -f $serverPom -Pwindows-app-image "-Dwindows.package.staging=$serverStaging" clean package
+    if ($LASTEXITCODE -ne 0) {
+        throw "Server packaging failed with exit code $LASTEXITCODE."
+    }
+    $serverInput = Join-Path $staging 'app/server'
+    New-Item -ItemType Directory -Path $serverInput | Out-Null
+    Copy-Item -LiteralPath (Join-Path $serverStaging 'TaticAnalyticsServer.jar') -Destination $serverInput
+
     # JavaFX is part of the runtime so the launcher can start the Application subclass.
-    # HTTP, Jackson's SQL type support, the EC provider for HTTPS and pt/en locale data are also included.
+    # Include the JDK dependencies of the server JAR (jdeps on BOOT-INF/lib), HTTPS and pt/en locale data.
     $packageArguments = @(
         '--type', 'app-image', '--name', 'TaticAnalytics', '--dest', $destinationPath
         '--icon', (Join-Path $PSScriptRoot 'src/main/resources/images/taticanalytics.ico')
         '--input', (Join-Path $staging 'app'), '--main-jar', 'TaticAnalytics.jar'
         '--main-class', 'com.taticanalytics.frontend.app.TaticAnalyticsApplication'
         '--module-path', (Join-Path $staging 'javafx')
-        '--add-modules', 'javafx.controls,javafx.fxml,java.net.http,java.sql,jdk.crypto.ec,jdk.localedata'
-        '--jlink-options', '--strip-native-commands --strip-debug --no-man-pages --no-header-files --include-locales=pt,en'
+        '--add-modules', 'javafx.controls,javafx.fxml,java.compiler,java.instrument,java.management,java.naming,java.net.http,java.rmi,java.security.jgss,java.sql,jdk.crypto.ec,jdk.jfr,jdk.localedata,jdk.management'
+        '--jlink-options', '--strip-debug --no-man-pages --no-header-files --include-locales=pt,en'
         '--java-options', '--add-modules=javafx.controls,javafx.fxml'
+        '--java-options', '-Dtaticanalytics.embedded-server=true'
     )
     & $jpackage @packageArguments
     if ($LASTEXITCODE -ne 0) {
