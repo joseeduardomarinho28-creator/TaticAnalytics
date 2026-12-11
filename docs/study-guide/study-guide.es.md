@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-El `totalDistance` esperado es aproximadamente `2.001042`, frente a `2.118139` del ejemplo completo. La diferencia, unos `0.117097` m, es la suma de los dos tramos eliminados. `maxSpeed` no cambia. El caso de prueba existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` de [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) comprueba el otro lado de la regla: un ID de fotograma ausente.
+El `totalDistance` esperado es aproximadamente `2.001042`, frente a `2.118139` del ejemplo completo. La diferencia, unos `0.117097` m, es la suma de los dos tramos eliminados. El hueco interrumpe las ventanas de 0,5 s y reduce `maxSpeed` de unos 2,705 a 0,715 m/s. El caso de prueba existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` de [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) comprueba el otro lado de la regla: un ID de fotograma ausente.
 
 **Punto de verificación:**
 

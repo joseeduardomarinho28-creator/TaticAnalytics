@@ -146,7 +146,10 @@ public class Main {
         // We pass the entire list of frames and the ID of the player we want to analyze.
         PlayerStats statsPlayer1 = analyticsService.calculatePlayerStats(frames, 1);
         System.out.printf("Total distance of Player 1: %.2f meters%n", statsPlayer1.getTotalDistance());
-        System.out.printf("Max speed of Player 1: %.2f m/s (%.2f km/h)%n", statsPlayer1.getMaxSpeed(), statsPlayer1.getMaxSpeedKmh());
+        Double maxSpeed = statsPlayer1.getMaxSpeed();
+        String speed = maxSpeed == null ? "unavailable"
+                : String.format("%.2f m/s (%.2f km/h)", maxSpeed, statsPlayer1.getMaxSpeedKmh());
+        System.out.printf("Max speed of Player 1 (0.5 s window): %s%n", speed);
 
         // 4. PLAYER POSSESSION TIME (Default Radius overload)
         System.out.println("--------------------------------------------------");

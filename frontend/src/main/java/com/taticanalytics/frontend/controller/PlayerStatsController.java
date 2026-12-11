@@ -25,8 +25,6 @@ public class PlayerStatsController {
     private static final String LOADING_MESSAGE = text("stats.loading");
     private static final String INSUFFICIENT_MESSAGE =
             text("stats.insufficient");
-    private static final String AMBIGUOUS_ZERO_MESSAGE =
-            text("stats.zeroNote");
 
     @FXML
     private DataStateView statsState;
@@ -107,10 +105,11 @@ public class PlayerStatsController {
 
         pendingQuery = null;
         double meters = stats.totalDistance();
-        double speedKmh = stats.maxSpeedKmh();
+        Double speedKmh = stats.maxSpeedKmh();
         distanceValue.setText(formatDistance(meters));
-        speedValue.setText(String.format(PT_BR, "%.1f km/h", speedKmh));
-        statsNote.setText(meters == 0 && speedKmh == 0 ? AMBIGUOUS_ZERO_MESSAGE : "");
+        speedValue.setText(speedKmh == null ? text("value.unavailable")
+                : String.format(PT_BR, "%.1f km/h", speedKmh));
+        statsNote.setText(speedKmh == null ? text("stats.speedUnavailable") : "");
         statsState.showContent();
     }
 

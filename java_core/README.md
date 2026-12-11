@@ -69,6 +69,21 @@ Para manter quatro partidas de 90 minutos com perfil semelhante ao do teste abai
 
 O cliente JavaFX aceita arquivos `.json` de até 640 MiB. Seu progresso conta os bytes do arquivo entregues ao cliente HTTP, e o prazo do upload, que inclui o envio e a resposta do servidor, é o prazo base de 60 s mais 1 s por MiB inteiro do arquivo.
 
+### Estatísticas por jogador
+
+`GET /api/v1/analytics/player/{id}/stats` retorna `totalDistance` em metros,
+`maxSpeed` em m/s e `maxSpeedKmh` em km/h. A velocidade máxima sustentada é o
+maior valor de deslocamento em linha reta dividido pelo tempo entre os
+timestamps. Para cada quadro inicial, a primeira observação que alcança 0,5 s
+encerra a janela. A tolerância de 1 ms compensa o arredondamento dos timestamps
+do tracking. Todos os quadros da janela precisam ter IDs consecutivos, estar
+`IN_PLAY` e conter o mesmo jogador.
+
+Quando não existe uma janela completa, os dois campos de velocidade vêm como
+`null` e a distância continua disponível. Uma janela completa com deslocamento
+zero pode resultar em velocidade `0`. O CSV deixa a célula `maxSpeed` vazia
+quando a medida é indisponível, e o console exibe `unavailable`.
+
 ### Limites de upload e clientes HTTP/1.1 (Java 17)
 
 Quando a requisição usa `Transfer-Encoding: chunked`, o tamanho total é desconhecido de início. O servidor só detecta o excesso durante a leitura, ao ultrapassar o limite do arquivo ou da requisição. Até esse ponto, o upload pode consumir banda e ocupar espaço temporário próximo ao limite.

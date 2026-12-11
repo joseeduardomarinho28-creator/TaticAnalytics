@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-The expected `totalDistance` is about `2.001042`, compared with `2.118139` for the full sample. The difference, about `0.117097` m, is the sum of the two removed steps. `maxSpeed` does not change. The existing test case `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) checks the other side of the rule: a missing frame ID.
+The expected `totalDistance` is about `2.001042`, compared with `2.118139` for the full sample. The difference, about `0.117097` m, is the sum of the two removed steps. The gap interrupts the 0.5 s windows, reducing `maxSpeed` from about 2.705 to 0.715 m/s. The existing test case `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) checks the other side of the rule: a missing frame ID.
 
 **Checkpoint:**
 

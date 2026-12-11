@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-Il valore atteso di `totalDistance` è circa `2.001042`, a fronte di `2.118139` per l'esempio completo. La differenza, circa `0.117097` m, è la somma dei due tratti rimossi. `maxSpeed` resta uguale. Il caso di test `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) copre l'altro caso previsto dalla regola, quello in cui manca l'identificativo di un fotogramma.
+Il valore atteso di `totalDistance` è circa `2.001042`, a fronte di `2.118139` per l'esempio completo. La differenza, circa `0.117097` m, è la somma dei due tratti rimossi. La lacuna interrompe le finestre di 0,5 s e riduce `maxSpeed` da circa 2,705 a 0,715 m/s. Il caso di test `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) copre l'altro caso previsto dalla regola, quello in cui manca l'identificativo di un fotogramma.
 
 **Verifica.**
 

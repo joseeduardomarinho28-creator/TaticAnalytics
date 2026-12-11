@@ -1,6 +1,7 @@
 package com.taticanalytics.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -77,6 +78,19 @@ class MatchUploadIntegrationTest {
         assertEquals(0.5, getOk("/ball-in-play" + selection).path("ballInPlaySeconds").asDouble());
         assertEquals(0.967, getOk("/ball-in-play").path("ballInPlaySeconds").asDouble(), 1e-9);
         assertEquals(sample, ROUTES.stream().map(this::getOk).toList());
+    }
+
+    @Test
+    void reportsUnavailableSpeedForTwoConsecutiveSampleFrames() throws IOException {
+        JsonNode frames = new ObjectMapper()
+                .readTree(new ClassPathResource("tracking_sample.json").getContentAsString(StandardCharsets.UTF_8))
+                .path("frames");
+        String clip = "{\"frames\":[" + frames.get(0) + "," + frames.get(1) + "]}";
+        JsonNode stats = getOk("/player/1/stats?matchId=" + uploadMatch(clip));
+
+        assertTrue(stats.path("totalDistance").asDouble() > 0);
+        assertTrue(stats.path("maxSpeed").isNull());
+        assertTrue(stats.path("maxSpeedKmh").isNull());
     }
 
     @Test

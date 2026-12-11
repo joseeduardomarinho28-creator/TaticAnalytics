@@ -402,7 +402,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-تبلغ القيمة المتوقعة لـ `totalDistance` نحو `2.001042` مقارنةً بـ `2.118139` للعيّنة الكاملة، والفرق الذي يقارب `0.117097` م هو مجموع الخطوتين المحذوفتين، بينما لا تتغير `maxSpeed`. وتفحص حالة الاختبار الموجودة `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` في [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) الجانب الآخر من القاعدة، وهو غياب أحد معرّفات الإطارات.
+تبلغ القيمة المتوقعة لـ `totalDistance` نحو `2.001042` مقارنةً بـ `2.118139` للعيّنة الكاملة، والفرق الذي يقارب `0.117097` م هو مجموع الخطوتين المحذوفتين، وتنخفض `maxSpeed` من نحو 2.705 إلى 0.715 م/ث لأن الفجوة تقطع نوافذ نصف الثانية. وتفحص حالة الاختبار الموجودة `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` في [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) الجانب الآخر من القاعدة، وهو غياب أحد معرّفات الإطارات.
 
 **نقطة التحقق:**
 

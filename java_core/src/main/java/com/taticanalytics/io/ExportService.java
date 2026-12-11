@@ -22,6 +22,7 @@ import java.io.IOException;
 // Java standard collections
 import java.util.Map;
 import java.util.List;
+import java.util.Objects;
 
 // SPRING BOOT CONCEPT: @Service
 // `@Service` tells Spring: "Create an instance of this class and manage it as a bean."
@@ -120,7 +121,7 @@ public class ExportService {
                 stat.get("playerId"),
                 stat.get("teamId"),
                 stat.get("totalDistance"),
-                stat.get("maxSpeed"));
+                Objects.toString(stat.get("maxSpeed"), ""));
             }
         } // writer is automatically closed right here.
     }

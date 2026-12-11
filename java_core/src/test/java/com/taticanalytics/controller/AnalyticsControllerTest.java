@@ -695,7 +695,8 @@ public class AnalyticsControllerTest {
         realMvc.perform(get("/api/v1/analytics/player/1/stats"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalDistance").value(expectedStats.getTotalDistance()))
-                .andExpect(jsonPath("$.maxSpeed").value(expectedStats.getMaxSpeed()));
+                .andExpect(jsonPath("$.maxSpeed").value(expectedStats.getMaxSpeed()))
+                .andExpect(jsonPath("$.maxSpeedKmh").value(expectedStats.getMaxSpeedKmh()));
 
         // With the 0.3 s default confirmation threshold, both stints in tracking_sample.json confirm
         // (0.434 s for player 1 and 0.467 s for player 5), matching the CLI totals under both default and 0 s.

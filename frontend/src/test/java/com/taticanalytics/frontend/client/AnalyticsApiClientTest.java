@@ -428,9 +428,19 @@ class AnalyticsApiClientTest {
         assertInvalidResponse(body, client::listEntities);
     }
 
+    @Test
+    void acceptsUnavailableSpeedWithMeasuredDistance() throws Exception {
+        respondWithJson(200, """
+                {"totalDistance":12.5,"maxSpeed":null,"maxSpeedKmh":null}
+                """);
+
+        assertEquals(new PlayerStats(12.5, null, null), client.getPlayerStats(7));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "{\"totalDistance\":12.5}",
+            "{\"totalDistance\":12.5,\"maxSpeed\":null,\"maxSpeedKmh\":7}",
             "{\"totalDistance\":\"12.5\",\"maxSpeed\":7}",
             "{\"totalDistance\":12.5,\"maxSpeed\":7} {}"
     })

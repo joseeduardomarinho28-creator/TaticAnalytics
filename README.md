@@ -1,6 +1,6 @@
 # TaticAnalytics
 
-TaticAnalytics turns football tracking data into player distance and top speed, ball possession by player and team, and player heatmaps. The Java core runs these calculations from the console or as a REST API. The Python computer-vision tools inspect video, calibrate the pitch, detect objects in a single frame, and export and validate tracking JSON from prepared observations.
+TaticAnalytics turns football tracking data into player distance and top speed over a 0.5 s window, ball possession by player and team, and player heatmaps. The Java core runs these calculations from the console or as a REST API. The Python computer-vision tools inspect video, calibrate the pitch, detect objects in a single frame, and export and validate tracking JSON from prepared observations.
 
 **[Explore the documentation](docs/README.md)** · [Study guide](docs/study-guide/README.md) · [Report a bug or request a feature](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues)
 
@@ -54,7 +54,7 @@ The API listens on port `8080`. To use the computer-vision tools, follow the [Py
 
 ## Usage
 
-With the server running, open this URL or run the command in a second terminal. It returns distance in meters and top speed in m/s and km/h for player 7 in the sample.
+With the server running, open this URL or run the command in a second terminal. It returns distance in meters and top speed in m/s and km/h for player 7 in the sample. The two speed fields are `null` when no uninterrupted 0.5 s window is available.
 
 ```bash
 curl http://localhost:8080/api/v1/analytics/player/7/stats
@@ -102,7 +102,7 @@ The v1 agreement was proposed on September 24, 2026 and finalized in the Septemb
 
 **Coordinates and reference:** the pipeline converts pixels to meters on a 105 × 68 m pitch. The origin `(0, 0)` is the top-left corner of the pitch as seen from the main camera, placed on the sideline. `x` increases to the right along the length and `y` increases downward toward the sideline closest to the camera. The goal line `x = 0` is a geometric reference, independent of the team. For players, the feet point is used, at the bottom center of the detection box. The video resolution is only metadata. [Pitch calibration](cv_pipeline/README.md#calibração-do-campo-ta-58)
 
-**Frames, missing entities, and continuity:** process every frame of the clip, without sampling. If an entity is missing (because of occlusion, a detection failure, or leaving the frame), omit it from the frame and keep only the available observations, without repeating positions, estimating, or interpolating. In frames with no detections or no reliable calibration, keep `frame_id` and `timestamp` and write `"entities": []`. Distance, speed, and heatmap accumulate only across pairs of consecutive frames, both `IN_PLAY`, in which the same ID appears (speed and heatmap also require positive elapsed time). A missing ball ends the possession in progress. [Continuity rule](docs/README.md#frame-continuity-rule)
+**Frames, missing entities, and continuity:** process every frame of the clip, without sampling. If an entity is missing (because of occlusion, a detection failure, or leaving the frame), omit it from the frame and keep only the available observations, without repeating positions, estimating, or interpolating. In frames with no detections or no reliable calibration, keep `frame_id` and `timestamp` and write `"entities": []`. Distance and heatmap accumulate only across pairs of consecutive `IN_PLAY` frames in which the same player appears. Heatmaps use positive elapsed time. Player top speed uses the straight-line displacement over the shortest window of consecutive `IN_PLAY` observations of the same player that reaches 0.5 s from each starting frame, with a 1 ms rounding tolerance. A missing ball ends the possession in progress. [Continuity rule](docs/README.md#frame-continuity-rule)
 
 **ID stability:** under the invariant agreed in TA-50, the same `id` in consecutive frames represents the same physical object. For temporary occlusions, omit the entity in the missing frames; keep the `id` only if the tracker preserves the track when the entity reappears. Re-identification is outside v1: when the tracker loses the object (because of prolonged occlusion or leaving the frame), the object receives a new `id` on return and the metrics of the two tracks stay separate.
 

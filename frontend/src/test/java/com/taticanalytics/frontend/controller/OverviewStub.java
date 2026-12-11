@@ -27,7 +27,7 @@ public final class OverviewStub extends AnalyticsApiClient {
 
     @Override
     public PlayerStats getPlayerStats(int playerId) {
-        return new PlayerStats(100, 1, 3.6);
+        return new PlayerStats(100, 1.0, 3.6);
     }
 
     @Override

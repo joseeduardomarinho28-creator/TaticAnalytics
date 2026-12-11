@@ -315,7 +315,7 @@ class DistanceRankingViewIT {
             try (Request request = accept(server)) {
                 Double distance = distances.get(request.path);
                 assertNotNull(distance, "Unexpected request: " + request.path);
-                request.respond("200 OK", "{\"totalDistance\":" + distance + ",\"maxSpeed\":0.0,\"maxSpeedKmh\":0.0}");
+                request.respond("200 OK", "{\"totalDistance\":" + distance + ",\"maxSpeed\":null,\"maxSpeedKmh\":null}");
             }
         }
     }
@@ -334,7 +334,7 @@ class DistanceRankingViewIT {
             case "/api/v1/analytics/player/4/stats" -> 0.0;
             default -> throw new AssertionError("Unexpected request: " + request.path);
         };
-        request.respond("200 OK", "{\"totalDistance\":" + distance + ",\"maxSpeed\":0.0,\"maxSpeedKmh\":0.0}");
+        request.respond("200 OK", "{\"totalDistance\":" + distance + ",\"maxSpeed\":null,\"maxSpeedKmh\":null}");
     }
 
     private static void verifyEmptyAndListFailure(Stage stage, ServerSocket server) throws Exception {
@@ -791,7 +791,7 @@ class DistanceRankingViewIT {
 
         @Override
         public PlayerStats getPlayerStats(int playerId) {
-            return new PlayerStats(distances.get(playerId), 0, 0);
+            return new PlayerStats(distances.get(playerId), null, null);
         }
     }
 

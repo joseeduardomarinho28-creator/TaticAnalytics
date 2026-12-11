@@ -63,8 +63,8 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
     private static final String NORMAL = """
             {"totalDistance":1234.5,"maxSpeed":5,"maxSpeedKmh":21.8}
             """;
-    private static final String ZERO = """
-            {"totalDistance":0,"maxSpeed":0,"maxSpeedKmh":0}
+    private static final String UNAVAILABLE_SPEED = """
+            {"totalDistance":12.5,"maxSpeed":null,"maxSpeedKmh":null}
             """;
     private static final String UNAVAILABLE = "503 Service Unavailable";
     // The first FX action also loads the FXML classes and opens the first window of a cold JVM. It once
@@ -213,21 +213,21 @@ class PlayerStatsPanelIT extends TeamPossessionPanelSupport {
         try (Socket request = server.accept()) {
             readRequest(request, ROUTE + "21/stats");
             assertNoRequest(server);
-            writeJsonResponse(request, "200 OK", ZERO);
+            writeJsonResponse(request, "200 OK", UNAVAILABLE_SPEED);
         }
         await(State.CONTENT);
         onFx(() -> {
             assertEquals(callsBeforeRetry, heatmapCalls.get(), "Statistics retry must not reload the heatmap");
             assertEquals(text("heatmap.empty", 21), heatmapMessage.getText());
-            assertValues("0,00 m", "0,0 km/h");
-            assertEquals(text("stats.zeroNote"), label("#statsNote").getText());
+            assertValues("12,50 m", text("value.unavailable"));
+            assertEquals(text("stats.speedUnavailable"), label("#statsNote").getText());
             assertTrue(label("#statsNote").isManaged());
             assertSame(view(), root.getScene().getFocusOwner(), "The panel keeps the focus over its content");
             // The isolated test desktop may not focus the window, so the style state is set by hand.
             assertOutline(true);
             return null;
         });
-        capture("6-nova-tentativa-zero");
+        capture("6-nova-tentativa-velocidade-indisponivel");
         onFx(() -> {
             assertOutline(false);
             return null;
