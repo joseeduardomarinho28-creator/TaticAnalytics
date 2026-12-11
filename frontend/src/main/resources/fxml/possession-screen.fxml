@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import com.taticanalytics.frontend.component.NavBar?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.layout.BorderPane?>
+<?import javafx.scene.layout.ColumnConstraints?>
+<?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.GridPane?>
+<?import javafx.scene.layout.VBox?>
+
+<ScrollPane fx:id="screenScroll" fitToWidth="true" fitToHeight="true" hbarPolicy="NEVER" prefHeight="600" prefWidth="800"
+            styleClass="app-screen, possession-screen"
+            xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+            fx:controller="com.taticanalytics.frontend.controller.PossessionScreenController">
+    <VBox alignment="TOP_CENTER">
+        <NavBar fx:id="navBar"/>
+        <VBox styleClass="report-body" spacing="16" maxWidth="1240" VBox.vgrow="ALWAYS">
+            <VBox fx:id="headerBox" styleClass="page-header, report-header" spacing="8" minHeight="-Infinity">
+                <BorderPane fx:id="header">
+                    <center>
+                        <VBox spacing="4" minWidth="0">
+                            <Label text="%possession.screen.title" styleClass="screen-title" wrapText="true"/>
+                            <Label fx:id="matchLabel" text="%match.sample" wrapText="true" minHeight="-Infinity"/>
+                        </VBox>
+                    </center>
+                    <right>
+                        <FlowPane fx:id="headerActions" hgap="8" vgap="6" alignment="CENTER_RIGHT" prefWrapLength="350"
+                                  rowValignment="CENTER" minHeight="-Infinity">
+                            <Button fx:id="sampleButton" text="%action.sample" onAction="#handleSample"
+                                    visible="false" styleClass="no-initial-focus"/>
+                        </FlowPane>
+                    </right>
+                </BorderPane>
+                <VBox fx:id="headerDetails" spacing="4"/>
+            </VBox>
+            <Label fx:id="navigationError" styleClass="error-text" wrapText="true" minHeight="-Infinity"/>
+            <GridPane fx:id="panels" hgap="16" vgap="16" VBox.vgrow="ALWAYS">
+                <columnConstraints>
+                    <ColumnConstraints fx:id="teamColumn" percentWidth="100"/>
+                    <ColumnConstraints fx:id="playerColumn" percentWidth="50"/>
+                </columnConstraints>
+                <fx:include fx:id="teamPossession" source="team-possession-panel.fxml"/>
+                <fx:include fx:id="playerPossession" source="player-possession.fxml" GridPane.rowIndex="1"/>
+            </GridPane>
+        </VBox>
+    </VBox>
+</ScrollPane>

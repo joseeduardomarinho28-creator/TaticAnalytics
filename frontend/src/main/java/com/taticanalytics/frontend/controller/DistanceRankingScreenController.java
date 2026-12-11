@@ -7,27 +7,35 @@ import java.io.IOException;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.ranking.DistanceRankingController;
 
-import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
+import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 public class DistanceRankingScreenController {
-    /** Height the screen keeps below the navigation bar before the whole window scrolls. */
-    private static final double MIN_SCREEN_HEIGHT = 360.0;
-
     private static final System.Logger LOGGER = System.getLogger(DistanceRankingScreenController.class.getName());
+    private static final PseudoClass COMPACT = PseudoClass.getPseudoClass("compact");
+    private static final PseudoClass WIDE = PseudoClass.getPseudoClass("wide");
 
     @FXML
     private ScrollPane screenScroll;
     @FXML
     private VBox screenRoot;
+    @FXML
+    private BorderPane header;
+    @FXML
+    private VBox heading;
+    @FXML
+    private FlowPane headerActions;
     @FXML
     private Label matchLabel;
     @FXML
@@ -50,11 +58,18 @@ public class DistanceRankingScreenController {
         navigationError.visibleProperty().bind(navigationError.textProperty().isNotEmpty());
         navigationError.managedProperty().bind(navigationError.visibleProperty());
         sampleButton.managedProperty().bind(sampleButton.visibleProperty());
-        distanceRanking.setMinHeight(0.0);
-        // Shorter windows give the panel their whole height, one scroll below the bar.
-        screenRoot.minHeightProperty().bind(Bindings.createDoubleBinding(
-                () -> Math.min(screenScroll.getViewportBounds().getHeight(), MIN_SCREEN_HEIGHT),
-                screenScroll.viewportBoundsProperty()));
+        distanceRankingController.placeHeader(heading, headerActions);
+        placeHeaderActions(false);
+        header.widthProperty().addListener((observable, previous, width) ->
+                header.pseudoClassStateChanged(COMPACT, width.doubleValue() < 500));
+        screenScroll.widthProperty().addListener((observable, previous, width) ->
+                screenScroll.pseudoClassStateChanged(WIDE, width.doubleValue() >= 1000));
+        screenRoot.widthProperty().addListener((observable, before, width) -> {
+            if ((before.doubleValue() >= 780) != (width.doubleValue() >= 780)) {
+                placeHeaderActions(width.doubleValue() >= 780);
+            }
+        });
+        distanceRanking.setMinHeight(180);
 
         showing = screenScroll.sceneProperty()
                 .flatMap(Scene::windowProperty)
@@ -66,6 +81,21 @@ public class DistanceRankingScreenController {
                 distanceRankingController.load();
             }
         });
+    }
+
+    private void placeHeaderActions(boolean wide) {
+        Node focus = header.getScene() == null ? null : header.getScene().getFocusOwner();
+        boolean restoreFocus = focus != null && headerActions.getChildren().contains(focus);
+        header.setRight(null);
+        header.setBottom(null);
+        if (wide) {
+            header.setRight(headerActions);
+        } else {
+            header.setBottom(headerActions);
+        }
+        if (restoreFocus) {
+            focus.requestFocus();
+        }
     }
 
     public void configure(SceneManager sceneManager, String matchId) {
