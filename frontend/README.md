@@ -237,6 +237,8 @@ A validação real cobre HTTP 400 para raio inválido, grade inválida e ID não
 
 `src/main/resources/fxml/ranking/distance-ranking.fxml` (controller `com.taticanalytics.frontend.ranking.DistanceRankingController`) é um painel reutilizável, carregado diretamente ou por `fx:include` e acessível pelo dashboard em `distance-ranking-screen.fxml` (`SceneManager.showDistanceRanking()`). Quando usado isoladamente, nada é consultado até o usuário clicar em **Carregar ranking** ou o hospedeiro chamar `load()`; pela tela do dashboard, o carregamento inicia ao exibir a tela usando o cliente da partida selecionada. Cancelar, ocultar o painel ou fechar a janela descarta a carga pendente.
 
+A distância é aproximada (o Core suaviza as posições em 0,2 s), e a interface avisa isso no cartão do jogador, na lista de jogadores e no ranking.
+
 A tabela fica dentro do `DataStateView` `rankingState`, e o controller define a ação de **Tentar novamente** em Java com `setOnRetry`:
 
 | Situação | Estado exibido |
