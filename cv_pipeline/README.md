@@ -531,6 +531,30 @@ incluem o falso positivo de `213` quadros no colete (`B#1124`), e esta comparaç
 usou o detector A sem verdade-terreno; como a TA-54 escolheu o detector C, a
 escolha do tracker deve ser revalidada com o detector C.
 
+### Fragmentação de identidades (TA-130)
+
+No diagnóstico inicial, dos 54 IDs que surgiram após o início e chegaram ao JSON,
+19 vieram de perdas de 2 a 30 quadros, 9 da borda do gramado e 8 de trocas de ID
+com sobreposição ou sem lacuna relevante. Caixas de classes diferentes sobre a
+mesma pessoa responderam por 48 dos 121 novos IDs internos e 3 dos 54 no JSON.
+
+Na comparação de configurações, `agnostic_nms=True` foi a única mudança adotada.
+Os IDs de pessoas caíram de 76 para 70 no JSON e de 142 para 92 no rastreador.
+A base adotada ainda atribuiu o time errado no quadro 1000.
+
+| Alternativa mantida fora do pipeline | Resultado no clipe e motivo |
+| --- | --- |
+| `conf015` | 70 IDs no JSON e nenhuma das 27 perdas curtas religada. |
+| `match09` | 49 IDs no JSON e 18 perdas religadas, com trocas de pessoa e 681 posições com time diferente da base. |
+| `img1920` | 61 IDs no JSON, com o árbitro principal exportado como jogador. |
+| GTA com divisão, junção ou ambas, inclusive com uniforme | A divisão elevou os IDs internos de 92 para 136. As variantes com junção fundiram pessoas diferentes. |
+| Correção por uniforme | 69 IDs no JSON. Corrigiu os choques dos quadros 493 e 1000, mas deixou trocas nos quadros 145 e 693. O limiar de cor foi ajustado no próprio clipe. |
+| `match09` + uniforme | Preservou 46 de 54 pares anotados, como `match09`, e criou uma junção entre dois jogadores de verde. |
+| C-BIoU, com e sem câmera e uniforme | A variante com câmera preservou 45 de 54 pares, ante 41 da base, mas houve novas trocas de pessoa. Com uniforme, houve junções entre colegas. |
+| Associação em metros durante ou após o rastreamento, com e sem uniforme | Durante o rastreamento, religou 19 de 27 perdas, com trocas de pessoa. Após a base, houve pelo menos três junções falsas. A correção por uniforme deixou erros nos dois casos. |
+
+A avaliação cobre um único clipe de 41,6 s. O gabarito foi anotado por uma pessoa.
+
 ## Detecção da bola e sua intermitência (TA-56)
 
 **Decisão:** a bola vem de um modelo dedicado (`football-ball-detection-v2.pt`, o mesmo
