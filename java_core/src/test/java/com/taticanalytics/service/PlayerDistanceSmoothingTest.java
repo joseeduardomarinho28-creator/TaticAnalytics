@@ -72,8 +72,17 @@ class PlayerDistanceSmoothingTest {
     }
 
     @Test
+    void repeatedIdInOneFrameStartsANewStretch() {
+        List<FrameData> frames = path(0, 1, 2);
+        frames.get(1).addEntity(new Player(7, 50, 10, 1));
+
+        // One step from 0 to 1 m, then a new stretch from 50 to 2 m. The jump between them is not added.
+        assertEquals(49.0, distance(frames), 1e-9);
+    }
+
+    @Test
     void maximumSpeedUsesObservedPositions() {
-        // The only complete window ends on a spike, so smoothing would change both of its ends.
+        // The window from frame 0 to 15 ends on a spike. Smoothed positions would give about 1.43 m/s.
         List<FrameData> frames = IntStream.rangeClosed(0, 17)
                 .mapToObj(id -> frame(id, id / 30.0, id == 15 ? 5 : 0))
                 .toList();
