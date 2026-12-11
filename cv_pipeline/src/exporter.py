@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import ConfigError, load_config
-from validate_output import validate_payload
+from validate_output import MAX_BALL_SPEED_KMH, validate_payload
 
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
@@ -106,6 +106,7 @@ class TrackingJsonExporter:
         clamp_tolerance_metres: float = DEFAULT_CLAMP_TOLERANCE_METRES,
         team_ids_zero_based: bool = False,
         expected_total_frames: int | None = None,
+        max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
     ) -> None:
         if not isinstance(video_name, str) or not video_name.strip():
             raise ExportContractError("video_name must be a non-empty string")
@@ -125,6 +126,9 @@ class TrackingJsonExporter:
             not _is_integer(expected_total_frames) or expected_total_frames < 1
         ):
             raise ExportContractError("expected_total_frames must be a positive integer")
+        normalized_ball_speed = _finite_float(max_ball_speed_kmh)
+        if normalized_ball_speed is None or normalized_ball_speed <= 0:
+            raise ExportContractError("max_ball_speed_kmh must be a positive finite number")
 
         self.video_name = video_name
         self.frame_rate = normalized_frame_rate
@@ -132,6 +136,7 @@ class TrackingJsonExporter:
         self.clamp_tolerance_metres = normalized_tolerance
         self.team_ids_zero_based = team_ids_zero_based
         self.expected_total_frames = expected_total_frames
+        self.max_ball_speed_kmh = normalized_ball_speed
         self._frames: list[dict[str, object]] = []
         self._empty_frames = 0
         self._clamped_coordinates = 0
@@ -225,7 +230,7 @@ class TrackingJsonExporter:
             },
             "frames": self._frames,
         }
-        _validate_generated_payload(payload)
+        _validate_generated_payload(payload, self.max_ball_speed_kmh)
 
         temporary_path: Path | None = None
         try:
@@ -348,6 +353,7 @@ def export_tracking_json(
     clamp_tolerance_metres: float = DEFAULT_CLAMP_TOLERANCE_METRES,
     team_ids_zero_based: bool = False,
     expected_total_frames: int | None = None,
+    max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
 ) -> ExportSummary:
     """Convenience API for exporting a complete sequence of decoded frames."""
     exporter = TrackingJsonExporter(
@@ -357,6 +363,7 @@ def export_tracking_json(
         clamp_tolerance_metres=clamp_tolerance_metres,
         team_ids_zero_based=team_ids_zero_based,
         expected_total_frames=expected_total_frames,
+        max_ball_speed_kmh=max_ball_speed_kmh,
     )
     for frame in frames:
         if not isinstance(frame, FrameObservation):
@@ -433,9 +440,9 @@ def _is_integer(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _validate_generated_payload(payload: Mapping[str, object]) -> None:
+def _validate_generated_payload(payload: Mapping[str, object], max_ball_speed_kmh: float) -> None:
     """Catch programming regressions before an invalid file replaces a valid one."""
-    report = validate_payload(payload)
+    report = validate_payload(payload, max_ball_speed_kmh=max_ball_speed_kmh)
     if report.errors:
         details = "; ".join(issue.message for issue in report.errors[:3])
         raise ExportContractError(f"Generated payload failed validation: {details}")
@@ -509,10 +516,11 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args()
     try:
+        config = load_config(args.config) if args.config else None
         if args.clamp_tolerance_metres is not None:
             margin = args.clamp_tolerance_metres
-        elif args.config:
-            margin = load_config(args.config).pitch.margin_metres
+        elif config:
+            margin = config.pitch.margin_metres
         else:
             margin = DEFAULT_CLAMP_TOLERANCE_METRES
         metadata, frames = _parse_cli_input(args.input)
@@ -524,6 +532,7 @@ def main() -> int:
             frames=frames,
             clamp_tolerance_metres=margin,
             team_ids_zero_based=args.team_ids_zero_based,
+            max_ball_speed_kmh=(config.export.max_ball_speed_kmh if config else MAX_BALL_SPEED_KMH),
         )
     except (ConfigError, ExportContractError) as error:
         print(f"ERROR: {error}")

@@ -657,7 +657,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 - Calibration computes a transform from pixel points to known pitch points. For a player, the foot point (bottom center of the box) is converted, never the box center.
 - The exporter generates `frame_id` and `timestamp` itself and refuses to write a file that fails its own validator.
-- The Python side is stricter than the Java side, for example a speed above 40 km/h between frames is an error, even for the ball. The [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) in the root README list the consequences.
+- The Python side is stricter than the Java side, for example a speed between frames above 40 km/h for a player or referee, or above 100 km/h for the ball, is an error. The [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) in the root README list the consequences.
 - Conversion from team classes `0` and `1` to team IDs `1` and `2` is not automatic. It needs the explicit option `--team-ids-zero-based`. The project has no team classifier: the option only converts IDs produced by a classifier that you provide.
 
 **Exercise:** first run the exporter and validator tests, which need no installation. From the repository root:
@@ -844,7 +844,7 @@ Each decision has the documentation section that records its reasons and costs.
 | IDs | The ball is 0, players start at 1, referees start at 1000. A player ID that reaches 1000 can collide with a referee, and the exporter aborts. An ID reused after a gap adds two tracks into one player. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | No re-identification | The contract has no rule to join tracks. If a producer that tracks objects loses one, the object gets a new ID on return, and the metrics of the two tracks stay separate. This repository does not track objects across frames yet. | [Contract](../README.md#tracking-json-v1-contract) |
 | Wrong team numbering | A team classifier may produce 0 and 1, and the contract requires 1 and 2. The conversion is explicit (`--team-ids-zero-based`). | [Format agreement](../tracking-json-v1.md#format-agreement-ta-50) |
-| Speed limits on every type | The Python validator rejects more than 40 km/h for any entity, so an ordinary pass blocks the export. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
+| Speed limits only in Python | The Python validator rejects more than 40 km/h for players and referees and more than 100 km/h for the ball (by default), so a very hard shot blocks a direct export. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Heatmap edges | A position exactly on the far edge was dropped, and a small negative value landed in column 0 because casting to `int` truncates toward zero. | [`HeatmapGrid`](../README.md#heatmapgrid) |
 | Primitive defaults | A missing number read into a primitive type becomes zero silently. Use wrapper types for input. | [DTO](../README.md#data-transfer-object-dto) |
 | Shared mutable state | An observer subscribed to a shared strategy receives events of every calculation, so the timeline mixes calculations. Pass a new observer to one call instead. | [Observing possession](../README.md#observing-possession-ta-83) |

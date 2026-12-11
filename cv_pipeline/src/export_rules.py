@@ -12,9 +12,10 @@ TA-60 segments expired visual tracks upstream, before team voting and these rule
    (tie: player). An observation turned into a player takes the track's usual team.
 2. Positions the exporter would discard as outside the field are omitted.
 3. Player tracks with fewer than ``min_player_trail_frames`` positions are omitted.
-4. Ball speed: compared only with the ball detected in the immediately previous frame.
-5. Player and referee speed: compared with the last *exported* position of the identity
-   over the elapsed time. The first reference is the earliest position that one of the
+4. Ball speed (limit ``max_ball_speed_kmh``, 100 km/h by default, TA-129): compared only
+   with the ball detected in the immediately previous frame.
+5. Player and referee speed (40 km/h): compared with the last *exported* position of the
+   identity over the elapsed time. The first reference is the earliest position that one of the
    next two observations agrees with; positions before it are omitted. When none is
    ever confirmed, the first one is the reference.
 6. The player limit applies to what rules 4 and 5 leave: the lowest confidence players
@@ -45,7 +46,7 @@ from exporter import (
     exported_position,
 )
 from models import Discard, FrameResult
-from validate_output import MAX_PLAYERS_PER_FRAME, MAX_SPEED_KMH
+from validate_output import MAX_BALL_SPEED_KMH, MAX_PLAYERS_PER_FRAME, MAX_SPEED_KMH
 
 OUTSIDE_FIELD = "outside_field"
 MISSING_TEAM = "missing_team"
@@ -73,6 +74,7 @@ class ExportRulesReport:
     ``referee_ids`` maps original referee tracker ids to exported referee ids
     starting at ``EXPORT_REFEREE_ID_BASE`` (in ``FrameResult``, their ``tracker_id``
     is dense from ``0`` so ``exporter`` offsets it into that range).
+    ``max_ball_speed_kmh`` is the ball limit applied.
     ``retyped`` counts observations whose type was changed to their track's majority.
     """
 
@@ -80,6 +82,7 @@ class ExportRulesReport:
     player_ids: Mapping[int, int]
     retyped: int = 0
     referee_ids: Mapping[int, int] = field(default_factory=dict)
+    max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH
 
     @property
     def total_omitted(self) -> int:
@@ -97,6 +100,7 @@ def apply_export_rules(
     clamp_tolerance_metres: float = DEFAULT_CLAMP_TOLERANCE_METRES,
     min_player_trail_frames: int = ExportConfig().min_player_trail_frames,
     require_player_teams: bool = False,
+    max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
 ) -> tuple[tuple[FrameResult, ...], ExportRulesReport]:
     """Filter and renumber a whole sequence.
 
@@ -104,7 +108,8 @@ def apply_export_rules(
     maps ``(frame_index, tracker_id)`` to the detector confidence and is only needed in
     frames with more players than the limit. It may be missing for a referee observation
     turned into a player, which then ranks as 0; a value that is given must be valid.
-    ``clamp_tolerance_metres`` must be the one given to the exporter. Omissions are
+    ``clamp_tolerance_metres`` and ``max_ball_speed_kmh`` must be the ones given to the
+    exporter. Omissions are
     appended to ``FrameResult.discarded`` with the original tracker id. Frames without
     reliable calibration come out empty. With ``require_player_teams``, player tracks
     without a valid team after type voting are omitted.
@@ -115,6 +120,8 @@ def apply_export_rules(
         raise ValueError("clamp_tolerance_metres must be finite and non-negative")
     if not (_is_integer(min_player_trail_frames) and min_player_trail_frames >= 1):
         raise ValueError("min_player_trail_frames must be a positive integer")
+    if not (_is_finite(max_ball_speed_kmh) and max_ball_speed_kmh > 0):
+        raise ValueError("max_ball_speed_kmh must be a positive finite number")
     frames = tuple(frames)
     original = _validated_entities(frames)
     entities, retyped = _stable_types(original)
@@ -143,7 +150,9 @@ def apply_export_rules(
         }
     points = _field_positions(frames, entities, clamp_tolerance_metres, omitted)
     _omit_short_trails(entities, points, min_player_trail_frames, omitted)
-    omitted = _filter_movement_and_limit(frames, entities, points, omitted, confidence, frame_rate)
+    omitted = _filter_movement_and_limit(
+        frames, entities, points, omitted, confidence, frame_rate, max_ball_speed_kmh
+    )
 
     player_ids: dict[int, int] = {}
     referee_tracker_ids: dict[int, int] = {}
@@ -191,6 +200,7 @@ def apply_export_rules(
         player_ids,
         retyped,
         referee_ids,
+        max_ball_speed_kmh,
     )
     return tuple(results), report
 
@@ -301,11 +311,16 @@ def _omit_short_trails(
             omitted.update(dict.fromkeys(slots, SHORT_TRAIL))
 
 
-def _reachable(start: tuple[int, _Point], end: tuple[int, _Point], frame_rate: float) -> bool:
+def _reachable(
+    start: tuple[int, _Point],
+    end: tuple[int, _Point],
+    frame_rate: float,
+    max_speed_kmh: float = MAX_SPEED_KMH,
+) -> bool:
     # Same expression as the validator, divided by the number of elapsed frames.
     (start_index, (start_x, start_y)), (end_index, (end_x, end_y)) = start, end
     distance = hypot(end_x - start_x, end_y - start_y)
-    return distance * frame_rate * 3.6 / (end_index - start_index) <= MAX_SPEED_KMH
+    return distance * frame_rate * 3.6 / (end_index - start_index) <= max_speed_kmh
 
 
 def _filter_movement_and_limit(
@@ -315,6 +330,7 @@ def _filter_movement_and_limit(
     omitted: Mapping[_Slot, str],
     confidence: Mapping[tuple[int, int], float],
     frame_rate: float,
+    max_ball_speed_kmh: float,
 ) -> dict[_Slot, str]:
     """Add the speed, start and player limit omissions to ``omitted``.
 
@@ -328,7 +344,7 @@ def _filter_movement_and_limit(
     while True:
         starts = _trail_starts(frames, entities, points, {*omitted, *ignored}, frame_rate)
         result, over = _movement_pass(
-            frames, entities, points, omitted, starts, confidence, frame_rate
+            frames, entities, points, omitted, starts, confidence, frame_rate, max_ball_speed_kmh
         )
         if over == ignored or (over in tried and over <= ignored):
             return result
@@ -344,6 +360,7 @@ def _movement_pass(
     starts: Mapping[tuple[str, int], int],
     confidence: Mapping[tuple[int, int], float],
     frame_rate: float,
+    max_ball_speed_kmh: float,
 ) -> tuple[dict[_Slot, str], set[_Slot]]:
     """One pass in frame order; also returns the positions out by the player limit."""
     result = dict(omitted)
@@ -361,7 +378,7 @@ def _movement_pass(
             now = frame.frame_index, points[slot]
             if key == _BALL:
                 adjacent = previous_ball and previous_ball[0] == frame.frame_index - 1
-                if adjacent and not _reachable(previous_ball, now, frame_rate):
+                if adjacent and not _reachable(previous_ball, now, frame_rate, max_ball_speed_kmh):
                     result[slot] = SPEED_JUMP
                 previous_ball = now
             elif position < starts.get(key, 0):

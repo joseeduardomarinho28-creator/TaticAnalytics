@@ -20,7 +20,12 @@ from export_rules import (
     PlayerIdRangeError,
     apply_export_rules,
 )
-from exporter import EXPORT_REFEREE_ID_BASE, EntityObservation, export_tracking_json
+from exporter import (
+    EXPORT_REFEREE_ID_BASE,
+    EntityObservation,
+    ExportContractError,
+    export_tracking_json,
+)
 from models import Discard, FrameResult
 from validate_output import MAX_PLAYERS_PER_FRAME, validate_file
 
@@ -59,7 +64,7 @@ class ExportRulesTest(unittest.TestCase):
         kwargs.setdefault("frame_rate", FPS)
         return apply_export_rules(frames, **kwargs)
 
-    def validate(self, frames):
+    def validate(self, frames, **limits):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "tracking.json"
             export_tracking_json(
@@ -68,8 +73,9 @@ class ExportRulesTest(unittest.TestCase):
                 frame_rate=FPS,
                 resolution=(1920, 1080),
                 frames=[frame.to_frame_observation() for frame in frames],
+                **limits,
             )
-            return validate_file(output)
+            return validate_file(output, **limits)
 
     def test_jumps_and_excess_players_pass_the_validator(self):
         frames = []
@@ -156,9 +162,39 @@ class ExportRulesTest(unittest.TestCase):
         self.assertEqual([10.0, None, 10.5], exported_x(results))
         self.assertEqual(0, report.total_omitted)
 
+    def test_ball_limit_is_100_kmh(self):
+        # At 30 fps, 0.91 m per frame is 98.3 km/h and 0.94 m is 101.5 km/h.
+        for step, kept in ((0.91, True), (0.94, False)):
+            with self.subTest(step=step):
+                results, report = self.apply(sequence([ball(10.0)], [ball(10.0 + step)]))
+
+                self.assertEqual(kept, bool(results[1].entities))
+                self.assertEqual(0 if kept else 1, report.count(SPEED_JUMP))
+                self.assertEqual([], self.validate(results).errors)
+
+    def test_players_and_referees_stay_at_40_kmh(self):
+        # 0.4 m per frame is 43.2 km/h.
+        for make in (player, referee):
+            with self.subTest(make=make.__name__):
+                results, report = self.apply(sequence([make(7, 10.0)], [make(7, 10.4)]))
+
+                self.assertEqual((), results[1].entities)
+                self.assertEqual(1, report.count(SPEED_JUMP))
+
+    def test_ball_limit_is_configurable(self):
+        frames = sequence([ball(10.0)], [ball(11.0)])  # 108 km/h
+
+        results, report = self.apply(frames, max_ball_speed_kmh=130.0)
+
+        self.assertEqual([10.0, 11.0], exported_x(results))
+        self.assertEqual(130.0, report.max_ball_speed_kmh)
+        with self.assertRaisesRegex(ExportContractError, "108.00 km/h"):
+            self.validate(results)
+        self.assertEqual([], self.validate(results, max_ball_speed_kmh=130.0).errors)
+
     def test_ball_is_compared_only_with_the_previous_frame(self):
-        # 70 km/h flight, then the ball rests at the receiver.
-        flight = [10.0 + 0.65 * n for n in range(1, 21)]
+        # 120 km/h flight, then the ball rests at the receiver.
+        flight = [10.0 + 1.0 * n for n in range(1, 21)]
         frames = sequence(*([ball(x)] for x in [10.0, *flight, *[flight[-1]] * 10]))
 
         results, report = self.apply(frames)

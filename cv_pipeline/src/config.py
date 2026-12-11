@@ -13,6 +13,8 @@ from math import ceil, isfinite
 from pathlib import Path
 from typing import Any
 
+from validate_output import MAX_BALL_SPEED_KMH
+
 
 class ConfigError(ValueError):
     """Raised when a configuration file or value is invalid."""
@@ -93,9 +95,13 @@ class PitchConfig:
 @dataclass(frozen=True, slots=True)
 class ExportConfig:
     min_player_trail_frames: int = 15  # shorter player tracks get no id (0.5 s at 30 fps)
+    max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH  # players and referees are fixed at 40
 
     def __post_init__(self) -> None:
         _check_count("export.min_player_trail_frames", self.min_player_trail_frames, 1)
+        _check_range("export.max_ball_speed_kmh", self.max_ball_speed_kmh, 0, None)
+        if self.max_ball_speed_kmh == 0:
+            raise ConfigError("export.max_ball_speed_kmh must be positive")
 
 
 @dataclass(frozen=True, slots=True)

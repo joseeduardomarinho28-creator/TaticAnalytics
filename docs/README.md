@@ -709,7 +709,7 @@ The [Python exporter](../cv_pipeline/src/exporter.py) writes files for the Java 
 
 The Java reader requires exactly one root `frames` field. A second occurrence is invalid even if both values are valid arrays. The reader deserializes and validates each frame before continuing through the document, so the diagnostic reports the first fatal error detected in that order. For example, a missing timestamp in the first frame is reported before an unexpected field in a later frame. The API returns the same generic `400 Bad Request` and logs the parser diagnostic server-side.
 
-A frame can contain up to 22 players and one ball. Coordinates are finite, in meters and within the pitch bounds. The exporter rounds them to two decimal places. The validator warns about excess precision, empty frames, and repeated positions. It rejects schema violations, a change in entity type for the same id anywhere in the file, and movement exceeding 40 km/h for an entity observed in adjacent frames.
+A frame can contain up to 22 players and one ball. Coordinates are finite, in meters and within the pitch bounds. The exporter rounds them to two decimal places. The validator warns about excess precision, empty frames, and repeated positions. It rejects schema violations, a change in entity type for the same id anywhere in the file, and movement between adjacent frames exceeding 40 km/h for a player or referee, or 100 km/h for the ball (see `--max-ball-speed-kmh`).
 
 From the repository root, validate the bundled sample with:
 
@@ -730,7 +730,7 @@ The rules apply in this order:
 | A person alternates between player and referee | One type for the whole sequence: the majority of that tracker id's observations (tie: player). A referee observation turned into a player takes the track's most frequent team. |
 | Outside the field beyond the clamp tolerance | The position is omitted and never used as a reference. |
 | Short player track | Player tracks with fewer than `export.min_player_trail_frames` positions inside the field (default 15) are omitted and get no id. Referees and the ball are not filtered. |
-| Ball faster than 40 km/h | Compared only with the ball detected in the immediately previous frame, whether or not that one was exported. Without a detection there, the position is accepted. |
+| Ball faster than `export.max_ball_speed_kmh` (default 100 km/h, TA-129) | Compared only with the ball detected in the immediately previous frame, whether or not that one was exported. Without a detection there, the position is accepted. |
 | Player or referee faster than 40 km/h | The position is omitted. Each one is compared with the last exported position of the same identity over the elapsed time, so one error does not remove the trail. |
 | Wrong first observation (players, referees) | The first reference is the earliest position that one of the next two observations agrees with; earlier ones are omitted. If none is confirmed, the first is kept. Positions out by the player limit take no part in this choice. |
 | More than 22 players in a frame | The limit applies to the players that pass the speed and start rules: the lowest confidence ones are omitted (ties: higher tracker id). Such a position is never a reference and is counted as `player_limit`, even if it also precedes the start. A referee observation turned into a player may lack a confidence, which counts as 0; an invalid value still raises `ValueError`. |
@@ -744,7 +744,7 @@ In the TA-55 BoT-SORT run on the 41.6 s clip, 59 of 331 person tracks lasted one
 
 #### Known limits
 
-- Ball flights above 40 km/h are missing from the output; the ball returns as soon as it slows down. One wrong ball detection also costs the following frame. A ball seen after a frame without detection is accepted anywhere on the field.
+- Ball flights above 100 km/h (by default) are missing from the output; the ball returns as soon as it slows down. One wrong ball detection also costs the following frame. A ball seen after a frame without detection is accepted anywhere on the field.
 - Two wrong positions that agree with each other within the first three observations of a player or referee are taken as the reference, even with a correct one between them.
 - A tracker id that moves to a distant person is omitted until the elapsed time makes the distance possible. One reused for a person of the other type is merged into the majority type.
 - Tracks that the tracker splits into pieces shorter than the threshold disappear, and a clip shorter than the threshold exports no players.
@@ -789,7 +789,7 @@ The sample was also regenerated with 30 frames and 8 players (4 per team, plus t
 - `frames: []` and omitted or `null` `entities` are accepted as an empty match or empty frame.
 - Entity `type` matching is case-insensitive (`PLAYER`, `Ball`, `Referee`).
 - A non-null `team_id` on a `ball` or `referee` is ignored rather than rejected.
-- Default Jackson numeric coercions (for example numeric strings, and string `"NaN"`/`"Infinity"` coordinates which `CoordinateSanitizer` discards per entity) remain enabled, and producer-side sequence/ID-range/22-player/40 km/h checks remain the responsibility of `validate_output.py`.
+- Default Jackson numeric coercions (for example numeric strings, and string `"NaN"`/`"Infinity"` coordinates which `CoordinateSanitizer` discards per entity) remain enabled, and producer-side sequence/ID-range/22-player/speed checks remain the responsibility of `validate_output.py`.
 
 At the end of each load, one line summarizes how many readings were checked, clamped and discarded. If more than **5%** of the readings needed correction (`COORDINATE_ALERT_RATIO`), an extra alert is logged: that rate is a sign of a systematic problem, such as a wrong camera calibration in the CV pipeline, and not of random noise. To avoid flooding the log, only the first 10 discards are logged one by one; the rest are only counted in the summary.
 

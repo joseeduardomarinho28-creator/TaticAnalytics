@@ -148,6 +148,7 @@ class PipelineSummary:
                 "omitted": {k: dict(v) for k, v in self.export_rules.omitted.items()},
                 "total_omitted": self.export_rules.total_omitted,
                 "retyped": self.export_rules.retyped,
+                "max_ball_speed_kmh": self.export_rules.max_ball_speed_kmh,
                 "exported_player_ids": len(self.export_rules.player_ids),
                 "exported_referee_ids": len(self.export_rules.referee_ids),
             },
@@ -731,6 +732,7 @@ def run_pipeline(
         clamp_tolerance_metres=effective_margin,
         min_player_trail_frames=effective_min_trail,
         require_player_teams=True,
+        max_ball_speed_kmh=cfg.export.max_ball_speed_kmh,
     )
     ball_frames = sum(
         any(entity.entity_type == "ball" for entity in frame.entities) for frame in ruled_frames
@@ -749,8 +751,11 @@ def run_pipeline(
         frames=(frame.to_frame_observation() for frame in ruled_frames),
         clamp_tolerance_metres=effective_margin,
         expected_total_frames=len(ruled_frames),
+        max_ball_speed_kmh=cfg.export.max_ball_speed_kmh,
     )
-    validation: ValidationReport = validate_file(out_path)
+    validation: ValidationReport = validate_file(
+        out_path, max_ball_speed_kmh=cfg.export.max_ball_speed_kmh
+    )
     if not validation.is_valid:
         details = "; ".join(issue.format() for issue in validation.errors[:5])
         raise ExportContractError(f"Exported JSON failed contract validation: {details}")

@@ -1480,7 +1480,10 @@ python src/validate_output.py output/tracking.json
 It checks the exact schema, time sequence, ids (keeping v1 backwards compatibility
 with referee ids `>= 1000` while rejecting any id used with more than one entity
 type anywhere in the file), teams, field bounds, coordinate
-precision, maximum player and ball counts, physically implausible movement,
+precision, maximum player and ball counts, physically implausible movement
+(above 40 km/h for players and referees, 100 km/h for the ball; for a file exported
+with another `export.max_ball_speed_kmh`, pass the same value in
+`--max-ball-speed-kmh`),
 repeated positions and empty-frame percentage. Errors produce exit code `1`;
 warnings are reported but keep exit code `0`, making the command suitable for
 automation.
@@ -1514,9 +1517,10 @@ Na ordem em que são aplicadas:
 - Trilha de jogador com menos de `export.min_player_trail_frames` posições (padrão
   15) é omitida e não gasta id. Passe `config.export.min_player_trail_frames` em
   `min_player_trail_frames` para usar o valor do arquivo.
-- Bola: o limite de 40 km/h compara só com a bola detectada no quadro
-  imediatamente anterior, exportada ou não.
-- Jogadores e árbitros: o limite compara com a última posição exportada,
+- Bola: o limite (`export.max_ball_speed_kmh`, padrão 100 km/h, TA-129) compara só
+  com a bola detectada no quadro imediatamente anterior, exportada ou não. Passe o
+  mesmo valor em `max_ball_speed_kmh` ao `exporter` e ao validador.
+- Jogadores e árbitros: o limite de 40 km/h compara com a última posição exportada,
   considerando o tempo decorrido. Se a primeira observação for o erro, a
   referência começa na primeira confirmada por uma das duas seguintes.
 - Com mais de 22 jogadores que passam nos limites acima, saem os de menor
@@ -1533,8 +1537,8 @@ Na ordem em que são aplicadas:
   tipo) e registra `player_ids` (`1..999_999`) e `referee_ids` (`1_000_000+`);
   cada quadro lista as omissões em `discarded`.
 
-Limitações: voos de bola acima de 40 km/h não aparecem; um falso positivo de bola
-custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e,
+Limitações: voos de bola acima do limite (100 km/h por padrão) não aparecem; um
+falso positivo de bola custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e,
 embora a faixa ampliada pela TA-125 (`1..999_999` para jogadores, `1_000_000+`
 para árbitros) comporte uma partida inteira de 90 minutos sem `PlayerIdRangeError`,
 trilhas quebradas continuam separadas (sem união de trilhas nesta etapa). Use no
@@ -1965,7 +1969,7 @@ Ao integrar `TeamClassifier` na geração do `tracking.json`:
 
 ## Resultados ponta a ponta e padrão de modelos (TA-63)
 
-O pipeline ponta a ponta foi executado no Kaggle (GPU T4 x2) sobre o clipe oficial `teste_partida.mp4` (1.248 quadros, 30 fps, 41,6 s) em duas configurações, ambas aprovadas no `validate_output.py` e no Java Core com as regras vigentes (limite de velocidade de **40 km/h**, posse com raio de 2,0 m, confirmação de 0,3 s e tolerância de ausência de 0,2 s):
+O pipeline ponta a ponta foi executado no Kaggle (GPU T4 x2) sobre o clipe oficial `teste_partida.mp4` (1.248 quadros, 30 fps, 41,6 s) em duas configurações, ambas aprovadas no `validate_output.py` e no Java Core com as regras da época (limite de velocidade de **40 km/h** também para a bola, posse com raio de 2,0 m, confirmação de 0,3 s e tolerância de ausência de 0,2 s):
 
 > Os números abaixo foram medidos antes da regra de ausência e oclusão da TA-60 (#189) e não foram medidos de novo com o código atual.
 
@@ -1975,9 +1979,45 @@ O pipeline ponta a ponta foi executado no Kaggle (GPU T4 x2) sobre o clipe ofici
 | **B (baseline)** | `yolo26n.pt` | 3,37% | 0,000 s | Aprovada (`validate_output.py` + Java Core) |
 
 - **Padrão confirmado:** a configuração **A (`football v9` + `bola v2`)** é o padrão do pipeline de CV.
-- **Limite de velocidade da bola (40 km/h mantido):** o replay dos lotes reais de A mostrou que 40 km/h descartou 229 quadros de bola por velocidade (`speed_jump`), enquanto 100 km/h recuperou 134 quadros (908 quadros com bola; posse de 11,732 s), com 24/24 acertos em amostra estratificada visual. Ainda assim, **40 km/h permanece como limite vigente** até a conclusão da [TA-129](https://linear.app/taticanalytics/issue/TA-129/auditar-falsos-positivos-da-bola-e-revisar-limite-de-velocidade-100), que auditará falsos positivos fora dos 134 quadros recuperados e os trechos de posse nova antes de alterar exportador e validador.
+- **Limite de velocidade da bola:** passou de 40 para 100 km/h na TA-129 (abaixo).
 
+### Limite de velocidade da bola: 100 km/h (TA-129)
 
+Só a bola mudou; jogadores e árbitros continuam em 40 km/h. O valor fica em
+`export.max_ball_speed_kmh`. A regra roda na exportação, sobre todos os quadros,
+inclusive os lidos de lotes com `--resume`: retomar não mistura limites, e o valor
+aplicado aparece em `export_rules.max_ball_speed_kmh` do resumo. O Java Core não
+tem limite de velocidade e carrega a bola acima de 40 km/h como qualquer outra.
+
+Reaplicação aos lotes de dois clipes (a 40 km/h o JSON reproduz o original):
+
+| | `teste_partida` (1.248 quadros) | Noruega x França (1.767 quadros) |
+| --- | --- | --- |
+| Quadros com bola, 40 → 100 km/h | 774 (62,0%) → 908 (72,8%) | 1.115 (63,1%) → 1.288 (72,9%) |
+| Posse atribuída (Java Core) | 10,17 s → 11,53 s | 13,07 s → 13,76 s |
+| Parcela do time 1 | 60,7% → 58,9% | 61,8% → 63,5% |
+| Trocas de time | 4 → 4 | 3 → 3 |
+| Falsos nas posições mantidas a 40 (amostra) | 12/150 = 8,0% | 31/150 = 20,7% |
+| Falsos entre 40 e 70 km/h | 2/105 | 0/144 |
+| Falsos entre 70 e 100 km/h | 1/29 | 0/29 |
+| Falsos entre 100 e 130 km/h (continuam fora) | 3/14 | 0/9 |
+
+"Falso" é uma posição que não é a bola. A 70 km/h o ganho em bola verdadeira seria
+menor que 90% do ganho a 130 km/h; a 100 km/h ele é de 10,4 e 9,8 pontos
+percentuais de quadros.
+
+Limites da auditoria:
+
+- só dois clipes, cerca de 100 s no total;
+- um único avaliador, por inspeção visual, sem segunda conferência, e a bola tem
+  poucos pixels;
+- no jogo 1 (`teste_partida`) o resultado não é de uma avaliação cega: a primeira
+  passada errou chuteiras, e a revisão desses casos foi feita já sabendo o grupo de
+  cada um.
+
+O limite maior não remove os falsos que já passavam a 40 km/h: no clipe Noruega x
+França, 218 posições exportadas são objetos parados (bola reserva e marcas no
+gramado), tanto a 40 quanto a 100 km/h.
 
 ## Ausência e oclusão — TA-60
 

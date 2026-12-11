@@ -657,7 +657,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 - A calibração calcula uma transformação de pontos em pixels para pontos conhecidos do campo. Para um jogador, converte-se o ponto dos pés (o centro da base da caixa), nunca o centro da caixa.
 - O exportador gera `frame_id` e `timestamp` por conta própria e se recusa a gravar um arquivo que não passe no próprio validador.
-- O lado Python é mais rigoroso que o lado Java: por exemplo, uma velocidade acima de 40 km/h entre frames é um erro, até para a bola. As [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) no README da raiz listam as consequências.
+- O lado Python é mais rigoroso que o lado Java: por exemplo, uma velocidade entre frames acima de 40 km/h para jogador ou árbitro, ou acima de 100 km/h para a bola, é um erro. As [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) no README da raiz listam as consequências.
 - A conversão das classes de time `0` e `1` para os IDs de time `1` e `2` não é automática. Ela exige a opção explícita `--team-ids-zero-based`. O projeto não tem um classificador de times: a opção só converte IDs produzidos por um classificador que você fornece.
 
 **Exercício:** primeiro, execute os testes do exportador e do validador, que não precisam de instalação. A partir da raiz do repositório:
@@ -844,7 +844,7 @@ Cada decisão tem a seção da documentação que registra os motivos e os custo
 | IDs | A bola é 0, os jogadores começam em 1, os árbitros começam em 1000. Um ID de jogador que chegue a 1000 pode colidir com um árbitro, e o exportador aborta. Um ID reutilizado depois de uma lacuna junta duas trilhas em um só jogador. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Sem reidentificação | O contrato não tem regra para unir trilhas. Se um produtor que rastreia objetos perde um deles, o objeto recebe um novo ID quando volta, e as métricas das duas trilhas ficam separadas. Este repositório ainda não rastreia objetos entre frames. | [Contract](../README.md#tracking-json-v1-contract) |
 | Numeração errada dos times | Um classificador de times pode produzir 0 e 1, e o contrato exige 1 e 2. A conversão é explícita (`--team-ids-zero-based`). | [Format agreement](../tracking-json-v1.md#format-agreement-ta-50) |
-| Limites de velocidade em todos os tipos | O validador em Python rejeita mais de 40 km/h para qualquer entidade, então um passe comum bloqueia a exportação. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
+| Limites de velocidade só no Python | O validador em Python rejeita mais de 40 km/h para jogadores e árbitros e mais de 100 km/h para a bola (por padrão), então um chute muito forte bloqueia uma exportação direta. | [Open gaps](../tracking-json-v1.md#open-gaps-in-the-v1-agreement-ta-50) |
 | Bordas do heatmap | Uma posição exatamente na borda oposta era descartada, e um valor negativo pequeno caía na coluna 0 porque o cast para `int` trunca em direção a zero. | [`HeatmapGrid`](../README.md#heatmapgrid) |
 | Valores padrão de tipos primitivos | Um número ausente lido em um tipo primitivo vira zero em silêncio. Use tipos wrapper na entrada. | [DTO](../README.md#data-transfer-object-dto) |
 | Estado mutável compartilhado | Um observer inscrito em uma strategy compartilhada recebe os eventos de todos os cálculos, então a linha do tempo mistura cálculos. Passe um observer novo a uma única chamada. | [Observing possession](../README.md#observing-possession-ta-83) |

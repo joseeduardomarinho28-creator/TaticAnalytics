@@ -3,7 +3,7 @@
   "tracking": {"max_lost_seconds": 2.0, "min_confirmed_frames": 3},
   "pitch": {"margin_metres": 1.0, "max_rmse_metres": 1.0, "min_inliers": 4},
   "weights": {"person": "football-player-detection-v9.pt", "ball": "football-ball-detection-v2.pt"},
-  "export": {"min_player_trail_frames": 15},
+  "export": {"min_player_trail_frames": 15, "max_ball_speed_kmh": 100.0},
   "team": {
     "crop_top_ratio": 0.2,
     "crop_bottom_ratio": 0.5,
