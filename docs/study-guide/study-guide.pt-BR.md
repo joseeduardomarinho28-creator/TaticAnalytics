@@ -206,7 +206,7 @@ curl.exe http://127.0.0.1:18081/api/v1/analytics/player/7/stats
 
 Mantenha o terminal A aberto para as próximas etapas. Encerre-o com Ctrl+C no fim da [Etapa 8](#etapa-8-envios-concorrência-e-partidas-congeladas), ou antes, se uma etapa pedir que você o reinicie.
 
-**Ponto de verificação:** `mvn test` termina com `BUILD SUCCESS`, e a requisição devolve um objeto JSON com `totalDistance` (metros), `maxSpeed` (m/s) e `maxSpeedKmh`, as propriedades de [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Para o jogador 7 do exemplo, `totalDistance` é cerca de `2.118139`.
+**Ponto de verificação:** `mvn test` termina com `BUILD SUCCESS`, e a requisição devolve um objeto JSON com `totalDistance` (metros), `maxSpeed` (m/s) e `maxSpeedKmh`, as propriedades de [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Para o jogador 7 do exemplo, `totalDistance` é cerca de `1.993929`.
 
 ### Etapa 1: O contrato do Tracking JSON v1
 
@@ -356,7 +356,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 
 **Observe:**
 
-- A distância é a soma dos passos em linha reta entre frames consecutivos. Um passo só conta se os IDs dos frames forem consecutivos, os dois frames estiverem `IN_PLAY` e o jogador estiver nos dois.
+- A distância é a soma dos passos em linha reta entre frames consecutivos. Um passo só conta se os IDs dos frames forem consecutivos, os dois frames estiverem `IN_PLAY` e o jogador estiver nos dois. A distância é aproximada: antes de somar os passos, cada posição vira a média com as vizinhas até 0,1 s antes e depois, para reduzir o ruído do rastreamento. Essa suavização não atravessa lacunas nem paradas, e a velocidade não a usa.
 - Para cada frame inicial, a janela de velocidade termina no primeiro frame que atinge 0,5 s, com tolerância de 1 ms para o arredondamento dos timestamps. O jogador precisa estar presente em todos os frames da janela, que devem ter IDs consecutivos e estar `IN_PLAY`. Divida o deslocamento em linha reta entre os extremos pelo tempo efetivamente decorrido. A velocidade máxima é o maior desses valores e fica `null` se nenhuma janela atender à regra.
 - A correspondência usa `instanceof Player`, então um árbitro ou a bola com o mesmo ID nunca é contado como jogador ([entity matching](../README.md#entity-matching-ta-107)).
 
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-O `totalDistance` esperado é cerca de `2.001042`, contra `2.118139` do exemplo completo. A diferença, cerca de `0.117097` m, é a soma dos dois passos removidos. A lacuna interrompe as janelas de 0,5 s e reduz `maxSpeed` de cerca de 2,705 para 0,715 m/s. O caso de teste existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne`, em [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java), confere o outro lado da regra: um ID de frame ausente.
+O `totalDistance` esperado é cerca de `1.923502`, contra `1.993929` do exemplo completo. A diferença, cerca de `0.070427` m, vem dos dois passos removidos e da suavização, que agora para na lacuna. A lacuna interrompe as janelas de 0,5 s e reduz `maxSpeed` de cerca de 2,705 para 0,715 m/s. O caso de teste existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne`, em [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java), confere o outro lado da regra: um ID de frame ausente.
 
 **Ponto de verificação:**
 

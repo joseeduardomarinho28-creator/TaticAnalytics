@@ -58,6 +58,25 @@ class DistanceRankingTest {
     }
 
     @Test
+    void showsWholeMeters() {
+        assertEquals("111 m", RankingText.meters(110.5));
+        assertEquals("110 m", RankingText.meters(110.49));
+        assertEquals("1.000 m", RankingText.meters(999.5));
+        assertEquals("12.346 m", RankingText.meters(12345.6));
+        assertEquals("0 m", RankingText.meters(0.4));
+    }
+
+    @Test
+    void ordersByTheFullValueWhenShownDistancesMatch() {
+        List<RankingEntry> ranked = DistanceRanking.rank(List.of(
+                RankingEntry.measured(player(1), 110.6), RankingEntry.measured(player(2), 111.4)));
+
+        assertEquals(List.of("111 m", "111 m"), ranked.stream().map(RankingText::distance).toList());
+        assertEquals(List.of(2, 1), ranked.stream().map(RankingEntry::playerId).toList());
+        assertEquals(List.of("1º", "2º"), ranked.stream().map(RankingText::position).toList());
+    }
+
+    @Test
     void formatsRowsInPortuguese() {
         RankingEntry measured = RankingEntry.measured(player(10), 1234.567).withPosition(1);
         RankingEntry zero = RankingEntry.unconfirmedZero(player(11));
@@ -66,11 +85,11 @@ class DistanceRankingTest {
         RankingEntry failed = RankingEntry.loadFailed(player(13));
 
         assertEquals("1º", RankingText.position(measured));
-        assertEquals("1.234,57 m", RankingText.distance(measured));
+        assertEquals("1.235 m", RankingText.distance(measured));
         assertEquals(text("teamPossession.team2"), RankingText.team(measured));
         assertEquals(text("ranking.status.measured"), RankingText.status(measured));
         assertEquals(text("value.unavailable"), RankingText.position(zero));
-        assertEquals("0,00 m", RankingText.distance(zero));
+        assertEquals("0 m", RankingText.distance(zero));
         assertEquals(text("ranking.status.unconfirmedZero"), RankingText.status(zero));
         assertEquals(text("value.unavailable"), RankingText.position(insufficient));
         assertEquals(text("value.unavailable"), RankingText.distance(insufficient));

@@ -594,7 +594,7 @@ analytics.calculatePossessionTimePerPlayer(frames, MatchConstants.BALL_CONTROL_R
 
 | Method | Returns | Description |
 | --- | --- | --- |
-| `getTotalDistance()` | `double` | Total distance covered by the player. |
+| `getTotalDistance()` | `double` | Approximate distance covered by the player, in meters. See [Distance](#distance). |
 | `getMaxSpeed()` | `Double` | Maximum speed over a 0.5 s window in m/s, or `null` if unavailable. |
 | `getMaxSpeedKmh()` | `Double` | Maximum speed over a 0.5 s window in km/h, or `null` if unavailable. |
 
@@ -896,11 +896,11 @@ The file has one line per player, ordered by id, with decimal numbers written wi
 
 ```csv
 playerId,teamId,totalDistance,maxSpeed
-1,1,3.16539209179255,2.922054072052743
-2,1,2.390072848187561,2.7963547700533264
+1,1,2.901204131732961,2.922054072052743
+2,1,2.2129528019386364,2.7963547700533264
 ```
 
-Distance is in meters and max speed in m/s. An empty `maxSpeed` cell means no complete 0.5 s window was available. If the file cannot be written, `Main` prints a clear message to the error stream and exits with code `1`. The `java_core/output/` folder is ignored by Git.
+Distance is approximate, in meters, and max speed is in m/s. An empty `maxSpeed` cell means no complete 0.5 s window was available. If the file cannot be written, `Main` prints a clear message to the error stream and exits with code `1`. The `java_core/output/` folder is ignored by Git.
 
 **Run the REST API (local loopback):**
 
@@ -949,7 +949,14 @@ The [GitHub Actions workflow](../.github/workflows/test.yml) runs Maven tests on
 
 ### Distance
 
-Distance covered is the sum of the Euclidean distances between the player's positions in consecutive frames.
+Distance covered is the sum of the Euclidean distances between the player's smoothed positions in consecutive frames. It is an approximation (TA-133).
+
+Tracked positions tremble from frame to frame, and adding every tremble inflates the total. Before adding the steps, each position is replaced by the centered moving average of the observations within 0.1 s before and after it (7 frames at 30 fps), with a 1 ms tolerance for rounded timestamps.
+
+- **Stretches.** Smoothing runs separately on each uninterrupted run of consecutive `IN_PLAY` frame IDs containing the player. It never crosses a gap or a stoppage.
+- **Edges.** The window shrinks equally on both sides near the start and end of a stretch, so the first and last positions stay as observed. It also stops at timestamps that do not increase.
+- **Scope.** Only distance uses smoothed positions. Maximum speed, possession, and heatmaps use the observed positions.
+- **Limits.** Smoothing also cuts real curves, and movement during gaps is not counted. No correction factor is applied.
 
 ### Speed
 

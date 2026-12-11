@@ -30,6 +30,7 @@ public class PlayerStats {
     // OOP CONCEPT: Getters (Read-Only Access)
     // Because there are no Setter methods in this class, the outside world can 
     // only read the data, reinforcing the object's immutability.
+    /** Approximate distance in meters: positions are smoothed to reduce tracking noise (TA-133). */
     public double getTotalDistance() {
         return this.totalDistance;
     }

@@ -206,7 +206,7 @@ curl.exe http://127.0.0.1:18081/api/v1/analytics/player/7/stats
 
 Lascia aperto il terminale A per le tappe successive. Ferma l'API con Ctrl+C alla fine della [Tappa 8](#tappa-8--caricamenti-concorrenza-e-partite-congelate), oppure prima se una tappa ti chiede di riavviarla.
 
-**Verifica.** `mvn test` termina con `BUILD SUCCESS` e la richiesta restituisce un oggetto JSON con `totalDistance` (metri), `maxSpeed` (m/s) e `maxSpeedKmh`, i campi di [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Per il giocatore 7 dell'esempio, `totalDistance` vale circa `2.118139`.
+**Verifica.** `mvn test` termina con `BUILD SUCCESS` e la richiesta restituisce un oggetto JSON con `totalDistance` (metri), `maxSpeed` (m/s) e `maxSpeedKmh`, i campi di [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Per il giocatore 7 dell'esempio, `totalDistance` vale circa `1.993929`.
 
 ### Tappa 1 — Il contratto JSON di tracciamento v1
 
@@ -356,7 +356,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 
 **Osserva.**
 
-- La distanza è la somma dei tratti rettilinei tra fotogrammi consecutivi. Un tratto conta solo se gli identificativi dei fotogrammi sono consecutivi, entrambi i fotogrammi sono `IN_PLAY` e il giocatore compare in entrambi.
+- La distanza è la somma dei tratti rettilinei tra fotogrammi consecutivi. Un tratto conta solo se gli identificativi dei fotogrammi sono consecutivi, entrambi i fotogrammi sono `IN_PLAY` e il giocatore compare in entrambi. La distanza è approssimata: prima di sommare i tratti, ogni posizione viene mediata con quelle vicine fino a 0,1 s prima e dopo, per ridurre il rumore del tracciamento. Questo smussamento non attraversa lacune né interruzioni di gioco, e la velocità non lo usa.
 - Per ogni fotogramma iniziale, la finestra di velocità termina al primo fotogramma che raggiunge 0,5 s, con una tolleranza di 1 ms per l’arrotondamento dei riferimenti temporali. Il giocatore deve comparire in tutti i fotogrammi della finestra, che devono avere identificativi consecutivi ed essere `IN_PLAY`. Dividi lo spostamento in linea retta tra gli estremi per il tempo effettivamente trascorso. La velocità massima è il maggiore di questi valori e vale `null` se nessuna finestra soddisfa le condizioni.
 - L'abbinamento usa `instanceof Player`. Un arbitro o la palla con lo stesso identificativo non vengono mai conteggiati come giocatori ([abbinamento delle entità](../README.md#entity-matching-ta-107)).
 
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-Il valore atteso di `totalDistance` è circa `2.001042`, a fronte di `2.118139` per l'esempio completo. La differenza, circa `0.117097` m, è la somma dei due tratti rimossi. La lacuna interrompe le finestre di 0,5 s e riduce `maxSpeed` da circa 2,705 a 0,715 m/s. Il caso di test `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) copre l'altro caso previsto dalla regola, quello in cui manca l'identificativo di un fotogramma.
+Il valore atteso di `totalDistance` è circa `1.923502`, a fronte di `1.993929` per l'esempio completo. La differenza, circa `0.070427` m, dipende dai due tratti rimossi e dallo smussamento, che ora si ferma alla lacuna. La lacuna interrompe le finestre di 0,5 s e riduce `maxSpeed` da circa 2,705 a 0,715 m/s. Il caso di test `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) copre l'altro caso previsto dalla regola, quello in cui manca l'identificativo di un fotogramma.
 
 **Verifica.**
 

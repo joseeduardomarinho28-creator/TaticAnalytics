@@ -41,7 +41,7 @@ The app starts its local analytics server and opens the sample match. Choose **A
 - The ball was missing from much of the footage tested, leaving gaps in possession estimates.
 - Player identities can fragment when players are occluded or leave the camera view. One player can appear under several tracking IDs, splitting their metrics. [Tracking fragmentation findings](cv_pipeline/README.md#fragmentação-de-identidades-ta-130)
 - Team classification relies on kit colour, so goalkeepers, who wear a different colour, can be assigned to the wrong team. A referee can also be classified as a player of one of the teams. Their positions then count towards that team's figures.
-- Distance is approximate. Frame-to-frame jitter in estimated positions can inflate it, while missed observations leave parts of a player's movement unmeasured.
+- Distance is approximate. Positions are smoothed over 0.2 s, but jitter in the estimates can still inflate it, while missed observations leave parts of a player's movement unmeasured.
 - Pitch calibration depends on manually clicked landmarks. Camera movement and inaccurate clicks can affect the projected positions. [Camera-motion validation](docs/camera-motion-ta109.md)
 - Only what the camera sees is measured. Players outside the frame are not tracked, so per-player and team totals are partial.
 - Stoppages are not detected: the pipeline treats every frame as ball in play.

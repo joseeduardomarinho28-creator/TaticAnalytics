@@ -300,7 +300,7 @@ class MatchDashboardViewIT {
             return null;
         });
         await("uploaded stats and heatmap", () ->
-                "1,50 m".equals(labelText("#distanceValue")) && "0,5 s".equals(labelText("#heatmapMaximum"))
+                "2 m".equals(labelText("#distanceValue")) && "0,5 s".equals(labelText("#heatmapMaximum"))
                         && heatmap().getState() == DataStateView.State.CONTENT);
 
         fire("#navHome");
@@ -339,7 +339,7 @@ class MatchDashboardViewIT {
             assertNull(sampleMatch.getAccessibleHelp());
             return null;
         });
-        System.out.println(matchLabel + " | jogador 81 | 1,5 m | mapa 0,5 s | HTTP 404 após expulsão | amostra restaurada");
+        System.out.println(matchLabel + " | jogador 81 | 2 m | mapa 0,5 s | HTTP 404 após expulsão | amostra restaurada");
     }
 
     private MatchUploadController openUpload(SceneManager scenes, Path file) throws IOException {

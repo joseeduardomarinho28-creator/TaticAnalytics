@@ -206,7 +206,7 @@ curl.exe http://127.0.0.1:18081/api/v1/analytics/player/7/stats
 
 Lass Terminal A für die nächsten Schritte geöffnet. Beende die API in Terminal A mit Strg+C am Ende von [Schritt 8](#schritt-8-uploads-nebenläufigkeit-und-eingefrorene-partien) oder früher, wenn ein Schritt dich auffordert, neu zu starten.
 
-**Kontrollpunkt:** `mvn test` endet mit `BUILD SUCCESS`, und die Anfrage liefert ein JSON-Objekt mit `totalDistance` (Meter), `maxSpeed` (m/s) und `maxSpeedKmh`, den Feldern von [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Für Spieler 7 der Beispielpartie ist `totalDistance` ungefähr `2.118139`.
+**Kontrollpunkt:** `mvn test` endet mit `BUILD SUCCESS`, und die Anfrage liefert ein JSON-Objekt mit `totalDistance` (Meter), `maxSpeed` (m/s) und `maxSpeedKmh`, den Feldern von [`PlayerStats`](../../java_core/src/main/java/com/taticanalytics/model/PlayerStats.java). Für Spieler 7 der Beispielpartie ist `totalDistance` ungefähr `1.993929`.
 
 ### Schritt 1: Der Vertrag des Tracking-JSON v1
 
@@ -356,7 +356,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 
 **Beobachte:**
 
-- Die Distanz ist die Summe der geradlinigen Teilstrecken zwischen aufeinanderfolgenden Frames. Eine Teilstrecke zählt nur, wenn die Frame-IDs aufeinanderfolgen, beide Frames `IN_PLAY` sind und der Spieler in beiden vorkommt.
+- Die Distanz ist die Summe der geradlinigen Teilstrecken zwischen aufeinanderfolgenden Frames. Eine Teilstrecke zählt nur, wenn die Frame-IDs aufeinanderfolgen, beide Frames `IN_PLAY` sind und der Spieler in beiden vorkommt. Die Distanz ist ein Näherungswert: Vor dem Addieren wird jede Position mit den Nachbarpositionen bis 0,1 s davor und danach gemittelt, um das Rauschen des Trackings zu verringern. Diese Glättung überschreitet weder eine Lücke noch eine Spielunterbrechung, und die Geschwindigkeit verwendet sie nicht.
 - Für jeden Startframe endet das Geschwindigkeitsfenster beim ersten Frame, der 0,5 s erreicht. Für gerundete Zeitstempel gilt eine Toleranz von 1 ms. Der Spieler muss in jedem Frame des Fensters vorkommen, die Frame-IDs müssen aufeinanderfolgen und alle Frames müssen `IN_PLAY` sein. Teile den geradlinigen Abstand zwischen Start- und Endposition durch die tatsächlich verstrichene Zeit. Die Höchstgeschwindigkeit ist der größte dieser Werte und bleibt `null`, wenn kein Fenster die Bedingungen erfüllt.
 - Der Abgleich verwendet `instanceof Player`, sodass ein Schiedsrichter oder der Ball mit derselben ID nie als Spieler gezählt wird ([entity matching](../README.md#entity-matching-ta-107)).
 
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-Die erwartete `totalDistance` beträgt ungefähr `2.001042`, verglichen mit `2.118139` für die vollständige Beispielpartie. Die Differenz von etwa `0.117097` m ist die Summe der beiden entfernten Teilstrecken. Durch die Lücke sinkt `maxSpeed` von etwa 2,705 auf 0,715 m/s, weil die Halbsekundenfenster an der Lücke enden. Der vorhandene Testfall `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) prüft die andere Seite der Regel: eine fehlende Frame-ID.
+Die erwartete `totalDistance` beträgt ungefähr `1.923502`, verglichen mit `1.993929` für die vollständige Beispielpartie. Die Differenz von etwa `0.070427` m entsteht durch die beiden entfernten Teilstrecken und durch die Glättung, die jetzt an der Lücke endet. Durch die Lücke sinkt `maxSpeed` von etwa 2,705 auf 0,715 m/s, weil die Halbsekundenfenster an der Lücke enden. Der vorhandene Testfall `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) prüft die andere Seite der Regel: eine fehlende Frame-ID.
 
 **Kontrollpunkt:**
 

@@ -15,6 +15,7 @@
             </VBox>
             <VBox fx:id="speedCard" spacing="4.0" minWidth="0" minHeight="-Infinity" styleClass="stat-card">
                 <Label fx:id="speedValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
+                <Label text="%stats.speed.window" wrapText="true" minHeight="-Infinity" styleClass="stat-note"/>
             </VBox>
         </CardRow>
         <Label fx:id="statsNote" wrapText="true" textAlignment="CENTER" minHeight="-Infinity" styleClass="stat-note"/>

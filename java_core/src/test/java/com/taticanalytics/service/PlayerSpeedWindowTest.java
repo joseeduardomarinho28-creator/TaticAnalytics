@@ -51,7 +51,7 @@ class PlayerSpeedWindowTest {
     }
 
     @Test
-    void interiorTrackingJitterAffectsDistanceButNotTheOnlyCompleteWindow() {
+    void interiorTrackingJitterIsSmoothedInDistanceAndOutsideTheOnlyCompleteWindow() {
         PlayerStats stats = stats(List.of(
                 frame(1, 0, 10),
                 frame(2, 0.1, 10),
@@ -62,7 +62,8 @@ class PlayerSpeedWindowTest {
 
         assertEquals(0.0, stats.getMaxSpeed(), 1e-9);
         assertEquals(0.0, stats.getMaxSpeedKmh(), 1e-9);
-        assertEquals(8.0, stats.getTotalDistance(), 1e-9);
+        // Smoothed x: 10, 34/3, 34/3, 34/3, 10, 10. The raw steps would add 8 m.
+        assertEquals(8.0 / 3, stats.getTotalDistance(), 1e-9);
     }
 
     @Test
