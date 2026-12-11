@@ -896,8 +896,8 @@ The file has one line per player, ordered by id, with decimal numbers written wi
 
 ```csv
 playerId,teamId,totalDistance,maxSpeed
-1,1,3.16539209179255,2.922054072052743
-2,1,2.390072848187561,2.7963547700533264
+1,1,2.901204131732961,2.922054072052743
+2,1,2.2129528019386364,2.7963547700533264
 ```
 
 Distance is approximate, in meters, and max speed is in m/s. An empty `maxSpeed` cell means no complete 0.5 s window was available. If the file cannot be written, `Main` prints a clear message to the error stream and exits with code `1`. The `java_core/output/` folder is ignored by Git.
