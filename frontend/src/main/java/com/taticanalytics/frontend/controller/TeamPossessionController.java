@@ -17,6 +17,7 @@ import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanExpression;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
+import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -61,6 +62,7 @@ public class TeamPossessionController {
     private static final String BAR_LEFT_CLASS = "bar-segment-left";
     private static final String BAR_RIGHT_CLASS = "bar-segment-right";
     private static final String BAR_FULL_CLASS = "bar-segment-full";
+    private static final PseudoClass WIDE = PseudoClass.getPseudoClass("wide");
 
     private static final String IDLE_MESSAGE = text("teamPossession.idle");
     private static final String LOADING_MESSAGE = text("teamPossession.loading");
@@ -126,6 +128,8 @@ public class TeamPossessionController {
 
     @FXML
     private void initialize() {
+        rootPane.widthProperty().addListener((observable, previous, width) ->
+                rootPane.pseudoClassStateChanged(WIDE, width.doubleValue() >= 460));
         Node comparison = possessionState.getContent();
         comparison.managedProperty().bind(comparison.visibleProperty());
         ObservableValue<Boolean> windowShowing = rootPane.sceneProperty()

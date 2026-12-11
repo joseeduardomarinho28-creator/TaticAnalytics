@@ -35,6 +35,7 @@ import com.taticanalytics.frontend.model.TrackedEntitySummary;
 import com.taticanalytics.frontend.ranking.RankingEntry;
 
 import javafx.application.Platform;
+import javafx.event.Event;
 import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -42,7 +43,11 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableView;
+import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.text.Text;
 import javafx.stage.Stage;
@@ -57,6 +62,8 @@ class PanelNavigationIT {
     private static final String MATCH_LABEL = text("match.uploaded", MATCH_NAME);
     private static final String MATCH_CODE = text("match.code", MATCH_ID);
     private static final String EXPIRED = text("match.unavailable");
+    private static final String PLAYER_STATE = "#playerPossessionState";
+    private static final String TEAM_STATE = "#possessionState";
     private static final Duration WAIT = Duration.ofSeconds(10);
 
     private final AtomicBoolean expired = new AtomicBoolean();
@@ -170,8 +177,8 @@ class PanelNavigationIT {
         await("sample home", () -> playerIds().equals(List.of(17)));
         requests.clear();
         fire("#playerPossessionButton");
-        await("sample player possession", () -> state("#possessionState") == DataStateView.State.CONTENT
-                && possessionPlayerIds().equals(List.of(17)));
+        await("sample player possession", () -> state(PLAYER_STATE) == DataStateView.State.CONTENT
+                && state(TEAM_STATE) == DataStateView.State.CONTENT && possessionPlayerIds().equals(List.of(17)));
         fx(() -> {
             assertEquals(text("match.sample"), label("#matchLabel").getText());
             assertFalse(button("#sampleButton").isVisible());
@@ -191,13 +198,14 @@ class PanelNavigationIT {
         requests.clear();
         failServer.set(true);
         fire("#playerPossessionButton");
-        await("player possession 503", () -> state("#possessionState") == DataStateView.State.ERROR
-                && button("#possessionState .data-state-retry").isVisible());
+        await("player possession 503", () -> state(PLAYER_STATE) == DataStateView.State.ERROR
+                && button(PLAYER_STATE + " .data-state-retry").isVisible());
+        await("team possession 503 from the player entry", () -> state(TEAM_STATE) == DataStateView.State.ERROR);
         assertTrue(requests.stream().allMatch(req -> req.contains("matchId=" + MATCH_ID)), requests.toString());
 
         failServer.set(false);
-        fire("#possessionState .data-state-retry");
-        await("uploaded player possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+        fire(PLAYER_STATE + " .data-state-retry");
+        await("uploaded player possession", () -> state(PLAYER_STATE) == DataStateView.State.CONTENT
                 && possessionPlayerIds().equals(List.of(81)));
         fx(() -> {
             assertEquals(MATCH_LABEL, label("#matchLabel").getText());
@@ -208,6 +216,7 @@ class PanelNavigationIT {
             return null;
         });
         assertTrue(requests.stream().allMatch(req -> req.contains("matchId=" + MATCH_ID)), requests.toString());
+        verifySharedRadius();
 
         // Cancel pending request when going back to Home.
         holdStarted = new CountDownLatch(1);
@@ -227,10 +236,10 @@ class PanelNavigationIT {
         // Unavailable uploaded match (404) shows standard message, hides retry, and allows return to sample.
         expired.set(true);
         fire("#playerPossessionButton");
-        await("player possession 404", () -> state("#possessionState") == DataStateView.State.ERROR
-                && label("#possessionState .data-state-message").getText().equals(EXPIRED));
+        await("player possession 404", () -> state(PLAYER_STATE) == DataStateView.State.ERROR
+                && label(PLAYER_STATE + " .data-state-message").getText().equals(EXPIRED));
         fx(() -> {
-            assertFalse(button("#possessionState .data-state-retry").isVisible());
+            assertFalse(button(PLAYER_STATE + " .data-state-retry").isVisible());
             assertTrue(button("#possessionRefresh").isDisabled());
             assertTrue(button("#possessionApply").isDisabled());
             assertTrue(button("#sampleButton").isVisible());
@@ -243,6 +252,34 @@ class PanelNavigationIT {
                 && playerIds().equals(List.of(17)));
     }
 
+    private void verifySharedRadius() throws Exception {
+        requests.clear();
+        setRadius("50");
+        assertTrue(fx(() -> label("#possessionRadiusError").isVisible()));
+        assertTrue(requests.isEmpty());
+        setRadius("3,5");
+        await("both panels after applying a custom radius", () -> state(PLAYER_STATE) == DataStateView.State.CONTENT
+                && state(TEAM_STATE) == DataStateView.State.CONTENT);
+        for (String route : List.of("teams", "players")) {
+            assertTrue(requests.stream().anyMatch(request -> request.contains("/possession/" + route + "?")
+                    && request.contains("radius=3.5") && request.contains("matchId=" + MATCH_ID)), requests.toString());
+        }
+        requests.clear();
+        setRadius("");
+        await("both panels after restoring the default radius", () -> state(PLAYER_STATE) == DataStateView.State.CONTENT
+                && state(TEAM_STATE) == DataStateView.State.CONTENT);
+        assertEquals(2, requests.stream().filter(request -> request.contains("/possession/")).count());
+        assertTrue(requests.stream().noneMatch(request -> request.contains("radius=")), requests.toString());
+    }
+
+    private void setRadius(String radius) throws Exception {
+        fx(() -> {
+            ((TextField) stage.getScene().lookup("#possessionRadiusField")).setText(radius);
+            button("#possessionApply").fire();
+            return null;
+        });
+    }
+
     private void verifyTeamPossessionNavigation(SceneManager scenes) throws Exception {
         // 1. Sample match: navigate to Posse por time and return.
         fx(() -> {
@@ -252,7 +289,8 @@ class PanelNavigationIT {
         await("sample home for team possession", () -> playerIds().equals(List.of(17)));
         requests.clear();
         fire("#teamPossessionButton");
-        await("sample team possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+        await("sample team possession", () -> state(TEAM_STATE) == DataStateView.State.CONTENT
+                && state(PLAYER_STATE) == DataStateView.State.CONTENT
                 && "60,0%".equals(label("#team1PercentageLabel").getText()));
         fx(() -> {
             assertEquals(text("match.sample"), label("#matchLabel").getText());
@@ -443,7 +481,7 @@ class PanelNavigationIT {
 
         // Sample match on all three panels.
         fire("#playerPossessionButton");
-        await("live sample player possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+        await("live sample player possession", () -> state(PLAYER_STATE) == DataStateView.State.CONTENT
                 && !possessionPlayerIds().isEmpty());
         assertFalse(fx(() -> possessionPlayerIds().contains(81)));
         fire("#navHome");
@@ -475,7 +513,7 @@ class PanelNavigationIT {
         });
 
         fire("#playerPossessionButton");
-        await("live uploaded player possession", () -> state("#possessionState") == DataStateView.State.CONTENT
+        await("live uploaded player possession", () -> state(PLAYER_STATE) == DataStateView.State.CONTENT
                 && possessionPlayerIds().equals(List.of(81)));
         fx(() -> {
             assertEquals(uploadedLabel, label("#matchLabel").getText());
@@ -512,9 +550,9 @@ class PanelNavigationIT {
             client.uploadMatch(file, (bytes, total) -> { });
         }
         fire("#playerPossessionButton");
-        await("live evicted player possession 404", () -> state("#possessionState") == DataStateView.State.ERROR
-                && EXPIRED.equals(label("#possessionState .data-state-message").getText()));
-        assertFalse(fx(() -> button("#possessionState .data-state-retry").isVisible()));
+        await("live evicted player possession 404", () -> state(PLAYER_STATE) == DataStateView.State.ERROR
+                && EXPIRED.equals(label(PLAYER_STATE + " .data-state-message").getText()));
+        assertFalse(fx(() -> button(PLAYER_STATE + " .data-state-retry").isVisible()));
         fire("#navHome");
         await("live evicted home", () -> state("#playersState") == DataStateView.State.ERROR);
 
@@ -547,14 +585,15 @@ class PanelNavigationIT {
             await("home 404 at " + size[0] + "x" + size[1], () -> state("#playersState") == DataStateView.State.ERROR);
             fire("#playerPossessionButton");
             await("player possession 404 at " + size[0] + "x" + size[1],
-                    () -> state("#possessionState") == DataStateView.State.ERROR
-                            && label("#possessionState .data-state-message").getText().equals(EXPIRED));
+                    () -> state(PLAYER_STATE) == DataStateView.State.ERROR
+                            && label(PLAYER_STATE + " .data-state-message").getText().equals(EXPIRED));
             fx(() -> {
                 ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
-                assertScrollableReachable(scroll, "#matchLabel", 0);
+                assertScrollableReachable(scroll, "#matchLabel");
                 assertScrollableReachable(scroll, "#navHome", 0);
-                assertScrollableReachable(scroll, "#sampleButton", 0);
-                assertScrollableReachable(scroll, "#possessionState .data-state-message", 1);
+                assertScrollableReachable(scroll, "#sampleButton");
+                assertScrollableReachable(scroll, "#possessionRadiusField");
+                assertScrollableReachable(scroll, PLAYER_STATE + " .data-state-message");
                 QueryStateEvidence.capture(stage.getScene(),
                         "ta120-player-possession-404-" + size[0] + "x" + size[1]);
                 button("#navHome").fire();
@@ -568,10 +607,10 @@ class PanelNavigationIT {
                             && label("#possessionState .data-state-message").getText().equals(EXPIRED));
             fx(() -> {
                 ScrollPane scroll = (ScrollPane) stage.getScene().getRoot();
-                assertScrollableReachable(scroll, "#matchLabel", 0);
+                assertScrollableReachable(scroll, "#matchLabel");
                 assertScrollableReachable(scroll, "#navHome", 0);
-                assertScrollableReachable(scroll, "#sampleButton", 0);
-                assertScrollableReachable(scroll, "#possessionState .data-state-message", 0.7);
+                assertScrollableReachable(scroll, "#sampleButton");
+                assertScrollableReachable(scroll, TEAM_STATE + " .data-state-message");
                 QueryStateEvidence.capture(stage.getScene(),
                         "ta120-team-possession-404-" + size[0] + "x" + size[1]);
                 button("#navHome").fire();
@@ -587,12 +626,10 @@ class PanelNavigationIT {
                 stage.getScene().getRoot().applyCss();
                 stage.getScene().getRoot().layout();
                 assertInScene("#navHome");
-                // Below the navigation bar, the screen gets the whole height of a short window.
                 ScrollPane screen = (ScrollPane) stage.getScene().getRoot();
-                screen.setVvalue(screen.getVmax());
-                screen.layout();
-                assertInScene("#matchLabel");
-                assertInScene("#sampleButton");
+                assertScrollableReachable(screen, "#matchLabel");
+                assertScrollableReachable(screen, "#sampleButton");
+                assertScrollableReachable(screen, "#rankingState .data-state-message");
                 ScrollPane scroll = (ScrollPane) stage.getScene().lookup("#root");
                 assertScrollableReachable(scroll, "#rankingState .data-state-message", 0.5);
                 QueryStateEvidence.capture(stage.getScene(),
@@ -602,6 +639,7 @@ class PanelNavigationIT {
             expired.set(false);
             if (size[0] == 320 && size[1] == 240) {
                 verifyLongRankingFilename(scenes);
+                verifyRankingColumnsByKeyboard();
             }
         }
     }
@@ -619,6 +657,60 @@ class PanelNavigationIT {
             assertEquals(fullLabel + "\n" + MATCH_CODE, match.getTooltip().getText());
             return null;
         });
+    }
+
+    private void verifyRankingColumnsByKeyboard() throws Exception {
+        fx(() -> {
+            Scene scene = stage.getScene();
+            var table = (TableView<?>) scene.lookup("#table");
+            assertFalse(table.getItems().isEmpty());
+            button("#loadButton").requestFocus();
+            for (int tab = 0; scene.getFocusOwner() != table && tab < 8; tab++) {
+                pressKey(scene.getFocusOwner(), KeyCode.TAB);
+            }
+            assertEquals(table, scene.getFocusOwner());
+
+            for (int column = 0; column < table.getColumns().size(); column++) {
+                pressKey(table, KeyCode.LEFT);
+            }
+            assertEquals(0, table.getFocusModel().getFocusedCell().getColumn());
+            for (int column = 1; column <= 3; column++) {
+                pressKey(table, KeyCode.RIGHT);
+            }
+            assertFocusedRankingCell(table, "#distanceColumn", "145,50 m");
+            pressKey(table, KeyCode.RIGHT);
+            assertFocusedRankingCell(table, "#framesColumn", "4");
+            pressKey(table, KeyCode.RIGHT);
+            assertFocusedRankingCell(table, "#statusColumn", text("ranking.status.measured"));
+            pressKey(table, KeyCode.LEFT);
+            assertFocusedRankingCell(table, "#framesColumn", "4");
+            return null;
+        });
+    }
+
+    private void assertFocusedRankingCell(TableView<?> table, String columnId, String value) {
+        table.getScene().getRoot().layout();
+        var position = table.getFocusModel().getFocusedCell();
+        assertEquals(columnId.substring(1), position.getTableColumn().getId());
+        var cell = table.lookupAll(columnId).stream()
+                .filter(node -> node instanceof TableCell<?, ?> candidate
+                        && candidate.getIndex() == position.getRow() && !candidate.isEmpty())
+                .map(node -> (TableCell<?, ?>) node)
+                .findFirst().orElseThrow();
+        assertTrue(cell.isFocused());
+        assertEquals(value, cell.getAccessibleText() == null ? cell.getText() : cell.getAccessibleText());
+        Node viewport = table.lookup(".clipped-container");
+        Bounds limits = viewport.localToScene(viewport.getClip().getBoundsInParent());
+        Bounds bounds = cell.localToScene(cell.getLayoutBounds());
+        assertTrue(bounds.getMinX() >= limits.getMinX() - 1 && bounds.getMaxX() <= limits.getMaxX() + 1
+                        && bounds.getMinY() >= limits.getMinY() - 1 && bounds.getMaxY() <= limits.getMaxY() + 1
+                        && bounds.getMinY() >= 0 && bounds.getMaxY() <= table.getScene().getHeight(),
+                () -> columnId + ": " + bounds + " outside " + limits);
+    }
+
+    private static void pressKey(Node target, KeyCode code) {
+        Event.fireEvent(target, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", code, false, false, false, false));
+        Event.fireEvent(target, new KeyEvent(KeyEvent.KEY_RELEASED, "", "", code, false, false, false, false));
     }
 
     private double openRankingAndMeasurePanel(SceneManager scenes, String filename) throws Exception {
@@ -667,6 +759,18 @@ class PanelNavigationIT {
         assertTrue(bounds.getMinX() >= limits.getMinX() - 1 && bounds.getMaxX() <= limits.getMaxX() + 1
                         && bounds.getMinY() >= limits.getMinY() - 1 && bounds.getMaxY() <= limits.getMaxY() + 1,
                 () -> selector + ": " + bounds + " outside " + limits);
+    }
+
+    private void assertScrollableReachable(ScrollPane scroll, String selector) {
+        scroll.applyCss();
+        scroll.layout();
+        Node node = stage.getScene().lookup(selector);
+        Node content = scroll.getContent();
+        Bounds bounds = content.sceneToLocal(node.localToScene(node.getLayoutBounds()));
+        double viewportHeight = scroll.getViewportBounds().getHeight();
+        double hidden = content.getLayoutBounds().getHeight() - viewportHeight;
+        double offset = bounds.getMinY() - (viewportHeight - bounds.getHeight()) / 2;
+        assertScrollableReachable(scroll, selector, hidden > 0 ? Math.max(0, Math.min(1, offset / hidden)) : 0);
     }
 
     private void assertInScene(String selector) {

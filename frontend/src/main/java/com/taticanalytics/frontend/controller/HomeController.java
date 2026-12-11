@@ -356,7 +356,7 @@ public class HomeController {
             sceneManager.showPlayerPossession(player == null ? null : player.id());
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open player possession.", error);
-            showNavigationError(text("navigation.playerPossession.error"));
+            showNavigationError(text("navigation.possession.error"));
         }
     }
 
@@ -366,7 +366,7 @@ public class HomeController {
             sceneManager.showTeamPossession();
         } catch (IOException error) {
             LOGGER.log(System.Logger.Level.ERROR, "Failed to open team possession.", error);
-            showNavigationError(text("navigation.teamPossession.error"));
+            showNavigationError(text("navigation.possession.error"));
         }
     }
 

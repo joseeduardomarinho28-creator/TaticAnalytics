@@ -17,12 +17,14 @@ import java.util.function.UnaryOperator;
 import com.taticanalytics.frontend.app.SceneManager;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.client.UploadProgress;
+import com.taticanalytics.frontend.component.Icon;
 import com.taticanalytics.frontend.component.NavBar;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 
 import javafx.application.Platform;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
+import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -30,6 +32,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
@@ -39,6 +42,8 @@ public class MatchUploadController {
     private static final System.Logger LOGGER = System.getLogger(MatchUploadController.class.getName());
     private static final double MIB = 1024.0 * 1024.0;
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
+    private static final PseudoClass COMPACT = PseudoClass.getPseudoClass("compact");
+    private static final PseudoClass WIDE = PseudoClass.getPseudoClass("wide");
 
     @FXML
     private ScrollPane root;
@@ -46,6 +51,8 @@ public class MatchUploadController {
     private Button chooseButton;
     @FXML
     private Label fileLabel;
+    @FXML
+    private StackPane uploadIcon;
     @FXML
     private Button sendButton;
     @FXML
@@ -76,9 +83,16 @@ public class MatchUploadController {
 
     @FXML
     private void initialize() {
-        for (var node : new Node[] {cancelButton, progressBox, dashboardButton}) {
+        for (var node : new Node[] {sendButton, cancelButton, progressBox, dashboardButton, statusLabel}) {
             node.managedProperty().bind(node.visibleProperty());
         }
+        statusLabel.visibleProperty().bind(statusLabel.textProperty().isNotEmpty());
+        sendButton.visibleProperty().bind(cancelButton.visibleProperty().not());
+        uploadIcon.getChildren().add(Icon.UPLOAD_SIMPLE.node(30));
+        root.widthProperty().addListener((observable, previous, width) -> {
+            root.pseudoClassStateChanged(COMPACT, width.doubleValue() < 700);
+            root.pseudoClassStateChanged(WIDE, width.doubleValue() >= 1000);
+        });
         fileLabel.setText(text("upload.noFile"));
         showIdle();
 

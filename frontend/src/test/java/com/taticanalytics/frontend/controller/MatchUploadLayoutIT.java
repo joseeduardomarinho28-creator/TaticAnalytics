@@ -2,7 +2,6 @@ package com.taticanalytics.frontend.controller;
 
 import static com.taticanalytics.frontend.text.UiText.text;
 
-import com.taticanalytics.frontend.text.UiText;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,7 +16,9 @@ import java.util.concurrent.TimeUnit;
 
 import javax.imageio.ImageIO;
 
+import com.taticanalytics.frontend.component.Theme;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.application.Platform;
 import javafx.fxml.FXMLLoader;
@@ -65,6 +66,7 @@ class MatchUploadLayoutIT {
             MatchUploadController controller = loader.getController();
             Stage window = new Stage();
             window.setScene(new Scene(root, width, height));
+            Theme.apply(window.getScene());
             window.show();
             root.applyCss();
             root.layout();

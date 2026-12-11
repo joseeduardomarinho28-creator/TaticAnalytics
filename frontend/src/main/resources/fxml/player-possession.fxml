@@ -14,7 +14,7 @@
 <VBox fx:id="root" id="possessionRoot" spacing="8.0" styleClass="player-possession" stylesheets="@../css/application.css"
       xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
       fx:controller="com.taticanalytics.frontend.controller.PlayerPossessionController">
-    <FlowPane hgap="12.0" vgap="6.0" rowValignment="CENTER">
+    <FlowPane fx:id="controls" hgap="12.0" vgap="6.0" rowValignment="CENTER">
         <HBox spacing="6.0" alignment="CENTER_LEFT">
             <Label fx:id="radiusLabel" id="possessionRadiusLabel" text="%playerPossession.radius.label"/>
             <TextField fx:id="radiusField" id="possessionRadiusField" promptText="%playerPossession.radius.prompt" prefColumnCount="7"

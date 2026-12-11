@@ -7,37 +7,42 @@
 <?import javafx.scene.control.ProgressBar?>
 <?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
 
 <ScrollPane fx:id="root" fitToWidth="true" fitToHeight="true" prefHeight="600.0" prefWidth="800.0"
-            styleClass="app-screen"
+            hbarPolicy="NEVER" styleClass="app-screen, upload-screen"
             xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.taticanalytics.frontend.controller.MatchUploadController">
     <content>
         <VBox minHeight="-Infinity">
             <NavBar fx:id="navBar"/>
-            <VBox VBox.vgrow="ALWAYS" alignment="CENTER" minHeight="-Infinity" spacing="16.0">
+            <VBox VBox.vgrow="ALWAYS" alignment="TOP_CENTER" minHeight="-Infinity" spacing="20.0" styleClass="upload-body">
                 <padding>
-                    <Insets top="24.0" right="24.0" bottom="24.0" left="24.0"/>
+                    <Insets top="26.0" right="20.0" bottom="24.0" left="20.0"/>
                 </padding>
-                <Label text="%action.upload" wrapText="true" textAlignment="CENTER"
+                <Label text="%upload.heading" wrapText="true" textAlignment="CENTER" minHeight="-Infinity"
                        styleClass="screen-title"/>
-                <Label text="%upload.help" wrapText="true" textAlignment="CENTER"/>
-                <VBox alignment="CENTER" maxWidth="440.0" spacing="8.0">
-                    <Button fx:id="chooseButton" text="%upload.choose" onAction="#handleChoose"/>
-                    <Label fx:id="fileLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
+                <Label text="%upload.help" wrapText="true" textAlignment="CENTER" minHeight="-Infinity" styleClass="upload-help"/>
+                <VBox alignment="CENTER" maxWidth="720" spacing="18" styleClass="glass-panel, upload-card">
+                    <StackPane fx:id="uploadIcon" styleClass="upload-icon" mouseTransparent="true"/>
+                    <Label fx:id="fileLabel" alignment="CENTER" maxWidth="Infinity" wrapText="true"
+                           textAlignment="CENTER" minHeight="-Infinity" styleClass="upload-filename"/>
+                    <VBox fx:id="progressBox" alignment="CENTER" maxWidth="Infinity" spacing="8">
+                        <ProgressBar fx:id="progressBar" maxWidth="Infinity" accessibleText="%upload.progress.accessible"/>
+                        <Label fx:id="progressLabel" alignment="CENTER" wrapText="true" textAlignment="CENTER"
+                               minHeight="-Infinity" styleClass="muted"/>
+                    </VBox>
+                    <FlowPane alignment="CENTER" hgap="12" vgap="8" prefWrapLength="520">
+                        <Button fx:id="chooseButton" text="%upload.choose" onAction="#handleChoose" styleClass="upload-choose"/>
+                        <Button fx:id="sendButton" text="%action.upload" onAction="#handleSend" styleClass="primary"/>
+                        <Button fx:id="cancelButton" text="%upload.cancel" onAction="#handleCancel" styleClass="upload-cancel"/>
+                        <Button fx:id="dashboardButton" text="%upload.dashboard.open" onAction="#handleOpenDashboard"
+                                visible="false" styleClass="primary"/>
+                    </FlowPane>
+                    <Label fx:id="statusLabel" alignment="CENTER" wrapText="true" textAlignment="CENTER"
+                           minHeight="-Infinity" styleClass="muted"/>
                 </VBox>
-                <FlowPane alignment="CENTER" hgap="12.0" vgap="8.0" prefWrapLength="440.0">
-                    <Button fx:id="sendButton" text="%action.upload" onAction="#handleSend" styleClass="primary"/>
-                    <Button fx:id="cancelButton" text="%upload.cancel" onAction="#handleCancel"/>
-                </FlowPane>
-                <VBox fx:id="progressBox" alignment="CENTER" maxWidth="440.0" spacing="6.0">
-                    <ProgressBar fx:id="progressBar" maxWidth="Infinity" accessibleText="%upload.progress.accessible"/>
-                    <Label fx:id="progressLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"/>
-                </VBox>
-                <Label fx:id="statusLabel" alignment="CENTER" maxWidth="440.0" wrapText="true" textAlignment="CENTER"
-                       minHeight="-Infinity"/>
-                <Button fx:id="dashboardButton" text="%upload.dashboard.open" onAction="#handleOpenDashboard" visible="false"/>
             </VBox>
         </VBox>
     </content>

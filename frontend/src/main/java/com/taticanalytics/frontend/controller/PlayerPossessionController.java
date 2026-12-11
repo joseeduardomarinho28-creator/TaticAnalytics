@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -18,6 +19,7 @@ import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.client.ApiClientException;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
+import com.taticanalytics.frontend.component.MetricBar;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
@@ -30,6 +32,7 @@ import javafx.collections.transformation.SortedList;
 import javafx.concurrent.Task;
 import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
+import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -38,6 +41,10 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
@@ -84,10 +91,12 @@ public final class PlayerPossessionController {
     private static final PseudoClass HIGHLIGHTED = PseudoClass.getPseudoClass("dashboard-selected");
 
     @FXML private VBox root;
+    @FXML private FlowPane controls;
     @FXML private Label radiusLabel;
     @FXML private TextField radiusField;
     @FXML private Button applyButton;
     @FXML private Button refreshButton;
+    @FXML private Label radiusHelp;
     @FXML private Label radiusError;
     @FXML private DataStateView possessionState;
     @FXML private Label resultSummary;
@@ -107,6 +116,62 @@ public final class PlayerPossessionController {
     private long requestVersion;
     private boolean deferred;
     private boolean loaded;
+    private double longestPossession;
+    private Consumer<Double> onRadiusApplied = ignored -> { };
+
+    void placeRadiusControls(FlowPane headerActions, VBox headerDetails, Consumer<Double> onRadiusApplied) {
+        this.onRadiusApplied = onRadiusApplied;
+        possessionState.setId("playerPossessionState");
+        HBox radiusControls = (HBox) radiusField.getParent();
+        controls.getChildren().remove(radiusControls);
+        radiusControls.getChildren().clear();
+        headerActions.getChildren().addAll(0, List.of(radiusLabel, radiusField, applyButton));
+        root.getChildren().removeAll(radiusHelp, radiusError);
+        headerDetails.getChildren().addAll(radiusHelp, radiusError);
+
+        Label title = new Label(text("playerPossession.title"));
+        title.getStyleClass().add("panel-title");
+        controls.getChildren().add(0, title);
+        refreshButton.setAccessibleText(text("playerPossession.refresh.accessible"));
+        table.setAccessibleText(text("playerPossession.title"));
+        table.setMinHeight(140);
+        table.setPrefHeight(350);
+        timeColumn.setPrefWidth(160);
+        timeColumn.setMinWidth(66);
+        table.widthProperty().addListener((observable, previous, width) -> {
+            boolean narrow = width.doubleValue() < 320;
+            if (narrow != (table.getColumnResizePolicy() == TableView.UNCONSTRAINED_RESIZE_POLICY)) {
+                table.setColumnResizePolicy(narrow ? TableView.UNCONSTRAINED_RESIZE_POLICY
+                        : TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+            }
+        });
+        timeColumn.setCellFactory(ignored -> new TableCell<>() {
+            private final MetricBar bar = new MetricBar();
+            private final Label time = new Label();
+            private final HBox value = new HBox(8, bar, time);
+            {
+                value.setAlignment(Pos.CENTER_RIGHT);
+                HBox.setHgrow(bar, Priority.ALWAYS);
+                time.getStyleClass().add("metric-value");
+                time.setMinWidth(Region.USE_PREF_SIZE);
+            }
+
+            @Override
+            protected void updateItem(Double seconds, boolean empty) {
+                super.updateItem(seconds, empty);
+                PlayerPossessionRow row = getTableRow().getItem();
+                if (empty || seconds == null || row == null) {
+                    setGraphic(null);
+                    setAccessibleText(null);
+                    return;
+                }
+                time.setText(formatTime(seconds));
+                bar.update(longestPossession > 0 ? seconds / longestPossession : 0, row.teamId());
+                setGraphic(value);
+                setAccessibleText(time.getText());
+            }
+        });
+    }
 
     @FXML
     private void initialize() {
@@ -209,6 +274,7 @@ public final class PlayerPossessionController {
                 result -> {
                     if (complete(version)) {
                         loaded = true;
+                        longestPossession = result.isEmpty() ? 0 : result.get(0).seconds();
                         rows.setAll(result);
                         showResultSummary();
                         Scene scene = root.getScene();
@@ -244,6 +310,7 @@ public final class PlayerPossessionController {
         }
         radiusError.setVisible(false);
         radius = requested;
+        onRadiusApplied.accept(radius);
         reload();
     }
 
