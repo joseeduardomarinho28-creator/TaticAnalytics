@@ -31,7 +31,7 @@ class PlayerStatsCacheTest {
             if (failure != null) {
                 throw failure;
             }
-            return new PlayerStats(distance, 1, 3.6);
+            return new PlayerStats(distance, 1.0, 3.6);
         }
     };
 

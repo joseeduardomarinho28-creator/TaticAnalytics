@@ -16,13 +16,13 @@ public class PlayerStats {
     // calculates that a player ran 10km, no other part of the system (like the REST API or UI) 
     // should be allowed to accidentally (or maliciously) change that statistic to 12km.
     private final double totalDistance;
-    private final double maxSpeed;
+    private final Double maxSpeed;
 
     // OOP CONCEPT: Constructor and Final Field Initialization
     // When fields are marked as `final` without an initial value (like `= 0.0`), 
     // Java strictly requires that they are assigned a value EXACTLY ONCE inside the constructor.
     // If you forget to assign one of them here, the code will not compile.
-    public PlayerStats(double totalDistance, double maxSpeed) {
+    public PlayerStats(double totalDistance, Double maxSpeed) {
         this.totalDistance = totalDistance;
         this.maxSpeed = maxSpeed;
     }
@@ -34,7 +34,8 @@ public class PlayerStats {
         return this.totalDistance;
     }
 
-    public double getMaxSpeed() {
+    /** Maximum speed in m/s, or null when there is no complete window. */
+    public Double getMaxSpeed() {
         return this.maxSpeed;
     }
 
@@ -46,7 +47,8 @@ public class PlayerStats {
     // MATH NOTE: 
     // Tracking data usually provides speed in meters per second (m/s). 
     // Multiplying m/s by 3.6 converts it to kilometers per hour (km/h).
-    public double getMaxSpeedKmh() {
-        return this.maxSpeed * 3.6;
+    /** Maximum speed in km/h, or null when there is no complete window. */
+    public Double getMaxSpeedKmh() {
+        return this.maxSpeed == null ? null : this.maxSpeed * 3.6;
     }
 }

@@ -357,7 +357,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 **Observa:**
 
 - La distancia es la suma de tramos rectos entre fotogramas consecutivos. Un tramo cuenta solo si los ID de los fotogramas son consecutivos, ambos fotogramas están `IN_PLAY` y el jugador aparece en los dos.
-- La velocidad es la distancia de un tramo dividida por el tiempo transcurrido, y solo si el tiempo transcurrido es positivo.
+- Para cada fotograma inicial, la ventana de velocidad termina en el primer fotograma que alcanza los 0,5 s, con una tolerancia de 1 ms por el redondeo de las marcas de tiempo. El jugador debe aparecer en todos los fotogramas de la ventana, que deben tener ID consecutivos y estar `IN_PLAY`. Divide el desplazamiento en línea recta entre los extremos por el tiempo que realmente ha transcurrido. La velocidad máxima es el mayor de estos valores y es `null` si ninguna ventana cumple la regla.
 - La búsqueda de coincidencias usa `instanceof Player`, así que un árbitro o el balón con el mismo ID nunca se cuenta como jugador ([entity matching](../README.md#entity-matching-ta-107)).
 
 **Ejercicio:** quita al jugador 7 del fotograma 14 de una copia del ejemplo y predice la nueva distancia total antes de ejecutar nada. El fotograma sigue en el archivo; solo falta el jugador. Los tramos del fotograma 13 al 14 y del 14 al 15 ya no cuentan, y el fotograma 13 no se une con el 15. Usa `edit_sample.py` del [Paso 1](#paso-1-el-contrato-del-tracking-json-v1) y la API del [Paso 0](#paso-0-ejecútalo) (terminal A). En la terminal B, PowerShell:
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-El `totalDistance` esperado es aproximadamente `2.001042`, frente a `2.118139` del ejemplo completo. La diferencia, unos `0.117097` m, es la suma de los dos tramos eliminados. `maxSpeed` no cambia. El caso de prueba existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` de [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) comprueba el otro lado de la regla: un ID de fotograma ausente.
+El `totalDistance` esperado es aproximadamente `2.001042`, frente a `2.118139` del ejemplo completo. La diferencia, unos `0.117097` m, es la suma de los dos tramos eliminados. El hueco interrumpe las ventanas de 0,5 s y reduce `maxSpeed` de unos 2,705 a 0,715 m/s. El caso de prueba existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` de [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) comprueba el otro lado de la regla: un ID de fotograma ausente.
 
 **Punto de verificación:**
 

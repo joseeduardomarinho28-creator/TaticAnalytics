@@ -59,7 +59,7 @@ class ApiErrorTranslatorBackendTest {
     }
 
     @Test
-    void keepsZeroStatsAsASuccessForAnUnknownPlayer() {
-        assertEquals(new PlayerStats(0.0, 0.0, 0.0), client.getPlayerStats(Integer.MAX_VALUE));
+    void returnsZeroDistanceAndUnavailableSpeedForAnUnknownPlayer() {
+        assertEquals(new PlayerStats(0.0, null, null), client.getPlayerStats(Integer.MAX_VALUE));
     }
 }

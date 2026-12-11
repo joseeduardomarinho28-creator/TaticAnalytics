@@ -357,7 +357,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 **Beobachte:**
 
 - Die Distanz ist die Summe der geradlinigen Teilstrecken zwischen aufeinanderfolgenden Frames. Eine Teilstrecke zählt nur, wenn die Frame-IDs aufeinanderfolgen, beide Frames `IN_PLAY` sind und der Spieler in beiden vorkommt.
-- Die Geschwindigkeit ist die Länge einer Teilstrecke geteilt durch die verstrichene Zeit. Sie wird nur berechnet, wenn die Zeitdifferenz positiv ist.
+- Für jeden Startframe endet das Geschwindigkeitsfenster beim ersten Frame, der 0,5 s erreicht. Für gerundete Zeitstempel gilt eine Toleranz von 1 ms. Der Spieler muss in jedem Frame des Fensters vorkommen, die Frame-IDs müssen aufeinanderfolgen und alle Frames müssen `IN_PLAY` sein. Teile den geradlinigen Abstand zwischen Start- und Endposition durch die tatsächlich verstrichene Zeit. Die Höchstgeschwindigkeit ist der größte dieser Werte und bleibt `null`, wenn kein Fenster die Bedingungen erfüllt.
 - Der Abgleich verwendet `instanceof Player`, sodass ein Schiedsrichter oder der Ball mit derselben ID nie als Spieler gezählt wird ([entity matching](../README.md#entity-matching-ta-107)).
 
 **Übung:** Entferne Spieler 7 aus Frame 14 einer Kopie der Beispieldatei und sage die neue Gesamtdistanz voraus, bevor du etwas ausführst. Der Frame bleibt in der Datei, nur der Spieler fehlt. Die Teilstrecken von Frame 13 zu 14 und von 14 zu 15 zählen nicht mehr, und Frame 13 wird nicht mit Frame 15 verbunden. Verwende `edit_sample.py` aus [Schritt 1](#schritt-1-der-vertrag-des-tracking-json-v1) und die API aus [Schritt 0](#schritt-0-ausführen) (Terminal A). In Terminal B, PowerShell:
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-Die erwartete `totalDistance` beträgt ungefähr `2.001042`, verglichen mit `2.118139` für die vollständige Beispielpartie. Die Differenz von etwa `0.117097` m ist die Summe der beiden entfernten Teilstrecken. `maxSpeed` ändert sich nicht. Der vorhandene Testfall `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) prüft die andere Seite der Regel: eine fehlende Frame-ID.
+Die erwartete `totalDistance` beträgt ungefähr `2.001042`, verglichen mit `2.118139` für die vollständige Beispielpartie. Die Differenz von etwa `0.117097` m ist die Summe der beiden entfernten Teilstrecken. Durch die Lücke sinkt `maxSpeed` von etwa 2,705 auf 0,715 m/s, weil die Halbsekundenfenster an der Lücke enden. Der vorhandene Testfall `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` in [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) prüft die andere Seite der Regel: eine fehlende Frame-ID.
 
 **Kontrollpunkt:**
 

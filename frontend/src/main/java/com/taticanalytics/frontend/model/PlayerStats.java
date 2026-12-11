@@ -7,17 +7,17 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record PlayerStats(
         double totalDistance,
-        double maxSpeed,
-        double maxSpeedKmh) {
+        Double maxSpeed,
+        Double maxSpeedKmh) {
 
     public PlayerStats {
         if (!Double.isFinite(totalDistance)) {
             throw new IllegalArgumentException("O campo 'totalDistance' deve ser um número finito.");
         }
-        if (!Double.isFinite(maxSpeed)) {
+        if (maxSpeed != null && !Double.isFinite(maxSpeed)) {
             throw new IllegalArgumentException("O campo 'maxSpeed' deve ser um número finito.");
         }
-        if (!Double.isFinite(maxSpeedKmh)) {
+        if (maxSpeedKmh != null && !Double.isFinite(maxSpeedKmh)) {
             throw new IllegalArgumentException("O campo 'maxSpeedKmh' deve ser um número finito.");
         }
     }
@@ -25,15 +25,17 @@ public record PlayerStats(
     @JsonCreator
     public static PlayerStats fromJson(
             @JsonProperty("totalDistance") Double totalDistance,
-            @JsonProperty("maxSpeed") Double maxSpeed,
+            @JsonProperty(value = "maxSpeed", required = true) Double maxSpeed,
             @JsonProperty("maxSpeedKmh") Double maxSpeedKmh) {
         if (totalDistance == null) {
             throw new IllegalArgumentException("O campo 'totalDistance' é obrigatório.");
         }
-        if (maxSpeed == null) {
-            throw new IllegalArgumentException("O campo 'maxSpeed' é obrigatório.");
+        if (maxSpeed == null && maxSpeedKmh != null) {
+            throw new IllegalArgumentException("Os campos de velocidade devem indicar a mesma disponibilidade.");
         }
-        double resolvedMaxSpeedKmh = maxSpeedKmh != null ? maxSpeedKmh : maxSpeed * 3.6;
-        return new PlayerStats(totalDistance, maxSpeed, resolvedMaxSpeedKmh);
+        if (maxSpeed != null && maxSpeedKmh == null) {
+            maxSpeedKmh = maxSpeed * 3.6;
+        }
+        return new PlayerStats(totalDistance, maxSpeed, maxSpeedKmh);
     }
 }

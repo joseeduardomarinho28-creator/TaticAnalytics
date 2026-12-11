@@ -68,8 +68,8 @@ class HomeQueryIT {
     private static final String STATS_LOADING = text("stats.loading");
     private static final String STATS_INSUFFICIENT =
             text("stats.insufficient");
-    private static final String STATS_ZERO =
-            text("stats.zeroNote");
+    private static final String STATS_SPEED_UNAVAILABLE =
+            text("stats.speedUnavailable");
     private static final String NON_PLAYERS = """
             [
               {"id":0,"type":"ball","team_id":null,"frame_count":1},
@@ -316,11 +316,11 @@ class HomeQueryIT {
         });
         try (Socket request = acceptRequest(server, "/player/21/stats")) {
             writeJsonResponse(request, "200 OK", """
-                    {"totalDistance":0,"maxSpeed":0,"maxSpeedKmh":0}
+                    {"totalDistance":0,"maxSpeed":null,"maxSpeedKmh":null}
                     """);
         }
-        awaitStats(stage, STATS_ZERO);
-        assertStats(stage, "0,00 m", "0,0 km/h", STATS_ZERO);
+        awaitStats(stage, STATS_SPEED_UNAVAILABLE);
+        assertStats(stage, "0,00 m", text("value.unavailable"), STATS_SPEED_UNAVAILABLE);
         assertNotTruncatedAtSize(stage, 800, 320, "#statsNote");
         assertNotTruncatedAtSize(stage, 300, 382, "#distanceValue", "#speedValue", "#statsNote");
 

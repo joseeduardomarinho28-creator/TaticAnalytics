@@ -227,7 +227,7 @@ class PlayerScreenIT extends TeamPossessionPanelSupport {
     }
 
     private static PlayerStats stats(int id) {
-        return new PlayerStats(id == 2 ? 1500 : 500, 5, 18);
+        return new PlayerStats(id == 2 ? 1500 : 500, 5.0, 18.0);
     }
 
     @SuppressWarnings("unchecked")

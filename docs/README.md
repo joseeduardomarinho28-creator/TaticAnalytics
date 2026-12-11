@@ -312,7 +312,7 @@ classDiagram
     }
     class PlayerStats {
         -double totalDistance
-        -double maxSpeed
+        -Double maxSpeed
     }
     class HeatmapGrid {
         -int rows
@@ -595,8 +595,8 @@ analytics.calculatePossessionTimePerPlayer(frames, MatchConstants.BALL_CONTROL_R
 | Method | Returns | Description |
 | --- | --- | --- |
 | `getTotalDistance()` | `double` | Total distance covered by the player. |
-| `getMaxSpeed()` | `double` | Maximum speed reached by the player. |
-| `getMaxSpeedKmh()` | `double` | Maximum speed reached by the player, expressed in km/h. |
+| `getMaxSpeed()` | `Double` | Maximum speed over a 0.5 s window in m/s, or `null` if unavailable. |
+| `getMaxSpeedKmh()` | `Double` | Maximum speed over a 0.5 s window in km/h, or `null` if unavailable. |
 
 ### `HeatmapGrid`
 
@@ -626,7 +626,7 @@ Clients can upload a v1 tracking JSON file with `POST /api/v1/analytics/matches`
 | --- | --- | --- | --- |
 | `POST` | `/matches` | `multipart/form-data` part `file` | Parses and registers an uploaded tracking JSON v1 document; returns `201 Created` with `{"matchId": "<UUID>"}`. |
 | `GET` | `/players` | `matchId` (optional) | Lists the distinct players, referees, and ball observed in the match. |
-| `GET` | `/player/{id}/stats` | `matchId` (optional) | Returns `PlayerStats` (distance, max speed) for the given player `id`. |
+| `GET` | `/player/{id}/stats` | `matchId` (optional) | Returns `PlayerStats` for the given player `id`. Both speed fields are `null` when no complete 0.5 s window is available. |
 | `GET` | `/possession/players` | `radius`, `confirmationSeconds`, `matchId` (optional) | Returns possession time per player (`Map<Integer, Double>`). |
 | `GET` | `/possession/teams` | `radius`, `confirmationSeconds`, `matchId` (optional) | Returns possession time per team (`Map<Integer, Double>`). |
 | `GET` | `/ball-in-play` | `matchId` (optional) | Returns the estimated time in play in seconds as `{"ballInPlaySeconds": 0.967}` for the bundled sample. |
@@ -819,7 +819,7 @@ double ballInPlaySeconds = analytics.calculateBallInPlaySeconds(frames);
 // Kinematic statistics for a specific player
 PlayerStats stats = analytics.calculatePlayerStats(frames, /* entityId */ 7);
 double distance = stats.getTotalDistance();
-double maxSpeedKmh = stats.getMaxSpeedKmh();
+Double maxSpeedKmh = stats.getMaxSpeedKmh();
 
 // Ball possession per team
 Map<Integer, Double> possessionPerTeam =
@@ -896,11 +896,11 @@ The file has one line per player, ordered by id, with decimal numbers written wi
 
 ```csv
 playerId,teamId,totalDistance,maxSpeed
-1,1,3.16539209179255,4.93297593821196
-2,1,2.390072848187561,4.342595017715772
+1,1,3.16539209179255,2.922054072052743
+2,1,2.390072848187561,2.7963547700533264
 ```
 
-Distance is in meters and max speed in m/s. If the file cannot be written, `Main` prints a clear message to the error stream and exits with code `1`. The `java_core/output/` folder is ignored by Git.
+Distance is in meters and max speed in m/s. An empty `maxSpeed` cell means no complete 0.5 s window was available. If the file cannot be written, `Main` prints a clear message to the error stream and exits with code `1`. The `java_core/output/` folder is ignored by Git.
 
 **Run the REST API (local loopback):**
 
@@ -954,10 +954,10 @@ Distance covered is the sum of the Euclidean distances between the player's posi
 ### Speed
 
 ```text
-speed = distance / Δt
+speed = straight-line displacement between window endpoints / actual elapsed time
 ```
 
-The strategy considers instantaneous speeds only for positive elapsed time. Distance still includes a consecutive step when its elapsed time is zero or negative. Maximum speed is exposed in m/s (`getMaxSpeed()`) and km/h (`getMaxSpeedKmh()`).
+For each starting frame, the strategy uses the first end frame that reaches 0.5 s, with a 1 ms tolerance for rounded timestamps. Each window follows the same player through consecutive `IN_PLAY` frame IDs. The result is the highest speed across those windows. Both speed fields are `null` if no window qualifies.
 
 ### Ball possession
 
@@ -986,7 +986,7 @@ The pitch is divided into a `rows × cols` grid. For each pair of consecutive fr
 
 ### Frame continuity rule
 
-Distance, speed, possession, and heatmaps accumulate only across consecutive frame IDs with both frames marked `IN_PLAY`. Distance and heatmaps also require the target player in both frames. Speed, possession, and heatmaps require positive elapsed time. Possession additionally requires a detected ball in both frames. A tolerated detection gap can preserve the possession state across these uncredited intervals. A stoppage closes active possession at its first frame.
+Distance, possession, and heatmaps accumulate only across consecutive frame IDs with both frames marked `IN_PLAY`. Distance and heatmaps also require the target player in both frames. Possession and heatmaps require positive elapsed time. Speed requires the target player in every frame of a continuous 0.5 s window. Possession additionally requires a detected ball in both frames. A tolerated detection gap can preserve the possession state across these uncredited intervals. A stoppage closes active possession at its first frame.
 
 `ballInPlaySeconds` measures time classified as in play, including intervals with missing detections. It sums positive, finite elapsed time between consecutive frame IDs when both frames are `IN_PLAY`. The console prints the same estimate. [Game status inference](#game-status-inference-ta-84)
 

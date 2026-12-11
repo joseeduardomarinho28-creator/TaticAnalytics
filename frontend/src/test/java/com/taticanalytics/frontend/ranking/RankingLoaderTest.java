@@ -327,7 +327,7 @@ class RankingLoaderTest {
             if (distance == null) {
                 throw new IllegalStateException("No stats for " + playerId);
             }
-            return new PlayerStats(distance, 0, 0);
+            return new PlayerStats(distance, null, null);
         }
     }
 

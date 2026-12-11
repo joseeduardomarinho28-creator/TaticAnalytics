@@ -37,7 +37,7 @@ public class ExportServiceTest {
 
     // TEST HELPER: builds one row of the list that `exportPlayerStatsToCsv` expects.
     // The keys must match the ones the service reads: playerId, teamId, totalDistance, maxSpeed.
-    private Map<String, Object> row(int playerId, int teamId, double totalDistance, double maxSpeed) {
+    private Map<String, Object> row(int playerId, int teamId, double totalDistance, Double maxSpeed) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("playerId", playerId);
         row.put("teamId", teamId);
@@ -62,12 +62,13 @@ public class ExportServiceTest {
     @Test
     public void shouldWritePlayerStatsCsvWithHeaderAndRows() throws IOException {
 
-        // ARRANGE: two players with known numbers.
+        // ARRANGE: include measured zero and unavailable speed.
         ExportService service = new ExportService();
         Path csvFile = tempDir.resolve("players.csv");
         List<Map<String, Object>> stats = new ArrayList<>();
         stats.add(row(1, 1, 12.5, 7.25));
         stats.add(row(2, 2, 0.0, 0.0));
+        stats.add(row(3, 2, 3.0, null));
 
         // ACT
         service.exportPlayerStatsToCsv(stats, csvFile.toString());
@@ -76,10 +77,11 @@ public class ExportServiceTest {
         // Decimal numbers must be written with a DOT (12.5), whatever the language of the computer,
         // otherwise a comma would add an extra column to the CSV.
         List<String> lines = Files.readAllLines(csvFile);
-        assertEquals(3, lines.size());
+        assertEquals(4, lines.size());
         assertEquals("playerId,teamId,totalDistance,maxSpeed", lines.get(0));
         assertEquals("1,1,12.5,7.25", lines.get(1));
         assertEquals("2,2,0.0,0.0", lines.get(2));
+        assertEquals("3,2,3.0,", lines.get(3));
     }
 
     @Test

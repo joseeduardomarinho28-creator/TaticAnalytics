@@ -357,7 +357,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 **Observe:**
 
 - A distância é a soma dos passos em linha reta entre frames consecutivos. Um passo só conta se os IDs dos frames forem consecutivos, os dois frames estiverem `IN_PLAY` e o jogador estiver nos dois.
-- A velocidade é a distância de um passo dividida pelo tempo decorrido, e só para um tempo decorrido positivo.
+- Para cada frame inicial, a janela de velocidade termina no primeiro frame que atinge 0,5 s, com tolerância de 1 ms para o arredondamento dos timestamps. O jogador precisa estar presente em todos os frames da janela, que devem ter IDs consecutivos e estar `IN_PLAY`. Divida o deslocamento em linha reta entre os extremos pelo tempo efetivamente decorrido. A velocidade máxima é o maior desses valores e fica `null` se nenhuma janela atender à regra.
 - A correspondência usa `instanceof Player`, então um árbitro ou a bola com o mesmo ID nunca é contado como jogador ([entity matching](../README.md#entity-matching-ta-107)).
 
 **Exercício:** remova o jogador 7 do frame 14 de uma cópia do exemplo e preveja a nova distância total antes de executar qualquer coisa. O frame continua no arquivo, só o jogador some. Os passos do frame 13 para o 14 e do 14 para o 15 deixam de contar, e o frame 13 não é ligado ao frame 15. Use o `edit_sample.py` da [Etapa 1](#etapa-1-o-contrato-do-tracking-json-v1) e a API da [Etapa 0](#etapa-0-execute-o-projeto) (terminal A). No terminal B, PowerShell:
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-O `totalDistance` esperado é cerca de `2.001042`, contra `2.118139` do exemplo completo. A diferença, cerca de `0.117097` m, é a soma dos dois passos removidos. `maxSpeed` não muda. O caso de teste existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne`, em [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java), confere o outro lado da regra: um ID de frame ausente.
+O `totalDistance` esperado é cerca de `2.001042`, contra `2.118139` do exemplo completo. A diferença, cerca de `0.117097` m, é a soma dos dois passos removidos. A lacuna interrompe as janelas de 0,5 s e reduz `maxSpeed` de cerca de 2,705 para 0,715 m/s. O caso de teste existente `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne`, em [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java), confere o outro lado da regra: um ID de frame ausente.
 
 **Ponto de verificação:**
 

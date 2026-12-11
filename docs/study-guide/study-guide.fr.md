@@ -357,7 +357,7 @@ mvn -f java_core/pom.xml "-Dtest=JsonFrameParserTest,CoordinateValidatorTest,Coo
 **À observer :**
 
 - La distance est la somme des déplacements en ligne droite entre des images consécutives. Un déplacement compte seulement si les identifiants des images se suivent, si les deux images sont `IN_PLAY` et si le joueur est présent dans les deux.
-- La vitesse est la distance d’un déplacement divisée par le temps écoulé, à condition que celui-ci soit positif.
+- Pour chaque image de départ, la fenêtre de vitesse se termine à la première image qui atteint 0,5 s, avec une tolérance de 1 ms pour l’arrondi des horodatages. Le joueur doit être présent dans toutes les images de la fenêtre, dont les identifiants doivent se suivre et dont le statut doit être `IN_PLAY`. Divise le déplacement en ligne droite entre les extrémités par le temps réellement écoulé. La vitesse maximale est la plus grande de ces valeurs et vaut `null` si aucune fenêtre ne remplit les conditions.
 - La mise en correspondance utilise `instanceof Player`. Un arbitre ou le ballon qui porte le même identifiant n’est donc jamais compté comme joueur ([mise en correspondance des entités](../README.md#entity-matching-ta-107)).
 
 **Exercice :** retire le joueur 7 de l’image 14 dans une copie de l’exemple et prévois la nouvelle distance totale avant d’exécuter quoi que ce soit. L’image reste dans le fichier, seul le joueur est absent. Les déplacements de l’image 13 à la 14 et de la 14 à la 15 ne comptent plus, et l’image 13 n’est pas reliée à la 15. Utilise `edit_sample.py` de l’[étape 1](#étape-1-le-contrat-json-de-suivi-v1) et l’API de l’[étape 0](#étape-0-exécuter-le-projet) (terminal A). Dans le terminal B, sous PowerShell :
@@ -380,7 +380,7 @@ match_id=$(curl --fail-with-body -sS -F "file=@$work/gap.json" "$api/matches" | 
 curl "$api/player/7/stats?matchId=$match_id"
 ```
 
-La valeur attendue de `totalDistance` est d’environ `2.001042`, contre `2.118139` pour l’exemple complet. L’écart, d’environ `0.117097` m, est la somme des deux déplacements retirés. `maxSpeed` ne change pas. Le cas de test existant `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` dans [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) vérifie l’autre cas prévu par la règle : un identifiant d’image manquant.
+La valeur attendue de `totalDistance` est d’environ `2.001042`, contre `2.118139` pour l’exemple complet. L’écart, d’environ `0.117097` m, est la somme des deux déplacements retirés. La lacune interrompt les fenêtres de 0,5 s et fait passer `maxSpeed` d’environ 2,705 à 0,715 m/s. Le cas de test existant `shouldIgnoreDistanceCalculationWhenFrameGapIsGreaterThanOne` dans [`AnalyticsServiceTest`](../../java_core/src/test/java/com/taticanalytics/service/AnalyticsServiceTest.java) vérifie l’autre cas prévu par la règle : un identifiant d’image manquant.
 
 **Point de vérification :**
 

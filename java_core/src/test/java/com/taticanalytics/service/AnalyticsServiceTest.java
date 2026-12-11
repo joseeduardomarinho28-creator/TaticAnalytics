@@ -4,6 +4,7 @@ package com.taticanalytics.service;
 // `org.junit.jupiter.api` is the package for JUnit 5, the standard testing framework in Java.
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 // Domain model imports
 import com.taticanalytics.model.Player;
@@ -384,9 +385,9 @@ public class AnalyticsServiceTest {
     }
 
     @Test
-    public void shouldReturnZeroWhenRequestedIdBelongsToBall() {
+    public void shouldReturnUnavailableSpeedWhenRequestedIdBelongsToBall() {
         // PURPOSE: Documents the decision taken in TA-107: an id that does not belong to a
-        // `Player` (here, the ball) behaves exactly like a non-existent player and returns zeros.
+        // `Player` (here, the ball) behaves like a non-existent player.
         List<FrameData> frames = new ArrayList<>();
 
         // The ball always uses id 0. It moves 5 meters between the two frames.
@@ -405,6 +406,7 @@ public class AnalyticsServiceTest {
 
         // ASSERT: Asking for "player 0" must NOT return the ball's movement.
         assertEquals(0.0, stats.getTotalDistance(), 0.001);
-        assertEquals(0.0, stats.getMaxSpeed(), 0.001);
+        assertNull(stats.getMaxSpeed());
+        assertNull(stats.getMaxSpeedKmh());
     }
 }
