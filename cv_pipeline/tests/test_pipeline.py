@@ -206,6 +206,7 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
 
         self.assertTrue(summary.validation_valid)
         self.assertEqual(0, summary.validation_errors)
+        self.assertEqual(100.0, summary.to_dict()["export_rules"]["max_ball_speed_kmh"])
         self.assertEqual(self.frame_count, summary.total_frames)
         self.assertEqual(self.frame_count - 1, summary.calibrated_frames)
         self.assertEqual(1, summary.uncalibrated_frames)

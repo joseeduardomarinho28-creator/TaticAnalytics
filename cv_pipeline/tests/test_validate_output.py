@@ -221,6 +221,24 @@ class ValidateOutputTest(unittest.TestCase):
             {issue.code for issue in report.warnings},
         )
 
+    def test_ball_has_its_own_speed_limit(self):
+        # valid_payload runs at 30 fps: 0.91 m is 98.3 km/h and 0.94 m is 101.5 km/h.
+        cases = (
+            (0, "ball", None, 0.91, True),
+            (0, "ball", None, 0.94, False),
+            (7, "player", 1, 0.4, False),
+            (1000, "referee", None, 0.4, False),
+        )
+        for entity_id, entity_type, team_id, step, valid in cases:
+            with self.subTest(entity_type=entity_type, step=step):
+                payload = valid_payload()
+                for frame, x in zip(payload["frames"], (10.0, 10.0 + step), strict=True):
+                    frame["entities"] = [
+                        {"id": entity_id, "type": entity_type, "team_id": team_id, "x": x, "y": 9.0}
+                    ]
+                report = validate_payload(payload)
+                self.assertEqual(valid, report.is_valid, report.format())
+
     def test_warns_about_coordinate_precision(self):
         payload = valid_payload()
         payload["frames"][0]["entities"][0]["x"] = 38.234

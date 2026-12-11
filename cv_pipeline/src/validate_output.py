@@ -13,7 +13,8 @@ from pathlib import Path
 
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
-MAX_SPEED_KMH = 40.0
+MAX_SPEED_KMH = 40.0  # players and referees
+MAX_BALL_SPEED_KMH = 100.0  # default; export.max_ball_speed_kmh overrides it (TA-129)
 MAX_PLAYERS_PER_FRAME = 22
 REFEREE_ID_BASE = 1000
 TIMESTAMP_TOLERANCE_SECONDS = 0.002
@@ -79,7 +80,9 @@ class ValidationReport:
         return "\n".join(lines)
 
 
-def validate_file(path: str | Path) -> ValidationReport:
+def validate_file(
+    path: str | Path, *, max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH
+) -> ValidationReport:
     source = Path(path)
     try:
         with source.open(encoding="utf-8") as stream:
@@ -96,10 +99,14 @@ def validate_file(path: str | Path) -> ValidationReport:
             f"Invalid JSON at line {error.lineno}, column {error.colno}: {error.msg}",
         )
         return report
-    return validate_payload(payload)
+    return validate_payload(payload, max_ball_speed_kmh=max_ball_speed_kmh)
 
 
-def validate_payload(payload: object) -> ValidationReport:
+def validate_payload(
+    payload: object, *, max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH
+) -> ValidationReport:
+    if not (_number(max_ball_speed_kmh) is not None and max_ball_speed_kmh > 0):
+        raise ValueError("max_ball_speed_kmh must be a positive finite number")
     report = ValidationReport()
     if not isinstance(payload, Mapping):
         report.add_error("structure.root", "$", "root must be an object")
@@ -179,11 +186,12 @@ def validate_payload(payload: object) -> ValidationReport:
                 if previous_type == entity_type:
                     distance = math.hypot(x_metres - previous_x, y_metres - previous_y)
                     speed_kmh = distance * frame_rate * 3.6 if frame_rate else 0.0
-                    if speed_kmh > MAX_SPEED_KMH:
+                    limit = max_ball_speed_kmh if entity_type == "ball" else MAX_SPEED_KMH
+                    if speed_kmh > limit:
                         report.add_error(
                             "physical.speed",
                             entity_path,
-                            f"id {entity_id} implies {speed_kmh:.2f} km/h (> {MAX_SPEED_KMH:.0f})",
+                            f"id {entity_id} implies {speed_kmh:.2f} km/h (> {limit:g})",
                         )
                     if x_metres == previous_x and y_metres == previous_y:
                         repeated_positions[entity_id] += 1
@@ -456,12 +464,22 @@ def _has_more_than_two_decimal_places(value: object) -> bool:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("json_path", help="Tracking JSON to validate")
+    parser.add_argument(
+        "--max-ball-speed-kmh",
+        type=float,
+        default=MAX_BALL_SPEED_KMH,
+        help="Ball speed limit used to export the file (default: %(default)g)",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    report = validate_file(args.json_path)
+    try:
+        report = validate_file(args.json_path, max_ball_speed_kmh=args.max_ball_speed_kmh)
+    except ValueError as error:
+        print(f"ERROR: {error}")
+        return 2
     print(report.format())
     return 0 if report.is_valid else 1
 
