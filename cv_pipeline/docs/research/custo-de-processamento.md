@@ -1,62 +1,78 @@
-# Custo de processamento da visão computacional
+<a name="custo-de-processamento-da-visão-computacional"></a>
 
-Tema registrado para pesquisa futura. Nada aqui está aprovado ou implementado, e o app não processa vídeo.
+# Computer vision processing costs
 
-## Onde estamos
+This topic is open for future research. The options below are pending approval and implementation. The app does not process video.
 
-Medições do projeto, em um clipe de 41,6 s a 30 quadros por segundo:
+<a name="onde-estamos"></a>
 
-| Ambiente | Tempo aproximado |
+## Current measurements
+
+Project measurements on a 41.6-second clip at 30 frames per second:
+
+| Environment | Approximate time |
 |---|---|
-| CPU (Ryzen 7 7735HS), detectores de pessoas e bola | 8 s por quadro |
-| GPU T4 (Kaggle), pipeline completo | 28 min, cerca de 1,3 s por quadro |
+| CPU (Ryzen 7 7735HS), person and ball detectors | 8 s per frame |
+| GPU T4 (Kaggle), full pipeline | 28 min, about 1.3 s per frame |
 
-Extrapolando, uma partida de 90 minutos pediria cerca de 60 horas de T4. É uma extrapolação linear, não uma medição.
+A linear extrapolation from the clip puts a 90-minute match at about 60 hours on a T4. This estimate still needs to be measured on a full match.
 
-## Onde rodar
+<a name="onde-rodar"></a>
 
-| Opção | A favor | Contra |
+## Where to run the pipeline
+
+| Option | Benefits | Drawbacks |
 |---|---|---|
-| Computador comum | Sem custo extra; o vídeo não sai da máquina | Inviável com o pipeline atual |
-| Computador com GPU | Custo por jogo baixo | Exige a placa e instalação |
-| GPU gratuita (Kaggle, Colab) | Boa para pesquisa | Cota, fila e processo manual |
-| GPU alugada | Sem investimento inicial | Custo por jogo; o vídeo vai para terceiros |
-| Serviço próprio com fila | Simples para quem usa | Alguém mantém e paga |
+| Standard computer | No extra cost. The video stays on the machine. | Impractical with the current pipeline |
+| Computer with a GPU | Low cost per match | Requires a graphics card and setup |
+| Free GPU (Kaggle, Colab) | Suits research | Quotas, queues, and manual steps |
+| Rented GPU | No upfront investment | Cost per match. A third party receives the video. |
+| Self-hosted service with a queue | Simple for users | Requires someone to maintain and pay for it |
 
-Mudar de ambiente não resolve o custo por minuto de jogo, que é o que a pesquisa precisa reduzir.
+Changing environments leaves the cost per minute of play unresolved. Reducing that cost is the research objective.
 
-## O que a literatura faz
+<a name="o-que-a-literatura-faz"></a>
 
-Levantamento rápido em 11/12/2026, feito sobre resumos e trechos. **Os números e métodos abaixo não foram reproduzidos nem conferidos no texto completo.**
+## Approaches in the literature
 
-### Em análise esportiva
+This quick survey on 11 December 2026 covered abstracts and excerpts. **The figures and methods below still need to be checked against the full papers and reproduced.**
 
-- Detector leve com rastreamento adaptativo e implantação na borda: [Scientific Reports, 2026](https://www.nature.com/articles/s41598-026-58180-z).
-- Escolha entre modelos de tamanhos diferentes conforme a dificuldade da cena: [EdgeFuser, iScience, 2026](https://www.cell.com/iscience/fulltext/S2589-0042(26)00952-1).
-- Detector de jogadores com orçamento reduzido de parâmetros: [Neurocomputing, 2026](https://www.sciencedirect.com/science/article/abs/pii/S0925231226014839).
-- Detecção de eventos só pelas trajetórias dos jogadores, sem rastrear a bola: [PathCRF, pré-publicação](https://arxiv.org/abs/2602.12080).
+<a name="em-análise-esportiva"></a>
 
-### Em outras áreas
+### In sports analytics
 
-- **Filtrar quadros antes do modelo caro** (câmeras e vigilância): [Reducto, SIGCOMM 2020](https://www.cs.princeton.edu/~ravian/publications/reducto_sigcomm20.pdf) relata descartar de 51% a 97% dos quadros mantendo a precisão alvo nas suas tarefas.
-- **Modelos especializados e cascatas** para consultas em vídeo, como o NoScope, e outras técnicas: [revisão de desempenho em análise de vídeo](https://arxiv.org/abs/2105.14195).
-- **Quadros-chave e propagação** do resultado entre eles: [Deep Feature Flow](https://arxiv.org/abs/1611.07715). A contrapartida é o [atraso para perceber objetos novos](https://arxiv.org/abs/1908.06368).
-- **Compressão de modelos** (quantização, poda, destilação) para dispositivos limitados: [revisão sobre detecção em TinyML](https://arxiv.org/abs/2508.08352).
+- Lightweight detection with adaptive tracking and edge deployment. [Scientific Reports, 2026](https://www.nature.com/articles/s41598-026-58180-z)
+- Selection among models of different sizes based on scene difficulty. [EdgeFuser, iScience, 2026](https://www.cell.com/iscience/fulltext/S2589-0042(26)00952-1)
+- Player detection with a reduced parameter budget. [Neurocomputing, 2026](https://www.sciencedirect.com/science/article/abs/pii/S0925231226014839)
+- Event detection from player trajectories alone, without ball tracking. [PathCRF, preprint](https://arxiv.org/abs/2602.12080)
 
-## Hipóteses para testar aqui
+<a name="em-outras-áreas"></a>
 
-Em ordem de esforço:
+### In other fields
 
-1. Meia precisão, lotes e TensorRT nos modelos atuais.
-2. Detectar a 10 quadros por segundo e propagar nos demais. Risco: pior rastreamento e perda da bola, que é pequena e rápida.
-3. Detector menor, destilado do atual.
-4. Modelo leve na maior parte do tempo e pesado quando a bola some ou há aglomeração.
-5. Calibração automática, para reduzir o tempo humano.
+- **Frame filtering ahead of an expensive model** in cameras and surveillance. Reducto reports dropping 51% to 97% of frames while maintaining target accuracy on its tasks. [Reducto, SIGCOMM 2020](https://www.cs.princeton.edu/~ravian/publications/reducto_sigcomm20.pdf)
+- **Specialized models and cascades** for video queries, including NoScope and other techniques. [Survey of video analytics performance](https://arxiv.org/abs/2105.14195)
+- **Keyframes and propagation** of results between them. The trade-off is a delay in detecting new objects. [Deep Feature Flow](https://arxiv.org/abs/1611.07715), [new-object detection delay](https://arxiv.org/abs/1908.06368)
+- **Model compression** through quantization, pruning, and distillation for constrained devices. [Survey of detection in TinyML](https://arxiv.org/abs/2508.08352)
 
-Os ganhos não se multiplicam de forma garantida.
+<a name="hipóteses-para-testar-aqui"></a>
 
-## Como medir
+## Hypotheses to test
 
-Pergunta: **qual é a configuração mais barata que ainda dá a mesma resposta tática?**
+In order of effort:
 
-Para cada configuração, registrar o tempo de GPU por minuto de jogo e o efeito em distância, posse, identidades e bola, contra referências anotadas: calibração manual, gabarito de choques entre jogadores e, quando houver, gabarito de posse. Usar mais de um vídeo.
+1. Use half precision, batching, and TensorRT with the current models.
+2. Run detection at 10 frames per second and propagate results to the remaining frames. Tracking may get worse, and the small, fast-moving ball may be lost.
+3. Distill a smaller detector from the current model.
+4. Use a lightweight model most of the time and switch to a heavier model when the ball disappears or players crowd together.
+5. Automate calibration to reduce manual work.
+
+Combining these techniques may yield smaller gains than multiplying their individual gains would suggest.
+
+<a name="como-medir"></a>
+
+## How to measure
+
+**What is the cheapest setup that still provides the same tactical answer?**
+
+For each configuration, record GPU time per minute of play and the effect on distance, possession, player identities, and the ball. Compare against annotated references for manual calibration, player collisions, and possession when available. Use more than one video.

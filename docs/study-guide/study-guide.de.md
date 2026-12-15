@@ -141,7 +141,7 @@ Die Ansichten sind FXML-Dateien in [`frontend/src/main/resources/fxml/`](../../f
 
 ### Karte der CV-Pipeline
 
-Die Quelldateien liegen in [`cv_pipeline/src/`](../../cv_pipeline/src/). Das [README der CV-Pipeline](../../cv_pipeline/README.md) ist auf Portugiesisch.
+Die Quelldateien liegen in [`cv_pipeline/src/`](../../cv_pipeline/src/). Das [README der CV-Pipeline](../../cv_pipeline/README.md) beschreibt den Ablauf.
 
 | Datei | Rolle |
 | --- | --- |
@@ -628,7 +628,7 @@ Die beiden obigen Python-Dateien testen den Exporter und den Validator und brauc
 
 **Ziel:** sehen, wie ein Maven-Modul sowohl eine Anwendung als auch eine kleine Bibliothek erzeugt.
 
-**Lies:** [Núcleo como biblioteca (TA-86)](../../java_core/README.md#núcleo-como-biblioteca-ta-86) im README des Java-Cores (auf Portugiesisch), den Block `maven-jar-plugin` in [`java_core/pom.xml`](../../java_core/pom.xml) und die beiden Beispiele [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) und [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
+**Lies:** [Core as a library (TA-86)](../../java_core/README.md#core-as-a-library-ta-86) im README des Java-Cores, den Block `maven-jar-plugin` in [`java_core/pom.xml`](../../java_core/pom.xml) und die beiden Beispiele [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) und [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
 
 **Beobachte:**
 
@@ -651,14 +651,14 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 **Ziel:** verstehen, wie aus Pixeln Meter werden und wie das JSON geschrieben wird, auch wenn du nie einen Detektor ausführst.
 
-**Lies:** im [README der CV-Pipeline](../../cv_pipeline/README.md) (auf Portugiesisch) die Abschnitte zur sauberen Installation, zur Kalibrierung des Spielfelds, zu den Tests und zum Export und zur Validierung von JSON. Lies dann [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) und [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
+**Lies:** im [README der CV-Pipeline](../../cv_pipeline/README.md) die Abschnitte zur sauberen Installation, zur Kalibrierung des Spielfelds, zu den Tests und zum Export und zur Validierung von JSON. Lies dann [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) und [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
 
 **Beobachte:**
 
 - Die Kalibrierung berechnet eine Transformation von Pixelpunkten auf bekannte Spielfeldpunkte. Bei einem Spieler wird der Fußpunkt (Mitte der Unterkante des Erkennungsrahmens) umgerechnet, nie die Mitte der Box.
 - Der Exporter erzeugt `frame_id` und `timestamp` selbst und weigert sich, eine Datei zu schreiben, die seinen eigenen Validator nicht besteht.
 - Die Python-Seite ist strenger als die Java-Seite: Zum Beispiel ist eine Geschwindigkeit zwischen Frames über 40 km/h bei Spielern oder Schiedsrichtern oder über 100 km/h beim Ball ein Fehler. Die [offenen Lücken](../reference/tracking-json-v1.md#tracking-json-v1-contract) im README im Wurzelverzeichnis listen die Folgen auf.
-- Der [experimentelle Filter für ruhende Bälle](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) ist standardmäßig deaktiviert. Ist er aktiv, kann ein fast ruhender Ball verschwinden, wenn die ausführende Person bei einer Spielfortsetzung mehr als 3 m entfernt wartet.
+- Der [experimentelle Filter für ruhende Bälle](../../cv_pipeline/README.md#optional-stationary-ball-filter-ta-141) ist standardmäßig deaktiviert. Ist er aktiv, kann ein fast ruhender Ball verschwinden, wenn die ausführende Person bei einer Spielfortsetzung mehr als 3 m entfernt wartet.
 - Die Umwandlung der Teamklassen `0` und `1` in die Team-IDs `1` und `2` ist nicht automatisch. Sie braucht die ausdrückliche Option `--team-ids-zero-based`. Das Projekt hat keinen Teamklassifikator: Die Option wandelt nur IDs um, die ein Klassifikator liefert, den du bereitstellst.
 
 **Übung:** Führe zuerst die Tests des Exporters und des Validators aus, die keine Installation brauchen. Vom Stammverzeichnis des Repositorys aus:
@@ -708,7 +708,7 @@ Wenn `python3.12` nicht existiert, installiere zuerst Python 3.12. Aktiviere die
 
 **Ziel:** sehen, wie ein Desktop-Client mit der API spricht, ohne Code mit ihr zu teilen.
 
-**Lies:** das [Frontend-README](../../frontend/README.md) (auf Portugiesisch), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) mit [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java) und [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
+**Lies:** das [Frontend-README](../../frontend/README.md), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) mit [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java) und [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
 
 **Beobachte:**
 

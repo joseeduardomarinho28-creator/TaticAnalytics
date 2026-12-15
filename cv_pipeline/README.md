@@ -2,25 +2,17 @@
 
 [Project README](../README.md) · [Documentation index](../docs/README.md) · [Tracking JSON v1 contract](../docs/reference/tracking-json-v1.md) · [Research and reports](../docs/README.md#research-and-reports)
 
-[Instalação local](#instalação-limpa) · [Pipeline ponta a ponta](#pipeline-ponta-a-ponta-ta-63) · [Execução completa no Kaggle (GPU)](docs/guides/kaggle.md) · [Testes](#testes)
+[Local installation](#clean-installation) · [Pipeline ponta a ponta](#end-to-end-pipeline-ta-63) · [Full execution in Kaggle (GPU)](docs/guides/kaggle.md) · [Tests](#tests)
 
 [Ball annotation tool](docs/guides/annotation-tool.md) · [Identity evaluation](docs/guides/identity-evaluation.md)
 
-Pipeline Python responsável por transformar vídeo de futebol em dados de
-tracking consumidos pelo núcleo Java. O comando único (`src/main.py` com
-`--output` ou `scripts/run_pipeline.py`) encadeia inspeção de vídeo,
-calibração por quadro (`camera_motion`), detecção/rastreamento BoT-SORT com
-detector dedicado de bola (`ball_detector`), filtro de campo (`pitch_filter`),
-classificação de times (`team_classifier`), regras de exportação
-(`export_rules`), exportação no contrato v1 (`exporter`) e validação
-independente (`validate_output`).
+Pipeline Python responsible for transforming soccer video into tracking data consumed by the Java core. The single command (`src/main.py` with `--output` or `scripts/run_pipeline.py`) chains video inspection, frame calibration (`camera_motion`), detection/tracking BoT-SORT with dedicated ball detector (`ball_detector`), field filter (`pitch_filter`), time rating (`team_classifier`), export rules (`export_rules`), export on contract v1 (`exporter`) and independent validation (`validate_output`).
 
-## Insumos de desenvolvimento: clipe e pesos (TA-118)
+<a name="insumos-de-desenvolvimento-clipe-e-pesos-ta-118"></a>
 
-O clipe canônico é `teste_partida.mp4` (41,6 s, 1.248 quadros, 1080p, 30 fps,
-câmera móvel, marca d'água do gravador) e o detector de desenvolvimento é o A,
-YOLO26n COCO. Vídeo e pesos ficam **fora do Git**; nomes, hashes, licenças e
-medições estão em [docs/inputs.md](docs/inputs.md) e [docs/inputs.json](docs/inputs.json).
+## Development inputs: clip and weights (TA-118)
+
+The canonical clip is `teste_partida.mp4` (41,6 s, 1.248 frames, 1080p, 30 fps, mobile camera, watermark of the recorder) and the development detector is A, YOLO26n COCO. Video and weights are **out of Git**; names, hashes, licenses and measurements are in [docs/inputs.md](docs/inputs.md) and [docs/inputs.json](docs/inputs.json).
 
 ```bash
 # Bash/Zsh. Cada etapa só roda se a anterior passar (&&): falha de hash encerra a receita.
@@ -34,20 +26,15 @@ python scripts/verify_clip.py --path "$CLIP" \
        --model "$MODELS/yolo26n.pt" --samples 50   # opcional: tempo por quadro em CPU
 ```
 
-No PowerShell, `~` não é expandido por programas nativos: use caminhos completos
-(`$env:USERPROFILE`) e pare no primeiro código de saída diferente de zero
-(`if ($LASTEXITCODE -ne 0) { throw }` após cada `python`). Aspas são necessárias
-se o caminho tiver espaços. `fetch_models.py --verify-only` só confere, sem rede.
-O benchmark também verifica o hash do clipe e do peso antes de carregar o modelo
-e recusa arquivos que não sejam os do manifesto.
+In PowerShell, `~` is not expanded by native programs: use full paths (`$env:USERPROFILE`) and stop at the first output code different from zero (`if ($LASTEXITCODE -ne 0) { throw }` after each `python`). Quotes are required if the path has spaces. `fetch_models.py --verify-only` only checks, without network. The benchmark also checks the hash of the clip and weight before loading the template and refuses files other than those of the manifest.
 
-Um hash ou tamanho divergente interrompe o download e não instala o arquivo; o download exige HTTPS em todos os redirecionamentos e tem limite de bytes e de tempo. O detector C
-(futebol) fica para validações mais lentas, com pesos obtidos manualmente
-(links na seção da TA-54).
+A divergent hash or size interrupts the download and does not install the file; download requires HTTPS on all redirects and has byte and time limit. The C detector (football) is for slower validations, with manually obtained weights (links in the TA-54 section).
 
-## Primeira detecção em um quadro (TA-53)
+<a name="primeira-detecção-em-um-quadro-ta-53"></a>
 
-Com a `.venv` ativa, execute a partir de `cv_pipeline`:
+## First detection in a frame (TA-53)
+
+With active `.venv`, run from `cv_pipeline`:
 
 ```bash
 python src/detect_frame.py --video "/caminho/para/clipe.mp4" \
@@ -55,72 +42,36 @@ python src/detect_frame.py --video "/caminho/para/clipe.mp4" \
   --device cpu --output output/ta53-1280
 ```
 
-O modelo pré-treinado é baixado na primeira execução se ainda não estiver local.
-Também é possível passar um caminho para pesos existentes em `--model`.
-O script imprime classe, confiança e cantos da caixa de cada detecção e salva
-`original.jpg`, `annotated.jpg` e `detections.json`. O JSON registra os parâmetros
-da execução e as dimensões do quadro para facilitar a reprodução. Saídas e pesos
-continuam fora do Git. Uma nova execução na mesma pasta substitui suas saídas;
-use pastas diferentes para comparar parâmetros.
+The pre-trained model is downloaded in the first run if it is not yet local. It is also possible to pass a path to existing weights in `--model`. The script prints the class, confidence and corners of the box of each detection and saves `original.jpg`, `annotated.jpg` and `detections.json`. The JSON records the execution parameters and frame dimensions to facilitate playback. Outputs and weights remain outside Git. A new execution in the same folder replaces your outputs; use different folders to compare parameters.
 
-`xyxy_px` significa `[esquerda, topo, direita, base]`, em pixels do quadro de
-entrada, não do tensor redimensionado pelo modelo e não em metros. Para pessoas,
-`foot_point_px` usa `[(esquerda + direita) / 2, base]`: a posição aproximada dos
-pés. Não usamos o centro da caixa para calibrar a posição do jogador.
-Outras classes recebem `foot_point_px: null`.
+`xyxy_px` means `[left, top, right, bottom]`, in pixels of the input frame, not of the tensor resized by the model and not in meters. For people, `foot_point_px` uses `[(left + right) / 2, bottom]`: the approximate position of the feet. We do not use the center of the box to calibrate the position of the player. Other classes receive `foot_point_px: null`.
 
-### Experimento de retomada — 24/11/2026
+<a name="experimento-de-retomada--24112026"></a>
 
-Nova gravação de tela, distinta do clipe validado na TA-51. O original tem
-2880×1800 e duração de aproximadamente 32,84 segundos. O trecho preparado remove
-os primeiros 8 segundos com controles e recorta a região `2880:1620:0:90`,
-normalizada para 1920×1080 e 30 fps. O arquivo local
-`TA-53-clipe-24s-1080p.mp4` tem efetivamente 719 quadros e 23,967 segundos;
-não substitui a validação anterior de 30 segundos da TA-51.
+### Resumption experiment — 24/11/2026
 
-Resultado reproduzido no primeiro quadro desse clipe, com Ultralytics 8.4.163,
-YOLO26n, CPU, `imgsz=1280` e `conf=0.25`:
+New screen recording, distinct from the clip validated in TA-51. The original has 2880×1800 and duration of approximately 32,84 seconds. The prepared snippet removes the first 8 seconds with controls and cuts the `2880:1620:0:90` region, standardized for 1920×1080 and 30 fps. The local file `TA-53-clipe-24s-1080p.mp4` effectively has 719 frames and 23,967 seconds; it does not replace the previous validation of 30 seconds of TA-51.
 
-* **Quantas pessoas?** 32 detecções da classe `person`. Incluem pessoas nas
-  laterais e fora do campo; não equivalem a 32 jogadores nem a uma contagem real
-  conferida manualmente. A inspeção visual também mostra jogadores não detectados.
-* **A bola foi detectada?** Não; nenhuma detecção de `sports ball` nesse quadro.
-* **Qual a confiança?** Para pessoas: mínimo 0,253, mediana 0,398 e máximo 0,637.
-  Não há confiança de bola a reportar. A pontuação não comprova uma detecção correta.
-* **Cantos ou centro?** Os valores `xyxy` são os cantos da caixa; a posição dos
-  pés é derivada separadamente, conforme a regra acima.
+Result reproduced in the first frame of this clip, with Ultralytics 8.4.163, YOLO26n, CPU, `imgsz=1280` and `conf=0.25`:
 
-O teste exploratório anterior detectou 27 pessoas em uma imagem intermediária;
-não é a mesma entrada desta execução reproduzível. A imagem marcada foi conferida:
-há omissões no campo e detecções fora dele. Isto demonstra a primeira inferência,
-sem comprovar qualidade suficiente para tracking ou posse de bola. Comparar modelos
-fica na TA-54; filtragem fora do campo, na TA-108.
+* **How many people?** 32 `person` class detections. They include people on the sides and outside the field; they do not equal 32 players or a real count checked manually. Visual inspection also shows undetectable players.
+* **Was the ball detected?** No; no detection of `sports ball` in this frame.
+* **What is the confidence?** For people: minimum 0,253, median 0,398 and maximum 0,637. There is no ball confidence to report. The score does not prove a correct detection.
+* **Corners or Center?** The `xyxy` values are the corners of the box; the foot position is derived separately, according to the rule above.
 
-Referência da API: [Ultralytics Predict](https://docs.ultralytics.com/modes/predict/).
+The previous exploratory test detected 27 people in an intermediate image; it is not the same input of this playable execution. The marked image was checked: there are field omissions and detections outside of it. This demonstrates the first inference, without proving sufficient quality for tracking or ball possession. Compare models is in TA-54; filtering outside the field, in TA-108.
 
-### Melhoria após revisão do Bruno — pessoas no campo e bola
+API reference: [Ultralytics Predict](https://docs.ultralytics.com/modes/predict/).
 
-A primeira execução acima é uma **linha de base insuficiente** para análise de
-partidas. O script agora filtra as classes COCO `person` e `sports ball`, elimina
-caixas sobrepostas por classe (IoU > 0,4) e aceita uma região convexa do campo.
-Pessoas são filtradas pelo ponto dos pés; bolas, pelo centro da caixa.
-Detecções fora da região ficam no JSON com o motivo da rejeição.
-Não há corte artificial nas 23 maiores confianças: uma contagem acima de 23 gera
-aviso para revisão. Menos de 23 não comprova cobertura, pois jogadores podem
-estar fora da câmera ou ser omitidos pelo detector. A classe `person` ainda não
-distingue jogador de árbitro.
+<a name="melhoria-após-revisão-do-bruno--pessoas-no-campo-e-bola"></a>
 
-`configs/ta53-frame0-field.json` contém a região aproximada marcada manualmente
-para o primeiro quadro do **novo clipe preparado**. O arquivo inclui tamanho,
-instante e hash SHA-256 dos pixels decodificados. O script rejeita sua aplicação
-em outro quadro. Não é calibração em metros nem segmentação automática; com a
-câmera em movimento, a região precisa acompanhar o quadro (TA-109/TA-108).
+### Improvement after Bruno’s Review — People in the Field and Ball
 
-Foi testado um detector dedicado de bola:
-[martinjolif/yolo-football-ball-detection](https://huggingface.co/martinjolif/yolo-football-ball-detection),
-YOLO11n ajustado para bola de futebol, licença AGPL-3.0 conforme o model card.
-Os resultados de avaliação publicados pelo autor não medem este nosso vídeo.
-Download dos pesos, fora do repositório:
+The first execution above is an insufficient **baseline** for departure analysis. The script now filters the COCO `person` and `sports ball` classes, eliminates superimposed boxes by class (IoU > 0,4) and accepts a convex region of the field. People are filtered by the footpoint; balls, by the center of the box. Detections outside the region are in the JSON with the reason for rejection. There is no artificial cut in the 23 higher confidences: a count above 23 generates warning for review. Less of 23 does not support coverage, as players may be outside the camera or be omitted by the detector. The `person` class does not yet distinguish referee player.
+
+`configs/ta53-frame0-field.json` contains the approximate region manually marked for the first frame of the **new clip prepared**. The file includes SHA-256, instant and hash size of the decoded pixels. The script rejects its application in another frame. It is not calibration in meters or automatic segmentation; with the camera moving, the region needs to follow the frame (TA-109/TA-108).
+
+A dedicated ball detector was tested: [martinjolif/yolo-football-ball-detection](https://huggingface.co/martinjolif/yolo-football-ball-detection), YOLO11n adjusted for football, AGPL-3 license. 0 according to the model card. The evaluation results published by the author do not measure this video of ours. Download weights, outside the repository:
 
 ```bash
 curl --fail --location \
@@ -128,10 +79,9 @@ curl --fail --location \
   --output /caminho/para/modelos/yolo-football-ball-detection.pt
 ```
 
-SHA-256 dos pesos testados:
-`fb37942448e7de08745e8aab148d0794f680a738ddd55e5f17abe9ab2d6313fb`.
+SHA-256 of the tested weights: `fb37942448e7de08745e8aab148d0794f680a738ddd55e5f17abe9ab2d6313fb`.
 
-Execução melhorada, a partir de `cv_pipeline` (ajuste os caminhos locais):
+Improved execution from `cv_pipeline` (adjust local paths):
 
 ```bash
 python src/detect_frame.py --video "/caminho/TA-53-clipe-24s-1080p.mp4" \
@@ -141,54 +91,31 @@ python src/detect_frame.py --video "/caminho/TA-53-clipe-24s-1080p.mp4" \
   --ball-imgsz 1280 --ball-conf 0.25 --device cpu --output output/ta53-improved
 ```
 
-No primeiro quadro: **20 pessoas dentro da região e uma bola**, com confiança
-da bola de 0,255. O resultado foi inspecionado visualmente; um recorte de 0 a
-0,6 s mostra o pequeno objeto junto aos pés do jogador se deslocando, sustentando
-a identificação da bola. A redução de pessoas vem da filtragem espacial e da
-remoção de uma caixa duplicada sobre o goleiro, sem limitar a contagem.
+In the first frame: **20 people within the region and a** ball, with confidence of the 0,255 ball. The result was inspected visually; a clipping of 0 the 0,6 s shows the small object next to the player's feet moving, supporting the identification of the ball. The reduction of people comes from the spatial filtering and removal of a duplicate box on the goalkeeper, without limiting the count.
 
-**Limitação ainda aberta:** em 10 instantes amostrados (0; 0,2; 0,4; 0,6; 1;
-2; 4; 8; 12; 20 s), o detector de bola sem recortes gerou candidatos em apenas
-3 instantes: 0, 12 e 20 s. Isto não é recall medido nem validação manual dos
-10 quadros. A detecção contínua ainda não está pronta para medir posse de bola.
+**Limitation still open:** in 10 moments sampled (0; 0,2; 0,4; 0,6; 1; 2; 4; 8; 12; 20 s), the uncut ball detector generated candidates in just 3 instants: 0, 12 and 20 s. This is not recall measured or manual validation of the 10 frames. Continuous detection is not yet ready to measure ball ownership.
 
-O modo opcional `--ball-tile-size 400` percorre recortes com 20% de sobreposição
-e converte as coordenadas de volta ao quadro original, sem nova dependência.
-Com o detector dedicado, encontrou a bola real com confiança 0,711 no quadro
-inicial, mas também quatro falsos candidatos dentro do campo (inclusive pés).
-Por isso não é o padrão recomendado, e múltiplas bolas geram aviso, sem escolher
-automaticamente uma delas. A investigação segue na TA-54 e TA-56.
-Os IDs das classes de bola são resolvidos pelo nome no modelo: o detector dedicado
-usa `ball=0`, enquanto COCO usa `sports ball=32`.
+The optional `--ball-tile-size 400` mode runs through clippings with 20% of overlap and converts the coordinates back to the original frame without any new dependency. With the dedicated detector, you found the real ball with confidence 0,711 in the initial frame, but also four false candidates inside the field (including feet). Therefore, it is not the recommended standard, and multiple balls generate warning without automatically choosing one of them. The investigation follows in TA-54 and TA-56. The Ball Class IDs are solved by name in the model: the dedicated detector uses `ball=0`, while COCO uses `sports ball=32`.
 
-## Requisitos
+<a name="requisitos"></a>
 
-- Python **3.12 recomendado**. O código aceita 3.10–3.14, mas todos devem usar
-  3.12 sempre que possível para reduzir diferenças entre máquinas.
-- Aproximadamente 5 GB livres durante a instalação. PyTorch e seus componentes
-  são grandes.
-- Git e um terminal PowerShell, Bash ou Zsh.
+## Requirements
 
-Os vídeos, pesos de modelos e arquivos gerados são deliberadamente ignorados
-pelo Git. Não tente versioná-los.
+- Python **3.12 recommended**. The code accepts 3.10 – 3.14, but everyone should use 3.12 whenever possible to reduce differences between machines.
+- Approximately 5 GB free during installation. PyTorch and its components are large.
+- Git and a PowerShell, Bash or Zsh terminal.
 
-## Vídeo de referência do MVP
+Videos, template weights and generated files are deliberately ignored by Git. Do not try to version them.
 
-O material originalmente definido na TA-51 é o trecho de **2:30 a 3:00** de
-[2026 World Cup: Argentina 3-0 Algeria — Full Match Tactical Cam](https://www.youtube.com/watch?v=t_nEnsBQ988).
-Para respeitar as condições da fonte, obtenha-o por gravação de tela para uso
-privado e acadêmico, em 1080p, sem marca d'água ou cronômetro. Não use sites ou
-aplicativos de terceiros para baixar o vídeo e não versione o clipe no Git.
+<a name="vídeo-de-referência-do-mvp"></a>
 
-O clipe validado em 29 de setembro de 2026 usa aproximadamente **2:59 a 3:29**
-do vídeo-fonte. O início foi adiantado porque a gravação ainda exibia os
-controles do player e a janela imediatamente anterior acumulava um giro maior
-da câmera. Essa escolha mantém o círculo central ou uma das grandes áreas
-visível durante todo o trecho.
+## MVP reference video
 
-Recorte e normalize a gravação para 30 segundos exatos, ajustando o instante
-inicial e o recorte das bordas à sua gravação. `-frames:v 900` garante a
-quantidade exata mesmo quando a captura original usa taxa de quadros variável:
+The material originally defined in TA-51 is the stretch from **2:30 to 3:00** of [2026 World Cup: Argentina 3-0 Algeria — Full Match Tactical Cam](https://www.youtube.com/watch?v=t_nEnsBQ988). To respect the source conditions, obtenha-o by screen recording for private and academic use in 1080p, without watermark or stopwatch. Do not use third-party websites or applications to download the video and do not view the clip in Git.
+
+The 29 September 2026 clip uses approximately **2:59 to 3:29** from the source video. The start was advanced because the recording still displayed player controls and the immediately previous window accumulated a larger camera spin. This choice keeps the center circle or one of the large areas visible throughout the stretch.
+
+Cut and normalize the recording to exact 30 seconds, adjusting the initial moment and cutting of the edges to your recording. `-frames:v 900` ensures the exact amount even when the original capture uses variable frame rate:
 
 ```bash
 ffmpeg -ss <inicio> -i gravacao.mov \
@@ -197,22 +124,17 @@ ffmpeg -ss <inicio> -i gravacao.mov \
   -movflags +faststart trecho_mvp.mp4
 ```
 
-Depois, execute a inspeção completa documentada abaixo e compare com o esperado:
-aproximadamente 30 fps, 1920×1080 e 900 frames. Diferenças reais devem ser
-registradas na TA-51, nunca corrigidas artificialmente no código.
+Then perform the full inspection documented below and compare with expected: approximately 30 fps, 1920×1080 and 900 frames. Real differences should be recorded in TA-51, never artificially corrected in the code.
 
-### Resultado da validação da TA-51
+<a name="resultado-da-validação-da-ta-51"></a>
 
-O arquivo validado permanece fora do Git. Ele contém 900 quadros H.264,
-1920×1080, 30 fps constantes e 30,000 s de duração. A decodificação integral
-confirmou os 900 quadros, e a detecção automática de mudança de cena não
-encontrou cortes ou replays.
+### TA-51 validation result
 
-A homografia estimada com ORB/RANSAC entre o primeiro quadro e quadros a cada
-5 segundos mediu o movimento abaixo. Os `inliers` permaneceram entre 30% e 51%
-dos matches, portanto todas as cinco estimativas são utilizáveis.
+The validated file remains outside the Git. It contains 900 frames H.264, 1920×1080, 30 fps constant and 30,000 s of duration. Full decoding confirmed the 900 frames, and automatic scene change detection found no cuts or replays.
 
-| Tempo | Deslocamento do centro | Escala |
+The estimated homography with ORB/RANSAC between the first frame and frames every 5 seconds measured the movement below. The `inliers` remained between 30% and 51% of the matches, so all five estimates are usable.
+
+| Time | Displacement of centre | Escala |
 | ---: | ---: | ---: |
 | 5 s | (-94, -14) px | 1,046 |
 | 10 s | (-217, -9) px | 1,108 |
@@ -220,19 +142,21 @@ dos matches, portanto todas as cinco estimativas são utilizáveis.
 | 20 s | (-256, -13) px | 1,068 |
 | 25 s | (-354, +12) px | 1,100 |
 
-O movimento é gradual, mas relevante: não reutilize uma única homografia nos
-900 quadros. Calibre um quadro para a TA-58 e use a propagação/recalibração da
-TA-109 antes de interpretar posições métricas ao longo do clipe inteiro.
+The movement is gradual but relevant: do not reuse a single homography in the 900 frames. Calibrate a frame for the TA-58 and use the propagation/recalibration of the TA-109 before interpreting metric positions along the entire clip.
 
-## Instalação limpa
+<a name="instalação-limpa"></a>
 
-Abra o terminal na pasta `cv_pipeline` e confirme a versão do Python:
+## Clean installation
+
+Open the terminal in the `cv_pipeline` folder and confirm the Python version:
 
 ```bash
 python --version
 ```
 
-### macOS e Linux
+<a name="macos-e-linux"></a>
+
+### macOS and Linux
 
 ```bash
 python3.12 -m venv .venv
@@ -242,7 +166,7 @@ python -m pip install -r requirements.txt
 python scripts/check_environment.py
 ```
 
-Se o comando `python3.12` não existir, instale o Python 3.12 antes de continuar.
+If the `python3.12` command does not exist, install Python 3.12 before continuing.
 
 ### Windows PowerShell
 
@@ -254,32 +178,21 @@ python -m pip install -r requirements.txt
 python scripts/check_environment.py
 ```
 
-Se o PowerShell bloquear a ativação, execute uma vez na sessão atual:
+If PowerShell blocks activation, run once in the current session:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-Sempre que abrir um terminal novo, ative novamente a `.venv` antes de rodar o
-pipeline. O diagnóstico deve terminar com `Environment is ready.` e informar se
-o PyTorch usará CPU, CUDA ou Apple Metal.
+Whenever you open a new terminal, reactivate `.venv` before running the pipeline. The diagnosis must end with `Environment is ready.` and inform if PyTorch will use CPU, CUDA or Apple Metal.
 
 ### GPU NVIDIA
 
-O `requirements.txt` instala a distribuição padrão do PyTorch. Caso seja
-necessário usar CUDA, instale a variante indicada para o seu sistema pelo
-seletor oficial do PyTorch e depois execute novamente o diagnóstico. Não altere
-as versões dos outros pacotes individualmente sem atualizar e testar este
-arquivo para toda a equipe.
+`requirements.txt` installs the default PyTorch distribution. If you need to use CUDA, install the variant specified for your system by the official PyTorch selector and then run the diagnosis again. Do not change the versions of the other packages individually without updating and testing this file for the entire team.
 
-`requirements.in` registra as cinco dependências diretas escolhidas pelo
-projeto. `requirements.txt` é o congelamento completo e testado, incluindo
-dependências transitivas. Para atualizar qualquer pacote, altere primeiro o
-arquivo `.in`, recrie uma `.venv` limpa, gere novamente o congelamento com
-`python -m pip freeze > requirements.txt` e execute todos os testes. Não atualize
-o arquivo congelado parcialmente.
+`requirements.in` records the five direct dependencies chosen by the project. `requirements.txt` is the complete and tested freezing, including transitive dependencies. To update any package, first change the `.in` file, recreate a clean `.venv`, rerun the freezing with `python -m pip freeze > requirements.txt` and run all tests. Do not update the partially frozen file.
 
-Quem for modificar o código deve instalar também as ferramentas de qualidade:
+Whoever is modifying the code must also install the quality tools:
 
 ```bash
 python -m pip install -r requirements-dev.txt
@@ -287,9 +200,11 @@ ruff check src scripts tests
 ruff format --check src scripts tests
 ```
 
-## Inspecionar um vídeo
+<a name="inspecionar-um-vídeo"></a>
 
-Coloque o vídeo em qualquer pasta local e passe seu caminho explicitamente:
+## Inspect a video
+
+Place the video in any local folder and pass your path explicitly:
 
 ```bash
 python src/main.py --video "/caminho/para/trecho_mvp.mp4"
@@ -301,7 +216,7 @@ No Windows:
 python src/main.py --video "C:\Videos\trecho_mvp.mp4"
 ```
 
-Saída esperada:
+Expected output:
 
 ```text
 TaticAnalytics — video inspection
@@ -312,131 +227,50 @@ Reported frames: 900
 Duration: 30.000 s
 ```
 
-Alguns contêineres de vídeo informam uma contagem de frames incorreta. Para
-decodificar o arquivo inteiro e comparar a contagem real, use:
+Some video containers report an incorrect frame count. To decode the entire file and compare the actual count, use:
 
 ```bash
 python src/main.py --video "/caminho/para/trecho_mvp.mp4" --verify-frame-count
 ```
 
-Essa verificação é mais lenta, mas deve ser feita ao receber um vídeo novo. Se
-as contagens divergirem, o comando imprime um aviso e as etapas seguintes devem
-usar a contagem decodificada.
+This check is slower, but should be done when receiving a new video. If counts diverge, the command prints a warning and the following steps should use the decoded countdown.
 
-### Leitura quadro a quadro e máscara de interface (TA-115)
+<a name="leitura-quadro-a-quadro-e-máscara-de-interface-ta-115"></a>
 
-`src/video_io.py` oferece `iter_frames(caminho)`, que entrega
-`(índice, quadro_bgr)` com índice a partir de 1, igual ao `frame_id` do
-contrato. Ao fim da leitura, se a contagem decodificada diferir da dos
-metadados, levanta `FrameCountMismatchError`, para que um vídeo truncado não
-desloque os timestamps. `FrameMask` descreve a região útil (`roi`) e os
-retângulos ignorados (marca d'água, cronômetro, tarjas), todos em pixels
-`[esquerda, topo, direita, base)`; use `is_usable(x, y)` na detecção e
-`apply(quadro)` no acompanhamento da câmera.
+### Frame-to-frame reading and interface mask (TA-115)
 
-Para interromper a leitura antes do último quadro, use
-`with open_frames(caminho) as quadros:`. A captura é liberada ao sair do bloco,
-inclusive em caso de exceção ou se ainda houver uma referência ao iterador.
-Com `iter_frames` diretamente, chame `quadros.close()` em um `finally` ou use
-`contextlib.closing`. A contagem é conferida somente ao esgotar o iterador.
-Sem ROI, confira também se o ponto está abaixo da largura e da altura do quadro
-antes de chamar `is_usable`.
+`src/video_io.py` offers `iter_frames(caminho)`, which delivers `(índice, quadro_bgr)` with index from 1, equal to the `frame_id` of the contract. At the end of the reading, if the decoded count differs from that of the metadata, lifts `FrameCountMismatchError`, so that a truncated video does not move the timestamps. `FrameMask` describes the useful region (`roi`) and the ignored rectangles (watermark, match clock, and overlays), all in `[left, top, right, bottom)` pixels; use `is_usable(x, y)` in detection and `apply(quadro)` in camera tracking.
 
-### Classes de dados e configuração (TA-116)
+To stop reading before the last frame, use `with open_frames(caminho) as quadros:`. The capture is released when leaving the block, including in case of exception or if there is still a reference to the iterator. With `iter_frames` directly, call `quadros.close()` in a `finally` or use `contextlib.closing`. The count is checked only when the iterator is exhausted. Without ROI, also check if the point is below the width and height of the frame before calling `is_usable`.
 
-`src/models.py` define as classes imutáveis trocadas entre as etapas: `Detection`
-(caixa `xyxy_px` em pixels, classe, confiança, origem), `Track` (id do tracker,
-detecção, estado) e `FrameResult` (índice a partir de 1, calibração, entidades em
-metros e descartes). `Track.to_observation(matriz, team_id, entity_type)` converte
-para `EntityObservation` do exportador. Com COCO, `person` vira `player` e pode
-ser refinado para `referee`. Na alternativa C da TA-54, `player` e `goalkeeper`
-viram `player`, `referee` vira `referee` e `ball` vira `ball`, preservando a
-classe original na detecção. Jogadores e árbitros usam o ponto dos pés e bolas
-usam o centro da caixa. Passe `pitch_config=config.pitch` ao criar `FrameResult`
-para aplicar os limites de RMSE e inliers do arquivo. Calibração ausente ou
-reprovada gera status `no_calibration` e exporta o quadro sem entidades.
-O exportador confere o índice do quadro quando a observação o informa.
+<a name="classes-de-dados-e-configuração-ta-116"></a>
 
-`src/config.py` valida a configuração (`PipelineConfig`, `load_config`).
-`configs/pipeline.default.json` reproduz os padrões do pipeline ponta a ponta.
-Um arquivo de configuração personalizado só precisa trazer as chaves que altera.
-Chaves duplicadas ou desconhecidas, tipos errados e valores não finitos ou fora
-da faixa geram `ConfigError`.
+### Data classes and configuration (TA-116)
 
-`detect_frame.py --config caminho.json` aplica os pesos, as confianças e o limiar
-de sobreposição. O padrão de confiança da bola é `0.15`. Os argumentos explícitos
-`--model`, `--ball-model`, `--conf` e `--ball-conf` têm precedência.
-`exporter.py --config caminho.json` aplica `pitch.margin_metres`, com precedência
-para `--clamp-tolerance-metres`. O padrão de `pitch.margin_metres` é `1,0 m`.
-Sem `--config`, a CLI usa `2,0 m` por padrão, assim como a API. Para aplicar
-uma margem de configuração via API, passe `clamp_tolerance_metres` ao exportador.
+`src/models.py`  defines the immutable classes exchanged between the steps: `Detection` (caixa `xyxy_px` in pixels, class, trust, origin), `Track` (tracker id, detection, state) and `FrameResult` (index from 1, calibration, entities in meters and discards). `Track.to_observation(matriz, team_id, entity_type)`  convert to `EntityObservation` of the exporter. COCO, `person` vira `player` and can be refined for `referee`. In alternative C of TA-54, `player` and `goalkeeper` viram `player`, `referee` vira `referee` and `ball` vira `ball`, preserving the original class in detection. Players and referees use the point of feet and balls use the center of the box. `pitch_config=config.pitch`  creating `FrameResult` to apply the limits of RMSE and file inliers. Missing or failed calibration generates status `no_calibration` and exports the table without entities. The exporter shall provide the table index when the observation informs it.
 
-`track_video.py --config caminho.json` aplica `tracking.max_lost_seconds`
-(padrão de 2 segundos, convertido com `ceil(segundos × FPS)` para `track_buffer`
-no YAML; a opção antiga `tracking.max_lost_frames` continua aceita),
-`tracking.min_confirmed_frames` (confirmação consecutiva e desenho no vídeo),
-`detection.person_confidence` (`track_high_thresh`/`new_track_thresh` e admissão
-de novas trilhas), `detection.ball_confidence` (piso mínimo e admissão de bola,
-limitado pelo `new_track_thresh` único do tracker), `detection.agnostic_nms` e
-`weights.person`.
-`export.min_player_trail_frames` é usado pelas
-[regras de exportação](#regras-de-exportação-ta-122-ta-125).
+`src/config.py` validates configuration (`PipelineConfig`, `load_config`). `configs/pipeline.default.json` reproduces pipeline patterns end to end. A custom configuration file only needs to bring the keys that change. Duplicate or unknown keys, wrong types and non-finite values or out of the range generate `ConfigError`.
 
-`detection.agnostic_nms` (padrão `true`, TA-130) vale para o rastreamento no
-pipeline completo, em `track_video.py` e em `team_classifier.py`: caixas
-sobrepostas são suprimidas mesmo quando as classes diferem (por exemplo,
-jogador e árbitro sobre a mesma pessoa), e fica a de maior confiança. O limiar
-de sobreposição é o padrão do Ultralytics, não `detection.nms_iou`. Use `false`
-para voltar à supressão por classe.
+`detect_frame.py --config caminho.json` applies the weights, confidences and threshold of overlap. The standard of trust of the ball is `0.15`. The explicit arguments `--model`, `--ball-model`, `--conf` and `--ball-conf` take precedence. `exporter.py --config caminho.json` applies `pitch.margin_metres`, with precedence for `--clamp-tolerance-metres`. The standard of `pitch.margin_metres` is `1,0 m`. Without `--config`, CLI uses `2,0 m` by default as well as API. To apply a configuration margin via API, pass `clamp_tolerance_metres` to the exporter.
 
-O detector de quadro único usa COCO para desenvolvimento, com `yolo26n.pt` por
-padrão e um peso de bola opcional. A alternativa C usa dois pesos externos
-(futebol e bola) no baseline `src/compare_models.py`, por `--football` e `--ball`.
-Use caminhos absolutos ou relativos ao diretório de execução. As referências aos
-pesos são repassadas ao carregador do detector, inclusive nomes reconhecidos
-pelo Ultralytics. O diretório do JSON não altera a resolução dos caminhos.
+`track_video.py --config caminho.json` applies `tracking.max_lost_seconds` (default 2 seconds, converted with `ceil(segundos × FPS)` to `track_buffer` in YAML; the old option `tracking.max_lost_frames` continues to be accepted), `tracking.min_confirmed_frames` (consecutive confirmation and drawing on video), `detection.person_confidence` (`track_high_thresh` / `new_track_thresh` and admission of new tracks), `detection.ball_confidence` (minimum step and ball admission, limited by the single tracker `new_track_thresh`), `detection.agnostic_nms` and `weights.person`. `export.min_player_trail_frames` is used by the [ export rules](#export-rules-ta-122-ta-125).
 
-## Tracking de vídeo com IDs estáveis (TA-55)
+`detection.agnostic_nms` (default `true`, TA-130) is valid for tracking on the complete pipeline, on `track_video.py` and on `team_classifier.py`: overlapping boxes are deleted even when the classes differ (e.g. player and referee over the same person), and is the most reliable one. The overlap threshold is the Ultralytics standard, not `detection.nms_iou`. Use `false` to return to class suppression.
 
-`src/track_video.py` executa o rastreamento no vídeo inteiro com `open_frames` e
-`FrameMask` (`src/video_io.py`), `Detection`/`Track`/`TrackState` (`src/models.py`)
-e `PipelineConfig` (`src/config.py`). O detector é injetado para que os testes
-rodem sem `torch`, sem pesos e sem rede. As classes rastreadas são derivadas dos
-nomes expostos pelo modelo carregado — sem depender de índices fixos COCO —
-aceitando tanto COCO (`person`, `sports ball`) quanto pesos de futebol
-(`ball`, `goalkeeper`, `player`, `referee`), onde `goalkeeper`, `player` e
-`referee` são tratados como pessoas (limiar `person_confidence` e ponto dos pés)
-e `ball`/`sports ball` como bola (`ball_confidence` e centro da caixa). Se o
-modelo não expuser nenhuma classe de pessoa suportada (por exemplo, um modelo
-exclusivo de bola), a execução falha antes do processamento listando as classes
-do modelo. O módulo reinicia o estado interno do tracker entre chamadas com o
-mesmo detector, valida todos os caminhos de escrita (`--output` e
-`--summary-json`) contra todas as entradas (`--video`, `--config`, pesos e YAML
-do tracker), contra destinos inválidos e entre si antes de carregar o detector ou
-abrir arquivos, grava o vídeo e o resumo JSON em arquivos temporários com
-substituição atômica no sucesso, aplica `--ignore-rect` antes da inferência,
-confirma trilhas apenas após `min_confirmed_frames` quadros consecutivos e
-desenha somente trilhas confirmadas no vídeo anotado (`total_observations` e as
-contagens de trilhas por quadro no resumo incluem também as observações
-tentativas não desenhadas).
+The single frame detector uses COCO for development, with `yolo26n.pt` by default and an optional ball weight. Alternative C uses two external weights (football and ball) on the `src/compare_models.py` baseline, by `--football` and `--ball`. Use absolute paths or relative to the execution directory. References to weights are passed to the detector charger, including names recognized by Ultralytics. The JSON directory does not change path resolution.
 
-**Limitações fora do escopo da TA-55:**
-- **Caixas duplicadas de classes diferentes:** nos pesos de futebol, se o detector
-  emitir duas caixas sobrepostas para o mesmo indivíduo com classes distintas
-  (por exemplo, `player` e `goalkeeper` ou `referee`), o módulo não faz
-  deduplicação entre classes.
-- **Detector de bola dedicado (`weights.ball`):** na TA-55 `track_video.py` usava
-  apenas o modelo principal; o modelo dedicado entrou na TA-56 (seção abaixo).
-- A filtragem de detecções fora do campo entrou na TA-108 (pré-tracker em
-  `track_video.py` e `team_classifier.py`, e pré-seleção nos candidatos de bola;
-  seção abaixo). Ficam fora desta etapa a renumeração de IDs (feita depois, nas
-  regras da TA-122) e a exportação do JSON do contrato v1. A bola nunca é
-  interpolada (TA-56).
+<a name="tracking-de-vídeo-com-ids-estáveis-ta-55"></a>
 
-A dependência `lap==0.5.14` exigida pelo módulo de associação do Ultralytics está
-declarada em `requirements.in`, congelada em `requirements.txt` e verificada por
-`scripts/check_environment.py`. Com o ambiente de inferência ativo, a partir de
-`cv_pipeline`:
+## Video tracking with stable IDs (TA-55)
+
+`src/track_video.py`  performs the entire video tracking with `open_frames` and `FrameMask` (`src/video_io.py`), `Detection`/`Track`/`TrackState` (`src/models.py`) and `PipelineConfig` (`src/config.py`). The detector is injected so that the tests run without `torch`, without weights and without net. The screened classes are derived from the names exposed by the loaded model — without depending on fixed indices COCO — aceitando tanto COCO (`person`, `sports ball`) how much football weights (`ball`, `goalkeeper`, `player`, `referee`), onde `goalkeeper`, `player` and `referee`  are treated as people (threat `person_confidence` and point of feet) and `ball`/`sports ball` as a ball (`ball_confidence` and center of the box). If the model does not display any supported person class (e.g. an exclusive ball model), the execution fails before processing by listing the classes of the model. The module restarts the internal state of the tracker between calls with the same detector, validates all writing paths (`--output` and `--summary-json`) against all entries (`--video`, `--config`, weights and YAML tracker), against invalid destinations and each other before loading the detector or opening files, save the video and abstract JSON in temporary files with atomic replacement in success, apply `--ignore-rect`  before inference, confirms trails only after `min_confirmed_frames`  consecutive frames and draws only tracks confirmed in the annotated video (`total_observations` and the track counts per chart in the summary also include the observations undesigned attempts).
+
+**Limitations outside the scope of TA-55:**
+- **Duplicate boxes of different classes:** in football weights, if the detector emits two overlapping boxes for the same individual with distinct classes (e.g. `player` and `goalkeeper` or `referee`), the module does not deduplicate between classes.
+- **Dedicated Ball Detector (`weights.ball`):** in TA-55 `track_video.py` used only the main model; the dedicated model entered the TA-56 (section below).
+- Detection filtering outside the field entered the TA-108 (pre-tracker in `track_video.py` and `team_classifier.py`, and pre-selection in the ball candidates; section below). The renumbering of IDs (later done in the rules of the TA-122) and the export of the JSON of the contract v1 are outside this stage. The ball is never interpolated (TA-56).
+
+The `lap==0.5.14` dependency required by the Ultralytics association module is declared in `requirements.in`, frozen in `requirements.txt` and verified by `scripts/check_environment.py`. With the active inference environment, from `cv_pipeline`:
 
 ```bash
 python src/track_video.py \
@@ -447,153 +281,87 @@ python src/track_video.py \
   --summary-json output/ta55-botsort-corrigido-summary.json
 ```
 
-Use `--tracker bytetrack.yaml` para o ByteTrack e `--ignore-rect L,T,R,B`
-(repetível) para mascarar sobreposições estáticas de tela.
+Use `--tracker bytetrack.yaml` for ByteTrack and `--ignore-rect L,T,R,B` (repeatable) to mask static screen overlaps.
 
-### Comparação real: ByteTrack vs BoT-SORT
+<a name="comparação-real-bytetrack-vs-bot-sort"></a>
 
-Executado em 07/12/2026 no clipe canônico `teste_partida.mp4` (1.248 quadros,
-1920×1080, 30 fps, câmera móvel) com detector A (`yolo26n.pt`, CPU, `imgsz=1280`,
-`person_confidence=0,25`, `ball_confidence=0,15`, `max_lost_frames=30`,
-`min_confirmed_frames=3`). A coluna do BoT-SORT reflete a reexecução completa após
-as correções; os tempos isolados de CPU foram medidos sem disputa de carga (a
-reexecução com CPU compartilhada levou 1.473,3 s):
+### Clip comparison: ByteTrack vs. BoT-SORT
 
-| Métrica | ByteTrack (`bytetrack.yaml`) | BoT-SORT (`botsort.yaml`) |
+Executed in 07/12/2026 in the canonical clip `teste_partida.mp4` (1.248 frames, 1920×1080, 30 fps, mobile camera) with detector A (`yolo26n.pt`, CPU, `imgsz=1280`, `person_confidence=0,25`, `ball_confidence=0,15`, `max_lost_frames=30`, `min_confirmed_frames=3`). The column of the BoT-SORT reflects the complete re-execution after corrections; the isolated times of CPU were measured without load dispute (the re-execution with CPU shared took 1.473,3 s):
+
+| Metric | ByteTrack (`bytetrack.yaml`) | BoT-SORT (`botsort.yaml`) |
 | --- | ---: | ---: |
-| Quadros processados / `boxes.id None` | 1.248 / 0 | 1.248 / 0 |
-| IDs únicos totais (`person` / `sports ball`) | 413 (388 / 25) | 357 (331 / 26) |
-| IDs confirmados `>= 3` q. (`person` / `sports ball`) | 335 (326 / 9) | 282 (272 / 10) |
-| Trilhas curtas `< 15` quadros (`person` / `sports ball`) | 189 (168 / 21) | 136 (115 / 21) |
-| Duração mediana / máxima das trilhas (quadros) | 19,0 / 834 | 24,0 / 873 |
-| Trilhas por quadro (mediana / máx.) e observações | 21,0 / 29 (24.638) | 21,0 / 29 (25.277) |
-| IDs de `person` `>= 1000` / maior ID de `person` | 218 / 2.508 | 170 (146 conf.) / 2.217 |
-| IDs com troca de classe (`person` ↔ `sports ball`) | não medido na 1ª rodada | 3 |
-| Quebras/trocas confirmadas em 6 janelas (136 q., 10,9%) | 14 | 8 |
-| Tempo em CPU isolada (média por quadro) | 242,7 s (194,5 ms/q.) | 293,7 s (235,4 ms/q.) |
+| Frames processados / `boxes.id None` | 1.248 / 0 | 1.248 / 0 |
+| Total unique IDs (`person` / `sports ball`) | 413 (388 / 25) | 357 (331 / 26) |
+| Confirmed IDs `>= 3` q. ( `person` / `sports ball` ) | 335 (326 / 9) | 282 (272 / 10) |
+| Short trails `< 15` frames ( `person` / `sports ball` ) | 189 (168 / 21) | 136 (115 / 21) |
+| Median/maximum track length (tables) | 19,0 / 834 | 24,0 / 873 |
+| Tracks per frame (median/max.) and observations | 21,0 / 29 (24.638) | 21,0 / 29 (25.277) |
+| `person` `>= 1000` IDs / largest ID of `person` | 218 / 2.508 | 170 (146 conf.) / 2.217 |
+| Class Exchange IDs (`person` ↔ `sports ball`) | not measured in the first round | 3 |
+| Quebras/trocas confirmed in 6 windows (136 q., 10,9%) | 14 | 8 |
+| Time in CPU isolated (mean per frame) | 242,7 s (194,5 ms/q.) | 293,7 s (235,4 ms/q.) |
 
-**Inspeção de trocas de ID:** sem verdade-terreno anotada, não extrapolamos um
-total para o clipe inteiro. Nas 6 janelas inspecionadas visualmente (136 quadros,
-10,9% do clipe: `44–62`, `122–142`, `168–186`, `255–285`, `588–612` e `907–927`,
-escolhidas por terem cruzamentos e *pan*), confirmaram-se **8** quebras/trocas no
-BoT-SORT contra **14** no ByteTrack (em `168–186`, o ByteTrack quebrou
-`#247→#330→#363` e `#11→…→#365`, enquanto o BoT-SORT manteve `#224` e `#11`; em
-`255–285`, há muitos jogadores sem detecção/trilha, o que a contagem de trocas
-não mede).
+**Inspection of trade in ID:** without verdade-terreno Noted, we didn't extrapolate a total to the entire clip. 6 janelas inspecionadas visualmente (136 frames, 10,9% of the clip: `44–62`, `122–142`, `168–186`, `255–285`, `588–612` and `907–927`, chosen for having crossings and *pan*), confirmaram-se **8** quebras/trocas no BoT-SORT contra **14** on ByteTrack `168–186`, o ByteTrack quebrou `#247→#330→#363` and `#11→…→#365`, enquanto o BoT-SORT manteve `#224` and `#11`; in `255–285`, there are many players without detection/track, which the exchange count does not measure).
 
-### Por que os IDs de jogadores ficam tão altos
+<a name="por-que-os-ids-de-jogadores-ficam-tão-altos"></a>
 
-**O que foi medido:** há em média ~21 trilhas por quadro (mediana `21,0`, máx.
-`29`), mas em 41,6 s o BoT-SORT emitiu **`331` IDs únicos de `person`** (`272`
-confirmados, `115` curtos `< 15` q., mediana de `27` quadros por pessoa) e atingiu
-o maior ID **`2217`**, com **`170` IDs de `person` `>= 1000`** (`146` entre os
-confirmados; somados aos `14` de bola `>= 1000`, são `184` no total). No ByteTrack
-foram `388` IDs de `person`, **`218` `>= 1000`** (`+ 19` de bola = `237`) e
-máximo `2508`. O mecanismo foi verificado no código do `ultralytics==8.4.163`:
-toda detecção não associada com `conf >= new_track_thresh` (`0,25`) incrementa o
-contador global `BaseTrack._count`, inclusive trilhas não ativadas descartadas no
-quadro seguinte (~84% dos ~2.217 IDs internos nunca aparecem na saída). Como o
-contrato v1 original reservava `>= 1000` para árbitros, os IDs brutos do tracker
-colidiam com essa faixa — a renumeração densa é feita pela **TA-122** e ampliada
-pela **TA-125** (`src/export_rules.py` e `src/exporter.py`, com jogadores em
-`1..999_999` e árbitros a partir de `1_000_000`), não pelo tracking.
+### Why player IDs get so high
 
-**Causas prováveis (hipóteses a isolar com detector C e filtro de campo):**
-(1) câmera em movimento e *motion blur* intenso (medido em `240–360`, quando a
-cobertura cai para ~7–10 trilhas/quadro); (2) omissões e oscilações do detector A
-(`yolo26n.pt` COCO), sobretudo em camisas verdes e jogadores distantes;
-(3) pessoas fora do campo (torcida, banco, fiscais) entrando no tracking até a
-TA-108; (4) limiares únicos (`new_track_thresh=0,25`, `track_buffer=30`) que
-criam trilhas em rajadas ruidosas e encerram IDs em oclusões acima de 1 s.
+**What was measured:** There were about 21 tracks per frame (median 21.0, maximum 29). In 41.6 s, BoT-SORT produced **331 unique `person` IDs** (272 confirmed, 115 shorter than 15 frames, median 27 frames per person). The highest ID was **2217**. Of the person IDs, **170 were at least 1000**, including 146 confirmed IDs. With 14 ball IDs in that range, the total was 184. ByteTrack produced 388 person IDs, **218 at least 1000** (237 including 19 ball IDs), with a maximum of 2508. The `ultralytics==8.4.163` source shows that each unmatched detection with `conf >= new_track_thresh` (0.25) increments the global `BaseTrack._count`, including tentative tracks discarded in the next frame. About 84% of roughly 2,217 internal IDs never appear in the output. The original v1 contract reserved IDs of 1000 and above for referees, so raw tracker IDs collided with that range. **TA-122** introduced dense renumbering, and **TA-125** extended it (`src/export_rules.py` and `src/exporter.py`). The exporter assigns player IDs from `1..999_999` and referee IDs starting at `1_000_000`.
 
-### Por que a bola não é rastreada de forma utilizável
+**Likely causes to isolate with detector C and pitch filtering:** (1) Camera motion and heavy *motion blur*, measured in frames `240–360`, where coverage falls to about 7–10 tracks per frame. (2) Misses and instability from detector A (`yolo26n.pt` COCO), especially for players in green shirts or far from the camera. (3) People outside the pitch, including spectators, bench personnel, and stewards, entered tracking until TA-108. (4) The shared thresholds (`new_track_thresh=0,25` and `track_buffer=30`) create bursts of noisy tracks and terminate IDs during occlusions longer than 1 s.
 
-**A bola não é rastreada de forma utilizável nesta entrega.** Com o detector A
-(`yolo26n.pt` COCO), a TA-54 já havia confirmado **0/10** quadros com bola
-correta. No BoT-SORT foram apenas `26` IDs de `sports ball` (`10` confirmados,
-`21` curtos `< 15` q., mediana `1,5` quadro) e `346` observações em `1.248`
-quadros (**no máximo 27,7%**, contando falsos positivos). Na amostragem de 104
-quadros (1 a cada 12) da revisão, houve `151` caixas brutas de bola (`59 < 0,15`,
-`61` em `[0,15, 0,25)` e apenas `31 >= 0,25`, em 30 quadros). As trilhas longas
-inspecionadas são falsos positivos: `B#54` (`143` das `346` observações do
-BoT-SORT) e `B#912` (`21` q.) são um objeto amarelo nas placas; `B#1124` (`213`
-das `499` observações do ByteTrack) é o colete de um fiscal. Além disso, o
-tracker compartilhado do Ultralytics usa um único `new_track_thresh` (`0,25`,
-alinhado a `person_confidence`), impedindo que caixas de bola em `[0,15, 0,25)`
-iniciem trilha sem admitir ruído de pessoas, e não separa classes na associação
-(`3` IDs misturaram `person` e `sports ball` no clipe). O rastreamento útil da
-bola exige detector dedicado e lógica própria na **TA-56**.
+<a name="por-que-a-bola-não-é-rastreada-de-forma-utilizável"></a>
 
-### Tracker escolhido (provisório)
+### Why ball tracking was unusable
 
-**Escolhido provisoriamente: BoT-SORT (`botsort.yaml`, padrão).** A compensação de
-movimento global (`gmc_method: sparseOptFlow`, mantendo `with_reid: False`)
-reduziu IDs de pessoa em 14,7% (`331` vs `388`), trilhas curtas em 28,0% (`136`
-vs `189`) e quebras nas 6 janelas de cruzamento/*pan* (`8` vs `14`), com +40,9
-ms/quadro em CPU isolada. **Ressalvas:** as `499` observações de bola do ByteTrack
-incluem o falso positivo de `213` quadros no colete (`B#1124`), e esta comparação
-usou o detector A sem verdade-terreno; como a TA-54 escolheu o detector C, a
-escolha do tracker deve ser revalidada com o detector C.
+**Ball tracking was unusable in this delivery.** TA-54 confirmed **0/10** frames with a correct ball detection using detector A (`yolo26n.pt` COCO). BoT-SORT produced only 26 `sports ball` IDs (10 confirmed, 21 shorter than 15 frames, median 1.5 frames) and 346 observations in 1,248 frames (**at most 27.7%**, including false positives). The review sampled 104 frames, one every 12 frames, and found 151 raw ball boxes: 59 below 0.15, 61 in `[0,15, 0,25)`, and only 31 at 0.25 or above across 30 frames. The long tracks reviewed were false positives. `B#54` (143 of BoT-SORT’s 346 observations) and `B#912` (21 frames) track a yellow object on the advertising boards. `B#1124` (213 of ByteTrack’s 499 observations) tracks a steward’s vest. The shared Ultralytics tracker uses a single `new_track_thresh` (0.25, aligned with `person_confidence`), so ball boxes in `[0,15, 0,25)` cannot start tracks without also admitting noisy person detections. Association does not separate classes, and three IDs mixed `person` and `sports ball` in the clip. Useful ball tracking requires the dedicated detector and logic in **TA-56**.
 
-### Fragmentação de identidades (TA-130)
+<a name="tracker-escolhido-provisório"></a>
 
-No diagnóstico inicial, dos 54 IDs que surgiram após o início e chegaram ao JSON,
-19 vieram de perdas de 2 a 30 quadros, 9 da borda do gramado e 8 de trocas de ID
-com sobreposição ou sem lacuna relevante. Caixas de classes diferentes sobre a
-mesma pessoa responderam por 48 dos 121 novos IDs internos e 3 dos 54 no JSON.
+### Tracker chosen (provisional)
 
-Na comparação de configurações, `agnostic_nms=True` foi a única mudança adotada.
-Os IDs de pessoas caíram de 76 para 70 no JSON e de 142 para 92 no rastreador.
-A base adotada ainda atribuiu o time errado no quadro 1000.
+** provisionally chosen: BoT-SORT (`botsort.yaml`, standard). **Global movement compensation (`gmc_method: sparseOptFlow`, maintaining `with_reid: False`) reduced person IDs in 14,7% (`331` vs `388`), short trails in 28,0% (`136` vs `189`) and breaks in 6 crossing windows/ * pan * (`8` vs `14`), with +40,9 ms/frame in CPU isolated.**Resalvas:** the `499` ball observations from the ByteTrack include the false positive `213` frames in the vest (`B#1124`), and this comparison used the A detector without verdade-terreno; as the TA-54 chose the detector, the CC should be revalued with the detector.
 
-| Alternativa mantida fora do pipeline | Resultado no clipe e motivo |
+<a name="fragmentação-de-identidades-ta-130"></a>
+
+### Identity fragmentation (TA-130)
+
+In the initial diagnosis, of the 54 IDs that emerged after the beginning and arrived at the JSON, 19 came from losses from 2 to 30 frames, 9 from the edge of the pitch and 8 from ID exchanges with or without relevant gap. Boxes of different classes on the same person responded by 48 of the 121 new internal IDs and 3 of the 54 in the JSON.
+
+When comparing settings, `agnostic_nms=True` was the only change adopted. People's IDs dropped from 76 to 70 in JSON and from 142 to 92 in the tracker. The adopted base still assigned the wrong team in the 1000 framework.
+
+| Alternative kept out of pipeline | Result in clip and motive |
 | --- | --- |
-| `conf015` | 70 IDs no JSON e nenhuma das 27 perdas curtas religada. |
-| `match09` | 49 IDs no JSON e 18 perdas religadas, com trocas de pessoa e 681 posições com time diferente da base. |
-| `img1920` | 61 IDs no JSON, com o árbitro principal exportado como jogador. |
-| GTA com divisão, junção ou ambas, inclusive com uniforme | A divisão elevou os IDs internos de 92 para 136. As variantes com junção fundiram pessoas diferentes. |
-| Correção por uniforme | 69 IDs no JSON. Corrigiu os choques dos quadros 493 e 1000, mas deixou trocas nos quadros 145 e 693. O limiar de cor foi ajustado no próprio clipe. |
-| `match09` + uniforme | Preservou 46 de 54 pares anotados, como `match09`, e criou uma junção entre dois jogadores de verde. |
-| C-BIoU, com e sem câmera e uniforme | A variante com câmera preservou 45 de 54 pares, ante 41 da base, mas houve novas trocas de pessoa. Com uniforme, houve junções entre colegas. |
-| Associação em metros durante ou após o rastreamento, com e sem uniforme | Durante o rastreamento, religou 19 de 27 perdas, com trocas de pessoa. Após a base, houve pelo menos três junções falsas. A correção por uniforme deixou erros nos dois casos. |
+| `conf015` | 70 IDs in JSON and none of the 27 short reconnected losses. |
+| `match09` | 49 IDs in JSON and 18 reconnected losses, with person exchanges and 681 positions with different team from the base. |
+| `img1920` | 61 IDs in JSON, with the main referee exported as player. |
+| GTA with division, junction or both, including uniform | The division raised the internal IDs from 92 to 136. The merge variants merged different people. |
+| Uniform correction | 69 IDs in JSON. Fixed the shocks of 493 and 1000 frames, but left exchanges in 145 and 693 tables. The color threshold was adjusted in the clip itself. |
+| `match09` + uniforme | It preserved 46 of 54 noted pairs, such as `match09`, and created a junction between two green players. |
+| C-BIoU, with and without camera and uniform | The camera variant preserved 45 of 54 pairs, before 41 of the base, but there were new person exchanges. With uniform, there were junctions between colleagues. |
+| Association in meters during or after tracking, with and without uniform | During the screening, he reconnected 19 of 27 losses, with person exchanges. After the base, there were at least three false junctions. Uniform correction left errors in both cases. |
 
-A avaliação cobre um único clipe de 41,6 s. O gabarito foi anotado por uma pessoa.
+The evaluation covers a single clip of 41,6 s. The feedback was noted by one person.
 
-#### Métricas de identidade comparáveis (TA-151)
+<a name="métricas-de-identidade-comparáveis-ta-151"></a>
 
-`src/identity_metrics.py` calcula, a partir de um gabarito de identidades e de um
-`tracking.json`, HOTA (DetA e AssA em 19 limiares), IDF1 (IDP e IDR), IDSW,
-fragmentação, trocas de ID (`id_transfers`) e fusões falsas (`false_merge_ids`), com
-casamento por distância em metros. Usa só numpy e foi conferido contra o TrackEval.
-Trechos e estratos são avaliados separadamente (`--bootstrap` dá intervalos descritivos por estrato) e `src/annotator_agreement.py` mede a concordância entre dois marcadores. O formato do gabarito, o protocolo de marcação e a incerteza estão em
-`docs/guides/identity-evaluation.md`. Ainda não há gabarito real: o módulo não muda o rastreamento.
+#### Comparable identity metrics (TA-151)
+
+`src/identity_metrics.py` calculates, from a template of identities and a `tracking.json`, HOTA (DetA and AssA in 19 thresholds), IDF1 (IDP and IDR), IDSW, fragmentation, ID exchanges (`id_transfers`) and false mergers (`false_merge_ids`), with distance marriage in meters. It only uses numpy and was checked against TrackEval. Treches and strata are evaluated separately (`--bootstrap` gives descriptive intervals per stratum) and `src/annotator_agreement.py` measures the agreement between two markers. The format of the template, the marking protocol and uncertainty are in `docs/guides/identity-evaluation.md`. There is still no real feedback: the module does not change the tracking.
 
 ```
 python src/identity_metrics.py --gt gabarito.json --tracking tracking.json --output metricas.json --bootstrap 1000
 ```
 
-## Detecção da bola e sua intermitência (TA-56)
+<a name="detecção-da-bola-e-sua-intermitência-ta-56"></a>
 
-**Decisão:** a bola vem de um modelo dedicado (`football-ball-detection-v2.pt`, o mesmo
-da alternativa C da TA-54) rodado **em ladrilhos de 640 px com sobreposição mínima**
-(`detection.ball_tile_overlap = 64`; em 1920×1080 gera 4×2 = 8 ladrilhos com origens
-`[0, 427, 853, 1280]` × `[0, 440]`, ≥ 200 px de sobreposição nos dois eixos) e
-deduplicação entre ladrilhos (preferindo caixas inteiras sobre caixas cortadas na borda
-interna do ladrilho). Usa limiar próprio (`detection.dedicated_ball_confidence = 0.4`) e
-descarte de caixas largas demais (`detection.ball_max_box_ratio = 0.009` da largura,
-17,3 px em 1920).
+## Ball detection and intermittency (TA-56)
 
-`detect_ball_candidates` expõe **todos** os candidatos deduplicados acima do limiar; a
-escolha da bola vencedora (`select_ball`, registrada com id fixo `0`) ocorre **após** a
-validação pela máscara do quadro (`FrameMask`) e por um gancho externo opcional
-(`ball_candidate_filter(frame_index, candidate) -> bool` em `track_video`, ou
-`candidate_filter` em `detect_ball`/`select_ball`). Esse gancho permite à **TA-108**
-filtrar candidatos fora do campo antes da escolha, evitando que um falso positivo ou bola
-reserva com confiança maior descarte a bola em jogo. A bola **não passa pelo tracker** e
-quadro sem bola aceita **omite** a entidade, sem interpolar nem repetir posição. Sem
-`weights.ball`/`--ball-model` o comportamento antigo continua (bola do modelo principal),
-também com id `0`, validação antes da escolha (incluindo `ball_candidate_filter`), uma só
-caixa por quadro e confirmação imediata.
+**Decision:**the ball comes from a dedicated model (`football-ball-detection-v2.pt`, the same as TA-54's alternative C)**rotated in 640 px tiles with minimal overlap** (`detection.ball_tile_overlap = 64`; in 1920×1080 generates 4×2 = 8 tiles with `[0, 427, 853, 1280]` × `[0, 440]` origins, ≥ 200 px overlap on both axes) and deduplication between tiles (preferring whole boxes on boxes cut off at the inside edge of the tile). Uses own threshold (`detection.dedicated_ball_confidence = 0.4`) and discards too wide boxes (`detection.ball_max_box_ratio = 0.009` width, 17,3 px in 1920).
+
+`detect_ball_candidates`  exposes **todos** the candidates duplicated above the threshold; the choice of the winning ball (`select_ball`, registered with fixed id `0`) ocorre **after** validation by the frame mask (`FrameMask`) and by an optional external hook (`ball_candidate_filter(frame_index, candidate) -> bool`  ed `track_video`, ou `candidate_filter`  ed `detect_ball`/`select_ball`). Esse gancho permite à **TA-108** filter candidates out of the field before choosing, preventing a false positive or ball reserve with greater confidence discard the ball in play. **does not pass the tracker** and board without ball accepted **omite** the entity, without interpolar or repeat position. `weights.ball`/`--ball-model` the old behavior continues (main model ball), also with id `0`, validation before choice (including `ball_candidate_filter`), one box per frame and immediate confirmation.
 
 ```bash
 python src/track_video.py --video teste_partida.mp4 \
@@ -601,135 +369,84 @@ python src/track_video.py --video teste_partida.mp4 \
   --ball-model /caminho/modelos/football-ball-detection-v2.pt
 ```
 
-Configuração (seção `detection`, valores novos): `dedicated_ball_confidence` (0,4),
-`ball_imgsz` (640), `ball_tile_size` (640; 0 usa o quadro inteiro),
-`ball_tile_overlap` (64) e `ball_max_box_ratio` (0,009). `ball_confidence` (0,15)
-continua valendo só para a bola do modelo principal. O resumo traz `ball_detection_rate`
-e `ball_frames`.
+Configuration (section `detection`, new values): `dedicated_ball_confidence` (0,4), `ball_imgsz` (640), `ball_tile_size` (640; 0 uses the entire frame), `ball_tile_overlap` (64) and `ball_max_box_ratio` (0,009). `ball_confidence` (0,15) continues to be valid only for the ball of the main model. The summary brings `ball_detection_rate` and `ball_frames`.
 
-**Integração com o JSON final (`entities`):** `track_video.py` gera o vídeo anotado e o
-resumo agregado (`TrackingSummary`), onde a bola aparece com `track_id = 0`; a ligação da
-trilha dedicada de bola ao JSON contratual final (`entities` em `exporter.py`, em conjunto
-com calibração e filtro de campo da TA-108) está integrada em
-[Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63).
+** Integration with the JSON final (`entities`): ** `track_video.py` generates the annotated video and the aggregate summary (`TrackingSummary`), where the ball appears with `track_id = 0`; the dedicated ball track link to the JSON final contract (`entities` in `exporter.py` in conjunction with TA-108 calibration and field filter) is integrated into [End-to-end pipeline (TA-63)](#end-to-end-pipeline-ta-63).
 
-Pesos (fora do Git, já usados na TA-54): `football-ball-detection-v2.pt`, Google Drive ID
-`1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V` (`roboflow/sports/examples/soccer/setup.sh`),
-136.786.099 bytes, SHA-256
-`678fbad05134f19c5094cb8d273812ec9c6691228180d46832551ecf99ed2912`, **licença AGPL-3.0**
-nos metadados do checkpoint (uso acadêmico/interno ok; distribuição do pipeline ou serviço
-em rede exige cumprir a AGPL-3.0 — detalhes e ressalvas em [`docs/inputs.md`](docs/inputs.md)).
+Weights (outside Git, already used in TA-54): `football-ball-detection-v2.pt`, Google Drive ID `1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V` (`roboflow/sports/examples/soccer/setup.sh`), 136.786.099 bytes, SHA-256 `678fbad05134f19c5094cb8d273812ec9c6691228180d46832551ecf99ed2912`, **AGPL-3 license. 0** in the checkpoint metadata (academic use/internal ok; pipeline distribution or network service requires compliance with AGPL-3.0 — details and reservations in [`docs/inputs.md`](docs/inputs.md)).
 
-### Medições (CPU, `teste_partida.mp4`, 1.248 quadros, 1920×1080)
+<a name="medições-cpu-teste_partidamp4-1248-quadros-19201080"></a>
 
-**Taxa de emissão (detecção) e acerto são métricas distintas e reportadas separadamente.**
-Taxa = quadros com bola emitida no tracking / quadros avaliados (não distingue bola real
-de falso positivo).
+### Measurements (CPU, `teste_partida.mp4`, 1.248 frames, 1920×1080)
 
-#### 1. Taxa de detecção no clipe inteiro (comparação na mesma base de quadros)
+**Emission rate (detection) and correctness are distinct metrics and reported separately.** Rate = tables with ball emitted in the tracking / evaluated frames (does not distinguish real ball from false positive).
 
-Como a inferência em CPU com 8 ladrilhos leva ~10–11 s/quadro (ou ~19,8 s/quadro por
-processo rodando 2 processos em paralelo, ~9,9 s/quadro efetivo), medimos ambos os
-detectores sobre a **mesma amostra uniforme de 1 quadro a cada 4 em todo o clipe**
-(quadros `1, 5, 9, ..., 1245`, `n = 312` de `1.248` quadros = 25,0% do clipe). O baseline
-também foi executado no clipe completo (`298/1248 = 23,9%`, confirmando a taxa anterior).
+<a name="1-taxa-de-detecção-no-clipe-inteiro-comparação-na-mesma-base-de-quadros"></a>
 
-| Etapa | Configuração | Mesma base uniforme (`n = 312`, todo o clipe) | IC 95% (Wilson) | Clipe inteiro (`n = 1.248`) |
+#### 1. Detection rate over the clip using the same frame sample
+
+As CPU inference with 8 tiles takes ~ 10 – 11 s/frame (or ~ 19,8 s/frame per process running 2 processes in parallel, ~ 9,9 s/frame effective), we measured both detectors on the **same uniform sample of 1 frame each 4 frame on the entire** clip (`1, 5, 9,..., 1245` frames, `n = 312` `1.248` frames = 25,0% of the clip). The baseline was also executed on the full clip (`298/1248 = 23,9%`, confirming the previous rate).
+
+| Stage | Settings | Same uniform sample (`n = 312`, spanning the full clip) | 95% CI (Wilson) | Full clip (`n = 1.248`) |
 |---|---|---|---|---|
-| Antes | padrão da TA-55: `yolo26n.pt`, imgsz 1280, conf 0,15, BoT-SORT | 78/312 = **25,0%** | 20,5%–30,1% | 298/1248 = **23,9%** |
-| Depois | modelo dedicado, ladrilhos 640, sobreposição 64 px, conf 0,4, caixa ≤ 17,3 px | 259/312 = **83,0%** | **78,5%–86,8%** | estimado: 79,4%–86,6% (IC 95% com correção de população finita) |
+| Before | TA-55 standard: `yolo26n.pt`, imgsz 1280, conf 0,15, BoT-SORT | 78/312 = **25,0%** | 20,5%–30,1% | 298/1248 = **23,9%** |
+| After | dedicated model, 640 tiles, 64 overlap px, 0,4 conf, box ≤ 17,3 px | 259/312 = **83,0%** | **78,5%–86,8%** | estimated: 79,4% – 86,6% (95% CI with finite population correction) |
 
-Na mesma base de 312 quadros, o ganho de emissão é de **+58,0 p.p.** (+181 quadros).
-Por trecho do clipe na amostra uniforme:
+On the same basis of 312 frames, the emission gain is **+58,0 p.p.** (+181 frames). By clip snippet in uniform sample:
 
-- Quadros 1–812: antes `56/203` (27,6%) → depois `177/203` (**87,2%**)
-- Quadros 813–1248: antes `22/109` (20,2%) → depois `82/109` (**75,2%**)
-- Quartis (78 quadros cada): Q1 `91,0%`, Q2 `85,9%`, Q3 `75,6%`, Q4 `79,5%` (antes:
-  `50,0%`, `20,5%`, `3,8%`, `25,6%`)
+- Frames 1–812: antes `56/203` (27,6%) → depois `177/203` (**87,2%**)
+- Frames 813–1248: antes `22/109` (20,2%) → depois `82/109` (**75,2%**)
+- Quartis (78 tables each): Q1 `91,0%`, Q2 `85,9%`, Q3 `75,6%`, Q4 `79,5%` (before `50,0%`, `20,5%`, `3,8%`, `25,6%`)
 
-Em `94/312` quadros (30,1%) o detector retornou mais de um candidato distinto (máximo 5),
-com distância mínima entre centros de 11,6 px em todo o conjunto — sem duplicatas de
-ladrilho. Na amostra uniforme (passo 4), a bola ficou ausente em 17,0% (53/312), com
-maior sequência ausente de 5 quadros amostrados (~0,6–0,7 s). Nenhuma posição é inventada:
-o lado Java já trata a ausência como "ninguém com a posse".
+In `94/312` frames (30,1%) the detector returned more than one distinct candidate (maximum 5), with minimal distance between centers of 11,6 px throughout the set — no tile duplicates. In the uniform sample (step 4), the ball was absent in 17,0% (53/312), with greater sequence missing from 5 samples (~ 0,6 – 0,7 s). No position is invented: the Java side already treats the absence as "no one with possession".
 
-#### 2. Acerto em amostras conferidas à mão (separado da taxa de emissão)
+<a name="2-acerto-em-amostras-conferidas-à-mão-separado-da-taxa-de-emissão"></a>
 
-**Amostra independente estratificada no clipe inteiro (32 quadros, semente 765676, 1 por
-estrato temporal em `1–1248`).** Rótulos visuais da revisão independente (tolerância de
-15 px ao centro da bola da partida), reavaliados com a versão atual (`ball_tile_overlap = 64`):
+#### 2. Accuracy on manually reviewed samples
 
-| Configuração | Emissão na amostra (`/32`) | Acerto com bola visível (`/27`) | Falsos negativos visíveis | Falsos positivos observados |
+** Independent sample stratified in the entire clip (32 frames, 765676 seed, 1 per temporal stratum in `1–1248`). ** Visual labels of the independent review (15 px tolerance to the center of the ball of the match), reassessed with the current version (`ball_tile_overlap = 64`):
+
+| Settings | Emission in the sample (`/32`) | Hit with visible ball (`/27`) | False negatives visible | Falsos positivos observados |
 |---|---|---|---|---|
-| Antes (`yolo26n`, 1280, conf 0,15, BoT-SORT) | 8/32 (25,0%) | — | — | — |
-| Dedicado sem sobreposição (`ball_tile_overlap = 0`) | 24/32 (75,0%) | 24/27 (88,9%) | 3 (quadros 77, 997, 1052) | 0/24 (0,0%) |
-| **Dedicado com sobreposição (`ball_tile_overlap = 64`)** | **26/32 (81,2%)** | **26/27 (96,3%)** | **1 (quadro 997)** | **0/26 (0,0%)** |
+| Before (`yolo26n`, 1280, conf 0,15, BoT-SORT) | 8/32 (25,0%) | — | — | — |
+| Dedicated without overlap (`ball_tile_overlap = 0`) | 24/32 (75,0%) | 24/27 (88,9%) | 3 (frames 77, 997, 1052) | 0/24 (0,0%) |
+| **Dedicated with overlap (`ball_tile_overlap = 64`)**|**26/32 (81,2%)**|**26/27 (96,3%)**|**1 (frame 997)**|**0/26 (0,0%)** |
 
-Os dois quadros perdidos na emenda vertical `X=640` (**77** e **1052**) passaram a ser
-detectados corretamente (confiança `0,849` em `[632,5; 791,1; 643,4; 801,7]` e `0,748` em
-`[639,1; 461,6; 647,7; 470,1]`, ambos com 1 único candidato). Cinco quadros seguiram
-inconclusivos visualmente (93, 483, 726, 848, 941). Contando os três quadros da cena
-pausada final (1173, 1197, 1219) uma única vez: emissão `24/30` (80,0%) e acerto em
-visíveis `24/25` (96,0%), com `0/24` falsos positivos.
+The two tables lost in vertical amendment `X=640` (**77** and **1052**) have been correctly detected (`0,849` `[632,5; 791,1; 643,4; 801,7]` and `0,748` `[639,1; 461,6; 647,7; 470,1]`, both with 1 single candidate). Five frames followed visually inconclusive (93, 483, 726, 848, 941). Counting the three frames of the final paused scene (1173, 1197, 1219) only once: emission `24/30` (80,0%) and hit visible `24/25` (96,0%), with false positive `0/24`.
 
-**Inspeção visual de falsos positivos (24 emissões sorteadas da amostra uniforme de 312
-quadros, semente 56).** Conferência em recortes ampliados: 21 bolas reais (incluindo 5
-quadros da cena pausada final), 1 candidato fora da linha lateral junto à placa de
-publicidade (quadro 745, conf `0,79`, caso tratado pelo filtro de campo da TA-108) e 2
-falsos positivos dentro do campo (quadro 681 em jogador caído, conf `0,50`; quadro 917 na
-marca do pênalti, conf `0,75`) — ~8%–13% de emissões que não são a bola em jogo, faixa
-compatível com o observado antes da sobreposição (4–6/40 = 10%–15%).
+**Visual inspection of false positives (24 emissions drawn from the uniform sample of 312 frames, semente 56).** Conference in extended clippings: 21 bolas reais (incluindo 5 pictures of the final paused scene), 1 candidate outside the sideline next to the advertising board (framework 745, conf `0,79`, case treated by the field filter of TA-108) and 2 false positives within the field (frame 681 player down, conf `0,50`; frame 917 in the mark of the penalty, conf `0,75`) — ~8%–13% emissions that are not the ball in play, range compatible with that observed before overlap (4–6/40 = 10%–15%).
 
-**Estudo anterior de seleção de parâmetros (50 quadros espaçados: 1, 26, ..., 1226, sem
-sobreposição).** Usado originalmente para escolher ladrilhos 640, limiar 0,4 e filtro de
-tamanho (42 quadros com bola visível e 8 incertos; avaliação de um único avaliador sobre
-os candidatos dos detectores, acerto = a 15 px da bola; ajustado a esta amostra):
+**Previous parameter selection study (50 spaced frames: 1, 26,..., 1226, without overlap).** originally used to choose 640 tiles, 0,4 threshold and size filter (42 frames with visible ball and 8 uncertain; evaluation of a single evaluator about detector candidates, correct = the 15 px of the ball; adjusted to this sample):
 
-| Configuração (conf) | acertos /42 | caixas erradas | s/quadro (mediana) |
+| Settings (conf) | acertos /42 | caixas erradas | s/frame (median) |
 |---|---|---|---|
 | `yolo26n` 1280 (0,15) | 8 | 18 | 0,3 |
-| detector de futebol, classe bola, 1280 (0,15) | 19 | 1 | 4,7 |
-| bola dedicada, quadro inteiro 1280 (0,15) | 32 | 4 | 4,3 |
-| bola dedicada, quadro inteiro 1920 (0,15) | 36 | 6 | 9,1 |
+| football detector, ball class, 1280 (0,15) | 19 | 1 | 4,7 |
+| bola dedicada, frame inteiro 1280 (0,15) | 32 | 4 | 4,3 |
+| bola dedicada, frame inteiro 1920 (0,15) | 36 | 6 | 9,1 |
 | bola dedicada, ladrilhos 640 (0,15) | 39 | 2 | 13,5 |
 | **bola dedicada, ladrilhos 640, caixa ≤ 17 px (0,4)** | **39** | **1** | 13,5 |
 
-**Taxa aceitável:** a meta de emissão (≥ 60%) foi atingida em todo o clipe na mesma base
-comparada ao baseline (`83,0%`, IC 95% `78,5%–86,8%`, contra `25,0%` do baseline na mesma
-amostra de 312 quadros e `23,9%` no censo completo). Ainda há ~8%–13% de emissões em
-chuteiras, marca do pênalti ou bolas fora do campo; não se deve anunciar métricas de posse
-sem o filtro de campo da TA-108 e a integração ponta a ponta da TA-63.
+**Acceptable rate:** the emission target (≥ 60%) was reached throughout the clip on the same basis compared to the baseline (`83,0%`, IC 95% `78,5%–86,8%`, against `25,0%` of the baseline in the same sample of 312 frames and `23,9%` in the complete census). There are still ~ 8% – 13% emissions in kicks, penalty mark or balls out of the field; possession metrics should not be announced without the TA-108 field filter and the tip-to-end integration of TA-63.
 
-### Limitações
+<a name="limitações"></a>
 
-- Custo: ~10–11 s/quadro em CPU em processo único com 8 ladrilhos sobrepostos (contra
-  ~0,2–0,3 s do `yolo26n`); o clipe inteiro leva horas sem GPU. O custo extra é só do
-  modelo de bola; o dos jogadores é separado.
-- A ligação do detector dedicado de bola ao filtro de campo da TA-108 já está
-  conectada na CLI e na API de `track_video.py` via `--calibration` (gancho
-  `ball_candidate_filter`, rodando antes da escolha); a integração da trilha
-  dedicada ao JSON contratual final (`entities` em `exporter.py`) está em
-  [Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63).
-- Sem `--calibration` (TA-108) nem `ball_candidate_filter` externo, `track_video`
-  escolhe o maior escore que passa na `FrameMask`, podendo selecionar uma bola
-  reserva fora das linhas; com `--calibration`, o filtro de campo atua antes da
-  escolha sobre todos os candidatos e omite a bola em quadros sem calibração.
-  Chuteiras brancas, marca do pênalti e jogadores caídos com caixa ≤ 17 px
-  continuam podendo gerar falsos positivos dentro do campo.
-- Bola atrás de jogador ou muito borrada não é detectada; é exatamente o caso omitido.
-- Tamanho máximo de caixa depende da distância da câmera; para outro enquadramento
-  ajuste `ball_max_box_ratio`.
-- Taxa não foi medida com o modelo de jogadores v9 em conjunto no clipe inteiro; o
-  `track_video` roda os dois modelos em sequência por quadro.
+### Limitations
 
-## Calibração do campo (TA-58)
+- Cost: ~ 10 – 11 s/frame in CPU in single process with 8 overlapping tiles (against ~ 0,2 – 0,3 s of `yolo26n`); the entire clip takes hours without GPU. The extra cost is only of the ball model; the player’s is separated.
+- The dedicated ball detector connection to the TA-108 field filter is already connected to CLI and API of `track_video.py` via `--calibration` (`ball_candidate_filter` hook, running before choice); the integration of the trail dedicated to the JSON final contract (`entities` in `exporter.py`) is in [End-to-end pipeline (TA-63)](#end-to-end-pipeline-ta-63).
+- Without `--calibration` (TA-108) or external `ball_candidate_filter`, `track_video` chooses the highest score that passes on `FrameMask`, and can select a reserve ball outside the lines; with `--calibration`, the field filter acts before choosing over all candidates and omits the ball in uncalibrated frames. White kicks, penalty marks and fallen players with box ≤ 17 px continue to generate false positives within the field.
+- Ball after player or too blurry is not detected; it is exactly the omitted case.
+- Maximum box size depends on the distance of the camera; for another setting setting `ball_max_box_ratio`.
+- Rate was not measured with the v9 player model together in the entire clip; `track_video` runs the two models in sequence per frame.
 
-A calibração converte pixels da imagem para o sistema de coordenadas de
-105 × 68 metros consumido pelo núcleo Java. A origem é o canto superior esquerdo
-do campo visto pela câmera principal; x cresce para a direita e y para baixo.
+<a name="calibração-do-campo-ta-58"></a>
 
-Escolha de seis a oito referências visíveis e bem distribuídas pelo campo
-(qualidade A sempre que possível) e execute:
+## Pitch calibration (TA-58)
+
+Calibration converts image pixels to the 105 × 68 coordinate system meters consumed by the Java core. Origin is the upper left corner of the field seen by the main camera; x grows to the right and y down.
+
+Choose from six to eight references visible and well distributed across the field (quality A whenever possible) and run:
 
 ```bash
 python src/calibrate_click.py frame.jpg \
@@ -737,24 +454,13 @@ python src/calibrate_click.py frame.jpg \
   --frame-index 1
 ```
 
-Sem `--points`, a ferramenta lista todas as referências disponíveis. Informe os
-nomes escolhidos e clique em cada posição na ordem solicitada. Pressione `U`
-para desfazer, `Esc` para cancelar ou `Enter` após capturar todos os pontos.
+Without `--points`, the tool lists all available references. Enter the chosen names and click on each position in the order requested. Press `U` to undo, `Esc` to cancel or `Enter` after capturing all points.
 
-O JSON gerado registra o frame de origem, pontos clicados em pixels, posições
-oficiais em metros, matriz de transformação, inliers do RANSAC e erro por ponto.
-Uma imagem de sobreposição também é criada ao lado do JSON. Sempre a inspecione:
-linhas laterais, meio-campo, áreas, círculo central e o marcador vermelho
-`(0,0)` devem coincidir com o campo fotografado. Essa conferência detecta uma
-calibração espelhada que testes baseados apenas em distância não detectam.
+The generated JSON records the source frame, clicks on pixels, official positions in meters, transformation matrix, RANSAC inliers, and point error. An overlap image is also created next to the JSON. Always inspect: lateral lines, meio-campo, areas, center circle, and the red marker `(0,0)` must match the field photographed. This conference detects a mirror calibration that distance-based testing does not detect.
 
-Refaça qualquer ponto cujo erro seja muito maior que os demais. O limite padrão
-do RANSAC é 1,25 metro (`DEFAULT_RANSAC_THRESHOLD_METRES`). Quatro pontos são o mínimo matemático, mas o fluxo normal
-exige de seis a oito; `--allow-four` é reservado para frames sem referências
-adicionais confiáveis.
+Redo any point whose error is much larger than the others. The standard limit of RANSAC is 1,25 meter (`DEFAULT_RANSAC_THRESHOLD_METRES`). Four points are the minimum mathematical, but the normal flow requires six to eight; `--allow-four` is reserved for frames without additional reliable references.
 
-Nas detecções, transforme o centro inferior da caixa (os pés do jogador), nunca
-o centro da caixa:
+In the detections, transform the bottom center of the box (the player's feet), never the center of the box:
 
 ```python
 from calibration import bbox_foot_to_metre, load_calibration
@@ -763,11 +469,15 @@ calibration = load_calibration("output/calibration-keyframe-001.json")
 x_m, y_m = bbox_foot_to_metre(calibration.matrix, x1, y1, x2, y2)
 ```
 
-### Extração de quadros-chave e calibração em lote (TA-121)
+<a name="extração-de-quadros-chave-e-calibração-em-lote-ta-121"></a>
 
-Para calibrar um clipe com câmera em movimento sem instalar PyTorch, use um ambiente virtual mínimo **fora do repositório**, apenas com NumPy e o `opencv-python` completo (com suporte a janelas — **não** use `opencv-python-headless`, que não abre janelas interativas).
+### Keyframe extraction and batch calibration (TA-121)
 
-#### 1. Criar o ambiente mínimo no Windows PowerShell
+To calibrate a clip with moving camera without installing PyTorch, use a minimum virtual environment **outside the** repository, only with NumPy and the full `opencv-python` (with window support — **not** use `opencv-python-headless`, which does not open interactive windows).
+
+<a name="1-criar-o-ambiente-mínimo-no-windows-powershell"></a>
+
+#### 1. Create minimal environment in Windows PowerShell
 
 ```powershell
 $venv = "$env:USERPROFILE\.taticanalytics-venv-calib"
@@ -776,9 +486,11 @@ py -3.12 -m venv $venv
 & "$venv\Scripts\python.exe" -m pip install numpy==2.4.6 opencv-python==4.14.0.94
 ```
 
-#### 2. Extrair os quadros-chave (fora do Git)
+<a name="2-extrair-os-quadros-chave-fora-do-git"></a>
 
-Abra o PowerShell na pasta `cv_pipeline` do repositório principal (após o merge e atualização da `main`) e extraia os quadros do clipe. Por padrão, o comando escolhe cerca de **12 quadros espaçados** do início ao fim e grava tudo em `C:\Users\<usuario>\.taticanalytics\calibration\<nome-do-clipe>\` (`frames/`, `mapa_pontos_campo.png` e `manifest.json`), sempre fora do Git:
+#### 2. Extract keyframes (outside Git)
+
+Open PowerShell in the `cv_pipeline` folder of the main repository (after the merge and update of `main`) and extract the frames from the clip. By default, the command chooses about **12 spaced frames** from start to finish and saves everything in `C:\Users\<usuario>\.taticanalytics\calibration\<nome-do-clipe>\` (`frames/`, `mapa_pontos_campo.png` and `manifest.json`), always out of Git:
 
 ```powershell
 cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
@@ -787,17 +499,19 @@ $clip = "$env:USERPROFILE\Downloads\teste_partida.mp4"
 & $python src/keyframes.py extract --video $clip
 ```
 
-Opções úteis de seleção (use apenas uma por vez):
+Useful selection options (use only once at a time):
 
-- `--count 12`: quantidade de quadros espaçados (padrão).
-- `--interval 100`: extrai 1 quadro a cada 100 quadros (a partir do quadro 1).
-- `--frames 1,120,450,1248`: índices 1-based escolhidos manualmente.
-- `--output "C:\caminho\personalizado"`: altera a pasta de saída padrão.
-- `--force`: recria um manifesto já existente **após confirmação explícita (`sim`) e backup automático** do manifesto e das calibrações anteriores em `backups/` (por padrão, o comando recusa sobrescrever).
+- `--count 12`: number of tables spaced (default).
+- `--interval 100`: extract 1 table for each 100 table (from table 1).
+- `--frames 1,120,450,1248`: 1 -based indices chosen manually.
+- `--output "C:\caminho\personalizado"`: changes the default output folder.
+- `--force`: recreates an existing ** manifest after explicit confirmation (`sim`) and auto backup ** of the manifest and previous calibrations in `backups/` (by default the command refuses to overwrite).
 
-#### 3. Calibrar os quadros pendentes por cliques
+<a name="3-calibrar-os-quadros-pendentes-por-cliques"></a>
 
-A partir da pasta `cv_pipeline` do repositório principal (nunca dependa de um worktree temporário), inicie ou retome a sessão apontando para a pasta do clipe ou para o `manifest.json`:
+#### 3. Calibrate pending frames by clicks
+
+From the `cv_pipeline` folder of the main repository (never depend on a temporary worktree), start or resume the session by pointing to the clip folder or to `manifest.json`:
 
 ```powershell
 cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
@@ -806,20 +520,20 @@ $pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
 & $python src/keyframes.py calibrate $pasta
 ```
 
-Como a sessão funciona em cada quadro:
+How the session works in each frame:
 
-1. **Escolha dos pontos com quadro e mapa abertos ao vivo**: ao iniciar o quadro, duas janelas DPI-aware abrem lado a lado — **o quadro atual** (com zoom pela roda do mouse ou `+`/`-`, arrastar com o botão direito e `0` para 100%) e **o mapa numerado dos 39 pontos** — e permanecem abertas enquanto você digita no terminal de **6 a 8 números** (recomendado: **`1, 5, 8, 9, 13, 14, 21, 22`**; quando `1` e `14` estiverem fora do quadro, como no frame 228, use **`5, 6, 8, 9, 13, 21, 22`**) ou nomes canônicos, separados por vírgula ou espaço.
-   - `Enter` (em branco) **reaproveita a seleção do quadro anterior** — confira no quadro aberto se todos esses pontos ainda aparecem antes de apertar `Enter` (por exemplo, nos quadros finais em que o ponto `6` fica sob o ícone do gravador, não reaproveite uma seleção com `6`).
-   - `l` mostra o desenho ASCII e a lista numerada completa em português; `m` reabre o mapa; `v` reabre o quadro; `p` pula o quadro; `s` sai salvando tudo.
-   - Pontos alinhados ou concentrados demais no campo já são recusados antes mesmo de clicar.
-2. **Cliques no quadro com zoom**: clique na ordem indicada no topo da janela (as coordenadas são convertidas para os pixels originais em 1080p mesmo com zoom ou redimensionamento).
-   - **Zoom e enquadramento**: roda do mouse ou `+`/`-` dão zoom na posição do cursor; arraste com o botão direito (ou do meio) para mover a área ampliada; `0` volta para 100%.
-   - **Atalhos**: `U` desfaz o último clique; `R` limpa os cliques do quadro atual; `C` volta para trocar os pontos escolhidos (se não vê o ponto no quadro, aperte `C`); `P` pede confirmação para pular o quadro; `Esc` pede confirmação se já houver cliques no quadro atual e sai sem perder quadros já salvos; `Enter` calcula a homografia quando todos os pontos estiverem marcados.
-3. **Conferência da sobreposição, orientação e erro**: o terminal imprime o erro de cada ponto em metros (RMSE, máximo e inliers) e a janela de revisão (também com zoom) exibe as linhas amarelas projetadas sobre o campo, o marcador vermelho `(0,0)` e os rótulos (`#número nome`) de cada clique (pontos discrepantes aparecem destacados em laranja-avermelhado).
-   - A ferramenta **bloqueia o aceite automaticamente** se a calibração falhar em qualquer critério: RMSE acima de `1,0 m`, menos de 4 inliers, **qualquer ponto discrepante** — marcado como `OUTLIER` pelo RANSAC (padrão `--ransac-threshold 1.25`, ajustado para 1,25 m por causa do erro maior em metros nos pontos distantes da câmera), com erro individual acima de `1,25 m` (`--max-point-error`), ou (com 7–8 pontos) com erro de exclusão um-por-vez (*leave-one-out*) acima de `3,0 m` (`--max-loo-error`) para capturar erros escondidos —, **orientação espelhada ou invertida** (topo/base, esquerda/direita ou 180° inconsistente com a origem `(0,0)` no canto superior esquerdo), ou **pontos quase alinhados/agrupados** (no campo ou na imagem). Quando há ponto discrepante, a mensagem indica o número e o nome do ponto, o erro medido e orienta refazer os cliques com `R` ou pular o quadro com `P` (também é possível marcar como rejeitado com `J` ou sair com `Esc`).
-   - Se for aprovada nos critérios automáticos, confira visualmente as linhas amarelas, os rótulos dos cliques e o marcador `(0,0)` e pressione `Enter` para confirmar e salvar (`feito`), `R` para refazer ou `J` para rejeitar.
+1. **Choose points with the current frame and map open.** Two DPI-aware windows open side by side: the **current frame**, with zoom via the mouse wheel or `+`/`-`, right-button dragging, and `0` to reset to 100%, and the **numbered map of 39 points**. They stay open while you enter **6 to 8 numbers** or canonical names in the terminal, separated by commas or spaces. Recommended points are **`1, 5, 8, 9, 13, 14, 21, 22`**. If `1` and `14` are outside the picture, as in frame 228, use **`5, 6, 8, 9, 13, 21, 22`**.
+   - `Enter` (blank) **re-use the selection of the previous table** — check in the open table if all these points still appear before pressing `Enter` (for example, in the final frames where the `6` is under the recorder icon, do not reuse a selection with `6`).
+   - `l` shows the ASCII drawing and the full numbered list in Portuguese; `m` reopens the map; `v` reopens the frame; `p` skips the frame; `s` saves everything.
+   - Points too aligned or concentrated in the field are already refused before even clicking.
+2. **Click on the frame with** zoom: click on the order indicated at the top of the window (coordinates are converted to the original pixels at 1080p even with zoom or resize).
+   - **Zoom and frame**: mouse wheel or `+` / `-` zoom in on the cursor position; right (or middle) drag to move the enlarged area; `0` returns to 100%.
+   - **Shortcuts**: `U` undoes the last click; `R` clears the clicks of the current frame; `C` returns to exchange the chosen points (if you do not see the point in the frame, press `C`); `P` asks for confirmation to skip the frame; `Esc` asks for confirmation if there are already clicks on the current frame and leaves without losing already saved frames; `Enter` calculates the homograph when all points are marked.
+3. **Conference of overlap, orientation and error**: the terminal prints the error of each point in meters (RMSE, maximum and inliers) and the revision window (also zoomed) displays the yellow lines projected on the field, the red marker `(0,0)` and the labels (`#número nome`) of each click (discrepant points appear highlighted in laranja-avermelhado).
+   - The tool **automatically rejects calibration** if RMSE exceeds `1,0 m`, there are fewer than 4 inliers, **any point is an outlier**, **the orientation is mirrored or inverted**, or **points are nearly collinear or clustered** on the pitch or in the image. Outliers include points marked `OUTLIER` by RANSAC (default `--ransac-threshold 1.25`, adjusted to 1.25 m because error in meters is greater far from the camera), points with an individual error above `1,25 m` (`--max-point-error`), or, with 7–8 points, leave-one-out errors above `3,0 m` (`--max-loo-error`). The orientation check covers top-to-bottom, left-to-right, or 180° inconsistencies with the top-left `(0,0)` origin. The tool reports the point number, name, and measured error. Press `R` to redo the clicks, `P` to skip the frame, `J` to mark it as rejected, or `Esc` to exit.
+   - If approved in the automatic criteria, visually check the yellow lines, click labels and the `(0,0)` marker and press `Enter` to confirm and save (`feito`), `R` to redo or `J` to reject.
 
-O manifesto e os JSONs de calibração são salvos de forma atômica após cada quadro (`Ctrl+C` ou `Esc` preservam todo o trabalho salvo). Ao usar `--frames` em quadros já marcados como `feito`, a ferramenta pede confirmação (`sim`), cria backup automático em `backups/` antes de sobrescrever ou rejeitar e preserva a calibração anterior se você apertar `P`. Para conferir o andamento ou revisar quadros específicos:
+The manifest and calibration JSONs are saved atomicly after each frame (`Ctrl+C` or `Esc` preserve all saved work). By using `--frames` in frames already marked as `feito`, the tool asks for confirmation (`sim`), creates auto backup in `backups/` before overwriting or rejecting and preserving the previous calibration if you press `P`. To check the progress or review specific frames:
 
 ```powershell
 cd C:\Users\josee\Documents\MyProjects\TaticAnalytics\cv_pipeline
@@ -830,25 +544,23 @@ $pasta = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida"
 & $python src/keyframes.py calibrate $pasta --frames 1,114
 ```
 
-#### 4. Dicas para escolher bons pontos
+<a name="4-dicas-para-escolher-bons-pontos"></a>
 
-- **Prefira 8 pontos espalhados em linhas diferentes**: o conjunto recomendado para o clipe principal é **`1, 5, 8, 9, 13, 14, 21, 22`** (3 linhas distintas, maior redundância contra cliques errados e verificação *leave-one-out* ativa). Quando `1` e `14` saírem do quadro (ex.: frame 228), use **`5, 6, 8, 9, 13, 21, 22`**. Evite conjuntos de 6 pontos com 4 deles sobre a mesma reta e apenas 2 fora dela (como `5, 6, 13, 14, 21, 22`), pois um clique errado nos 2 pontos isolados pode distorcer o campo sem gerar resíduo alto.
-- **Prefira qualidade A** (pontos em amarelo no `mapa_pontos_campo.png`): cantos de escanteio, quinas das áreas grande e pequena, encontro da linha do meio-campo com as laterais (`5`, `6`) e com o círculo central (`8`, `9`) e encontros da meia-lua com a grande área (`21`, `22`, `35`, `36`). Evite os pontos de qualidade C (`10`, `11`) sempre que houver alternativas.
-- **Evite `--allow-four`**: com apenas 4 pontos o RMSE é matematicamente sempre `0` e não detecta cliques errados. Use sempre de **6 a 8 pontos** (ou pule o quadro com `P`).
-- **Distribua os pontos em X e em Y**: combine pontos próximos à lateral superior e à lateral inferior, espalhados da esquerda para a direita da imagem. Nunca escolha pontos quase em linha reta (por exemplo, todos sobre a linha do meio-campo) nem agrupados apenas na pequena área.
-- **Use zoom para clicar no centro exato da interseção no gramado**: para traves (`24`, `25`, `38`, `39`), clique na base do poste sobre a linha de gol, não no travessão.
-- **Pule quadros ruins**: se o quadro estiver muito borrado por movimento rápido ou sem 6 referências nítidas, pressione `P` para marcar como `pulado` (retomável depois com `--include-skipped`).
-- **Sempre valide o visual**: confira o alinhamento das linhas amarelas, os rótulos `#número nome` sobre cada ponto clicado e a posição do marcador `(0,0)` antes de pressionar `Enter`.
+#### 4. Tips for choosing good points
 
-## Calibração com a câmera em movimento (TA-109)
+- **Prefire 8 points spread across different lines**: the recommended set for the main clip is **`1, 5, 8, 9, 13, 14, 21, 22`** (3 distinct lines, greater redundancy against wrong clicks and * leave-one-out * active). When `1` and `14` leave the frame (e.g.: frame 228), use **`5, 6, 8, 9, 13, 21, 22`**. Avoid 6 points sets with 4 on the same line and only 2 off it (e.g. `5, 6, 13, 14, 21, 22`), because a wrong click on 2 isolated points can distort the field without generating high residue.
+- **Prefers quality A** (points in yellow in the `mapa_pontos_campo.png`): corner corners, quinas of the large and small areas, meio-campo line meeting with the sides (`5`, `6`) and the central circle (`8`, `9`) and meia-lua meetings with the large area (`21`, `22`, `35`, `36`). Avoid quality points C (`10`, `11`) whenever there are alternatives.
+- ** Avoid `--allow-four` **: with only 4 points the RMSE is mathematically always `0` and does not detect wrong clicks. Always use **6 to 8 points** (or skip the frame with `P`).
+- **Distribute the points in X and Y**: combine points close to the upper and lower sides, spread from left to right of the image. Never choose points almost straight (e.g., all over the line of meio-campo) or grouped only in the small area.
+- **Use zoom to click on the exact intersection center on the** pitch: for beams (`24`, `25`, `38`, `39`), click on the base of the post on the goal line, not on the dash.
+- **Jump bad frames**: If the frame is too blurry by fast motion or without 6 sharp references, press `P` to mark as `pulado` (retomable later with `--include-skipped`).
+- **Always validate the** look: check the alignment of the yellow lines, the `#número nome` labels on each clicked point and the position of the `(0,0)` marker before pressing `Enter`.
 
-`src/camera_motion.py` leva a calibração dos quadros-chave (TA-121) a todos os
-quadros. Para cada quadro, casa o cenário fixo (ORB + RANSAC) com os
-quadros-chave anterior e seguinte, compõe `M_ref · inv(H_rc)` e mistura as duas
-estimativas linearmente no tempo. A distorção de lente (um termo radial `k1`) é
-estimada pelas correspondências entre quadros-chave, sem usar cliques, e pode ser
-fixada em `camera_motion.lens_k1`. Jogadores (blobs sobre o gramado), painéis de
-LED dos quadros-chave e a interface do gravador ficam fora das correspondências.
+<a name="calibração-com-a-câmera-em-movimento-ta-109"></a>
+
+## Calibration with a moving camera (TA-109)
+
+`src/camera_motion.py` leads the calibration of the keyframes (TA-121) to all frames. For each frame, home the fixed scenario (ORB + RANSAC) with the previous and next keyframes, composes `M_ref · inv(H_rc)` and mixes the two estimates linearly in time. The lens distortion (a radial term `k1`) is estimated by the correspondences between keyframes, without using clicks, and can be fixed to `camera_motion.lens_k1`. Players (blobs on the pitch), LED panels of the keyframes and the recorder interface stay out of match.
 
 ```powershell
 python src/camera_motion.py --video <clipe.mp4> `
@@ -856,34 +568,21 @@ python src/camera_motion.py --video <clipe.mp4> `
   --roi 100,58,1820,1022 --ignore 1510,955,1800,1035 --ignore 1795,860,1824,940
 ```
 
-`--roi` e `--ignore` acima valem para a gravação `teste_partida.mp4`. A saída vai
-para `~/.taticanalytics/camera_motion/<clipe>/` (fora do Git): `verification.mp4`
-(linhas do campo e marcador `(0,0)`) e `camera_calibration.json` (matriz,
-correspondências e motivo por quadro, resumo e deriva). As matrizes valem para
-pixels **sem distorção**: leia com `load_camera_calibration(json, video)`, que
-recusa outro vídeo (SHA-256) quando ele é informado, e use `entities_to_metre()`,
-que devolve lista vazia nos quadros sem calibração. Os índices de quadro começam
-em 1; um índice fora do clipe gera erro.
+`--roi` and `--ignore` above are valid for the recording `teste_partida.mp4`. The output goes to `~/.taticanalytics/camera_motion/<clipe>/` (outside Git): `verification.mp4` (field lines and marker `(0,0)`) and `camera_calibration.json` (matrix, matches and reason for frame, summary and drift). The matrices are valid for **pixels without distortion**: read with `load_camera_calibration(json, video)`, which refuses another video (SHA-256) when it is informed, and uses `entities_to_metre()`, which returns empty list in the frames without calibration. Frame indexes begin with 1; an index outside the clip generates error.
 
-Um quadro fica sem calibração quando:
+A frame runs out of calibration when:
 
-- nenhum quadro-chave tem correspondências suficientes;
-- os dois discordam, nos pontos do campo visíveis no quadro, em mais de 2 m na
-  mediana ou 4 m no pior ponto (em geral um canto), ou não se sobrepõem no campo;
-- só um quadro-chave serve e ele está a mais de 150 quadros ou tem menos de 100
-  inliers.
+- no quadro-chave has sufficient correspondence;
+- the two disagree, in the points of the field visible in the table, in more than 2 m in the median or 4 m in the worst point (in general a corner), or do not overlap in the field;
+- only one quadro-chave fits and it is over 150 frames or has less 100 inliers.
 
-Quando um dos lados falha no meio de um trecho misturado, a correção da mistura
-dos quadros vizinhos é desfeita aos poucos, em 25 quadros, sem salto. Os limites
-ficam em `camera_motion` na configuração. Uma fonte única não tem segunda opinião:
-um quadro-chave clicado errado, mas com boas correspondências, passa dentro
-desses limites.
+When one side fails in the middle of a mixed snippet, the correction of the mixing of neighboring frames is gradually undone, in 25 frames, without jumping. The limits are in `camera_motion` in the configuration. A single font does not have a second opinion: a quadro-chave clicked wrong, but with good matches, passes within these limits.
 
-### Medição da sessão TA-109 em `teste_partida.mp4`
+<a name="medição-da-sessão-ta-109-em-teste_partidamp4"></a>
 
-Comando usado (clipe canônico da TA-118, com os 12 quadros-chave calibrados em
-`~/.taticanalytics/calibration/teste_partida` e as máscaras do gravador; adicione
-`--no-video` se quiser gerar apenas o relatório JSON):
+### Measurement of the TA-109 session in `teste_partida.mp4`
+
+Used command (canonic TA-118 clip, with 12 keyframes calibrated in `~/.taticanalytics/calibration/teste_partida` and the recorder masks; add `--no-video` if you want to generate only the JSON report):
 
 ```powershell
 python src/camera_motion.py --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
@@ -891,199 +590,65 @@ python src/camera_motion.py --video "$env:USERPROFILE\Downloads\teste_partida.mp
   --roi 100,58,1820,1022 --ignore 1510,955,1800,1035 --ignore 1795,860,1824,940
 ```
 
-O procedimento completo de sessão e aceite está em
-[TA-109: sessão e aceite](docs/research/camera-motion-ta109.md). Nessa execução, a
-lente automática estimou `k1 = −0,03` (`spatial_cross_validation`: 15 pares,
-52/60 partições melhoradas, ganho de 0,834 pixel² / 21,8%).
+The complete and accepted session procedure is in [TA-109: session and accept](docs/research/camera-motion-ta109.md). In this execution, the automatic lens estimated `k1 = −0,03` (`spatial_cross_validation`: 15 pairs, 52/60 enhanced partitions, 0,834 pixel2 / 21,8% gain).
 
-Deriva em quadros calibrados à mão e retirados do conjunto (meta: mediana ≤ 1 m,
-máximo ≤ 2 m), nos pontos clicados e em todos os pontos de referência visíveis.
-O quadro retirado não entra na estimativa de `k1` nem usa a própria calibração
-na detecção:
+Derives in hand-calibrated frames and removed from the set (meta: median ≤ 1 m, maximum ≤ 2 m), clicked points and all visible reference points. The removed frame does not enter the `k1` estimate or uses the calibration itself in the detection:
 
-| Quadros retirados | Cliques: mediana / média / máx. | Visíveis: mediana / média / máx. |
+| Frames retirados | Clicks: median / mean / max. | Visible: median / mean / max. |
 |---|---|---|
-| Um de cada vez | 0,185 / 0,197 / 0,544 m (91 pts) | 0,104 / 0,138 / 0,817 m (228 pts) |
-| Alternados (posições pares) | 0,185 / 0,192 / 0,539 m (46 pts) | 0,106 / 0,137 / 1,047 m (116 pts) |
-| Alternados (posições ímpares) | 0,219 / 0,218 / 0,703 m (45 pts) | 0,145 / 0,170 / 0,885 m (114 pts) |
+| One at a time | 0,185 / 0,197 / 0,544 m (91 pts) | 0,104 / 0,138 / 0,817 m (228 pts) |
+| Alternate (pair positions) | 0,185 / 0,192 / 0,539 m (46 pts) | 0,106 / 0,137 / 1,047 m (116 pts) |
+| Alternate (unique positions) | 0,219 / 0,218 / 0,703 m (45 pts) | 0,145 / 0,170 / 0,885 m (114 pts) |
 
-Dos 1.248 quadros, **1.240** foram calibrados e **8** foram descartados pela
-verificação temporal (`[26, 27, 124, 125, 139, 140, 1079, 1106]`; nenhum
-quadro-chave foi descartado). O deslocamento aparente do gramado entre quadros
-consecutivos (diagnóstico antes da rejeição) teve mediana `0,026 m`, p99
-`0,139 m` e máximo `0,288 m` (quadros 1106–1107); nenhuma transição acima de
-`max_continuity_metres` (0,20 m) sobrevive após a rejeição. A validação com
-cliques independentes (`--validation`) ficou pendente nessa sessão. A seção TA-59
-registra uma avaliação posterior com cliques humanos e identifica o arquivo de
-calibração usado nela.
+Dos 1.248 frames, **1.240** were calibrated and **8** were discarded by temporal verification (`[26, 27, 124, 125, 139, 140, 1079, 1106]`; nenhum quadro-chave the apparent displacement of the pitch between consecutive frames (diagnosis before rejection) was median `0,026 m`, p99 `0,139 m`  maximum `0,288 m` (frames 1106–1107); no transition above `max_continuity_metres` (0,20 m) survives after rejection. Validation with independent clicks (`--validation`) was pending in this session. TA-59 records a later evaluation with human clicks and identifies the calibration file used in it.
 
-### Limitações
+<a name="limitações-1"></a>
 
-- Todos os cliques estão da linha do meio para a esquerda. O lado direito é
-  extrapolação, sem medição de deriva reproduzível; confira-o no
-  `verification.mp4`.
-- O primeiro e o último quadro-chave são medidos por extrapolação de um lado só.
-- A lateral inferior é a linha com maior folga (cerca de 0,4 m).
-- Ruído pontual do estimador com a câmera parada (como o pico no quadro 1106,
-  com salto de 0,288 m para 1107) criaria velocidades falsas para jogadores
-  parados. A verificação temporal descarta apenas o trecho ruim quando dois
-  trechos limpos corroborados concordam na ponte dentro de
-  `max_continuity_metres` (0,20 m por padrão), como nos picos isolados dos
-  quadros 1079 e 1106, e descarta de forma conservadora (ambas as pontas não
-  manuais e ilhas curtas não corroboradas) em degraus reais, empates simétricos
-  ou rajadas de saltos repetidos (como em 26–27, 124–125 e 139–140), sem
-  preencher a lacuna e sem nunca anular um quadro-chave calibrado à mão. A
-  suavização das trajetórias permanece na TA-64.
-- Lente automática com apenas dois quadros-chave (um único par qualificado) é
-  menos robusta do que com três ou mais quadros-chave: todas as quatro partições
-  espaciais vêm do mesmo par de imagens. Embora exija melhoria em 4/4 partições
-  e emita aviso no `stderr`, pares individuais de `teste_partida.mp4` variam
-  entre `k1 = −0,04` e `−0,05` (`[341, 454]`, `[568, 681]`, `[795, 908]`) frente
-  a `−0,03` com os 12 quadros-chave, enquanto pares com pouco movimento ou baixa
-  sobreposição ficam inconclusivos (`k1 = 0`). Prefira ao menos três
-  quadros-chave com movimento de câmera ou fixe `camera_motion.lens_k1`.
-- Obstrução parcial pode passar: num teste forçado com as 450 linhas de cima
-  pretas (quadro 625), o quadro foi aceito com desvio mediano de 0,42 m e máximo
-  de 1,86 m em relação ao quadro íntegro.
-- O comando ponta a ponta (`src/pipeline.py`, TA-63) consome este módulo para
-  gerar o `tracking.json`; o `exporter.py` isolado continua recebendo coordenadas
-  já convertidas em metros.
+### Limitations
 
-### Verificações e validação independente
+- All clicks are from the middle line to the left. The right side is extrapolation, without reproducible drift measurement; confira-o in `verification.mp4`.
+- The first and the last quadro-chave are measured by extrapolation from one side.
+- The lower side is the line with the highest clearance (about 0,4 m).
+- The timing of the estimator noise with the camera stopped (such as the peak in the 1106 frame, with 0,288 m jump to 1107) would create false speeds for stopped players. The time check discards only the bad snippet when two clean sections corroborated in the bridge within `max_continuity_metres` (0,20 m by default), as in the isolated peaks of the 1079 and 1106 frames, and discards conservatively (both the non-manual tips and unconfirmed short islands) in real steps, symmetric draws or bursts of repeated jumps (such as 26 – 27, 124 – 125 and 139 – 140), without filling the gap and without ever canceling a calibrated quadro-chave by hand. The smoothing of trajectories remains in TA-64.
+- Automatic lens with only two keyframes (a single qualified pair) is less robust than with three or more keyframes: all four space partitions come from the same pair of images. Although it requires improvement in 4/4 partitions and issues warning on `stderr`, individual `teste_partida.mp4` pairs vary between `k1 = −0,04` and `−0,05` (`[341, 454]`, `[568, 681]`, `[795, 908]`) against `−0,03` with 12 keyframes, while pairs with little movement or low overlap are inconclusive (`k1 = 0`). Prefer at least three keyframes with camera motion or cool `camera_motion.lens_k1`.
+- Partial obstruction can pass: in a forced test with the 450 black top lines (Table 625), the frame was accepted with median deviation of 0,42 m and maximum 1,86 m in relation to the intact frame.
+- The end-to-end command (`src/pipeline.py`, TA-63) consumes this module to generate `tracking.json`; the isolated `exporter.py` continues to receive coordinates already converted into meters.
 
-A estimação automática da lente compara o erro reprojetado em pixels originais
-em correspondências separadas das usadas para ajustar cada homografia. Uma
-grade 4×4 define quatro partições espaciais determinísticas; em cada rodada,
-três partições ajustam a homografia e a restante avalia o candidato. A divisão
-é feita antes da busca e é igual para todos os valores de `k1`.
+<a name="verificações-e-validação-independente"></a>
 
-Exige pelo menos um par completo (quatro partições espaciais, permitindo
-estimar também com dois quadros-chave), com deslocamento mediano de 1% da
-diagonal, no mínimo 30 correspondências de ajuste e 10 de avaliação em cada
-partição. Um par sem as quatro partições válidas é descartado. O erro agregado
-é ponderado pela quantidade de pontos avaliados. O melhor candidato precisa
-melhorar esse erro quadrático médio limitado em pelo menos **0,05 pixel² e 5%**
-em relação a `k1=0`, com melhoria em pelo menos **75% das partições** (ou
-**100% — 4/4 partições — quando há apenas um par qualificado**, caso em que o
-módulo também emite aviso de menor robustez no `stderr`).
-Um mínimo na extremidade da busca
-(`−0,12` ou `+0,12`) é inconclusivo. Também são inconclusivos mínimos com
-candidatos praticamente empatados: tolerância de `max(0,01 pixel², 1% do melhor
-erro)` abrangendo uma faixa de `k1` maior que 0,04.
+### Checks and independent validation
 
-Quando esses critérios não são atendidos, o módulo usa **`k1=0` como hipótese**,
-emite um aviso e registra motivo, candidato, erros, ganhos absoluto/relativo e
-quantidade de partições que melhoraram em `lens_estimation`,
-separado do objeto `lens` usado para recarregar as matrizes. Isso não comprova
-ausência de distorção: o aceite continua dependendo de cliques independentes.
-Um `camera_motion.lens_k1` explícito é respeitado, sem estimação automática.
-`score_method=spatial_cross_validation` identifica as métricas novas; valores
-explícitos não recebem esse método. Essa avaliação das correspondências não
-utiliza cliques de validação e não mede a precisão em metros.
+Automatic lens estimation compares the error redesigned in original pixels in separate matches from those used to adjust each homography. A 4×4 grid defines four deterministic spatial partitions; in each round, three partitions adjust the homography and the remainder evaluates the candidate. The split is made before the search and is equal for all `k1` values.
 
-Antes de qualquer escrita, os destinos reais `verification.mp4` e
-`camera_calibration.json` são comparados com o vídeo de entrada, com os
-arquivos das pastas de calibração e validação, com `--config` e entre si.
-Colisões por caminho equivalente, link simbólico ou hard link são rejeitadas.
-`--no-video` verifica apenas o relatório, pois o vídeo de conferência não será
-escrito. A função que abre o gravador também protege os arquivos em chamadas
-diretas.
+Requires at least one full pair (four spatial partitions, allowing to estimate also with two keyframes), with a median displacement of 1% Diagonal at least 30 adjustment matches and 10 evaluation on each partition. A pair without the four valid partitions is discarded. Aggregated error is weighted by the amount of evaluated points. The best candidate needs to improve this average quadratic error limited in at least **0,05 pixel2 and 5%** in relation to `k1=0`, with improvement in at least **75% partitions** (ou **100% — 4/4 partitions — when there is only one qualified pair**, in which case the module also issues less robust warning in the `stderr`). A minimum at the end of search (`−0,12` ou `+0,12`) is inconclusive. They are also minimal inconclusive with practically tied candidates: `max(0,01 pixel², 1% do melhor erro)`  covering a range of `k1`  greater than 0,04.
 
-Correspondências precisam ser únicas no destino e ter pelo menos 25% de
-inliers, com cobertura geométrica nos dois quadros. Depois da mistura e do
-desvanecimento, a continuidade é medida compensando o movimento da câmera.
-O resgate de vizinhos ocorre apenas em picos isolados flanqueados por trechos
-limpos corroborados (ou ancorados em quadros-chave manuais) que concordam na
-ponte dentro de `max_continuity_metres`; em degraus reais, empates simétricos
-ou rajadas de saltos repetidos, ambas as pontas não manuais e ilhas curtas não
-corroboradas ficam sem matriz. Quadros-chave calibrados à mão nunca são
-anulados. Os testes usam as estimativas originais, sem propagar rejeições pelo
-vídeo. Uma fonte única propagada precisa de ao menos uma comparação temporal
-mensurável. A correção da mistura não atravessa lacunas sem calibração.
-Platôs de calibração incorreta com 10 quadros ou mais, ou no início ou no fim
-do clipe, ainda podem manter quadros com matrizes incorretas após a verificação
-temporal.
+When these criteria are not met, the module uses **`k1=0` as a** hypothesis, issues a warning and records motive, candidate, errors, absoluto/relativo gains and amount of partitions that have improved in `lens_estimation`, separated from the `lens` object used to reload the matrices. This does not prove that there is no distortion: the acceptance continues depending on independent clicks. An explicit `camera_motion.lens_k1` is respected, without automatic estimation. `score_method=spatial_cross_validation` identifies the new metrics; explicit values do not receive this method. This evaluation of correspondence does not use validation clicks and does not measure accuracy in meters.
 
-O parâmetro `--validation <pasta-TA-121>` valida o manifesto, o hash do vídeo,
-a ausência de sobreposição com os quadros-chave e a integridade dos arquivos
-logo no início (antes do processamento do vídeo) e mede os cliques de quadros
-separados contra as matrizes finais. Esses quadros não entram na estimativa da
-lente nem nas referências. Um quadro de validação não pode também ser uma
-referência; os dois manifestos precisam pertencer ao mesmo vídeo. Todos os
-cliques são avaliados, incluindo os rejeitados pelo ajuste da própria imagem de
-validação. Cliques pendentes ou quadros inválidos impedem
-`meets_error_targets=true`.
+Before any writing, the actual destinations `verification.mp4` and `camera_calibration.json` are compared with the input video, with the files from the calibration and validation folders, with `--config` and each other. Collisions by equivalent path, symbolic link or hard link are rejected. `--no-video` checks only the report, as the conference video will not be written. The function that opens the recorder also protects the files in direct calls.
 
-`camera_calibration.json` mantém a interface anterior e acrescenta configuração,
-máscaras, metadados, validação independente e intervalos inválidos para revisão.
-Os erros de continuidade incluem transições rejeitadas e valores zero; `null`
-significa ausência de medição. As métricas `drift.*.visible` são comparações
-contra uma matriz ajustada aos cliques do quadro retirado, sem constituir novas
-marcações independentes. O cumprimento das metas numéricas ainda precisa ser
-complementado pela inspeção visual do vídeo.
+Correspondences need to be unique in the destination and have at least 25% of inliers, with geometric coverage in the two frames. After mixing and fading, continuity is measured by compensating the motion of the camera. The rescue of neighbors occurs only in isolated peaks flanked by corroborated clean patches (or anchored in manual keyframes) that agree on the bridge within `max_continuity_metres`; in real steps, symmetric ties or bursts of repeated jumps, both non-manual tips and unconfirmed short islands are without matrix. Keyframes calibrated by hand are never cancelled. The tests use the original estimates, without spreading rejections by video. A single propagated source needs at least a measurable time comparison. The correction of the mixture does not cross gaps without calibration. Incorrect calibration plates with 10 frames or more, or at the beginning or end of the clip, can still maintain frames with incorrect matrices after temporal verification.
 
-## Filtragem de detecções fora do campo (TA-108)
+The `--validation <pasta-TA-121>` parameter validates the manifest, the video hash, the absence of overlap with the keyframes and the integrity of the files at the beginning (before video processing) and measures the clicks of separate frames against the final matrices. These frames do not enter the lens estimate or references. A validation framework cannot also be a reference; the two manifests need to belong to the same video. All clicks are evaluated, including those rejected by adjusting the validation image itself. Pending clicks or invalid frames prevent `meets_error_targets=true`.
 
-`src/pitch_filter.py` descarta detecções fora das linhas do campo usando a
-calibração por quadro gerada pela TA-109 (`camera_motion.load_camera_calibration`,
-cujas matrizes valem para pixels **sem distorção** após `lens.undistort`) e a
-margem configurável `pitch.margin_metres` (`src/config.py` e
-`configs/pipeline.default.json`).
+`camera_calibration.json` maintains the previous interface and adds configuration, masks, metadata, independent validation and invalid intervals for revision. Continuity errors include rejected transitions and zero values; `null` means no measurement. `drift.*.visible` metrics are comparisons against a matrix adjusted to the clicks of the removed frame, without constituting new independent markings. Compliance with numerical targets still needs to be complemented by visual video inspection.
+
+<a name="filtragem-de-detecções-fora-do-campo-ta-108"></a>
+
+## Off-field detection filter (TA-108)
+
+`src/pitch_filter.py` discards detections outside the field lines using frame calibration generated by TA-109 (`camera_motion.load_camera_calibration`, whose matrices are valid for **pixels without distortion** after `lens.undistort`) and the configurable margin `pitch.margin_metres` (`src/config.py` and `configs/pipeline.default.json`).
 
 **Regras aplicadas:**
 
-- **Âncora, limites da imagem e projeção:** pessoas (`person`, `player`,
-  `goalkeeper`, `referee`) usam o ponto dos pés `((x1 + x2) / 2, y2)`; bolas
-  (`ball`, `sports ball`) usam o centro da caixa `((x1 + x2) / 2, (y1 + y2) / 2)`.
-  Qualquer âncora fora dos limites da imagem calibrada
-  `[0, lens.width] × [0, lens.height]` é rejeitada inclusive em chamadas diretas
-  à API e sob `ball_policy="keep_in_frame"`. Cada âncora válida passa por
-  `calibration.lens.undistort` antes da homografia do quadro. Pontos sobre ou
-  acima da linha do horizonte (profundidade projetiva com sinal oposto ao do
-  plano do gramado) são descartados como fora do campo para impedir que
-  torcedores na arquibancada projetem de volta para dentro de `[0, 105] × [0, 68]`.
-- **Ordem no pipeline (pré-tracker e pré-seleção de bola):** em `track_video.py`
-  e `team_classifier.py`, detectores Ultralytics recebem um gancho no início de
-  `on_predict_postprocess_end` que remove detecções fora do campo e esvazia
-  quadros sem calibração **antes** da associação do
-  BoT-SORT/ByteTrack e antes do ajuste de cores/classificação de times. Quadros
-  em que o gancho não dispara usam o fallback em `extract_tracks`. O resumo
-  passa de `stage = "post_tracker"` para `stage = "pre_tracker"` no primeiro
-  disparo, inclusive se o quadro tem zero detecções. O gancho depende do
-  Ultralytics `8.4.163`, fixado em `requirements.txt`. Ao atualizar a versão,
-  meça novamente o comportamento com zero detecções e com ReID ativado.
-  Para a bola dedicada (TA-56), o filtro usa
-  `ball_candidate_filter(frame_index, candidate)` na ordem:
-  **detectar → filtrar todos os candidatos pelo campo → escolher o maior
-  escore restante → registrar com id fixo `0`**.
-- **Margem, limitação (*clamp*) e compatibilidade com a exportação:** o filtro
-  aceita `-m ≤ x ≤ 105 + m` e `-m ≤ y ≤ 68 + m`, com padrão **`pitch.margin_metres
-  = 1.0`** (mais estrito e ajustável via configuração ou `--pitch-margin`).
-  Coordenadas dentro da margem mas fora de `[0, 105] × [0, 68]` são limitadas
-  (*clamp*) aos limites do campo antes da exportação (`clamp_to_pitch` /
-  `tracks_to_frame_observation`). O filtro decide apenas se a detecção pertence
-  ao campo; não classifica jogador vs árbitro. Para não quebrar chamadores
-  existentes de exportação (que aceitam árbitros assistentes até `2,0 m`, como no
-  `MatchConstants.COORDINATE_MARGIN` do Java), `exporter.py` e `export_rules.py`
-  mantêm `DEFAULT_CLAMP_TOLERANCE_METRES = 2.0` quando invocados sem sobrescrever
-  a tolerância.
-- **Quadros sem calibração:** quando `calibration.matrices[frame_index]` é
-  `None`, todas as entidades do quadro — pessoas **e bola** — são omitidas e
-  contadas em `omitted_uncalibrated` e `uncalibrated_frames`. Nenhuma matriz de
-  quadro vizinho é reaproveitada, e quadros sem calibração não consomem a janela
-  de ajuste do `TeamClassifier`.
-- **Bola no ar (`ball_policy`):** uma bola alta próxima à lateral distante ou às
-  linhas de fundo projeta pelo plano do solo *para longe da câmera* (podendo
-  cair fora de `[-m, 105 + m] × [-m, 68 + m]`). A política padrão é
-  `ground_margin` (aplica a mesma margem `m` à bola), porque (1) remove falsos
-  positivos de bola em coletes de fiscais e placas de LED fora do campo e
-  (2) evita posições incorretas na projeção pelo solo. Para rastreamento de bola
-  alta em espaço de pixel, o módulo oferece `ball_policy="keep_in_frame"`
-  (`--ball-policy keep_in_frame` na CLI), que preserva detecções de bola **dentro
-  da imagem** em quadros calibrados sem gerar posição métrica limitada, mantendo
-  a omissão total em quadros sem calibração e na exportação.
+- **Âncora, image boundaries and projection:** people (`person`, `player`, `goalkeeper`, `referee`) use the footpoint `((x1 + x2) / 2, y2)`; balls (`ball`, `sports ball`) use the center of the box `((x1 + x2) / 2, (y1 + y2) / 2)`. Any anchor outside the limits of the calibrated image `[0, lens.width] × [0, lens.height]` is rejected even in direct calls to API and under `ball_policy="keep_in_frame"`. Each valid anchor passes by `calibration.lens.undistort` before the homograph of the frame. Points over or above the horizon line (projective depth with signal opposite that of the grass plan) are discarded as out of the field to prevent the archbanged fans projecting back into `[0, 105] × [0, 68]`.
+- **Order on the pipeline (pre-tracker and pre-selection ball):** ed `track_video.py` and `team_classifier.py`Ultralytic detectors receive a hook at the beginning of `on_predict_postprocess_end`  removing detections outside the field and emptying frames without calibration **antes** of the association of BoT-SORT/ByteTrack and before adjustment of cores/classificaIn which the hook does not fire, the fallback is used in `extract_tracks`. The summary goes beyond `stage = "post_tracker"` for `stage = "pre_tracker"` in the first shot, including if the frame has zero detections. The hook depends on Ultralytics `8.4.163`, fixed at `requirements.txt`. When updating the version, remeasure the behavior with zero detections and with ReID activated. For the dedicated ball (TA-56), o filtro usa `ball_candidate_filter(frame_index, candidate)` na ordem: ** detect → filter all candidates through the field → choose the highest score remaining → register with fixed id `0`**.
+- ** Margin, limitation (*clamp*) and compatibility with export:** o filtro aceita `-m ≤ x ≤ 105 + m` and `-m ≤ y ≤ 68 + m`, with pattern **`pitch.margin_metres = 1.0`** (more strict and adjustable via configuration or `--pitch-margin`). Coordinates within the margin but outside of `[0, 105] × [0, 68]`  are limited (*clamp*) to the limits of the field before export (`clamp_to_pitch` / `tracks_to_frame_observation`). The filter only decides if the detection belongs to the field; it does not rank player vs referee. Not to break existing export callers (who accept assistant referees up to `2,0 m`, as in `MatchConstants.COORDINATE_MARGIN` from Java), `exporter.py` and `export_rules.py`  Keep `DEFAULT_CLAMP_TOLERANCE_METRES = 2.0`  when invoked without overwriting tolerance.
+- **Uncalibrated frames:** when `calibration.matrices[frame_index]` is `None`, all entities in the frame — people **and ball** — are omitted and counted in `omitted_uncalibrated` and `uncalibrated_frames`. No neighboring frame matrix is reused, and frames without calibration do not consume the `TeamClassifier` adjustment window.
+- **Ball in the air (`ball_policy`):** a high ball close to the distant side or to the ground lines projects by the ground plane * away from the camera * (may fall outside `[-m, 105 + m] × [-m, 68 + m]`). The standard policy is `ground_margin` (applies the same margin `m` to the ball), because (1) removes false positives from the ball in tax vests and LED plates out of the field and (2) avoids incorrect positions in the projection by the ground. For high ball tracking in pixel space, the module offers `ball_policy="keep_in_frame"` (`--ball-policy keep_in_frame` in CLI), which preserves **ball detections within the image** in calibrated frames without generating limited metric position, maintaining total default in frames without calibration and export.
 
-### Uso integrado ao tracking e à classificação de times
+<a name="uso-integrado-ao-tracking-e-à-classificação-de-times"></a>
+
+### Integration with tracking and team classification
 
 ```powershell
 python src/track_video.py `
@@ -1096,8 +661,7 @@ python src/track_video.py `
   --summary-json output/tracked-filtered-summary.json
 ```
 
-O mesmo filtro pré-tracker também está disponível em `src/team_classifier.py`
-com `--calibration`, `--pitch-margin` e `--ball-policy`:
+The same pretracker filter is also available in `src/team_classifier.py` with `--calibration`, `--pitch-margin` and `--ball-policy`:
 
 ```powershell
 python src/team_classifier.py `
@@ -1109,151 +673,66 @@ python src/team_classifier.py `
   --summary-json output/teams-filtered-summary.json
 ```
 
-Use `--pitch-margin <metros>` para sobrescrever `pitch.margin_metres` (por
-exemplo, `--pitch-margin 2.0` para priorizar cobertura de bandeirinhas) e
-`--ball-policy keep_in_frame` para manter candidatos de bola dentro da imagem
-fora da margem em quadros calibrados. O resumo final (texto e JSON em
-`pitch_filter`) registra estágio (`pre_tracker` ou `post_tracker`), detecções
-totais, mantidas, limitadas (*clamped*), descartadas fora do campo (por classe),
-omitidas por falta de calibração, quadros sem calibração e a margem usada.
+Use `--pitch-margin <metros>` to overwrite `pitch.margin_metres` (e.g. `--pitch-margin 2.0` to prioritize flag coverage) and `--ball-policy keep_in_frame` to keep ball candidates inside the image outside the margin in calibrated frames. The final summary (text and JSON in `pitch_filter`) records stage (`pre_tracker` or `post_tracker`), total detections, maintained, limited (* clamped *), discarded out of the field (by class), omitted for lack of calibration, frames without calibration and margin used.
 
-### Medição de margens e escolha do padrão em `teste_partida.mp4`
+<a name="medição-de-margens-e-escolha-do-padrão-em-teste_partidamp4"></a>
 
-Medido em 09/12/2026 nos 1.248 quadros de `teste_partida.mp4` com a calibração
-da TA-109 (`k1 = -0,03`, 1.240 quadros calibrados e 8 sem calibração:
-`[26, 27, 124, 125, 139, 140, 1079, 1106]`) sobre todas as `25.277` observações
-brutas do BoT-SORT com `yolo26n.pt` (`183` omitidas nos 8 quadros sem
-calibração). Todas as `20` trilhas únicas de pessoa que apareceram na faixa
-`(0, 2,0] m` foram inspecionadas visualmente para separar jogadores em linha,
-árbitros assistentes e falsos positivos fora do campo (fiscais, equipe técnica,
-banco):
+### Margin measurement and pattern choice in `teste_partida.mp4`
 
-| Margem | Mantidas | Descartadas fora | FP pessoa fora (`0 < d ≤ m`) | FP bola fora (`0 < d ≤ m`) | Jogadores cortados | Árb. assist. cortados | Árb. assist. mantidos |
+Measured in 09/12/2026 in 1.248 `teste_partida.mp4` frames with the calibration of TA-109 (`k1 = -0,03`, 1.240 calibrated frames and 8 without calibration: `[26, 27, 124, 125, 139, 140, 1079, 1106]`) on all `25.277` gross observations of BoT-SORT with `yolo26n.pt` (`183` omitted in 8 frames without calibration). All `20` unique person tracks that appeared in the `(0, 2,0] m` range were visually inspected to separate online players, assistant and false positive referees outside the field (fiscal, technical team, bank):
+
+| Margem | Mantidas | Descartadas fora | FP pessoa fora (`0 < d ≤ m`) | FP bola fora (`0 < d ≤ m`) | Players cortados | Árb. assist. cut | Árb. watch. |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `0,0 m` | 19.554 | 5.540 | 0 | 0 | 149 | 547 | 0 |
 | `0,5 m` | 19.700 | 5.394 | 0 | 0 | 17 | 533 | 14 |
-| **`1,0 m`** | **20.049** | **5.045** | **0** | **0** | **0** | **201** | **346** |
+| **`1,0 m`**|**20.049**|**5.045**|**0**|**0**|**0**|**201**|**346** |
 | `1,5 m` | 20.194 | 4.900 | 11 | 0 | 0 | 67 | 480 |
 | `2,0 m` | 20.349 | 4.745 | 106 | 13 | 0 | 20 | 527 |
 
-- **Padrão escolhido: `pitch.margin_metres = 1.0`** (em `src/config.py` e
-  `configs/pipeline.default.json`; `exporter.py` preserva `2,0 m` como padrão
-  isolado). Com `2,0 m`, `106` observações de equipe técnica/segurança fora da
-  lateral próxima (`#776`, `#1409`, `#1526`) e `13` falsos positivos de bola em
-  coletes amarelos (`B#951`, `B#1026`) vazam para o campo; na amostra uniforme de
-  `312` quadros com o detector dedicado `football-ball-detection-v2.pt`, `2`
-  falsos positivos estáticos junto à placa de LED (`quadro 721` a `y = -1,95 m` e
-  `quadro 1113` a `y = -1,99 m`) também passavam com `2,0 m` e foram descartados
-  com `1,0 m`. Com `0,5 m`, `17` observações de jogador legítimo sobre a linha
-  lateral (`#1`, onde a folga da calibração na lateral inferior chega a
-  ~`0,4 m`) eram descartadas. Com `1,0 m`, **nenhum jogador legítimo é cortado e
-  os falsos positivos fora do campo caem a zero**, tornando desnecessário um
-  filtro complementar por cor de gramado (HSV) neste estágio.
-- **Efeito pré-tracker no `track_video.py` (`yolo26n.pt`, 1.248 quadros, `margin = 1,0 m`):**
-  frente à linha de base sem filtro (`357` IDs únicos, `282` confirmados, mediana
-  `21,0` e máx. `29` trilhas/quadro, `25.277` observações) e à versão anterior
-  pós-tracker (`300` IDs únicos, `228` confirmados, `20.046` observações), a
-  execução com filtro **pré-tracker** (`stage = "pre_tracker"`) avaliou `43.005`
-  detecções brutas (`conf ≥ 0,10`) antes do BoT-SORT — mantendo `26.357` (`1.098`
-  limitadas ao campo), descartando `16.356` fora do campo (`15.606` `person` e
-  `750` `sports ball`) e omitindo `292` nos `8` quadros sem calibração — e gerou
-  **`289` IDs únicos** (`288` `person`, `1` `sports ball` com id fixo `0`; `230`
-  confirmados, `0` `mixed_class`, `0` `boxes.id None`), mediana **`17,0`** e
-  máx. **`23`** trilhas/quadro, `19.865` observações (`396,75 s` em CPU,
-  `317,9 ms/quadro`).
-- **Efeito no `team_classifier.py` (`yolo26n.pt`, 300 quadros iniciais, `margin = 1,0 m`):**
-  sem `--calibration`, o ajuste de 2-means usou `467` amostras em `30` quadros
-  (`sep = 0,351`) e produziu `89` trilhas confirmadas de jogador (`T1 = 38`,
-  `T2 = 51`); com `--calibration` (`stage = "pre_tracker"`), `3.894` caixas fora
-  do campo (`3.534` `person`, `360` `sports ball`) e `220` em `6` quadros sem
-  calibração foram removidas antes do tracker e do ajuste de cores, reduzindo o
-  ajuste para `361` amostras internas em `30` quadros calibrados (`sep = 0,297`,
-  eliminando `106` amostras externas = `22,7%`) e `78` trilhas confirmadas
-  (`T1 = 29`, `T2 = 49`).
-- **Bola dedicada TA-56 + filtro TA-108 (`football-ball-detection-v2.pt`, amostra
-  uniforme 1 a cada 4 quadros: `1, 5, ..., 1245`, `n = 312`):**
+- **Chosen pattern: `pitch.margin_metres = 1.0`** (in `src/config.py` and `configs/pipeline.default.json`; `exporter.py` preserva `2,0 m` as an isolated pattern). `2,0 m`, `106`  technical/security team observations outside the next side (`#776`, `#1409`, `#1526`) and `13`  false ball positives in yellow vests (`B#951`, `B#1026`) leak to the field; in the uniform sample of `312`  frames with dedicated detector `football-ball-detection-v2.pt`, `2`  static false positives next to the plate LED (`quadro 721` a `y = -1,95 m` and `quadro 1113` a `y = -1,99 m`) also passed with `2,0 m` and were discarded with `1,0 m`. Com `0,5 m`, `17` Legitimate player observations on the sideline (`#1`, where the calibration clearance on the lower side reaches ~`0,4 m`) were discarded. `1,0 m`, **no legitimate player is cut and false positives out of the field fall to zero**, making unnecessary a complementary filter by pitch color (HSV) at this stage.
+- **Pre-tracker effect on `track_video.py` (`yolo26n.pt`, 1,248 frames, `margin = 1,0 m`):** The unfiltered baseline had 357 unique IDs, 282 confirmed IDs, a median of 21.0 tracks per frame, a maximum of 29, and 25,277 observations. The previous post-tracker filter had 300 unique IDs, 228 confirmed IDs, and 20,046 observations. The **pre-tracker** filter (`stage = "pre_tracker"`) evaluated 43,005 raw detections (`conf ≥ 0,10`) before BoT-SORT. It kept 26,357 (1,098 clipped to the pitch), discarded 16,356 outside the pitch (15,606 `person` and 750 `sports ball`), and omitted 292 in the 8 frames without calibration. The run produced **289 unique IDs** (288 `person` and one `sports ball` with fixed ID `0`), including 230 confirmed IDs, 0 `mixed_class`, and 0 `boxes.id None`. The median was **17.0** tracks per frame and the maximum **23**, with 19,865 observations in 396.75 s on CPU (317.9 ms/frame).
+- **Effect on `team_classifier.py` (`yolo26n.pt`, first 300 frames, `margin = 1,0 m`):** Without `--calibration`, 2-means fitting used 467 samples over 30 frames (`sep = 0,351`) and produced 89 confirmed player tracks (`T1 = 38`, `T2 = 51`). With `--calibration` (`stage = "pre_tracker"`), filtering removed 3,894 boxes outside the pitch (3,534 `person` and 360 `sports ball`) and 220 boxes across 6 uncalibrated frames before tracking and color fitting. Fitting then used 361 in-pitch samples over 30 calibrated frames (`sep = 0,297`), removing 106 external samples (22.7%), and produced 78 confirmed tracks (`T1 = 29`, `T2 = 49`).
+- **Dedicated ball TA-56 + TA-108 filter (`football-ball-detection-v2.pt`, uniform sample 1 for each 4 frames: `1, 5,..., 1245`, `n = 312`):**
 
-  | Configuração | Quadros com bola (`/312`) | Candidatos mantidos (`/385`) | Descartados fora | Omitidos sem calib. | Recuperados via gancho pré-seleção |
+  | Settings | Ballboards (`/312`) | Candidatos mantidos (`/385`) | Descartados fora | Omitted without calib. | Recovered via pre-selection hook |
   | --- | ---: | ---: | ---: | ---: | ---: |
-  | Sem filtro (linha de base TA-56) | 259 (`83,0%`) | 385 | 0 | 0 | 0 |
+  | No filter (base line TA-56) | 259 (`83,0%`) | 385 | 0 | 0 | 0 |
   | `ground_margin`, `0,0 m` | 257 (`82,4%`) | 366 (0 clamped) | 18 | 1 | 5 |
   | `ground_margin`, `0,5 m` | 257 (`82,4%`) | 367 (1 clamped) | 17 | 1 | 4 |
-  | **`ground_margin`, `1,0 m` (padrão)** | **257 (`82,4%`)** | **367 (1 clamped)** | **17** | **1** | **4** |
+  | **`ground_margin`, `1,0 m` (standard)**|**257 (`82,4%`)**|**367 (1 clamped)**|**17**|**1**|**4** |
   | `ground_margin`, `1,5 m` | 257 (`82,4%`) | 367 (1 clamped) | 17 | 1 | 4 |
   | `ground_margin`, `2,0 m` | 257 (`82,4%`) | 369 (3 clamped) | 15 | 1 | 4 |
   | `keep_in_frame`, `1,0 m` | 258 (`82,7%`) | 384 (1 clamped) | 0 | 1 | 0 |
 
-  Com `ground_margin` e `1,0 m`, nos **`4` quadros** `745`, `977`, `981` e `1109`
-  o candidato de maior escore estava fora do campo (inclusive o falso positivo do
-  quadro `745` a `y = -2,01 m`, `conf = 0,790`, apontado na TA-56) e foi rejeitado
-  pelo gancho `ball_candidate_filter` antes da escolha, recuperando a bola real
-  dentro do campo (`conf = 0,785`, `0,632`, `0,646` e `0,605`); no quadro `1121`
-  o único candidato era externo (`y = -2,08 m`) e foi descartado. Com `0,0 m`, o
-  candidato legítimo sobre a linha de fundo no quadro `861` (`x = -0,02 m`,
-  `conf = 0,583`) era cortado; com `2,0 m`, `2` falsos positivos estáticos junto
-  à placa de LED (`721` a `y = -1,95 m` e `1113` a `y = -1,99 m`) passavam no
-  filtro. Na conferência explícita de todos os **`8` quadros sem calibração**
-  (`[26, 27, 124, 125, 139, 140, 1079, 1106]`), `6/8` geraram candidatos brutos
-  (`7` caixas) e **`0/8` emitiram bola** após o filtro (`7/7` omitidos como
-  `uncalibrated_frame`).
+   With `ground_margin` and `1,0 m`, us **`4` frames** `745`, `977`, `981` and `1109` the candidate with the highest score was out of the field (including the false positive of the picture). `745` a `y = -2,01 m`, `conf = 0,790`, apontado na TA-56) and was rejected by the hook `ball_candidate_filter`  before choice, recovering the real ball inside the field (`conf = 0,785`, `0,632`, `0,646` and `0,605`); no frame `1121` the only candidate was external (`y = -2,08 m`) and was discarded. `0,0 m`, the legitimate candidate on the bottom line in the framework `861` (`x = -0,02 m`, `conf = 0,583`) was cut; with `2,0 m`, `2`  static false positives next to the plate LED (`721` a `y = -1,95 m` and `1113` a `y = -1,99 m`) went through the filter. **`8`  frames without calibration** (`[26, 27, 124, 125, 139, 140, 1079, 1106]`), `6/8` geraram candidatos brutos (`7`  boxes) and **`0/8` emitiram bola** after the filter (`7/7`  omitted as `uncalibrated_frame`).
 
-### Limitações
+<a name="limitações-2"></a>
 
-- **Bola alta:** sob a política padrão `ground_margin`, bolas chutadas alto
-  perto da lateral distante ou das linhas de fundo podem projetar além de `1,0 m`
-  e ser descartadas naqueles quadros; isso não ocorreu na amostra uniforme de
-  `312` quadros de `teste_partida.mp4`, mas pode ocorrer em lançamentos altos
-  próximos às bordas (use `--ball-policy keep_in_frame` quando precisar manter
-  o candidato em pixel).
-- **Árbitros assistentes além de `1,0 m`:** `201` observações de bandeirinhas
-  além de `1,0 m` (`181` em `(1,0; 2,0] m` e `20` acima de `2,0 m`) são
-  descartadas pela margem padrão de `1,0 m`; ajuste `--pitch-margin` (ou
-  `pitch.margin_metres`) para `1,5`–`2,0 m` quando priorizar cobertura de
-  arbitragem ao custo dos falsos positivos medidos na tabela acima.
-- **Dependência da qualidade da calibração:** a filtragem herda a precisão de
-  cada quadro da TA-109 (folga ~`0,4 m` na lateral inferior e lado direito
-  extrapolado em `teste_partida.mp4`).
+### Limitations
 
-## Validação da calibração por distâncias conhecidas (TA-59)
+- **High Ball:** under standard policy `ground_margin`, high kicked balls near the far side or the bottom lines can project beyond `1,0 m` and be discarded in those frames; this did not occur in the uniform sample of `312` `teste_partida.mp4` frames, but may occur in high releases near the edges (use `--ball-policy keep_in_frame` when you need to keep the candidate in pixel).
+- ** Assistant Arbitrators besides `1,0 m`: ** `201` flag observations beyond `1,0 m` (`181` in `(1,0; 2,0] m` and `20` above `2,0 m`) are discarded by the standard margin of `1,0 m`; `--pitch-margin` (or `pitch.margin_metres`) adjustment for `1,5` – `2,0 m` when prioritizing arbitration coverage at the cost of false positives measured in the table above.
+- **Calibration quality dependence:** filtering inherits the accuracy of each TA-109 frame (folga ~ `0,4 m` on the lower and right side extrapolated in `teste_partida.mp4`).
 
-### Gravação Argentina–Argélia de 30 s: entrega complementar (09/12/2026)
+<a name="validação-da-calibração-por-distâncias-conhecidas-ta-59"></a>
 
-A propagação opcional `ground_flow` usa fluxo óptico no gramado, referências
-manuais nos dois sentidos e verificação temporal em pontos separados do ajuste.
-Ative com `--config configs/camera.ground_flow.json`; `orb_keyframe` continua
-sendo o padrão, inclusive para `teste_partida.mp4`.
+## Validation of calibration for known distances (TA-59)
 
-O ensaio desta gravação atingiu **892/900 quadros válidos (99,11%)**, com 16
-referências manuais. O aceite permanece **pendente**: 3 dos 6 quadros independentes
-falharam nas metas por quadro, 1 das 9 distâncias excedeu 5% (5,594%) e há um pico
-bruto de 41,52 km/h inconclusivo. As oito omissões continuam explícitas.
-Isso não altera o resultado já documentado abaixo para o clipe canônico.
+<a name="gravação-argentinaargélia-de-30-s-entrega-complementar-09122026"></a>
 
-As tabelas de distância, deriva por quadro, procedência, limites e comandos estão
-em [docs/research/ta59-ground-flow.md](docs/research/ta59-ground-flow.md). Os números consolidados
-estão em [docs/research/ta59-ground-flow-results.json](docs/research/ta59-ground-flow-results.json).
-`validate_calibration.py evaluate --annotations ... --require-session-pass`
-salva os relatórios e retorna **2** quando os critérios da sessão falham; uma
-mediana global boa não aprova quadros ou pares ruins. Sem essa opção, o
-comportamento anterior de `evaluate` é preservado.
+### Recording Argentina–Algeria of 30 s: complementary delivery (09/12/2026)
+
+Optional propagation `ground_flow` uses optical flow on the pitch, manual references in both directions, and temporal verification at separate points of adjustment. Activate with `--config configs/camera.ground_flow.json`; `orb_keyframe` remains the standard, including for `teste_partida.mp4`.
+
+The test of this recording reached **892/900 valid frames (99,11%)**, with 16 manual references. Accepted remains **pending**: 3 of the 6 independent frames failed in the targets per frame, 1 of the 9 distances exceeded 5% (5,594%) and there is a gross peak of 41,52 km/h inconclusive. The eight omissions remain explicit. This does not change the previously documented result below for the canonical clip.
+
+The tables of distance, derived by frame, origin, limits and commands are in [docs/research/ta59-ground-flow.md](docs/research/ta59-ground-flow.md). Consolidated numbers are in [docs/research/ta59-ground-flow-results.json](docs/research/ta59-ground-flow-results.json). `validate_calibration.py evaluate --annotations... --require-session-pass` saves the reports and returns **2** when the session criteria fail; a good global median does not approve bad frames or pairs. Without this option, the previous behavior of `evaluate` is preserved.
 
 
-`src/validate_calibration.py` valida a calibração pixel → metro comparando distâncias
-oficiais do campo (`105 × 68 m`, derivadas de `src/field_model.py`: raio do círculo
-central `9,15 m` e diâmetro `18,30 m`, grande área `16,5 × 40,32 m`, pequena área
-`5,5 × 18,32 m`, marca do pênalti a `11,0 m` do centro do gol, largura do gol `7,32 m`,
-linha do meio `68,0 m`, laterais e linha de fundo) **exclusivamente em pontos que não
-entraram no ajuste do quadro avaliado**. O script oferece dois subcomandos:
+`src/validate_calibration.py` validates the calibration pixel → metre comparing official distances from the field (`105 × 68 m`, derived from `src/field_model.py`: radius of the central circle `9,15 m` and diameter `18,30 m`, large area `16,5 × 40,32 m`, small area `5,5 × 18,32 m`, penalty mark to `11,0 m` of the center of the goal, goal width `7,32 m`, middle line `68,0 m`, lateral and background line) **exclusively in points that did not enter the adjustment of the evaluated framework**. The script offers two subcommands:
 
-- `collect`: coletor interativo com zoom e mapa lado a lado (reaproveitando
-  `calibrate_click.py`), sem exibir nenhuma projeção da calibração e aceitando qualquer
-  quantidade de marcos visíveis (`>= 2`) por quadro, com salvamento atômico fora do Git.
-  Exige `--calibration` para excluir pontos usados no ajuste e salva em pasta de validação.
-- `evaluate`: avalia calibrações por quadro (`--calibration`), propagação no clipe
-  (`--camera-calibration`), validação *leave-one-keyframe-out* (`--held-out-keyframes`),
-  orientação contra espelhamento (Jacobiano + exportação opcional de sobreposições com
-  `--overlay-dir`) e sanidade de velocidade de jogadores (`--tracks`). Pontos de
-  tangência e suas distâncias têm métricas separadas e ficam fora do veredito.
+- `collect`: interactive collector with zoom and side-by-side map (reusing `calibrate_click.py`), without displaying any calibration projection and accepting any amount of visible landmarks (`>= 2`) per frame, with atomic rescue outside of Git. Requires `--calibration` to delete points used in setting and saved in validation folder.
+- `evaluate`: evaluates frame calibrations (`--calibration`), clip propagation (`--camera-calibration`), * validation leave-one-keyframe-out * (`--held-out-keyframes`), mirror orientation (Jacobian + optional overlay export with `--overlay-dir`) and player speed sanity (`--tracks`). Tangent points and their distances have separate metrics and stay out of the verdict.
 
 ```powershell
 # 1. Coletar cliques independentes do usuário (fora do Git)
@@ -1276,117 +755,84 @@ python src/validate_calibration.py evaluate `
   --markdown-output "$env:USERPROFILE\.taticanalytics\outputs\ta59\report.md"
 ```
 
-### Resultados em `teste_partida.mp4` (meta de mediana ≤ 1,0 m e máximo ≤ 2,0 m)
+<a name="resultados-em-teste_partidamp4-meta-de-mediana--10-m-e-máximo--20-m"></a>
 
-O `evaluate` leu os 12 quadros-chave de `~/.taticanalytics/calibration/teste_partida` e
-a versão local de `~/.taticanalytics/camera_motion/teste_partida/camera_calibration.json`
-(schema 1, SHA-256 `fcd30f6f3e0a6ab08e924e840aff2d84f08d96a5fa22d6483dee95a1a6f556dc`).
-Essa saída tem `k1 = −0,04`, matrizes para os **1.248/1.248 quadros** e nenhuma lacuna.
+### Results in `teste_partida.mp4` (median target ≤ 1,0 m and maximum ≤ 2,0 m)
 
-1. **Validação cruzada com os cliques dos 12 quadros-chave.** No
-   *leave-one-keyframe-out*, cada quadro é retirado do ajuste e da estimação de
-   `k1`. As 96 distâncias reutilizam os 91 cliques, que cobrem só nove tipos
-   de ponto na metade esquerda e na linha do meio. O teste é conservador porque
-   remove uma referência disponível na execução normal. Os quadros `1` e `1248`
-   são extrapolados a partir de referências de um único lado no tempo.
-   O *leave-one-out* e o *leave-pair-out* internos retiram, respectivamente,
-   um ou dois cliques antes de reajustar a homografia bruta de cada quadro.
-2. **Validação com 69 cliques humanos independentes** nos quadros
-   `57, 284, 568, 738, 1191`, registrados em
-   `~/.taticanalytics/validation/teste_partida/validation_points.json`.
-   Os 14 cliques do quadro-chave `568` ficaram fora do ajuste desse quadro.
-   As leituras anteriores por inspeção visual de recortes foram exploratórias.
+`evaluate` has read 12 keyframes of `~/.taticanalytics/calibration/teste_partida` and the local version of `~/.taticanalytics/camera_motion/teste_partida/camera_calibration.json` (Schema 1, SHA-256 `fcd30f6f3e0a6ab08e924e840aff2d84f08d96a5fa22d6483dee95a1a6f556dc`). This output has `k1 = −0,04`, matrices for **1.248/1.248 frames** and no gaps.
 
-| Avaliação | Distâncias (N / mediana / média / máx.) | Posições (N / mediana / média / máx.) |
+1. **Cross-validation with 12 keyframes.** In * leave-one-keyframe-out *, each frame is removed from the `k1` setting and estimation. The 96 distances reuse the 91 clicks, which cover only nine point types in the left half and in the middle line. The test is conservative because it removes a reference available in normal execution. The `1` and `1248` tables are extrapolated from single-sided references in time. The * leave-one-out * and the internal * leave-pair-out * respectively remove one or two clicks before resetting the gross homography of each frame.
+2. **Validation with 69 cliques humanos independentes** in the tables `57, 284, 568, 738, 1191`, registered in `~/.taticanalytics/validation/teste_partida/validation_points.json`. The 14 clicks of quadro-chave `568`  previous readings by visual inspection of clippings were exploratory.
+
+| Evaluation | Distances (N / median / mean / max) | Positions (N / median / mean / max) |
 | --- | ---: | ---: |
 | Leave-one-keyframe-out | 96 / 0,219 / 0,224 / 0,688 m | 91 / 0,186 / 0,216 / 0,676 m |
-| Validação cruzada interna (TA-58, homografia bruta) | 86 / 0,448 / 0,505 / 1,881 m | 91 / 0,387 / 0,398 / 1,107 m |
-| Quadro `568`, homografia bruta | 10 / 0,290 / 0,357 / 1,087 m | 11 / 0,661 / 0,587 / 0,832 m |
-| Quadro `568`, com correção de lente | 10 / 0,129 / 0,119 / 0,240 m | 11 / 0,109 / 0,142 / 0,442 m |
-| Quadros `57, 284, 738, 1191`, com correção de lente | 63 / 0,202 / 0,268 / 1,424 m | 52 / 0,163 / 0,200 / 1,004 m |
+| Internal cross-validation (TA-58, gross homography) | 86 / 0,448 / 0,505 / 1,881 m | 91 / 0,387 / 0,398 / 1,107 m |
+| Frame `568`, homografia bruta | 10 / 0,290 / 0,357 / 1,087 m | 11 / 0,661 / 0,587 / 0,832 m |
+| Table `568`, with lens correction | 10 / 0,129 / 0,119 / 0,240 m | 11 / 0,109 / 0,142 / 0,442 m |
+| `57, 284, 738, 1191` frames with lens correction | 63 / 0,202 / 0,268 / 1,424 m | 52 / 0,163 / 0,200 / 1,004 m |
 
-Todos os agregados da tabela atingiram a meta. Com todos os cliques dos quatro
-quadros intermediários, incluindo as tangências, as **68 distâncias** tiveram
-mediana **0,190 m**, média **0,258 m** e máximo **1,424 m**. As **55 posições**
-tiveram mediana **0,171 m**, média **0,206 m** e máximo **1,004 m**. No quadro
-`568` com correção de lente, as **15 distâncias** tiveram mediana **0,055 m**,
-média **0,091 m** e máximo **0,240 m**.
+All aggregates in the table reached the target. With all clicks of the four intermediate frames, including tangencies, the **68 distances** tiveram mediana **0,190 m**, average **0,258 m** maximum **1,424 m**. The **55 positions** tiveram mediana **0,171 m**, average **0,206 m** maximum **1,004 m**. No frame `568` with lens correction, **15 distances** tiveram mediana **0,055 m**, average **0,091 m** maximum **0,240 m**.
 
-As tangências ficam fora do veredito porque o extremo aparente de uma curva em
-pixels pode deslocar-se em relação ao ponto de referência no campo sob perspectiva.
-Com correção de lente, o maior erro de posição dos seis cliques humanos de
-tangência foi **1,10 m** (três no quadro `568`, três nos intermediários).
-As distâncias com pelo menos uma tangência tiveram máximo de **0,095 m** no
-quadro `568` e **0,262 m** nos intermediários (cinco medidas em cada recorte).
+The tangencies are out of the verdict because the apparent extreme of a curve in pixels can deslocar-se in relation to the reference point in the field under perspective. With lens correction, the greatest position error of the six human tangency clicks was **1,10 m** (three in the `568` table, three in the intermediates). The distances with at least one tangency had maximum **0,095 m** in the `568` and **0,262 m** in the intermediates (five measures in each cut).
 
-#### Erro por tipo de distância nos quadros intermediários
+<a name="erro-por-tipo-de-distância-nos-quadros-intermediários"></a>
 
-As tabelas usam os quatro quadros intermediários e excluem as tangências. O
-`N` é pequeno por linha, algumas distâncias compartilham pontos e os números
-descrevem apenas os recortes observados.
+#### Error by type of distance in intermediate frames
 
-| Tipo de distância | N | Mediana | Média | Máximo | Erro relativo (med. / máx.) | Meta |
+The tables use the four intermediate frames and exclude the tangencies. The `N` is small per line, some distances share points and the numbers describe only the clippings observed.
+
+| Type of distance | N | Median | Medium | Maximum | Relative error (med. / max.) | Meta |
 | --- | ---: | ---: | ---: | ---: | ---: | :---: |
-| Círculo central | 12 | 0,355 m | 0,411 m | 1,100 m | 3,88% / 12,03% | Sim |
+| Central circle | 12 | 0,355 m | 0,411 m | 1,100 m | 3,88% / 12,03% | Sim |
 | Gol | 2 | 0,167 m | 0,167 m | 0,263 m | 2,28% / 3,59% | Sim |
-| Grande área e meia-lua | 8 | 0,073 m | 0,130 m | 0,258 m | 0,47% / 2,01% | Sim |
-| Pequena área | 9 | 0,061 m | 0,094 m | 0,211 m | 0,34% / 3,85% | Sim |
-| Marca do pênalti | 2 | 0,043 m | 0,043 m | 0,070 m | 0,39% / 0,63% | Sim |
-| Linha do meio-campo e segmentos | 17 | 0,324 m | 0,433 m | 1,424 m | 1,11% / 4,19% | Sim |
-| Laterais, linha de fundo e referências cruzadas | 13 | 0,180 m | 0,177 m | 0,330 m | 0,55% / 1,62% | Sim |
+| Large area and meia-lua | 8 | 0,073 m | 0,130 m | 0,258 m | 0,47% / 2,01% | Sim |
+| Small area | 9 | 0,061 m | 0,094 m | 0,211 m | 0,34% / 3,85% | Sim |
+| Penalty mark | 2 | 0,043 m | 0,043 m | 0,070 m | 0,39% / 0,63% | Sim |
+| meio-campo line and segments | 17 | 0,324 m | 0,433 m | 1,424 m | 1,11% / 4,19% | Sim |
+| Laterals, background and cross-references | 13 | 0,180 m | 0,177 m | 0,330 m | 0,55% / 1,62% | Sim |
 
-#### Erro por região do campo e trecho do clipe nos quadros intermediários
+<a name="erro-por-região-do-campo-e-trecho-do-clipe-nos-quadros-intermediários"></a>
 
-| Recorte | Distâncias (N / mediana / média / máx.) | Posições (N / mediana / média / máx.) | Meta |
+#### Error by field region and clip snippet in intermediate frames
+
+| Recorte | Distances (N / median / mean / max) | Positions (N / median / mean / max) | Meta |
 | --- | ---: | ---: | :---: |
-| Longe da câmera (`y < 34 m`) | 32 / 0,219 / 0,278 / 1,024 m | 28 / 0,160 / 0,158 / 0,437 m | Sim |
+| Away from camera (`y < 34 m`) | 32 / 0,219 / 0,278 / 1,024 m | 28 / 0,160 / 0,158 / 0,437 m | Sim |
 | Faixa central (`y = 34 m`) | 2 / 0,043 / 0,043 / 0,070 m | 7 / 0,375 / 0,383 / 1,004 m | Sim |
-| Perto da câmera (`y > 34 m`) | 12 / 0,414 / 0,520 / 1,424 m | 17 / 0,162 / 0,193 / 0,506 m | Sim |
+| Close to camera (`y > 34 m`) | 12 / 0,414 / 0,520 / 1,424 m | 17 / 0,162 / 0,193 / 0,506 m | Sim |
 | Transversal (cruza `y = 34 m`) | 17 / 0,065 / 0,100 / 0,400 m | — | Sim |
-| Lado esquerdo (`x < 52,5 m`) | 32 / 0,074 / 0,126 / 0,325 m | 31 / 0,153 / 0,161 / 0,343 m | Sim |
-| Linha do meio (`x = 52,5 m`) | 29 / 0,335 / 0,424 / 1,424 m | 19 / 0,171 / 0,252 / 1,004 m | Sim |
-| Lado direito (`x > 52,5 m`, quadro `284`) | 2 / 0,294 / 0,294 / 0,330 m | 2 / 0,314 / 0,314 / 0,437 m | Sim |
-| Início (`57, 284`) | 26 / 0,239 / 0,353 / 1,424 m | 21 / 0,164 / 0,219 / 1,004 m | Sim |
+| Left side ( `x < 52,5 m` ) | 32 / 0,074 / 0,126 / 0,325 m | 31 / 0,153 / 0,161 / 0,343 m | Sim |
+| Middle line (`x = 52,5 m`) | 29 / 0,335 / 0,424 / 1,424 m | 19 / 0,171 / 0,252 / 1,004 m | Sim |
+| Right side ( `x > 52,5 m` , frame `284` ) | 2 / 0,294 / 0,294 / 0,330 m | 2 / 0,314 / 0,314 / 0,437 m | Sim |
+| Start (`57, 284`) | 26 / 0,239 / 0,353 / 1,424 m | 21 / 0,164 / 0,219 / 1,004 m | Sim |
 | Meio (`738`) | 20 / 0,212 / 0,232 / 0,704 m | 16 / 0,167 / 0,174 / 0,590 m | Sim |
 | Fim (`1191`) | 17 / 0,130 / 0,181 / 0,538 m | 15 / 0,153 / 0,200 / 0,468 m | Sim |
 
-Na direita, a amostra cobre somente a quina interna superior da grande área
-e o encontro superior da meia-lua no quadro `284`. O restante dessa metade
-permanece fora da cobertura empírica. Entre os quatro quadros intermediários,
-os maiores erros ficaram no quadro `57`, da lateral inferior à marca central
-(**1,424 m**) e no raio inferior do círculo central (**1,100 m**, ou **12,03%**).
+On the right, the sample covers only the upper internal corner of the large area and the upper encounter of the meia-lua in the `284` frame. The remainder of this half remains outside the empirical coverage. Among the four intermediate frames, the biggest errors were in the `57` frame, the lower lateral than the central mark (**1,424 m**) and the lower radius of the central circle (**1,100 m**, or **12,03%**).
 
-#### Verificação de espelhamento e sanidade de velocidade
+<a name="verificação-de-espelhamento-e-sanidade-de-velocidade"></a>
 
-- A orientação pelo Jacobiano (`dx/du > 0`, `dy/dv > 0`, `det(J) > 0` e
-  profundidade projetiva consistente) passou em **12/12** quadros-chave e
-  **1.248/1.248** quadros do `camera_motion`. As sobreposições dos quadros
-  `57, 568, 1191` mostraram a origem `(0,0)` no canto superior esquerdo do campo
-  e as linhas amarelas na orientação esperada.
-- Nas **129** trilhas de pessoas com pelo menos 30 quadros, a janela de **0,5 s**
-  teve mediana **6,5 km/h**, p95 **17,5 km/h**, p99 **22,6 km/h** e máximo
-  **36,5 km/h**. Dos **19.649** passos quadro a quadro, **384 (1,95%)** passaram
-  de **40 km/h**. Cinco desses picos coincidiram com erro de continuidade da
-  câmera de pelo menos **0,15 m**. Nos **1.247** pares consecutivos calibrados,
-  a velocidade aparente do gramado teve mediana **2,63 km/h**, p99 **14,09 km/h**
-  e máximo **35,26 km/h**.
+#### Orientation and speed sanity checks
 
-## Testes
+- The orientation by the Jacobian (`dx/du > 0`, `dy/dv > 0`, `det(J) > 0` and consistent projective depth) passed in **12/12** keyframes and **1.248/1.248** Table 2 `camera_motion`. The overlaps of the tables `57, 568, 1191` mostraram a origem `(0,0)` in the upper left corner of the field and the yellow lines in the expected orientation.
+- Nas **129** trails of people with at least 30 frames, the window **0,5 s** teve mediana **6,5 km/h**, p95 **17,5 km/h**, p99 **22,6 km/h** maximum **36,5 km/h**. Dos **19.649** passos frame a frame, **384 (1,95%)** They've gone from **40 km/h** Five of these peaks coincided with camera continuity error of at least **0,15 m**- We're in. **1.247** consecutive pairs calibrated, the apparent velocity of the pitch was median **2,63 km/h**, p99 **14,09 km/h** maximum **35,26 km/h**.
 
-Os testes criam vídeos e dados sintéticos temporários; nenhum vídeo do projeto
-é necessário:
+<a name="testes"></a>
+
+## Tests
+
+The tests create videos and temporary synthetic data; no project video is required:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-### Reproduzir o CI no Windows PowerShell
+<a name="reproduzir-o-ci-no-windows-powershell"></a>
 
-O job `python test (cv_pipeline)` roda nos PRs para `main` com a versão do
-Python definida em `.python-version`. A partir de `cv_pipeline`, crie um ambiente
-temporário com NumPy, OpenCV sem interface gráfica e Ruff. Essas dependências
-bastam para rodar os testes sintéticos e as verificações do Ruff, sem instalar
-PyTorch ou Ultralytics e sem baixar pesos.
+### Play CI on Windows PowerShell
+
+The `python test (cv_pipeline)` job runs in PRs for `main` with the Python version defined in `.python-version`. From `cv_pipeline`, create a temporary environment with NumPy, OpenCV without graphical interface and Ruff. These dependencies are enough to run synthetic tests and Ruff checks without installing PyTorch or Ultralytics and without lowering weights.
 
 ```powershell
 $version = (Get-Content .python-version).Trim()
@@ -1399,7 +845,7 @@ $python = Join-Path $venv 'Scripts\python.exe'
 & $python -m ruff format --check src scripts tests
 ```
 
-Antes de abrir um PR, execute sempre:
+Before opening a PR, always run:
 
 ```bash
 python scripts/check_environment.py
@@ -1410,20 +856,15 @@ python src/main.py --video "/caminho/para/trecho_mvp.mp4" --verify-frame-count
 git status --short
 ```
 
-O último comando não deve listar `.venv`, vídeos, pesos (`.pt`) nem arquivos de
-`output/`. Apenas `output/.gitkeep` permanece no repositório para preservar a
-pasta vazia.
+The last command should not list `.venv`, videos, weights (`.pt`) or `output/` files. Only `output/.gitkeep` remains in the repository to preserve the empty folder.
 
-## Exportação e validação do JSON (TA-61 e TA-62)
+<a name="exportação-e-validação-do-json-ta-61-e-ta-62"></a>
 
-`src/exporter.py` is the contract boundary between the Python pipeline and the
-Java core. It accepts one observation list for every decoded video frame and
-generates the frame ids and timestamps itself. Call `add_frame` even when there
-are no detections; pass `calibration_reliable=False` when that frame cannot be
-converted safely to metres.
+## JSON export and validation (TA-61 and TA-62)
 
-Save this two-frame example as `export_example.py` in `cv_pipeline/` and run
-`python export_example.py` from that directory.
+`src/exporter.py` is the contract boundary between the Python pipeline and the Java core. It accepts one observation list for every decoded video frame and generates the frame ids and timestamps itself. Call `add_frame` even when there are no detections; pass `calibration_reliable=False` when that frame cannot be converted safely to metres.
+
+Save this two-frame example as `export_example.py` in `cv_pipeline/` and run `python export_example.py` from that directory.
 
 ```python
 from src.exporter import EntityObservation, TrackingJsonExporter
@@ -1447,33 +888,22 @@ summary = exporter.write("output/tracking.json")
 print(summary.format())
 ```
 
-The second frame has no detections. The validator accepts this file and warns
-that one of the two frames is empty.
+The second frame has no detections. The validator accepts this file and warns that one of the two frames is empty.
 
 Input positions must already be calibrated in field metres. The exporter:
 
 - creates consecutive frame ids from 1 and timestamps rounded to 3 decimals;
-- optionally verifies the final count against `expected_total_frames`, catching
-  accidental frame sampling before writing;
+- optionally verifies the final count against `expected_total_frames`, catching accidental frame sampling before writing;
 - emits `entities: []` for empty or unreliably calibrated frames;
-- converts every ball id to `0` and referee tracker ids to `1_000_000 + tracker_id`
-  (`EXPORT_REFEREE_ID_BASE`, TA-125);
+- converts every ball id to `0` and referee tracker ids to `1_000_000 + tracker_id` (`EXPORT_REFEREE_ID_BASE`, TA-125);
 - optionally converts zero-based team classes with `team_ids_zero_based=True`;
-- rounds positions to 2 decimals, clamps deviations within the tolerance to the
-  105 × 68 metre field, and discards entities farther outside it;
-- rejects duplicate ids, multiple balls, invalid teams, unknown types and
-  unexpected input fields;
+- rounds positions to 2 decimals, clamps deviations within the tolerance to the 105 × 68 metre field, and discards entities farther outside it;
+- rejects duplicate ids, multiple balls, invalid teams, unknown types and unexpected input fields;
 - validates the complete payload before replacing the output atomically.
 
-The CLI with `--config` uses `pitch.margin_metres` (1.0 m by default). The API
-and the CLI without `--config` default to 2.0 m. With these defaults, a referee
-more than 1.0 m and at most 2.0 m beyond a field boundary is discarded only by
-the CLI with `--config`.
+The CLI with `--config` uses `pitch.margin_metres` (1.0 m by default). The API and the CLI without `--config` default to 2.0 m. With these defaults, a referee more than 1.0 m and at most 2.0 m beyond a field boundary is discarded only by the CLI with `--config`.
 
-For a command-line integration, prepare an intermediate observation JSON with
-exactly `video_name`, `frame_rate`, `resolution` and `frames`. Each frame accepts
-`entities` and optional `calibration_reliable`; each observation has
-`tracker_id`, `type`, `team_id`, `x` and `y`:
+For a command-line integration, prepare an intermediate observation JSON with exactly `video_name`, `frame_rate`, `resolution` and `frames`. Each frame accepts `entities` and optional `calibration_reliable`; each observation has `tracker_id`, `type`, `team_id`, `x` and `y`:
 
 ```bash
 python src/exporter.py \
@@ -1482,9 +912,7 @@ python src/exporter.py \
   --team-ids-zero-based
 ```
 
-The output filename is always supplied by the caller. The final summary reports
-total and empty frames, clamped coordinates, discarded entities, unique ids and
-file size.
+The output filename is always supplied by the caller. The final summary reports total and empty frames, clamped coordinates, discarded entities, unique ids and file size.
 
 ### Validate before Java consumes the file
 
@@ -1494,151 +922,68 @@ Run the independent contract validator on every generated file:
 python src/validate_output.py output/tracking.json
 ```
 
-It checks the exact schema, time sequence, ids (keeping v1 backwards compatibility
-with referee ids `>= 1000` while rejecting any id used with more than one entity
-type anywhere in the file), teams, field bounds, coordinate
-precision, maximum player and ball counts, physically implausible movement
-(above 40 km/h for players and referees, 100 km/h for the ball; for a file exported
-with another `export.max_ball_speed_kmh`, pass the same value in
-`--max-ball-speed-kmh`),
-repeated positions and empty-frame percentage. Errors produce exit code `1`;
-warnings are reported but keep exit code `0`, making the command suitable for
-automation.
+It checks the exact schema, time sequence, ids (keeping v1 backwards compatibility with referee ids `>= 1000` while rejecting any id used with more than one entity type anywhere in the file), teams, field bounds, coordinate precision, maximum player and ball counts, physically implausible movement (above 40 km/h for players and referees, 100 km/h for the ball; for a file exported with another `export.max_ball_speed_kmh`, pass the same value in `--max-ball-speed-kmh`), repeated positions and empty-frame percentage. Errors produce exit code `1`; warnings are reported but keep exit code `0`, making the command suitable for automation.
 
 ### Measured file size
 
-A representative synthetic MVP export with 900 frames and 24 entities per
-frame (22 players, one ball and one referee) produced **2,997,666 bytes**, about
-**2.86 MiB**, using the readable indented JSON format. The exact size of a real
-clip will vary with missed detections and numeric values, but remains in the
-expected few-megabyte range. Full matches may require a future contract change;
-do not change the v1 root shape or fields without coordinating with the Java
-side.
+A representative synthetic MVP export with 900 frames and 24 entities per frame (22 players, one ball and one referee) produced **2,997,666 bytes**, about **2.86 MiB**, using the readable indented JSON format. The exact size of a real clip will variety withmissed detections and numerical values, but remains in the expected few-megabyte range. Full matches may require a future contract change; do not change the v1 root fields without coordinating with the Java side.
 
-## Regras de exportação (TA-122, TA-125)
+<a name="regras-de-exportação-ta-122-ta-125"></a>
 
-`src/export_rules.py` roda depois da calibração e antes do `exporter`. Nada é
-interpolado nem inventado; o contrato v1 permanece retrocompatível no validador
-(que passa a garantir que um mesmo `id` nunca muda de `type` no arquivo inteiro).
+## Export rules (TA-122, TA-125)
+
+`src/export_rules.py` runs after calibration and before `exporter`. Nothing is interpolated or invented; the v1 contract remains retrocompatible in the validator (which goes on to ensure that the same `id` never changes `type` in the entire file).
 
 ```python
 frames, report = apply_export_rules(frame_results, frame_rate=30, player_confidence={(1, 7): 0.91})
 ```
 
-Na ordem em que são aplicadas:
+In the order in which they are applied:
 
-- Cada id de pessoa tem um só tipo na sequência: a maioria entre `player` e
-  `referee` (empate: `player`). O árbitro convertido em jogador recebe o time mais
-  frequente da trilha.
-- Posição fora do campo (além da tolerância) é omitida.
-- Trilha de jogador com menos de `export.min_player_trail_frames` posições (padrão
-  15) é omitida e não gasta id. Passe `config.export.min_player_trail_frames` em
-  `min_player_trail_frames` para usar o valor do arquivo.
-- Bola: o limite (`export.max_ball_speed_kmh`, padrão 100 km/h, TA-129) compara só
-  com a bola detectada no quadro imediatamente anterior, exportada ou não. Passe o
-  mesmo valor em `max_ball_speed_kmh` ao `exporter` e ao validador.
-- Jogadores e árbitros: o limite de 40 km/h compara com a última posição exportada,
-  considerando o tempo decorrido. Se a primeira observação for o erro, a
-  referência começa na primeira confirmada por uma das duas seguintes.
-- Com mais de 22 jogadores que passam nos limites acima, saem os de menor
-  confiança; posições assim descartadas não viram referência nem confirmam início,
-  e contam como `player_limit`. Árbitro convertido em jogador sem confiança vale 0.
-- Jogadores são renumerados densamente a partir de `1` até `999_999` (TA-125); o
-  id se mantém após lacunas e não é reciclado. Se forem necessários mais de
-  `999_999`, a etapa **falha** com `PlayerIdRangeError`, sem omitir ninguém em
-  silêncio.
-- Árbitros são renumerados densamente a partir de `0` em `FrameResult` (também
-  sem reciclar) e exportados pelo `exporter` a partir de `1_000_000`
-  (`EXPORT_REFEREE_ID_BASE`).
-- `report` conta as omissões por motivo e tipo (`retyped` conta as trocas de
-  tipo) e registra `player_ids` (`1..999_999`) e `referee_ids` (`1_000_000+`);
-  cada quadro lista as omissões em `discarded`.
+- Each person id has a single type in the sequence: the majority between `player` and `referee` (match: `player`). The referee converted into player receives the most frequent team of the track.
+- Position outside the field (beyond tolerance) is omitted.
+- Player trail with less than `export.min_player_trail_frames` positions (default 15) is omitted and does not spend id. Pass `config.export.min_player_trail_frames` on `min_player_trail_frames` to use the file value.
+- Ball: the limit (`export.max_ball_speed_kmh`, standard 100 km/h, TA-129) compares only with the ball detected in the immediately previous table, exported or not. Pass the same value in `max_ball_speed_kmh` to `exporter` and to the validator.
+- Players and referees: the 40 km/h limit compares with the last exported position, considering the time elapsed. If the first observation is the error, the reference starts at the first confirmed by one of the following two.
+- With more than 22 players crossing the above limits, the less reliable exits; so discarded positions have neither seen reference nor confirm start, and count as `player_limit`. Untrusted referee is 0 worth.
+- Players are renumbered densely from `1` to `999_999` (TA-125); id remains after gaps and is not recycled. If more than `999_999` are required, the **failed** with `PlayerIdRangeError` without omitting anyone in silence.
+- Arbitrators are renumbered densely from `0` in `FrameResult` (also without recycling) and exported by `exporter` from `1_000_000` (`EXPORT_REFEREE_ID_BASE`).
+- `report` counts omissions by reason and type (`retyped` counts type exchanges) and records `player_ids` (`1..999_999`) and `referee_ids` (`1_000_000+`); each table lists omissions in `discarded`.
 
-Limitações: voos de bola acima do limite (100 km/h por padrão) não aparecem; um
-falso positivo de bola custa também o quadro seguinte; trilhas fragmentadas abaixo do limiar somem; e,
-embora a faixa ampliada pela TA-125 (`1..999_999` para jogadores, `1_000_000+`
-para árbitros) comporte uma partida inteira de 90 minutos sem `PlayerIdRangeError`,
-trilhas quebradas continuam separadas (sem união de trilhas nesta etapa). Use no
-`exporter` a mesma tolerância passada em `clamp_tolerance_metres`. A etapa está
-integrada ao comando ponta a ponta em `src/pipeline.py` (TA-63). Justificativa
-do limiar e demais limitações em
-[`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
+Limitations: ball flights above the limit (100 km/h by default) do not appear; a false positive ballboard also costs the next frame; fragmented tracks below the threshold disappear; and, although the track extended by TA-125 (`1..999_999` for players, `1_000_000+` for referees) perform an entire 90 minutes without `PlayerIdRangeError`, broken tracks remain separate (without joining tracks in this step). Use the `exporter` the same tolerance passed on `clamp_tolerance_metres`. The step is integrated into the end-to-end command in `src/pipeline.py` (TA-63). Justification of the threshold and other limitations in [`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
 
-#### Filtro opcional de bola parada (TA-141)
+<a name="filtro-opcional-de-bola-parada-ta-141"></a>
 
-O filtro é **experimental e desligado por padrão**. A opção
-`export.stationary_ball_min_seconds` aceita `0` (desligado) ou um inteiro a
-partir de `2`, pois uma observação isolada já ocupa um intervalo. Com o
-valor experimental `6`, uma bola quase imóvel por cerca de 6 s em qualquer
-ponto do clipe já pode preencher o limiar. O filtro considera
-observações de bola válidas no campo em todo o clipe, incluindo as barradas
-por velocidade, e conta em quantos intervalos distintos de um segundo há
-uma posição a menos de 0,5 m do candidato. Os intervalos começam no primeiro
-quadro e podem ser preenchidos por observações consecutivas ou separadas.
-O raio tolera pequenas variações da projeção.
+#### Optional stationary-ball filter (TA-141)
 
-A omissão exige também pelo menos uma pessoa detectada no campo e nenhuma
-até 3 m da bola no mesmo quadro. Durante uma cobrança, a bola de jogo pode
-sumir enquanto o cobrador espera a mais de 3 m, mesmo quando ele está no
-quadro. A marca do pênalti foi um dos cinco pontos da amostra e suas
-observações podem completar a contagem para uma bola colocada ali.
-Os dois clipes não continham cobrança real com bola parada. Os cinco objetos
-fixos observados delimitam a evidência de zero falsos descartes. A próxima
-avaliação deve combinar o estado de jogo parado (TA-134) com um clipe que
-contenha cobrança real.
+The filter is **experimental and switched off by default**. The `export.stationary_ball_min_seconds` option accepts `0` (off) or an integer from `2`, as an isolated observation already occupies a range. With the experimental value `6`, a ball almost immobile for about 6 s at any point in the clip can already fill the threshold. The filter considers ball observations valid in the field throughout the clip, including those barred by speed, and counts at how many distinct intervals of a second there is a position less than 0,5 m of the candidate. The intervals start in the first frame and can be filled by consecutive or separate observations. The radius tolerates small variations of the projection.
 
-A regra atua depois da checagem de velocidade, mantém suas referências e
-registra `stationary_ball` no relatório de omissões. O JSON de tracking v1
-aceita esses quadros sem bola com o mesmo contrato de validação.
+The omission also requires at least one person detected in the field and none until 3 m of the ball in the same frame. During a charge, the ball can disappear while the collector waits for more than 3 m, even when it is in the frame. The penalty mark was one of the five points of the sample and your observations can complete the count for a ball placed there. The two clips did not contain actual charging with a stop ball. The five fixed objects observed delimit the evidence of false zero discards. The next evaluation should combine the stopped game status (TA-134) with a clip containing real charge.
 
-## Pipeline ponta a ponta (TA-63)
+The rule acts after the speed check, keeps its references and records `stationary_ball` in the omission report. JSON tracking v1 accepts these tables without ball with the same validation contract.
 
-Um único comando conecta todas as etapas do vídeo + calibração até o
-`tracking.json` validado no contrato v1:
+<a name="pipeline-ponta-a-ponta-ta-63"></a>
 
-- `python src/main.py --video ... --calibration ... --output ...` (mantém a
-  inspeção de vídeo quando `--output` é omitido)
-- `python scripts/run_pipeline.py --video ... --calibration ... --output ...`
-  (mesma CLI, voltada a execução em lote e notebooks Kaggle)
+## End-to-end pipeline (TA-63)
 
-`--calibration` aceita tanto a **pasta TA-121 de quadros-chave** (`manifest.json`,
-disparando `camera_motion.py` automaticamente e reaproveitando o resultado em
-cache com `--resume`) quanto um **`camera_calibration.json` já propagado**
-(TA-109). O dispositivo padrão é `--device auto` (usa CUDA/MPS quando disponível
-e CPU caso contrário). Com `--work-dir <pasta> --batch-size 100 --resume`, o
-progresso é salvo em `progress.json` e cada lote concluído é gravado
-atomicamente em `batches/`, permitindo retomar após interrupção sem repetir
-inferência nos lotes anteriores.
+A single command connects all stages of video + calibration to the `tracking.json` validated in the v1 contract:
 
-Retomar reinicia o BoT-SORT. Os IDs das trilhas na fronteira podem diferir
-de uma execução ininterrupta. Use uma nova pasta de trabalho se os
-parâmetros mudarem ou se quiser começar do zero com os lotes antigos
-preservados. Para conferir a quantidade de quadros decodificáveis, rode
-`python src/main.py --video ... --verify-frame-count` em modo de inspeção.
+- `python src/main.py --video... --calibration... --output...` (maintains video inspection when `--output` is omitted)
+- `python scripts/run_pipeline.py --video... --calibration... --output...` (Same CLI, focused on batch running and Kaggle notebooks)
 
-O pipeline completo usa por padrão `football-player-detection-v9.pt` para
-pessoas e `football-ball-detection-v2.pt` para bola (TA-54, alternativa C).
-Guarde os pesos fora do Git. Passe os caminhos locais em `--model` e
-`--ball-model`, ou configure `weights.person` e `weights.ball` no JSON. Use
-`--model /caminho/yolo26n.pt --no-ball-model` para inferir só com o YOLO26n.
-Os comandos avulsos, como `track_video.py`, usam por padrão `yolo26n.pt`
-sem detector dedicado de bola.
+`--calibration` accepts both **folder TA-121 from keyframes**(`manifest.json`, shooting `camera_motion.py` automatically and reusing the result in cache with `--resume`) and a** `camera_calibration.json` already propagated ** (TA-109). The default device is `--device auto` (CUDA/MPS use when available and CPU otherwise). With `--work-dir <pasta> --batch-size 100 --resume`, progress is saved in `progress.json` and each batch completed is recorded atomically in `batches/`, allowing to resume after interruption without repeating inference in previous batches.
 
-Se o classificador não ajustar dois grupos de cores no clipe, a execução
-termina com `Could not fit two team color clusters` antes de exportar. Com os
-grupos ajustados, o pipeline omite trilhas de jogador sem recorte de camisa
-válido. O resumo JSON conta as trilhas em `team_classification.omitted_tracks`
-e suas observações omitidas em `export_rules.omitted.missing_team.player`
-quando houver omissões. Árbitros (`id >= 1_000_000`) e bola (`id = 0`,
-omitida sem detecção) recebem `team_id = null`. Quadros sem calibração saem
-com `entities: []`.
+Restart BoT-SORT. The border trail IDs may differ from uninterrupted execution. Use a new workbook if the parameters change or you want to start from scratch with the old preserved batches. To check the amount of decodeable frames, run `python src/main.py --video... --verify-frame-count` in inspection mode.
 
-### Execução rápida local (trecho curto em CPU)
+The complete pipeline uses by default `football-player-detection-v9.pt` for people and `football-ball-detection-v2.pt` for ball (TA-54, alternative C). Keep the weights out of Git. Pass the local paths in `--model` and `--ball-model`, or configure `weights.person` and `weights.ball` in JSON. Use `--model /caminho/yolo26n.pt --no-ball-model` to infer only with YOLO26n. Single commands, such as `track_video.py`, use by default `yolo26n.pt` without dedicated ball detector.
 
-Para a verificação local, use `yolo26n.pt` em CPU com `--max-frames 60`.
-Rode os **1.248 quadros** das duas configurações no Kaggle com uma GPU
-compatível com o PyTorch da sessão.
-[`docs/guides/kaggle.md`](docs/guides/kaggle.md)
+If the classifier does not adjust two color groups in the clip, the execution ends with `Could not fit two team color clusters` before exporting. With the groups adjusted, the pipeline omits uncut player tracks of valid shirt. The JSON summary counts the tracks in `team_classification.omitted_tracks` and its observations omitted in `export_rules.omitted.missing_team.player` when there are omissions. Arbiters (`id >= 1_000_000`) and ball (`id = 0`, omitted without detection) receive `team_id = null`. Uncalibrated frames come out with `entities: []`.
+
+<a name="execução-rápida-local-trecho-curto-em-cpu"></a>
+
+### Quick local run (short clip on CPU)
+
+For local verification, use `yolo26n.pt` in CPU with `--max-frames 60`. Turn **1.248 frames** of the two Kaggle configurations with a GPU compatible with PyTorch session. [`docs/guides/kaggle.md`](docs/guides/kaggle.md)
 
 ```powershell
 # A partir de cv_pipeline/ (saídas fora do Git)
@@ -1656,33 +1001,24 @@ python scripts/run_pipeline.py `
   --summary-json "$env:USERPROFILE\.taticanalytics\outputs\ta63\summary_yolo26n_60f.json"
 ```
 
-### Validação local em trechos curtos de `teste_partida.mp4` (09/12/2026)
+<a name="validação-local-em-trechos-curtos-de-teste_partidamp4-09122026"></a>
 
-Executado localmente em CPU com prioridade baixa (`BelowNormal`, 4 threads),
-reutilizando `camera_calibration.json` (12 quadros-chave, `k1 = -0,04`), seguido
-de `src/validate_output.py` e envio via `POST /api/v1/analytics/matches` ao Java
-Core (JDK 17, `java_core-1.0-SNAPSHOT.jar` em `127.0.0.1`, além de
-`VerifyCoreJar.java` + `CoreConsumer.java`):
+### Local validation in short stretches of `teste_partida.mp4` (09/12/2026)
 
-| Trecho e modelos | Tempo CPU | `validate_output` | Entidades no JSON | Java Core (`CoordinateSanitizer` / endpoints) |
+Locally executed in CPU with low priority (`BelowNormal`, 4 threads), reused `camera_calibration.json` (12 keyframes, `k1 = -0,04`), followed by `src/validate_output.py` and sent via `POST /api/v1/analytics/matches` to Java Core (JDK 17, `java_core-1.0-SNAPSHOT.jar` in `127.0.0.1`, in addition to `VerifyCoreJar.java` + `CoreConsumer.java`):
+
+| Excerpt and models | Time CPU | `validate_output` | Entidades no JSON | Java Core (`CoordinateSanitizer` / endpoints) |
 | --- | ---: | --- | --- | --- |
-| 60 quadros (2,0 s), `yolo26n.pt` (sem bola dedicada) | 20,0 s | **VALID** (0 erros, 5 avisos) | 18 jogadores (T1/T2 ajustados, 0 fallback), 0 árbitros, 0 bolas; 2 quadros vazios iniciais | 754 leituras, 0 clamped, 0 descartadas; `P1`: `2,94 m`, máx. `21,18 km/h`, heatmap `1,9 s` (1 célula); posse `{}` (sem bola) |
-| 20 quadros (0,67 s), `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | 385,6 s (~19,3 s/q.); `--resume` em cache: `0,61 s` | **VALID** (0 erros, 3 avisos) | 22 jogadores (T1/T2 ajustados, 0 fallback), 1 árbitro (`1_000_000`), 1 bola (`0`, 20/20 = 100%); 0 quadros vazios | 406 leituras, 0 clamped, 0 descartadas; `P1`: `0,28 m`, máx. `4,36 km/h`, heatmap `0,567 s`; posse jogador `#19`: `0,567 s`, time `1`: `0,567 s` (`<= 0,634 s`) |
+| 60 frames (2,0 s), `yolo26n.pt` (no dedicated ball) | 20,0 s | **VALID** (0 erros, 5 avisos) | 18 players (T1/T2 set, 0 fallback), 0 referees, 0 balls; 2 empty initial frames | 754 readings, 0 clamped, 0 discarded; `P1`: `2,94 m`, max. `21,18 km/h`, heatmap `1,9 s` (1 cell); possession `{}` (no ball) |
+| 20 frames (0,67 s), `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | 385,6 s (~ 19,3 s/q.); `--resume` cache: `0,61 s` | **VALID** (0 erros, 3 avisos) | 22 players (T1/T2 set, 0 fallback), 1 referee (`1_000_000`), 1 ball (`0`, 20/20 = 100%); 0 empty tables | 406 readings, 0 clamped, 0 discarded; `P1`: `0,28 m`, max. `4,36 km/h`, heatmap `0,567 s`; ownership player `#19`: `0,567 s`, time `1`: `0,567 s` (`<= 0,634 s`) |
 
-Para a validação completa no Kaggle, gere o tracking dos **1.248 quadros
-(41,6 s)** com os detectores da TA-54 e com `yolo26n.pt`. Compare os resumos das
-duas execuções e confira as métricas físicas do clipe completo nos endpoints
-do Java Core (distâncias em 41,6 s, distribuição de posse e células do heatmap).
-Confira também a taxa de detecção de bola enquanto a câmera se move e o
-comportamento de `camera_motion` em quadros sem calibração quando o pipeline
-parte da pasta de 12 quadros-chave.
+For full validation in Kaggle, manage the tracking of **1.248 frames (41,6 s)** with TA-54 detectors and `yolo26n.pt`. Compare the summaries of the two executions and check the physical metrics of the complete clip in the Java Core endpoints (distances in 41,6 s, possession distribution and heatmap cells). Also check the ball detection rate while the camera moves and the behavior of `camera_motion` in uncalibrated frames when the pipeline starts from the 12 keyframes. folder.
 
-## Vídeo anotado a partir do resultado (TA-128)
+<a name="vídeo-anotado-a-partir-do-resultado-ta-128"></a>
 
-Um comando gera o vídeo com marcador no pé de cada jogador (cor do time e id),
-árbitros em cinza, rastro da bola na cor do time com a posse e placar de posse
-que avança quadro a quadro. Nenhum modelo é carregado. Requer Java 17 e Maven no
-`PATH`, além das dependências do pipeline.
+## Video annotated from result (TA-128)
+
+A command generates the video with marker on the foot of each player (team color and id), gray referees, track of the ball in the team color with the possession and possession score that advances frame by frame. No model is loaded. Requires Java 17 and Maven on `PATH`, in addition to the pipeline dependencies.
 
 ```bash
 # A partir de cv_pipeline/
@@ -1694,63 +1030,34 @@ python src/annotate_video.py \
   --start 10 --duration 8 --stills 313 415   # opcionais: trecho e quadros em .jpg
 ```
 
-- `--run-dir` é a pasta da execução, com `tracking.json` e `work/`.
-- `--calibration` é o `camera_calibration.json` usado na execução. Pode ser
-  omitido quando o pipeline partiu dos quadros-chave (fica em
-  `work/camera_motion/`). O hash do vídeo e o do checkpoint são conferidos.
-- **Posse:** não há regra de posse em Python. `java/PossessionTimeline.java` roda
-  o próprio Java Core (mesmo parser, raio, confirmação por tempo mínimo e
-  tolerância sem bola). O placar de um quadro é o que o core devolve para os
-  quadros até ele; o do último é igual ao de `/possession/teams`. O cálculo é uma
-  única passada pelo arquivo inteiro. O percentual é arredondado como no painel
-  desktop.
-- "com a bola" mostra `--` em quadro sem bola, mesmo que o core ainda mantenha a
-  posse durante a tolerância. A troca de time só aparece depois da confirmação:
-  por instantes a bola pode estar junto de um jogador com a cor do outro time.
-- `--output` precisa ser um arquivo de vídeo (`.mp4`, `.m4v`, `.mov`, `.avi` ou
-  `.mkv`) e não pode ser nenhuma das entradas, nem por link.
-- Quadro sem bola não ganha marcador de bola e o rastro não liga lacunas. Quadro
-  sem calibração mostra só o placar e o aviso.
+- `--run-dir` is the execution folder with `tracking.json` and `work/`.
+- `--calibration` is the `camera_calibration.json` used for execution. It can be omitted when the pipeline has left the keyframes (it remains in `work/camera_motion/`). Video hash and checkpoint hash are checked.
+- **Posse:** there is no rule of ownership in Python. `java/PossessionTimeline.java` runs Java Core itself (even parser, radius, minimum time confirmation and ballless tolerance). The scoreboard of a frame is what the core returns to the frames until it; the latter is equal to that of `/possession/teams`. The calculation is a single one passed by the entire file. The percentage is rounded as in the desktop panel.
+- "with the ball" shows `--` in a non-ball frame, even if the core still retains possession during tolerance. The team change only appears after confirmation: for a moment the ball can be next to a player with the color of the other team.
+- `--output` needs to be a video file (`.mp4`, `.m4v`, `.mov`, `.avi` or `.mkv`) and cannot be either input or link.
+- Frame without ball does not gain ball marker and the track does not connect gaps. Frame without calibration shows only scoreboard and warning.
 
-Limites: o `tracking.json` v1 guarda posições em metros, não caixas, então o
-marcador é um círculo no gramado projetado de volta na imagem. Posições que a
-exportação ajustou para dentro do campo aparecem na borda. O rastro supõe a bola
-no chão e pode se deslocar em bolas aéreas quando a câmera se move. O vídeo sai
-sem áudio.
+Limits: the `tracking.json` v1 holds positions in meters, not boxes, so the marker is a circle on the pitch projected back in the image. Positions that export set into the field appear on the edge. The trail assumes the ball on the floor and can move on aerial balls when the camera moves. The video leaves without audio.
 
-## Solução de problemas
+<a name="solução-de-problemas"></a>
 
-- **`Video not found`**: confira o caminho e mantenha aspas quando houver
-  espaços.
-- **`OpenCV could not open the video`**: o arquivo pode estar incompleto ou usar
-  um codec ausente. Tente reproduzi-lo em outro programa e obtenha novamente o
-  clipe se necessário.
-- **Import ausente**: ative a `.venv` correta e repita
-  `python -m pip install -r requirements.txt`.
-- **Ambiente aponta para outro Python**: remova apenas a pasta local `.venv`,
-  recrie-a seguindo esta documentação e rode o diagnóstico.
-- **Instalação do PyTorch falha**: confira sistema, arquitetura e Python no
-  seletor oficial do PyTorch. Não use uma versão diferente silenciosamente;
-  registre a incompatibilidade antes de alterar o arquivo de dependências.
+## Troubleshooting
 
-## Comparação supervisionada (TA-54)
+- **`Video not found`**: Check the path and keep quotes when there are spaces.
+- **`OpenCV could not open the video`**: the file may be incomplete or use a missing codec. Try reproduzi-lo in another program and get the clip again if necessary.
+- **Import missing**: activate the correct `.venv` and repeat `python -m pip install -r requirements.txt`.
+- **Environment points to another Python**: remove only the local folder `.venv`, recrie-a following this documentation and run the diagnosis.
+- **PyTorch installation fails**: check system, architecture and Python on the official PyTorch selector. Do not use a different version silently; register the incompatibility before changing the dependency file.
 
-**Estado: dez quadros conferidos; alternativa C escolhida pelo usuário em 01/12/2026 como base para otimização.**
-O comando `src/compare_models.py` compara A: YOLO26n COCO; B: detector de futebol
-Roboflow; C: mesmo detector de futebol com sua bola substituída pelo detector
-dedicado Roboflow. Nenhuma alteração no contrato Java ou na TA-53.
+<a name="comparação-supervisionada-ta-54"></a>
 
-Obter os pesos especializados pelos links do
-[setup oficial](https://github.com/roboflow/sports/blob/master/examples/soccer/setup.sh):
-`football-player-detection.pt` (Drive ID `17PXFNlx-jI7VjVo_vQnB1sONjRyvoB-q`)
-e `football-ball-detection.pt` (Drive ID `1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V`).
-Usar os pesos localmente; este caminho não exige chave de API nem baixar o dataset.
-Não executar o setup inteiro, que também baixa vídeos alheios ao experimento.
-YOLO26n: `https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt`.
-Os pesos testados estão fora do Git; hashes, versões e parâmetros da execução
-estão no [manifesto portátil](docs/research/ta54/manifest.json).
+## Supervised comparison (TA-54)
 
-Com a venv ativa, a partir de `cv_pipeline`:
+**Status: ten frames checked; alternative C chosen by the user in 01/12/2026 as the basis for optimization.** The `src/compare_models.py` command compares A: YOLO26n COCO; B: Football detector Roboflow; C: same football detector with its ball replaced by dedicated detector Roboflow. No changes in the Java contract or TA-53.
+
+Get the specialized weights by the links of [official setup](https://github.com/roboflow/sports/blob/master/examples/soccer/setup.sh): `football-player-detection.pt` (Drive ID `17PXFNlx-jI7VjVo_vQnB1sONjRyvoB-q`) and `football-ball-detection.pt` (Drive ID `1isw4wx-MK9h9LMr36VvIWlJD6ppUvw7V`). Use the weights locally; this path does not require API key or download the dataset. Do not run the entire setup, which also download videos other than the experiment. YOLO26n: `https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt`. The tested weights are outside of Git; hashes, versions and execution parameters are in [ portable manifest](docs/research/ta54/manifest.json).
+
+With active venv, from `cv_pipeline`:
 
 ```bash
 python src/compare_models.py \
@@ -1761,142 +1068,71 @@ python src/compare_models.py \
   --output output/ta54-pilot
 ```
 
-O padrão executa somente o primeiro quadro. Após revisão humana, acrescentar
-`--all-frames` com outra pasta de saída; pastas existentes não são sobrescritas.
-Dez índices: `round(i * (N - 1) / 9)`, incluindo início e fim. Cada quadro é
-decodificado uma vez e os mesmos pixels são usados pelas três alternativas.
-CPU, `imgsz=1280`, confiança 0,25, IoU NMS 0,7, lote unitário, precisão padrão,
-sem máscara espacial ou recortes de inferência. `max_det=3000` evita o teto padrão
-de 300 sem restringir artificialmente a contagem a 23 pessoas.
+The pattern only performs the first frame. After human review, add `--all-frames` with another output folder; existing folders are not overwritten. Ten indexes: `round(i * (N - 1) / 9)`, including start and end. Each frame is decoded once and the same pixels are used by the three alternatives. CPU, `imgsz=1280`, 0,25 confidence, IoU NMS 0,7, unit batch, standard precision, no spatial mask or inference clippings. `max_det=3000` avoids the standard 300 ceiling without artificially restricting the count to 23 people.
 
-Cada alternativa recebe aquecimento e três medições em ordem rotativa. Tempo
-inclui pré-processamento, inferência e pós-processamento; exclui leitura,
-serialização e gravação. C inclui ambos os modelos. O piloto não mede o desempenho
-consolidado do vídeo.
+Each alternative receives heating and three measurements in rotating order. Time includes preprocessing, inference and post-processing; excludes reading, serialization and recording. C includes both models. The pilot does not measure the consolidated performance of the video.
 
-Saídas: imagens integrais com caixas numeradas (IDs locais, não tracking), JSON
-por alternativa, manifesto com hashes/versões/parâmetros, `results.json` e
-`review.csv`. Recortes `*-detail.png` mostram a mesma região inferior esquerda,
-onde está a bola do piloto; não seguem a bola nos demais quadros. Original e
-resultados integrais sempre ficam disponíveis. Imagens e pesos ficam fora do Git.
+Outputs: Full images with numbered boxes (local IDs, non-tracking ), JSON by default, manifest with hashes/versions/parameters, `results.json` and `review.csv` . `*-detail.png` cutouts show the same lower left region, where the pilot ball is; do not follow the ball in the other frames. Original and integral results are always available. Images and weights stay out of Git.
 
-A conferência humana registra acertos, omissões, classes incorretas, duplicações,
-detecções fora do campo e falsos candidatos de bola. Para a bola: `correta`,
-`falso candidato`, `omitida` ou `não visível/incerta`. Não preencher essas avaliações
-com contagens automáticas. Consolidar a tabela no PR após os dez quadros e decidir
-conjuntamente o equilíbrio entre qualidade e velocidade; então justificar a escolha
-aqui. Não concluir a issue somente com o piloto.
+The human conference records correct answers, omissions, incorrect classes, duplicates, detections outside the field and false ball candidates. For the ball: `correta`, `falso candidato`, `omitida` or `não visível/incerta`. Do not fill these evaluations with automatic counts. Consolidate the table in PR after the ten frames and decide jointly the balance between quality and speed; then justify the choice here. Do not complete the issue only with the pilot.
 
-Mapeamento: `player` e `goalkeeper` → `player`; `referee` → `referee`;
-`ball`/`sports ball` → `ball`. Classes originais permanecem no relatório.
-COCO `person` recebe `type: null` somente no relatório experimental: não confirma
-jogador/árbitro e não é exportado para o contrato Java. Se COCO vencer, registrar
-como uma etapa posterior resolverá o papel antes de exportar.
+Mapping: `player` and `goalkeeper` → `player`; `referee` → `referee`; `ball` / `sports ball` → `ball`. Original classes remain in the report. COCO `person` receives `type: null` only in the experimental report: it does not confirm player/arbitre and is not exported to the Java contract. If COCO wins, registering as a later step will resolve the role before exporting.
 
 
-### Decisão após conferência dos dez quadros — 01/12/2026
+<a name="decisão-após-conferência-dos-dez-quadros--01122026"></a>
 
-Escolhida **C: detector de futebol + detector dedicado de bola**, aceitando maior
-custo de processamento para melhorar a cobertura da bola. A escolha define a
-base técnica; não comprova qualidade suficiente para posse de bola ou tracking.
-O usuário priorizou melhorar C porque ainda há omissões importantes.
+### Decision after reviewing ten frames — 01/12/2026
 
-| Alternativa | Quadros com bola correta confirmada pelo usuário | Tempo mediano por quadro, CPU |
+Selected **C: football detector + dedicated ball detector**, accepting higher processing cost to improve ball coverage. The choice defines the technical basis; does not prove enough quality for ball possession or tracking. The user prioritized improving C because there are still important omissions.
+
+| Alternativa | Frames with correct ball confirmed by the user | Median time per frame, CPU |
 | --- | ---: | ---: |
 | A — YOLO26n COCO | 0/10 | 139,8 ms |
 | B — Futebol | 1/10 | 1824,9 ms |
 | C — Futebol + bola dedicada | 3/10 | 3566,5 ms |
 
-Tempos: mediana das 30 medições por alternativa na execução completa, após
- aquecimento. São dados deste clipe e desta máquina; não representam desempenho
- universal. A conferência do primeiro quadro foi feita no piloto separado com
- os mesmos pesos e parâmetros. Os números de bola não são recall: não houve
- anotação independente de visibilidade em todos os quadros.
+Time: median of 30 measurements by alternative in complete execution after heating. They are data from this clip and this machine; they do not represent universal performance. The first frame conference was done in the separate pilot with the same weights and parameters. Ball numbers are not recall: there was no independent note of visibility in all frames.
 
-| Quadro | Índice | A: bola correta | B: bola correta | C: bola correta |
+| Frame | Contents | A: correct ball detection | B: correct ball detection | C: correct ball detection |
 | --- | ---: | --- | --- | --- |
-| 1 | 0 | Não | Não | Não |
-| 2 | 80 | Não | Sim | Sim |
-| 3 | 160 | Não | Não | Não |
-| 4 | 239 | Não | Não | Não |
-| 5 | 319 | Não | Não | Não |
-| 6 | 399 | Não | Não | Sim* |
-| 7 | 479 | Não | Não | Não |
-| 8 | 558 | Não | Não | Não |
-| 9 | 638 | Não | Não | Sim |
-| 10 | 718 | Não** | Não | Não |
+| 1 | 0 | No, I'm not. | No, I'm not. | No, I'm not. |
+| 2 | 80 | No, I'm not. | Sim | Sim |
+| 3 | 160 | No, I'm not. | No, I'm not. | No, I'm not. |
+| 4 | 239 | No, I'm not. | No, I'm not. | No, I'm not. |
+| 5 | 319 | No, I'm not. | No, I'm not. | No, I'm not. |
+| 6 | 399 | No, I'm not. | No, I'm not. | Sim* |
+| 7 | 479 | No, I'm not. | No, I'm not. | No, I'm not. |
+| 8 | 558 | No, I'm not. | No, I'm not. | No, I'm not. |
+| 9 | 638 | No, I'm not. | No, I'm not. | Sim |
+| 10 | 718 | No ** | No, I'm not. | No, I'm not. |
 
-* C gerou dois candidatos no quadro 6. O usuário confirmou a bola, mas não
- especificou qual candidato era correto nem avaliou o outro.
-** Em A, quadro 10, o candidato de bola era um segurança fora do campo.
+* C generated two candidates in the 6 frame. The user confirmed the ball, but did not specify which candidate was correct or evaluated the other. ** In A, frame 10, the ball candidate was a security outside the field.
 
-B e C têm a mesma saída de pessoas. A conferência encontrou omissões de jogadores,
-caixas agrupando entidades e confusões entre jogador, árbitro e segurança.
-No piloto, IDs 22 (árbitro) e 23 (jogador) ocupam a mesma caixa. No quadro 7,
-dois jogadores foram agrupados e houve omissão de um argentino. No quadro 9,
-um segurança foi classificado como árbitro e um argelino foi omitido.
-Bandeirinhas são irrelevantes para a análise pretendida; sua detecção correta
-não deve ser confundida com falso positivo de classe. A restrição ao campo
-precisa ser validada por quadro, sem reutilizar a região estática da TA-53.
+B and C have the same output as people. The conference found player omissions, boxes grouping entities and confusions between player, referee and security. In the pilot, IDs 22 (arbiter) and 23 (player) occupy the same box. In the 7 framework, two players were grouped and there was omission of an Argentinean. In the 9 framework, a security guard was classified as a referee and an Algerian was omitted. Bandits are irrelevant to the intended analysis; their correct detection should not be confused with false positive class. The field restriction needs to be validated by frame, without reusing the static region of the TA-53.
 
-Próxima rodada: preservar esta linha de base e variar um fator por vez no detector
-de bola (resolução, limiar de confiança, recortes sobrepostos), registrando acertos,
-falsos candidatos e custo. Não escolher simplesmente a bola de maior confiança.
-Conferência visual continua com o usuário. Para velocidade, avaliar aceleração
-compatível com a máquina em comparação separada. Erros de pessoas e distinção de
-papéis também permanecem abertos; a escolha de C não os resolve automaticamente.
+Next round: preserve this base line and vary one factor at a time in the ball detector (resolution, confidence threshold, overlapping clippings), recording hits, false candidates and cost. Do not simply choose the most trusted ball. Visual conference continues with the user. For speed, evaluate acceleration compatible with the machine in separate comparison. People errors and paper distinctions also remain open; the choice of C does not solve them automatically.
 
-As evidências textuais estão no [relatório da comparação](docs/research/ta54/REPORT.md),
-com avaliações humanas, resultados, manifesto e hashes portáteis. Imagens, vídeos
-e pesos permanecem fora do Git. A revisão do primeiro quadro tem origem no piloto
-separado, indicada no relatório. Publicação do PR ainda pendente.
+The textual evidence is in the [ Comparison report](docs/research/ta54/REPORT.md), with human evaluations, results, manifesto and portable hashes. Images, videos and weights remain outside the Git. The review of the first frame originates from the separate pilot, indicated in the report. Publication of the PR still pending.
 
-Os experimentos de otimização são uma entrega posterior e não alteram a
-configuração C escolhida nesta comparação. Sua revisão permanece incompleta.
+Optimization experiments are a later delivery and do not change the C configuration chosen in this comparison. Its revision remains incomplete.
 
-## Classificação de times por cor de uniforme (TA-57)
+<a name="classificação-de-times-por-cor-de-uniforme-ta-57"></a>
 
-`src/team_classifier.py` atribui `team_id` (`1` ou `2`) a todo jogador rastreado
-a partir da cor da camisa, mantendo `team_id = null` para árbitro (`referee`) e
-bola (`ball` / `sports ball`). Os parâmetros padrão ficam na seção `team` de
-`src/config.py` (`TeamConfig`) e `configs/pipeline.default.json`.
+## Team classification by kit color (TA-57)
 
-**Como funciona:**
-- **Recorte da camisa (`extract_jersey_crop`):** recorta a faixa do tronco entre
-  `20%` e `50%` da altura da caixa, descartando `20%` em cada borda lateral para
-  reduzir pixels de grama, short e chuteira.
-- **Cor representativa em HSV circular (`extract_color_feature`):** converte o
-  recorte BGR para HSV e projeta cada pixel em
-  `[s·cos(2πH/180), s·sin(2πH/180), value_weight·v]`, usando a mediana por
-  componente. O seno/cosseno evita descontinuidade do matiz vermelho em
-  `0°/360°`, a ponderação por saturação atenua ruído de matiz em uniformes
-  brancos/pretos e `value_weight=0.6` preserva contraste claro/escuro reduzindo
-  a sensibilidade a sombra.
-- **Agrupamento 2-means robusto em NumPy (`fit_two_means`):** implementa 2-means
-  determinístico (par mais distante + reinícios k-means++ com semente fixa)
-  diretamente em NumPy, sem adicionar `scikit-learn` às dependências do projeto
-  nem ao CI. Rejeita iterativamente grupos minúsculos de *outliers* de cor com
-  fração abaixo de `min_cluster_fraction=0.2` (ex.: goleiro ou colete de cor
-  viva detectado como `person` no `yolo26n.pt`), evitando que um único *outlier*
-  roube um dos dois grupos e junte os dois times no mesmo `team_id`.
-- **Validação de separação, mapeamento fixo e estabilidade por `tracker_id`
-  (`TeamClassifier`):** coleta apenas trilhas `CONFIRMED` na janela inicial
-  (`fit_frames=30`, `min_samples_to_fit=10`) e só congela os centróides quando
-  os dois grupos têm fração mínima (`min_cluster_fraction=0.2`) e separação
-  mínima em HSV circular (`min_centroid_distance=0.15`). Se a janela inicial
-  contiver apenas um time (ex.: replay ou *close*), o modelo registra
-  `fit_warning`, mantém uma janela deslizante e aguarda os dois times
-  aparecerem; se o clipe terminar sem separação válida, falha o ajuste com aviso
-  explícito (`fitted=false`, `fit_warning`, aviso em `stderr`) em vez de
-  congelar uma divisão falsa. No modo online (`classify_track`/`classify_frame`),
-  trilhas de jogador ainda não travadas (antes do ajuste, sem recorte válido ou
-  provisórias) retornam `None` e ficam listadas em `pending_tracks` em vez de
-  devolver `team_id = 1` provisório; o *fallback* para `1` só é atribuído em
-  `resolve_track_teams()`, sempre marcado em `fallback_tracks`.
+`src/team_classifier.py` assigns `team_id` (`1` or `2`) to every player screened from the color of the shirt, keeping `team_id = null` for referee (`referee`) and ball (`ball` / `sports ball`). The default parameters are in the `team` section of `src/config.py` (`TeamConfig`) and `configs/pipeline.default.json`.
 
-### Gerar vídeo anotado com cores por time
+**How it works:**
+- ** Cut off the shirt (`extract_jersey_crop`): ** cut the trunk band between `20%` and `50%` from the height of the box, discarding `20%` on each side edge to reduce pixels of grass, shorts and kick.
+- ** Representative color in HSV circular (`extract_color_feature`): ** converts the BGR cut to HSV and projects each pixel into `[s·cos(2πH/180), s·sin(2πH/180), value_weight·v]`, using the median per component. seno/cosseno prevents red hue discontinuity in `0°/360°`, saturation weighting attenuates hue noise in brancos/pretos and `value_weight=0.6` uniforms preserves claro/escuro contrast by reducing shadow sensitivity.
+- **Grouping 2 -strong means in NumPy (`fit_two_means`):** implements 2 -deterministic means (more distant pair + k-means reboots with fixed seed) directly in NumPy, without adding `scikit-learn` to the project dependencies nor to the CI. It is an iterative rejection of tiny groups of * outliers * of color with fraction below `min_cluster_fraction=0.2` (e.g. goalkeeper or living color vest detected as `person` in `yolo26n.pt`), preventing a single * outlier * from stealing one of the two groups and joining the two teams in the same `team_id`.
+- **Separation validation, fixed mapping, and stability by `tracker_id` (`TeamClassifier`):** The classifier collects only `CONFIRMED` tracks during the initial window (`fit_frames=30`, `min_samples_to_fit=10`). It freezes the centroids only when each cluster meets the minimum fraction (`min_cluster_fraction=0.2`) and the centroids meet the minimum separation in circular HSV (`min_centroid_distance=0.15`). If the initial window contains only one team, such as during a replay or close-up, the classifier records `fit_warning` and uses a sliding window until both teams appear. If the clip ends without valid separation, fitting fails with a warning (`fitted=false`, `fit_warning`, and a message on `stderr`). In online mode (`classify_track`/`classify_frame`), unlocked player tracks return `None` before fitting or when they lack a valid or provisional crop, and appear in `pending_tracks`. Only `resolve_track_teams()` assigns fallback team `1`, and it marks those tracks in `fallback_tracks`.
 
-Com o ambiente de inferência ativo, a partir de `cv_pipeline`:
+<a name="gerar-vídeo-anotado-com-cores-por-time"></a>
+
+### Generate annotated video with colors per team
+
+With the active inference environment, from `cv_pipeline`:
 
 ```bash
 python src/team_classifier.py \
@@ -1908,211 +1144,103 @@ python src/team_classifier.py \
   --summary-json output/ta57-teams-yolo26n-summary.json
 ```
 
-Use `--max-frames N` para inspeções rápidas com modelos mais lentos em CPU (por
-exemplo, `football-player-detection-v9.pt`). Vídeos anotados e resumos ficam em
-`output/` (fora do Git).
+Use `--max-frames N` for quick inspections with slower models in CPU (e.g. `football-player-detection-v9.pt`). Annotated videos and abstracts stay in `output/` (out of Git).
 
-### Conferência visual em `teste_partida.mp4`
+<a name="conferência-visual-em-teste_partidamp4"></a>
 
-Executado em 08/12/2026 com `botsort.yaml`, `imgsz=1280` e `configs/pipeline.default.json`:
-- **Clipe completo (1.248 quadros) com `yolo26n.pt`:** modelo ajustado em 30
-  quadros com trilhas confirmadas (467 amostras, `trimmed_samples=0`,
-  `centroid_distance=0.351`, `fit_warning=null`, `fallbacks=0`), gerando
-  `output/ta57-teams-yolo26n.mp4` (116 trilhas confirmadas `T1`, 156 `T2`, 10
-  bola; 293,2 s em CPU). Na inspeção visual por amostragem dos quadros 16, 301,
-  601, 901 e 1.181, todos os jogadores de linha com caixa isolada em campo
-  ficaram coerentes (`T1` = Argentina branco/azul-claro, `T2` = Argélia verde),
-  sem inversão de times do início ao fim do vídeo. Ressalvas observadas nessa
-  amostragem: no quadro 601, a caixa `#1284` (`T2`) mescla dois jogadores em
-  uma única detecção (artefato de detecção/rastreamento); goleiros (`#3`,
-  `#543`, `#879`), árbitros (`#13`, `#32`, `#1016`, `#1542`, `#2041`) e
-  pessoas/coletes na linha lateral recebem `T1`/`T2` no `yolo26n.pt` (conforme
-  limitações abaixo).
-- **Amostra de 60 quadros com `football-player-detection-v9.pt`:** conferida
-  anteriormente (modelo ajustado em 30 quadros, 647 amostras, `10 T1`, `13 T2`,
-  `2 referee`, `1 ball`), com separação correta dos 20 jogadores de linha nos
-  quadros 16 e 46 e bandeirinha rotulado como `referee` (`REF #21`) saindo com
-  `team_id = null`.
+### Visual review of `teste_partida.mp4`
 
-### Integração com a exportação (ligada na TA-63)
+Executed in 08/12/2026 with `botsort.yaml`, `imgsz=1280` and `configs/pipeline.default.json`:
+- **Full clip (1,248 frames) with `yolo26n.pt`:** The model fit on 30 frames with confirmed tracks (467 samples, `trimmed_samples=0`, `centroid_distance=0.351`, `fit_warning=null`, `fallbacks=0`). It generated `output/ta57-teams-yolo26n.mp4` (116 confirmed `T1` tracks, 156 `T2` tracks, 10 ball tracks, and 293.2 s on CPU). In frames 16, 301, 601, 901, and 1,181, all outfield players with isolated boxes on the pitch had consistent assignments (`T1` Argentina, white/light blue, and `T2` Algeria, green). Team assignments did not swap during the clip. In frame 601, box `#1284` (`T2`) combines two players into one detection, a detection/tracking artifact. Goalkeepers (`#3`, `#543`, `#879`), referees (`#13`, `#32`, `#1016`, `#1542`, `#2041`), and people or vests on the touchline receive `T1`/`T2` with `yolo26n.pt`, as detailed in the limitations below.
+- ** Sample 60 frames with `football-player-detection-v9.pt`: ** previously checked (model adjusted to 30 tables, 647 samples, `10 T1`, `13 T2`, `2 referee`, `1 ball`), with correct separation of the 20 line players in the 16 and 46 tables and flagship labeled as `referee` (`REF #21`) leaving with `team_id = null`.
 
-A ligação do classificador de times com o orquestrador de exportação em produção
-está integrada em `src/pipeline.py` ([Pipeline ponta a ponta (TA-63)](#pipeline-ponta-a-ponta-ta-63))
-usando o caminho em lote abaixo. A compatibilidade com o contrato v1 também é
-coberta por teste unitário (`test_excludes_goalkeeper_referee_and_ball_from_fit_and_enforces_contract`).
+<a name="integração-com-a-exportação-ligada-na-ta-63"></a>
 
-Ao integrar `TeamClassifier` na geração do `tracking.json`:
-- **Caminho em lote (recomendado):** chamar `collect_fit_frame` e
-  `observe_track` no passo de rastreamento, depois `finalize_fit()` e
-  `locked = resolve_track_teams()`. Para cada observação (antes de aplicar
-  regras de exportação), passar `team_id = locked.get(tid, 1)` quando
-  `is_team_entity(class_name, entity_type)` for verdadeiro, e `team_id = None`
-  para `referee` e `ball`.
-- **Caminho online:** chamar `collect_fit_frame` seguido de `classify_frame` por
-  quadro. Enquanto o modelo não ajusta ou a trilha ainda está provisória/sem
-  recorte válido, `classify_frame` devolve `None` para esse jogador (e inclui o
-  `tracker_id` em `pending_tracks`) em vez de emitir `1` provisório que mudaria
-  para `2` depois; o chamador deve enfileirar esses quadros até `is_fitted` (e
-  ao fim do vídeo chamar `finalize_fit()` + `resolve_track_teams()`, que garante
-  `1` ou `2` no resultado final e registra qualquer *fallback* em
-  `fallback_tracks`).
-- **Não usar `summary.tracks[].team_id` para exportação quadro a quadro:** esse
-  resumo usa a classe majoritária da trilha e devolve `None` em trilhas
-  majoritariamente `referee` que tiveram quadros isolados classificados como
-  `player`, o que violaria o contrato do exportador.
+### Integration with export (connected to TA-63)
 
-### Limitações conhecidas
+The connection of the time classifier with the production export orchestrator is integrated into `src/pipeline.py` ([End-to-end pipeline (TA-63)](#end-to-end-pipeline-ta-63)) using the batch path below. Compatibility with the v1 contract is also covered by unit test (`test_excludes_goalkeeper_referee_and_ball_from_fit_and_enforces_contract`).
 
-- **Goleiro e *outliers* de cor:** goleiros e coletes usam cores distintas dos
-  jogadores de linha. Quando o detector emite a classe `goalkeeper`, ela é
-  excluída do ajuste; com `yolo26n.pt` (`person`), a rejeição iterativa apara
-  grupos menores que `min_cluster_fraction=0.2` (até 40% de aparo acumulado).
-  Essa proteção depende da **fração de amostras** na janela, não da contagem de
-  pessoas: *outliers* da mesma cor com fração `>= 0.2` (por exemplo, coletes
-  iguais na lateral ou cenas com poucos jogadores, como `4 + 4 + 2`) não são
-  aparados e juntam os dois times em um único `team_id` **sem** emitir
-  `fit_warning` (e um só time acompanhado de `>= 20%` de coletes iguais ajusta
-  "time x colete" em vez de aguardar o segundo time). Além disso, cada goleiro
-  exportado como `player` recebe `1` ou `2` pelo centróide mais próximo (pois o
-  contrato exige `1` ou `2` para todo `player`); em `teste_partida.mp4`, o
-  goleiro da Argentina de camisa amarela (`#543`, quadro 301) caiu em `T2`.
-- **Janela inicial com um só time ou uniformes parecidos:** 2-means em HSV
-  circular depende de contraste mínimo (`min_centroid_distance=0.15`) e fração
-  mínima por grupo (`min_cluster_fraction=0.2`). Quando a janela inicial mostra
-  apenas um time (ou um time minoritário abaixo de `20%` das amostras), o
-  classificador evita congelar uma divisão espúria e aguarda; se o clipe inteiro
-  permanecer assim, emite `fit_warning` e entra em *fallback* (`fitted=false`,
-  todos em `team_id = 1`). Com o limiar `0.15`, pares de baixo contraste como
-  **branco x cinza claro** e **preto x cinza escuro** (distância ~`0.118`) são
-  rejeitados para *fallback* com aviso, enquanto um único time dividido entre
-  **sol x sombra** pode ultrapassar o limiar (ex.: branco `0.188`, verde
-  `0.259`) e ser aceito como divisão falsa sem aviso. Uniformes muito
-  listrados/multicoloridos também podem confundir o agrupamento puramente
-  cromático; uma evolução futura opcional (citada na TA-57) é usar embeddings
-  visuais (ex.: SigLIP).
-- **Ordem canônica entre clipes:** a ordenação dos centróides ao longo do eixo
-  de maior separação torna `team_id = 1` vs `2` determinístico dentro do mesmo
-  clipe (independente da ordem das amostras), mas não ancora qual clube é
-  mandante/visitante. Dois clipes distintos da mesma partida (por exemplo, sob
-  mudança de iluminação que altere o eixo dominante) podem inverter quem recebe
-  `1` e quem recebe `2`.
-- **Fallback (`team_id = 1`):** quando o modelo não consegue ajustar ou uma
-  trilha de jogador nunca produz recorte válido, o jogador recebe `team_id = 1`
-  para manter conformidade com o contrato v1, mas fica marcado explicitamente em
-  `TeamClassifier.fallback_tracks` e `TrackTeamStats.team_fallback = true`.
-- **Sombra e iluminação:** o espaço HSV reduz o efeito de iluminação em relação a
-  RGB, mas sombras fortes de estádio, reflexos e *motion blur* em giros rápidos
-  da câmera alteram luminosidade (`V`) e comprimem saturação (`S`), podendo
-  afetar trilhas curtas observadas apenas na sombra.
-- **Árbitro e pessoas fora do campo:** `referee` e `ball` sempre recebem
-  `team_id = null`, mas o detector COCO (`yolo26n.pt`) emite toda pessoa como
-  `person` — assim árbitros, bandeirinhas, comissão técnica e torcedores recebem
-  `1` ou `2` até a filtragem de campo (TA-108) e a distinção dedicada de papéis.
-  Mesmo com `football-player-detection-v9.pt`, o árbitro central no círculo
-  (`#14`) foi rotulado como `player` pelo detector e entrou em `T2`.
+By integrating `TeamClassifier` into the generation of `tracking.json`:
+- **Batch Path (recommended):** call `collect_fit_frame` and `observe_track` in the tracking step, then `finalize_fit()` and `locked = resolve_track_teams()`. For each observation (before applying export rules), pass `team_id = locked.get(tid, 1)` when `is_team_entity(class_name, entity_type)` is true, and `team_id = None` for `referee` and `ball`.
+- **Online Path:** call `collect_fit_frame` followed by `classify_frame` per frame. While the model does not adjust or the track is still provisional/uncut valid, `classify_frame` returns `None` to that player (and includes `tracker_id` in `pending_tracks`) instead of issuing provisional `1` that would switch to `2` later; the caller must queue those frames up to `is_fitted` (and at the end of the video call `finalize_fit()` + `resolve_track_teams()`, which guarantees `1` or `2` in the final result and records any * fallback * in `fallback_tracks`).
+- **Do not use `summary.tracks[].team_id` for frame-by-frame export:** this summary uses the majority class of the track and returns `None` on mostly `referee` tracks that had isolated frames classified as `player`, which would violate the exporter's contract.
 
-## Resultados ponta a ponta e padrão de modelos (TA-63)
+<a name="limitações-conhecidas"></a>
 
-O pipeline ponta a ponta foi executado no Kaggle (GPU T4 x2) sobre o clipe oficial `teste_partida.mp4` (1.248 quadros, 30 fps, 41,6 s) em duas configurações, ambas aprovadas no `validate_output.py` e no Java Core com as regras da época (limite de velocidade de **40 km/h** também para a bola, posse com raio de 2,0 m, confirmação de 0,3 s e tolerância de ausência de 0,2 s):
+### Known limitations
 
-> Os números abaixo foram medidos antes da regra de ausência e oclusão da TA-60 (#189) e não foram medidos de novo com o código atual.
+- **Goalkeeper and *outliers* colour:** goalkeepers and vests wear different colors from line players. When the detector emits the class `goalkeeper`, it is excluded from the adjustment; with `yolo26n.pt` (`person`), the iterative rejection is for groups smaller than `min_cluster_fraction=0.2` (up to 40% This protection depends on the **fraction of samples** in the window, not from the count of people: *outliers* of the same color with fraction `>= 0.2` (e.g. matching vests on the side or scenes with few players, such as `4 + 4 + 2`) are not trimmed and join the two teams in a single `team_id` **without** emitir `fit_warning` (and a single team accompanied by `>= 20%` of equal vests adjusts "time x vest" instead of waiting for the second team). In addition, each goalkeeper exported as `player` recebe `1` ou `2` by the nearest centroid (for the contract requires `1` ou `2` for all `player`); `teste_partida.mp4`, the goalkeeper of Argentina in yellow shirt (`#543`, frame 301) fell on `T2`.
+- **Initial window with one team or similar kits:** 2-means in circular HSV requires minimum contrast (`min_centroid_distance=0.15`) and a minimum fraction per cluster (`min_cluster_fraction=0.2`). If the initial window shows only one team or a minority team with fewer than 20% of the samples, the classifier waits to avoid freezing a false split. If this persists throughout the clip, it emits `fit_warning` and falls back to `team_id = 1` for all tracks (`fitted=false`). A threshold of `0.15` rejects low-contrast pairs such as **white vs. light gray** and **black vs. dark gray** (distance about `0.118`), triggering the fallback warning. The same team split between **sun and shade** can exceed the threshold (e.g. white `0.188`, green `0.259`) and be incorrectly split without a warning. Heavily striped or multicolored kits can also confuse color-only clustering. TA-57 mentions visual embeddings such as SigLIP as a possible future improvement.
+- **Canonical order between clips:** the sorting of centroids along the axis of greater separation makes `team_id = 1` vs `2` deterministic within the same clip (regardless of the order of samples), but does not anchor which club is mandante/visitante. Two distinct clips of the same match (e.g., under a change of illumination that alters the dominant axis) can reverse who receives `1` and who receives `2`.
+- ** Fallback (`team_id = 1`): ** when the model cannot adjust or a player track never produces valid clipping, the player receives `team_id = 1` to maintain compliance with the v1 contract, but is explicitly marked in `TeamClassifier.fallback_tracks` and `TrackTeamStats.team_fallback = true`.
+- **Shadow and illumination:** space HSV reduces the lighting effect compared to RGB, but strong stage shadows, reflexes and * motion blur * in fast camera spins alter luminosity (`V`) and compress saturation (`S`), which can affect short trails observed only in the shadow.
+- **Arbiter and people outside the field:** `referee` and `ball` always receive `team_id = null`, but the COCO detector (`yolo26n.pt`) emits everyone as `person` — so referees, flagships, technical committee and fans receive `1` or `2` until field filtering (TA-108) and dedicated distinction of roles. Even with `football-player-detection-v9.pt`, the central arbitrator in the circle (`#14`) was labeled as `player` by the detector and entered `T2`.
 
-| Configuração | Modelos | Cobertura de bola | Posse total (Java Core) | Validação |
+<a name="resultados-ponta-a-ponta-e-padrão-de-modelos-ta-63"></a>
+
+## End-to-end and standard model results (TA-63)
+
+The end-to-end pipeline was executed in the Kaggle (GPU T4 x2) on the official clip `teste_partida.mp4` (1.248 frames, 30 fps, 41,6 s) in two configurations, both approved in the `validate_output.py` and Java Core with the rules of the season (speed limit of **40 km/h** also for the ball, possession with radius of 2,0 m, confirmation of 0,3 s and absence tolerance of 0,2 s):
+
+> The numbers below were measured before the rule of absence and occlusion of TA-60 (#189) and were not measured again with the current code.
+
+| Settings | Modelos | Ball Cover | Posse total (Java Core) | Validation |
 | --- | --- | --- | --- | --- |
-| **A (padrão confirmado)** | `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | **62,02%** (774 / 1.248 quadros) | **10,300 s** (Time 1: 2,232 s; Time 2: 8,068 s) | Aprovada (`validate_output.py` + Java Core) |
+| **A (confirmed standard)** | `football-player-detection-v9.pt` + `football-ball-detection-v2.pt` | **62,02%** (774 / 1.248 frames) | **10,300 s** (Team 1: 2,232 s; Team 2: 8,068 s) | Aprovada (`validate_output.py` + Java Core) |
 | **B (baseline)** | `yolo26n.pt` | 3,37% | 0,000 s | Aprovada (`validate_output.py` + Java Core) |
 
-- **Padrão confirmado:** a configuração **A (`football v9` + `bola v2`)** é o padrão do pipeline de CV.
-- **Limite de velocidade da bola:** passou de 40 para 100 km/h na TA-129 (abaixo).
+- **Confirmed Standard:** configuration **A (`football v9` + `bola v2`)** is the standard of the CV pipeline.
+- **Ball speed limit:** has gone from 40 to 100 km/h in TA-129 (below).
 
-### Limite de velocidade da bola: 100 km/h (TA-129)
+<a name="limite-de-velocidade-da-bola-100-kmh-ta-129"></a>
 
-Só a bola mudou; jogadores e árbitros continuam em 40 km/h. O valor fica em
-`export.max_ball_speed_kmh`. A regra roda na exportação, sobre todos os quadros,
-inclusive os lidos de lotes com `--resume`: retomar não mistura limites, e o valor
-aplicado aparece em `export_rules.max_ball_speed_kmh` do resumo. O Java Core não
-tem limite de velocidade e carrega a bola acima de 40 km/h como qualquer outra.
+### Ball speed limit: 100 km/h (TA-129)
 
-Reaplicação aos lotes de dois clipes (a 40 km/h o JSON reproduz o original):
+Only the ball has changed; players and referees continue in 40 km/h. The value stays in `export.max_ball_speed_kmh`. The rule runs in export, over all frames, including batch reads with `--resume`: resume does not mix limits, and the applied value appears in `export_rules.max_ball_speed_kmh` of the summary. Java Core has no speed limit and loads the ball above 40 km/h like any other.
 
-| | `teste_partida` (1.248 quadros) | Noruega x França (1.767 quadros) |
+Reapplication to batches of two clips (the 40 km/h the JSON reproduces the original):
+
+| | `teste_partida` (1.248 frames) | Norway x France (1.767 tables) |
 | --- | --- | --- |
-| Quadros com bola, 40 → 100 km/h | 774 (62,0%) → 908 (72,8%) | 1.115 (63,1%) → 1.288 (72,9%) |
-| Posse atribuída (Java Core) | 10,17 s → 11,53 s | 13,07 s → 13,76 s |
-| Parcela do time 1 | 60,7% → 58,9% | 61,8% → 63,5% |
-| Trocas de time | 4 → 4 | 3 → 3 |
-| Falsos nas posições mantidas a 40 (amostra) | 12/150 = 8,0% | 31/150 = 20,7% |
-| Falsos entre 40 e 70 km/h | 2/105 | 0/144 |
-| Falsos entre 70 e 100 km/h | 1/29 | 0/29 |
-| Falsos entre 100 e 130 km/h (continuam fora) | 3/14 | 0/9 |
+| Tables with ball, 40 → 100 km/h | 774 (62,0%) → 908 (72,8%) | 1.115 (63,1%) → 1.288 (72,9%) |
+| Assigned Posse (Java Core) | 10,17 s → 11,53 s | 13,07 s → 13,76 s |
+| 1 team parcel | 60,7% → 58,9% | 61,8% → 63,5% |
+| Team swaps | 4 → 4 | 3 → 3 |
+| False in positions maintained at 40 (sample) | 12/150 = 8,0% | 31/150 = 20,7% |
+| False between 40 and 70 km/h | 2/105 | 0/144 |
+| False between 70 and 100 km/h | 1/29 | 0/29 |
+| False between 100 and 130 km/h (continue off) | 3/14 | 0/9 |
 
-"Falso" é uma posição que não é a bola. A 70 km/h o ganho em bola verdadeira seria
-menor que 90% do ganho a 130 km/h; a 100 km/h ele é de 10,4 e 9,8 pontos
-percentuais de quadros.
+"Falso" is a position that is not the ball. The 70 km/h the real ball gain would be lower than 90% of the gain to 130 km/h; the 100 km/h it is of 10,4 and 9,8 percentage points of frames.
 
-Limites da auditoria:
+Audit limits:
 
-- só dois clipes, cerca de 100 s no total;
-- um único avaliador, por inspeção visual, sem segunda conferência, e a bola tem
-  poucos pixels;
-- no jogo 1 (`teste_partida`) o resultado não é de uma avaliação cega: a primeira
-  passada errou chuteiras, e a revisão desses casos foi feita já sabendo o grupo de
-  cada um.
+- only two clips, about 100 s in total;
+- a single evaluator, by visual inspection, without second conference, and the ball has few pixels;
+- in the game 1 (`teste_partida`) the result is not a blind evaluation: the first past missed boots, and the review of these cases was made already knowing the group of each.
 
-O limite maior não remove os falsos que já passavam a 40 km/h: no clipe Noruega x
-França, 218 posições exportadas são objetos parados (bola reserva e marcas no
-gramado), tanto a 40 quanto a 100 km/h.
+The higher limit does not remove the false ones that already passed to 40 km/h: in the clip Norway x France, 218 exported positions are stopped objects (reserve ball and marks on the pitch), both the 40 and the 100 km/h.
 
-## Ausência e oclusão — TA-60
+<a name="ausência-e-oclusão--ta-60"></a>
 
-O tracking isolado (`track_video.py`) e o pipeline completo (`main.py --output`)
-usam o mesmo controle de identidade. Uma pessoa detectada no quadro atual pode
-manter sua trilha; uma pessoa ausente não gera uma posição no JSON. Não há
-preenchimento por repetição ou interpolação. Coordenadas iguais em dois quadros
-com detecções reais são permitidas: o jogador pode estar parado.
+## Absence and occlusion — TA-60
 
-A configuração recomendada é:
+Insulated tracking (`track_video.py`) and the complete pipeline (`main.py --output`) use the same identity control. A person detected in the current frame can keep his track; a person missing does not generate a position in the JSON. There is no repeat or interpolation filling. Equal coordinates in two frames with real detections are allowed: the player may be stopped.
+
+The recommended configuration is:
 
 ```json
 {"tracking": {"max_lost_seconds": 2.0, "min_confirmed_frames": 3}}
 ```
 
-O limite é `N = ceil(max_lost_seconds × FPS)`: 50, 60 e 120 quadros a 25, 30 e
-60 FPS. Até N quadros ausentes mantêm a identidade; no primeiro quadro ausente
-que ultrapassar N, a trilha é encerrada. Zero encerra na primeira ausência.
-O formato antigo `{"tracking": {"max_lost_frames": 30}}` mantém exatamente o
-limite em quadros. Configurar os dois campos, fornecer `null`, valores negativos,
-não finitos ou tipos inválidos gera erro. Sem um campo de limite, usam-se 2 s.
+The limit is `N = ceil(max_lost_seconds × FPS)`: 50, 60 and 120 frames to 25, 30 and 60 FPS. Up to N missing frames maintain the identity; in the first missing frame that exceeds N, the trail is closed in the first absence. The old format `{"tracking": {"max_lost_frames": 30}}` keeps exactly the limit in frames. Configure both fields, provide `null`, negative values, non-finite or invalid types generates error. Without a limit field, usam-se 2 s.
 
-Se o tracker devolver novamente o ID de uma trilha encerrada, o pipeline aloca
-outra identidade, reinicia a confirmação e separa as evidências de time. A regra
-vale para jogadores e árbitros. A bola conserva o ID 0 e só aparece quando
-observada. Não há reidentificação: o mesmo jogador físico pode aparecer em
-várias trilhas, cada uma com estatísticas parciais.
+If the tracker returns the ID from a closed track again, the pipeline allocates another identity, restarts the confirmation and separates the team evidence. The rule applies to players and referees. The ball retains the ID 0 and only appears when observed. There is no reidentification: the same physical player can appear on several tracks, each with partial statistics.
 
-Uma falha somente na calibração não encerra a identidade visual. As detecções de
-pessoas continuam alimentando o tracker, mas o quadro sem calibração permanece
-sem entidades no JSON métrico. Sem calibração também não é possível rejeitar
-geometricamente uma pessoa fora do campo; o resumo de observações pode incluir
-essas trilhas. Descartes posteriores por velocidade, tamanho da trilha ou limite
-de jogadores não voltam ao controle de identidade.
+A calibration only fails to close the visual identity. People's detections continue to feed the tracker, but the frame without calibration remains without entities in the metric JSON. No calibration is also not possible to geometrically reject a person outside the field; the observation summary may include these tracks. Later discards by speed, track size, or player limit do not return to identity control.
 
-O relatório `lifecycle` em `--summary-json` separa identidades observadas das
-exportadas (estas disponíveis no pipeline completo), encerramentos por ausência,
-retornos de IDs encerrados e quebras de retomada. Cada trilha informa primeiro e
-último quadro, número de observações, tempo observado e duração entre extremos.
-Mais de 22 identidades de jogadores ou uma de árbitro gera aviso, sem bloquear o
-arquivo: trata-se do total acumulado, que pode crescer por saída do enquadramento.
-A avaliação deve distinguir esse efeito de fragmentação excessiva do tracker.
+The `lifecycle` report in `--summary-json` separates observed identities from those exported (these available in the complete pipeline), absence closures, closed ID returns and resume breaks. Each track informs first and last frame, number of observations, observed time and duration between extremes. More than 22 player identities or one arbitrator generates warning, without blocking the file: trata-se from the accumulated total, which can grow out of the frame. The evaluation should distinguish this effect from excessive tracking fragmentation.
 
-Os checkpoints são versão 3 e guardam eventos compactos por quadro. Versões
-anteriores exigem um novo `--work-dir`, assim como pastas criadas antes de
-`detection.agnostic_nms` existir ou com outro valor dessa opção. Na retomada
-parcial, o tracker reinicia e os novos IDs ficam acima de todas as identidades
-anteriores. `restart_frames` e
-`restart_open_tracks` identificam essa quebra; ela não conta como encerramento
-por ausência. Retomar uma execução já completa reproduz o diagnóstico dos lotes.
+Checkpoints are 3 version and store compact events per frame. Previous versions require a new `--work-dir`, as well as folders created before `detection.agnostic_nms` exists or with another value of this option. In the partial resume, the tracker restarts and the new IDs are above all previous identities. `restart_frames` and `restart_open_tracks` identify this break; it does not count as closure by absence. Resuming an already complete run replicates batch diagnosis.
 
-Testes específicos: `python -m unittest discover -s tests -p test_track_lifecycle.py -v`.
-O relato da execução real, seus insumos e limitações está em
-[Validação da TA-60](docs/research/ta60-validation.md).
+Specific tests: `python -m unittest discover -s tests -p test_track_lifecycle.py -v`. The report of actual execution, its inputs and limitations is in [ Validation of TA-60](docs/research/ta60-validation.md).

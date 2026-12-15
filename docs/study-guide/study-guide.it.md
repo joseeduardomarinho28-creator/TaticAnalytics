@@ -124,7 +124,7 @@ I test riprendono la struttura dei package in [`java_core/src/test/java/com/tati
 
 ### Mappa del frontend
 
-I package si trovano in [`frontend/src/main/java/com/taticanalytics/frontend/`](../../frontend/src/main/java/com/taticanalytics/frontend/). Il [README del frontend](../../frontend/README.md) è in portoghese. La tabella lo riassume in italiano.
+I package si trovano in [`frontend/src/main/java/com/taticanalytics/frontend/`](../../frontend/src/main/java/com/taticanalytics/frontend/). Il [README del frontend](../../frontend/README.md) spiega come eseguirla. La tabella lo riassume in italiano.
 
 | Package | Da dove iniziare | Perché |
 | --- | --- | --- |
@@ -628,7 +628,7 @@ I due file Python qui sopra verificano l'esportatore e il validatore e richiedon
 
 **Obiettivo.** Scopri come un unico modulo Maven produce sia un'applicazione sia una piccola libreria.
 
-**Letture.** Leggi [Núcleo como biblioteca (TA-86)](../../java_core/README.md#núcleo-como-biblioteca-ta-86) nel README del core Java, in portoghese, il blocco `maven-jar-plugin` di [`java_core/pom.xml`](../../java_core/pom.xml) e i due esempi [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) e [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
+**Letture.** Leggi [Core as a library (TA-86)](../../java_core/README.md#core-as-a-library-ta-86) nel README del core Java, il blocco `maven-jar-plugin` di [`java_core/pom.xml`](../../java_core/pom.xml) e i due esempi [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) e [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
 
 **Osserva.**
 
@@ -651,14 +651,14 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 **Obiettivo.** Comprendi come si passa da pixel a metri e come viene scritto il JSON, anche senza eseguire un rilevatore.
 
-**Letture.** Nel [README della pipeline di visione artificiale](../../cv_pipeline/README.md), in portoghese, leggi le sezioni su installazione pulita, calibrazione del campo di gioco, test, esportazione e convalida del JSON. Poi leggi [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) e [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
+**Letture.** Nel [README della pipeline di visione artificiale](../../cv_pipeline/README.md), leggi le sezioni su installazione pulita, calibrazione del campo di gioco, test, esportazione e convalida del JSON. Poi leggi [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) e [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
 
 **Osserva.**
 
 - La calibrazione calcola una trasformazione dai punti in pixel ai punti noti del campo di gioco. Per un giocatore si converte sempre il punto di appoggio, al centro del bordo inferiore del riquadro, al posto del centro del riquadro.
 - L'esportatore genera `frame_id` e `timestamp` e rifiuta di scrivere un file che non supera la convalida.
 - Il lato Python è più rigoroso del lato Java. Per esempio, una velocità tra due fotogrammi oltre 40 km/h per un giocatore o un arbitro, oppure oltre 100 km/h per la palla, è un errore. Le [questioni aperte](../reference/tracking-json-v1.md#tracking-json-v1-contract) nel README della radice elencano le conseguenze.
-- Il [filtro sperimentale per la palla ferma](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) è disattivato per impostazione predefinita. Se attivo, può scartare la palla quasi immobile quando chi deve riprendere il gioco attende a più di 3 m.
+- Il [filtro sperimentale per la palla ferma](../../cv_pipeline/README.md#optional-stationary-ball-filter-ta-141) è disattivato per impostazione predefinita. Se attivo, può scartare la palla quasi immobile quando chi deve riprendere il gioco attende a più di 3 m.
 - Per convertire le classi delle squadre `0` e `1` negli identificativi di squadra `1` e `2`, devi indicare esplicitamente l'opzione `--team-ids-zero-based`. Il progetto è privo di un classificatore delle squadre. L'opzione si limita a convertire gli identificativi prodotti dal classificatore che fornisci tu.
 
 **Esercizio.** Esegui prima i test dell'esportatore e del validatore, che non richiedono installazione. Parti dalla radice del repository:
@@ -708,7 +708,7 @@ Se `python3.12` non è disponibile, installa prima Python 3.12. Riattiva l'ambie
 
 **Obiettivo.** Scopri come un client desktop comunica con l'API senza condividere codice con essa.
 
-**Letture.** Leggi il [README del frontend](../../frontend/README.md), in portoghese, [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) con [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java) e [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
+**Letture.** Leggi il [README del frontend](../../frontend/README.md), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) con [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java) e [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
 
 **Osserva.**
 

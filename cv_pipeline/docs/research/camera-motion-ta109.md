@@ -149,7 +149,7 @@ máscaras `--roi`/`--ignore` documentadas acima:
 - Deriva leave-one-out: cliques mediana **0,185 m**, média **0,197 m**, máximo
   **0,544 m** (91 pontos); pontos visíveis mediana **0,104 m**, média **0,138 m**,
   máximo **0,817 m** (228 pontos). Os números completos (incluindo alternados)
-  estão em [`cv_pipeline/README.md`](../../README.md#calibração-com-a-câmera-em-movimento-ta-109).
+  estão em [`cv_pipeline/README.md`](../../README.md#calibration-with-a-moving-camera-ta-109).
 - Cliques independentes de validação (`--validation`) sobre `teste_partida.mp4`
   ainda estão pendentes; a deriva acima não substitui a validação independente.
 

@@ -7,7 +7,7 @@ TaticAnalytics is a Windows desktop app for exploring football tracking data. It
 ## Start here
 
 - [Install and open the Windows app](#getting-started-on-windows).
-- [Run the CV pipeline on a match video](cv_pipeline/README.md#pipeline-ponta-a-ponta-ta-63) (Portuguese).
+- [Run the CV pipeline on a match video](cv_pipeline/README.md#end-to-end-pipeline-ta-63).
 - [Check the tracking JSON v1 contract](docs/reference/tracking-json-v1.md).
 - [Browse research and experiment reports](docs/README.md#research-and-reports).
 
@@ -52,7 +52,7 @@ The app starts its local analytics server and opens the sample match. Choose **A
 ## Known limitations
 
 - The ball was missing from much of the footage tested, leaving gaps in possession estimates.
-- Player identities can fragment when players are occluded or leave the camera view. One player can appear under several tracking IDs, splitting their metrics. [Tracking fragmentation findings](cv_pipeline/README.md#fragmentação-de-identidades-ta-130)
+- Player identities can fragment when players are occluded or leave the camera view. One player can appear under several tracking IDs, splitting their metrics. [Tracking fragmentation findings](cv_pipeline/README.md#identity-fragmentation-ta-130)
 - Team classification relies on kit colour, so goalkeepers, who wear a different colour, can be assigned to the wrong team. A referee can also be classified as a player of one of the teams. Their positions then count towards that team's figures.
 - Distance is approximate. Positions are smoothed over 0.2 s, but jitter in the estimates can still inflate it, while missed observations leave parts of a player's movement unmeasured.
 - Pitch calibration depends on manually clicked landmarks. Camera movement and inaccurate clicks can affect the projected positions. [Camera-motion validation](cv_pipeline/docs/research/camera-motion-ta109.md)
@@ -71,15 +71,15 @@ The app starts its local analytics server and opens the sample match. Choose **A
 
 - [Documentation index](docs/README.md) links to usage guides, module documentation, architecture, contracts, and research.
 - [Study guide](docs/study-guide/README.md) walks through the code and the data flow.
-- [Java core](java_core/README.md) and [JavaFX frontend](frontend/README.md) cover development setup and tests. For CV changes, follow the [Python test instructions](cv_pipeline/README.md#testes).
+- [Java core](java_core/README.md) and [JavaFX frontend](frontend/README.md) cover development setup and tests. For CV changes, follow the [Python test instructions](cv_pipeline/README.md#tests).
 
 Use [GitHub Issues](https://github.com/joseeduardomarinho28-creator/TaticAnalytics/issues) for questions, bug reports, and feature requests. In a pull request, describe what changed and how you verified it. Update the technical documentation when behavior, APIs, file formats, or commands change.
 
 ## Credits and license
 
 - **Team and project code** — José Eduardo and Bruno Nunes. [MIT License](LICENSE)
-- **Models and tracking** — Ultralytics YOLO, Roboflow Sports football detectors, and BoT-SORT and ByteTrack trackers. The repository records AGPL-3.0 for Ultralytics YOLO26n, the Roboflow Sports dedicated ball checkpoint, and Martin Jolif's YOLO11 ball detector. The Roboflow Sports player checkpoint license is unconfirmed. [Model provenance and license notes](cv_pipeline/docs/inputs.md#licenças-dos-pesos)
-- **Data** — The desktop app ships with [sample tracking coordinates](tracking_sample.json). The pipeline documentation credits the Argentina–Algeria tactical-camera reference footage and records CC BY 4.0 for the public Roboflow Universe football-ball-detection v2 dataset. [Reference footage provenance](cv_pipeline/README.md#vídeo-de-referência-do-mvp) · [Input and dataset notes](cv_pipeline/docs/inputs.md)
+- **Models and tracking** — Ultralytics YOLO, Roboflow Sports football detectors, and BoT-SORT and ByteTrack trackers. The repository records AGPL-3.0 for Ultralytics YOLO26n, the Roboflow Sports dedicated ball checkpoint, and Martin Jolif's YOLO11 ball detector. The Roboflow Sports player checkpoint license is unconfirmed. [Model provenance and license notes](cv_pipeline/docs/inputs.md#model-weight-licenses)
+- **Data** — The desktop app ships with [sample tracking coordinates](tracking_sample.json). The pipeline documentation credits the Argentina–Algeria tactical-camera reference footage and records CC BY 4.0 for the public Roboflow Universe football-ball-detection v2 dataset. [Reference footage provenance](cv_pipeline/README.md#mvp-reference-video) · [Input and dataset notes](cv_pipeline/docs/inputs.md)
 - **Fonts and icons** — Oswald and Inter Tight from Google Fonts under the SIL Open Font License 1.1. Phosphor icons under MIT. [Oswald license](frontend/src/main/resources/fonts/OFL-Oswald.txt) · [Inter Tight license](frontend/src/main/resources/fonts/OFL-InterTight.txt) · [Phosphor license](frontend/src/main/resources/icons/LICENSE-Phosphor.txt)
-- **Artwork** — The stadium background and the hands holding the laptop were generated with Canva's AI image tool. The laptop display in the Home screenshot shows the English player analysis view from the Norway-France clip. [Frontend visual credits](frontend/README.md#base-visual)
+- **Artwork** — The stadium background and the hands holding the laptop were generated with Canva's AI image tool. The laptop display in the Home screenshot shows the English player analysis view from the Norway-France clip. [Frontend visual credits](frontend/README.md#visual-foundation)
 - **README template** — Adapted from [Best-README-Template](https://github.com/othneildrew/Best-README-Template/blob/main/BLANK_README.md).

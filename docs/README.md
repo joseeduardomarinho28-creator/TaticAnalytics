@@ -5,14 +5,14 @@
 ## Installation and use
 
 - [Windows installation and first run](../README.md#getting-started-on-windows) covers opening the sample match and importing your own tracking data. See [Windows packaging and troubleshooting](../frontend/EMPACOTAMENTO-WINDOWS.md) for distribution details.
-- [CV pipeline setup](../cv_pipeline/README.md#instalação-limpa) and [end-to-end commands](../cv_pipeline/README.md#pipeline-ponta-a-ponta-ta-63) cover local video processing. [Kaggle GPU workflow](../cv_pipeline/docs/guides/kaggle.md) covers a hosted run.
+- [CV pipeline setup](../cv_pipeline/README.md#clean-installation) and [end-to-end commands](../cv_pipeline/README.md#end-to-end-pipeline-ta-63) cover local video processing. [Kaggle GPU workflow](../cv_pipeline/docs/guides/kaggle.md) covers a hosted run.
 - [Console and CSV usage](#running-the-project) covers running the Java analytics engine with the bundled sample.
 
 ## Development, architecture, and contracts
 
 - [Java core](../java_core/README.md) covers starting the backend, running tests, and building the library. This guide's [architecture](#architecture) and [REST API](#rest-api) sections explain how the analytics engine and its HTTP endpoints work.
 - [JavaFX frontend](../frontend/README.md) covers running and developing the desktop client. [Visual identity](reference/identidade-visual.md) documents its design decisions.
-- [CV pipeline](../cv_pipeline/README.md) covers calibration, detection, tracking, export, and [Python tests](../cv_pipeline/README.md#testes). See [development inputs and licenses](../cv_pipeline/docs/inputs.md), the [ball annotation tool](../cv_pipeline/docs/guides/annotation-tool.md), and [identity evaluation](../cv_pipeline/docs/guides/identity-evaluation.md) for those workflows.
+- [CV pipeline](../cv_pipeline/README.md) covers calibration, detection, tracking, export, and [Python tests](../cv_pipeline/README.md#tests). See [development inputs and licenses](../cv_pipeline/docs/inputs.md), the [ball annotation tool](../cv_pipeline/docs/guides/annotation-tool.md), and [identity evaluation](../cv_pipeline/docs/guides/identity-evaluation.md) for those workflows.
 - [Tracking JSON v1 contract](reference/tracking-json-v1.md) defines the exchange format between the Python exporter and Java importer.
 - [Contributing](#contributing) covers where to start in the Java code and how to maintain the docs. The [multilingual study guide](study-guide/README.md) walks through the code and data flow.
 
@@ -652,7 +652,7 @@ Clients can upload a v1 tracking JSON file with `POST /api/v1/analytics/matches`
 
 Default multipart limits are **640 MiB per file** and **641 MiB per request**, configurable via `spring.servlet.multipart.max-file-size` and `spring.servlet.multipart.max-request-size`. With `spring.servlet.multipart.file-size-threshold=0B`, the server writes multipart parts to temporary disk before the parser reads the JSON one frame at a time. The JavaFX client accepts `.json` files up to the same **640 MiB** (671,088,640 bytes) and streams them from disk. Its upload deadline covers the transfer, server processing and response: 60 seconds by default (`taticanalytics.api.upload-timeout-ms`) plus one second per whole MiB of the file. The client limit is fixed, so raising the server limits does not raise it. To send a request directly, use for example `curl.exe --fail-with-body -F "file=@match.json;type=application/json" "http://127.0.0.1:18081/api/v1/analytics/matches"`.
 
-**Concurrent uploads and disk capacity (TA-126).** `MatchStore` parses one upload at a time, while the server can receive multiple multipart bodies in parallel. Size the temporary directory (`spring.servlet.multipart.location`) for parts still arriving and parts waiting to be processed. Six simultaneous copies of the [486.84 MiB synthetic match](../java_core/README.md#partida-de-90-minutos-ta-126) use about 2.85 GiB for the files alone. Allow about 3.1 GiB with headroom for that workload, or more than 3.75 GiB for six uploads at the 640 MiB file limit.
+**Concurrent uploads and disk capacity (TA-126).** `MatchStore` parses one upload at a time, while the server can receive multiple multipart bodies in parallel. Size the temporary directory (`spring.servlet.multipart.location`) for parts still arriving and parts waiting to be processed. Six simultaneous copies of the [486.84 MiB synthetic match](../java_core/README.md#90-minute-match-ta-126) use about 2.85 GiB for the files alone. Allow about 3.1 GiB with headroom for that workload, or more than 3.75 GiB for six uploads at the 640 MiB file limit.
 
 **Heap sizing (TA-126).** For four 90-minute matches similar to the benchmark, provision at least **1.5 GiB of Java heap** (`-Xmx1536m`). Use **2 GiB** (`-Xmx2g`) for headroom during new uploads and concurrent reads. The fifth match is built while the four cached matches are still live, and active queries can retain evicted matches. Multipart limits bound incoming bytes, and `MatchStore` caps the retained match count. Heap usage depends on the number of frames and entities, and there is no heap budget enforced for parsed objects. With `-XX:+ExitOnOutOfMemoryError`, the JVM exits if it runs out of memory. After a restart, previously uploaded matches must be uploaded again.
 
@@ -704,7 +704,7 @@ For `400` upload rejections, the API preserves the friendly client message while
 
 **Oversized uploads (`413`) and HTTP/1.1 clients (Java 17).** For requests using `Transfer-Encoding: chunked`, the server can only detect an oversized upload after reading past the file or request limit. By then, it can have received and spooled data close to the limit. Tomcat's bounded `max-swallow-size` limits how much of the rejected body it reads. When an upload exceeds the limit by more than the swallow buffer over HTTP/1.1, Tomcat may close the TCP connection right after writing the `413` response. In loopback verification, `curl.exe` and Python `http.client` reliably receive `413`, whereas JDK 17's `java.net.http.HttpClient` can raise an `IOException` before reading the `413` status (both with and without `expectContinue(true)`). Clients should check their file size against the configured server limit (640 MiB by default) before uploading and handle an `IOException` as a possible early close after size rejection.
 
-**Local loopback vs. exposing the API (TA-83).** `WebConfig` restricts browser CORS on `/api/v1/analytics/**` to the explicit origins in `taticanalytics.cors.allowed-origins` (default: `http://localhost:3000,http://127.0.0.1:3000`), allowing `GET` and `POST`, headers `Accept` and `Content-Type`, and no credentials. Explicit default ports (`:80` for `http`, `:443` for `https`) are normalized to match browser `Origin` headers, and setting an empty value disables cross-origin browser access. Unlisted origins, disallowed methods, or disallowed preflight headers receive HTTP `403 Forbidden` without `Access-Control-Allow-Origin` (rejected before multipart parsing), while allowed origins preserve CORS headers on `413`/`415` upload errors (subject to Tomcat's early connection close under `max-swallow-size` above). Native HTTP clients (JavaFX, `curl`) and same-origin requests do not require CORS. However, `POST /api/v1/analytics/matches` still has no authentication: omitting `--server.address=127.0.0.1` binds to all network interfaces (`0.0.0.0`), allowing any reachable non-browser client—or a page served from an allowed origin—to upload four files and evict cached matches. Keep the server bound to `127.0.0.1` for local development and do not expose it directly on external networks without authentication and a reverse proxy. See [`java_core/README.md`](../java_core/README.md#uso-local-e-política-cors) and [WebConfig](../java_core/src/main/java/com/taticanalytics/config/WebConfig.java).
+**Local loopback vs. exposing the API (TA-83).** `WebConfig` restricts browser CORS on `/api/v1/analytics/**` to the explicit origins in `taticanalytics.cors.allowed-origins` (default: `http://localhost:3000,http://127.0.0.1:3000`), allowing `GET` and `POST`, headers `Accept` and `Content-Type`, and no credentials. Explicit default ports (`:80` for `http`, `:443` for `https`) are normalized to match browser `Origin` headers, and setting an empty value disables cross-origin browser access. Unlisted origins, disallowed methods, or disallowed preflight headers receive HTTP `403 Forbidden` without `Access-Control-Allow-Origin` (rejected before multipart parsing), while allowed origins preserve CORS headers on `413`/`415` upload errors (subject to Tomcat's early connection close under `max-swallow-size` above). Native HTTP clients (JavaFX, `curl`) and same-origin requests do not require CORS. However, `POST /api/v1/analytics/matches` still has no authentication: omitting `--server.address=127.0.0.1` binds to all network interfaces (`0.0.0.0`), allowing any reachable non-browser client—or a page served from an allowed origin—to upload four files and evict cached matches. Keep the server bound to `127.0.0.1` for local development and do not expose it directly on external networks without authentication and a reverse proxy. See [`java_core/README.md`](../java_core/README.md#local-use-and-cors-policy) and [WebConfig](../java_core/src/main/java/com/taticanalytics/config/WebConfig.java).
 
 ---
 
@@ -733,7 +733,7 @@ From the repository root, validate the bundled sample with:
 python cv_pipeline/src/validate_output.py java_core/src/main/resources/tracking_sample.json
 ```
 
-Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [CV export instructions](../cv_pipeline/README.md#exportação-e-validação-do-json-ta-61-e-ta-62) for exporting prepared observations. `JsonFrameParser` applies the ingestion checks below.
+Exit code `1` indicates errors. Warnings can accompany exit code `0`. See the [CV export instructions](../cv_pipeline/README.md#json-export-and-validation-ta-61-and-ta-62) for exporting prepared observations. `JsonFrameParser` applies the ingestion checks below.
 
 ### Producer export rules (TA-122, TA-125)
 
@@ -747,7 +747,7 @@ The rules apply in this order:
 | Outside the field beyond the clamp tolerance | The position is omitted and never used as a reference. |
 | Short player track | Player tracks with fewer than `export.min_player_trail_frames` positions inside the field (default 15) are omitted and get no id. Referees and the ball are not filtered. |
 | Ball faster than `export.max_ball_speed_kmh` (default 100 km/h, TA-129) | Compared only with the ball detected in the immediately previous frame, whether or not that one was exported. Without a detection there, the position is accepted. |
-| Almost stationary ball (TA-141, experimental, off by default) | With `export.stationary_ball_min_seconds` set to 6, a ball position within 0.5 m of observations in at least six one-second intervals is omitted when people are detected but none is within 3 m in that frame. A real ball can disappear while the taker waits farther away. See the [experimental filter and its evaluation limits](../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141). |
+| Almost stationary ball (TA-141, experimental, off by default) | With `export.stationary_ball_min_seconds` set to 6, a ball position within 0.5 m of observations in at least six one-second intervals is omitted when people are detected but none is within 3 m in that frame. A real ball can disappear while the taker waits farther away. See the [experimental filter and its evaluation limits](../cv_pipeline/README.md#optional-stationary-ball-filter-ta-141). |
 | Player or referee faster than 40 km/h | The position is omitted. Each one is compared with the last exported position of the same identity over the elapsed time, so one error does not remove the trail. |
 | Wrong first observation (players, referees) | The first reference is the earliest position that one of the next two observations agrees with; earlier ones are omitted. If none is confirmed, the first is kept. Positions out by the player limit take no part in this choice. |
 | More than 22 players in a frame | The limit applies to the players that pass the speed and start rules: the lowest confidence ones are omitted (ties: higher tracker id). Such a position is never a reference and is counted as `player_limit`, even if it also precedes the start. A referee observation turned into a player may lack a confidence, which counts as 0; an invalid value still raises `ValueError`. |
@@ -865,7 +865,7 @@ curl "http://127.0.0.1:18081/api/v1/analytics/player/7/heatmap?rows=5&cols=8"
 curl -i "http://127.0.0.1:18081/api/v1/analytics/possession/teams?radius=50"
 ```
 
-Upload a tracking JSON v1 file from `java_core/` and query the uploaded match (in PowerShell, use `curl.exe` and `ConvertFrom-Json`; see [`java_core/README.md`](../java_core/README.md#enviar-e-selecionar-uma-partida)):
+Upload a tracking JSON v1 file from `java_core/` and query the uploaded match (in PowerShell, use `curl.exe` and `ConvertFrom-Json`; see [`java_core/README.md`](../java_core/README.md#upload-and-select-a-match)):
 
 ```bash
 MATCH_ID=$(curl --fail-with-body -sS \
@@ -958,7 +958,7 @@ At the TA-68 merge (`669d049`), Maven ran 116 tests, including 49 controller cas
 - `CoordinateSanitizerTest` — covers keep/clamp/discard, the counters and the share of corrected readings used by the 5% alert (TA-76).
 - `FrameIntegrityCheckerTest` — covers the `team_id`, single-ball and unique-id rules, and that the checker forgets its memory when a new frame starts (TA-76).
 
-The [GitHub Actions workflow](../.github/workflows/test.yml) runs Maven tests on JDK 17 for pull requests to `main`. The [CV pipeline tests](../cv_pipeline/README.md#testes) run separately.
+The [GitHub Actions workflow](../.github/workflows/test.yml) runs Maven tests on JDK 17 for pull requests to `main`. The [CV pipeline tests](../cv_pipeline/README.md#tests) run separately.
 
 ---
 

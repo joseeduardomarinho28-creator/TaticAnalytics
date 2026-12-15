@@ -153,7 +153,7 @@ flowchart LR
 
 ### خريطة خط معالجة الرؤية الحاسوبية
 
-توجد ملفات الشيفرة المصدرية داخل [`cv_pipeline/src/`](../../cv_pipeline/src/)‎. و[ملف README لخط معالجة الرؤية الحاسوبية](../../cv_pipeline/README.md) مكتوب بالبرتغالية.
+توجد ملفات الشيفرة المصدرية داخل [`cv_pipeline/src/`](../../cv_pipeline/src/)‎. و[ملف README لخط معالجة الرؤية الحاسوبية](../../cv_pipeline/README.md) يصف خطوات تشغيله.
 
 <div dir="rtl">
 
@@ -650,7 +650,7 @@ python -m unittest discover -s cv_pipeline/tests -p "test_validate_output.py"
 
 **الهدف:** رؤية كيف يُنتج مشروع Maven واحد تطبيقاً ومكتبة صغيرة في الوقت نفسه.
 
-**اقرأ:** [Núcleo como biblioteca (TA-86)](../../java_core/README.md#núcleo-como-biblioteca-ta-86) في ملف README لنواة Java (بالبرتغالية)، وكتلة `maven-jar-plugin` في [`java_core/pom.xml`](../../java_core/pom.xml)، والمثالين [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) و[`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
+**اقرأ:** [Core as a library (TA-86)](../../java_core/README.md#core-as-a-library-ta-86) في ملف README لنواة Java، وكتلة `maven-jar-plugin` في [`java_core/pom.xml`](../../java_core/pom.xml)، والمثالين [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) و[`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
 
 **لاحظ:**
 
@@ -658,7 +658,7 @@ python -m unittest discover -s cv_pipeline/tests -p "test_validate_output.py"
 - يتحدّد الحدّ الفاصل عبر قائمة تضمين (includes) في ملف POM. ولا يفرض المصرّف هذا الحدّ، ولذا يشغّل CI أداة تحقّق تفحص ملف JAR وتستخدم `jdeps`.
 - يبني المستهلك قائمة `FrameData` الخاصة به، فلا يعمل التحقق الموجود في المحلّل داخله.
 - جرى بحث تقسيم الوحدة ورُفض حالياً، ويسجّل ملف README أسباب ذلك.
-- [مرشح الكرة الساكنة التجريبي](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) معطّل افتراضيًا. عند تفعيله، قد تختفي الكرة شبه الساكنة إذا انتظر اللاعب الذي سيستأنف اللعب على مسافة تزيد على 3 أمتار.
+- [مرشح الكرة الساكنة التجريبي](../../cv_pipeline/README.md#optional-stationary-ball-filter-ta-141) معطّل افتراضيًا. عند تفعيله، قد تختفي الكرة شبه الساكنة إذا انتظر اللاعب الذي سيستأنف اللعب على مسافة تزيد على 3 أمتار.
 
 **التمرين:** ابنِ ملفّي JAR وشغّل المستهلك المستقل مع وضع ملف JAR الخاص بالنواة وحده في classpath (مسار الأصناف في Java). من المجلد الجذري للمستودع:
 
@@ -674,7 +674,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 **الهدف:** فهم كيفية تحويل البكسلات إلى أمتار وكيفية كتابة ملف JSON، حتى لو لم تُشغّل أي نموذج كشف.
 
-**اقرأ:** أقسام [ملف README لخط معالجة الرؤية الحاسوبية](../../cv_pipeline/README.md) (بالبرتغالية) المتعلقة بالتثبيت النظيف، ومعايرة الملعب، والاختبارات، وتصدير ملف JSON والتحقق منه. ثم اقرأ [`calibration.py`](../../cv_pipeline/src/calibration.py)، و[`exporter.py`](../../cv_pipeline/src/exporter.py)، و[`validate_output.py`](../../cv_pipeline/src/validate_output.py).
+**اقرأ:** أقسام [ملف README لخط معالجة الرؤية الحاسوبية](../../cv_pipeline/README.md) المتعلقة بالتثبيت النظيف، ومعايرة الملعب، والاختبارات، وتصدير ملف JSON والتحقق منه. ثم اقرأ [`calibration.py`](../../cv_pipeline/src/calibration.py)، و[`exporter.py`](../../cv_pipeline/src/exporter.py)، و[`validate_output.py`](../../cv_pipeline/src/validate_output.py).
 
 **لاحظ:**
 
@@ -730,7 +730,7 @@ cd ..
 
 **الهدف:** رؤية كيف يتواصل عميل سطح مكتب مع واجهة API دون مشاركة أي شيفرة معها.
 
-**اقرأ:** [ملف README للواجهة الأمامية](../../frontend/README.md) (بالبرتغالية)، و[`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java)، و[`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) مع [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml)، و[`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java)، و[`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java)، و[`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
+**اقرأ:** [ملف README للواجهة الأمامية](../../frontend/README.md)، و[`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java)، و[`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) مع [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml)، و[`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java)، و[`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java)، و[`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
 
 **لاحظ:**
 

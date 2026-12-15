@@ -141,7 +141,7 @@ Screens are FXML files in [`frontend/src/main/resources/fxml/`](../../frontend/s
 
 ### CV pipeline map
 
-Source files are in [`cv_pipeline/src/`](../../cv_pipeline/src/). The [CV pipeline README](../../cv_pipeline/README.md) is in Portuguese.
+Source files are in [`cv_pipeline/src/`](../../cv_pipeline/src/). The [CV pipeline README](../../cv_pipeline/README.md) describes how to run it.
 
 | File | Role |
 | --- | --- |
@@ -628,7 +628,7 @@ The two Python files above test the exporter and the validator and need only the
 
 **Goal:** see how one Maven module produces both an application and a small library.
 
-**Read:** [Núcleo como biblioteca (TA-86)](../../java_core/README.md#núcleo-como-biblioteca-ta-86) in the Java core README (in Portuguese), the `maven-jar-plugin` block of [`java_core/pom.xml`](../../java_core/pom.xml), and the two examples [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) and [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
+**Read:** [Core as a library (TA-86)](../../java_core/README.md#core-as-a-library-ta-86) in the Java core README, the `maven-jar-plugin` block of [`java_core/pom.xml`](../../java_core/pom.xml), and the two examples [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) and [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
 
 **Observe:**
 
@@ -651,14 +651,14 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 **Goal:** understand how pixels become meters and how the JSON is written, even if you never run a detector.
 
-**Read:** the [CV pipeline README](../../cv_pipeline/README.md) (in Portuguese) sections on clean installation, pitch calibration, tests, and JSON export and validation. Then read [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py), and [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
+**Read:** the [CV pipeline README](../../cv_pipeline/README.md) sections on clean installation, pitch calibration, tests, and JSON export and validation. Then read [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py), and [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
 
 **Observe:**
 
 - Calibration computes a transform from pixel points to known pitch points. For a player, the foot point (bottom center of the box) is converted, never the box center.
 - The exporter generates `frame_id` and `timestamp` itself and refuses to write a file that fails its own validator.
 - The Python side is stricter than the Java side, for example a speed between frames above 40 km/h for a player or referee, or above 100 km/h for the ball, is an error. The [open gaps](../reference/tracking-json-v1.md#tracking-json-v1-contract) in the root README list the consequences.
-- The [experimental stationary-ball filter](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) is off by default. When enabled, a nearly still ball can disappear while a restart taker waits more than 3 m away.
+- The [experimental stationary-ball filter](../../cv_pipeline/README.md#optional-stationary-ball-filter-ta-141) is off by default. When enabled, a nearly still ball can disappear while a restart taker waits more than 3 m away.
 - Conversion from team classes `0` and `1` to team IDs `1` and `2` is not automatic. It needs the explicit option `--team-ids-zero-based`. The project has no team classifier: the option only converts IDs produced by a classifier that you provide.
 
 **Exercise:** first run the exporter and validator tests, which need no installation. From the repository root:
@@ -708,7 +708,7 @@ If `python3.12` does not exist, install Python 3.12 first. Activate the virtual 
 
 **Goal:** see how a desktop client talks to the API without sharing any code with it.
 
-**Read:** the [frontend README](../../frontend/README.md) (in Portuguese), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) with [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java), and [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
+**Read:** the [frontend README](../../frontend/README.md), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) with [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java), and [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
 
 **Observe:**
 
