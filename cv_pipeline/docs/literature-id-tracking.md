@@ -39,7 +39,7 @@ Evidence rules used in this document:
    for weak base trackers (for example SORT+GTA: IDF1 +12.68 and 3281 to 1374 ID
    switches on SoccerNet) and smaller gains for a strong base tracker
    (Deep-EIoU: IDF1 +6.26, 2803 to 2188) [1].
-3. **That remedy depends on appearance (ReID) features and on a camera that
+3. P. Sun, J. Cao, Y. Jiang, Z. Yuan, S. Bai, K. Kitani, P. Luo. **That remedy depends on appearance (ReID) features and on a camera that
    moves little or on crops that are large enough to tell people apart.**
    Uniforms hide identity: DanceTrack and SportsMOT were built because appearance
    alone is not enough when people dress alike [3][4]. In TA-130 the
@@ -56,11 +56,11 @@ Evidence rules used in this document:
    module of the GSR baseline [7].
 5. **Metrics.** Our TA-130 counts (IDs in the JSON, re-linked gaps, preserved
    annotated pairs, false merges) are fragmentation counts. The literature
-   reports identity switches (IDSW), IDF1 and HOTA/AssA [8][9][10]. IDSW misses
+   reports identity switches (IDSW, from the CLEAR MOT family [8]), IDF1 [9] and HOTA/AssA [10]. IDSW misses
    some merge errors (it does not count one predicted ID swapping to a different
-   ground-truth person, called ID transfer in [8]). We should add TrackEval-style
+   ground-truth person, called ID transfer in [10]). We should add TrackEval-style
    metrics before claiming gains from any candidate (section 5).
-6. **Recommended order of tests** (section 6): first make the evaluation
+6. M. Koshkina, J. H. Elder. **Recommended order of tests** (section 6): first make the evaluation
    comparable (HOTA, IDF1, IDSW plus false-merge count), then cheap
    no-training association changes (observation-centric or weak-cue trackers),
    then constrained tracklet linking with physical limits, and only after that
@@ -91,13 +91,19 @@ Observations from the results sections:
 - On SoccerNet-Tracking the baselines (ByteTrack, FairMOT, DeepSORT) lose most
   in clustered situations: corners, goals and penalties were the hardest event
   classes, and the authors link the corner result to many ID switches as players
-  cross repeatedly [11]. ByteTrack scored HOTA 43.9 overall without
-  ground-truth detections, and on corners 63.9 with ground-truth detections
-  against 41.6 without [11], so detector quality dominates raw numbers.
+  cross repeatedly [11]. in the leaderboard (Table 3 of [11]) HOTA without
+  ground-truth detections was 36.7 (DeepSORT), 43.9 (FairMOT), 47.2 (ByteTrack)
+  and 57.9 (fine-tuned FairMOT), against 69.6 (DeepSORT) and 71.5 (ByteTrack)
+  with ground-truth detections. In the per-event analysis (Table 4 of [11]) the
+  ByteTrack HOTA on corners was 63.9 with ground-truth detections and 41.6
+  without. Detector quality therefore dominates raw numbers. (The overall
+  ByteTrack rows of Tables 3 and 4 differ, 71.5 and 47.2 against 74.1 and 53.5;
+  the paper does not explain the difference in the text I read.)
 - On TeamTrack **fixed full-pitch soccer** footage, BoT-SORT and ByteTrack gave
   HOTA 58.4 and 59.3 (side view) and 51.9 and 53.7 (top view), IDF1 73.8 and
-  74.2 (side view) [12]. This is the closest published setting to a fixed
-  tactical camera, and generic trackers are far from solved there.
+  74.2 (side view) [12]. This is a fixed-camera setting. It is **not** the setting of our clip
+  (moving camera, see section 4), so it shows only that generic trackers are
+  far from solved on football even when the camera does not move.
 - SoccerTrack v2 reports that GS-HOTA degrades as the sequence length grows [13].
   Identity loss is therefore expected to worsen on full matches compared with
   30 s clips.
@@ -163,7 +169,7 @@ Observations from the results sections:
   role classification, integrated into a tracker with a part-based
   post-processing module for long-term tracking, reported to outperform other
   methods on SoccerNet-Tracking [18] (abstract read; the tracking table was not
-  analysed in detail).
+  analyzed in detail).
 - **Jersey number recognition** [6]: 91.4% image-level accuracy on a new hockey
   dataset and 87.4% tracklet-level accuracy on soccer, with aggregation of
   per-frame predictions into a tracklet label. The authors state that numbers
@@ -185,6 +191,8 @@ Observations from the results sections:
 | Pedestrians | OC-SORT [22] | Corrects Kalman error accumulation during occlusion using observations ("virtual trajectory"); robust to occlusion and non-linear motion | A, R (ablation) |
 | Pedestrians, crowds | Hybrid-SORT [23] | Weak cues (velocity direction, confidence, height) compensate when position and appearance are ambiguous during clustering; training-free plug-in; reported 65.7 HOTA on DanceTrack with a ReID model | A, R (partial) |
 | Pedestrians | StrongSORT + AFLink + GSI [17] | Appearance-free global tracklet linking and Gaussian-smoothed interpolation for missing association and missing detection | A |
+| Pedestrians | Deep OC-SORT [14] | Adds adaptive appearance matching and camera-motion compensation to OC-SORT; 63.9 HOTA on MOT20 and 64.9 on MOT17 test and 61.3 on DanceTrack as stated in the abstract | A |
+| Pedestrians, crowds | BoostTrack++ [36] | Boosts confidence of low-confidence detections using tracklet similarity (shape, Mahalanobis distance, soft BIoU); usable in any MOT algorithm; new best HOTA and IDF1 on MOT20 per the abstract | A |
 | Pedestrians, learned association | MOTIP [24] | Association as in-context ID prediction, end-to-end trainable, uses only object-level features | A |
 | Traffic, autonomous driving (3D) | AB3DMOT [25] | 3D Kalman filter + Hungarian matching on LiDAR detections; 207.4 FPS on KITTI; proposes 3D MOT evaluation tool and new metrics | A |
 | Traffic, autonomous driving (3D) | SimpleTrack [26] | Decomposes trackers into detection pre-processing, association, motion model and life-cycle management and attributes failures to each; baseline for Waymo and nuScenes | A |
@@ -221,9 +229,9 @@ Transferable ideas, with the caveat that each source domain differs from ours:
 
 | Metric | Definition (as given in the cited source) | Sensitivity to identity loss |
 | --- | --- | --- |
-| ID switch (IDSW), inside MOTA | A true positive whose predicted ID differs from the predicted ID of the previous true positive of the same ground-truth ID; includes a track lost and re-started with a new ID. It does not count a predicted ID that moves to a different ground-truth person (ID transfer) [8] | Counts events, not time. One fragmentation costs one IDSW whether the new ID lives 10 frames or 10 minutes. Blind to some false merges |
+| ID switch (IDSW), inside MOTA | A true positive whose predicted ID differs from the predicted ID of the previous true positive of the same ground-truth ID; includes a track lost and re-started with a new ID. It does not count a predicted ID that moves to a different ground-truth person (ID transfer) [10] | Counts events, not time. One fragmentation costs one IDSW whether the new ID lives 10 frames or 10 minutes. Blind to some false merges |
 | IDF1 | Ratio of correctly identified detections over the average of ground-truth and computed detections, from a global identity matching [9] | Penalizes every frame under a wrong or fragmented ID; fragmentation in a long track costs more than in a short one |
-| HOTA, with DetA and AssA | Geometric mean of detection accuracy and association accuracy averaged over localization thresholds; AssA is the average alignment between matched trajectories over all detections [8] | Balances detection and association. MOTA and IDF1 are shown to over-emphasize detection and association respectively [8] |
+| HOTA, with DetA and AssA | Geometric mean of detection accuracy and association accuracy averaged over localization thresholds; AssA is the average alignment between matched trajectories over all detections [10] | Balances detection and association. MOTA and IDF1 are shown to over-emphasize detection and association respectively [10] |
 | GS-HOTA | HOTA with a similarity that combines pitch-coordinate distance (5 m tolerance) and an all-attributes-match term for role, team and jersey number [7] | Rewards correct identity attributes on a pitch minimap; very sensitive to calibration errors [7] |
 
 How this compares with TA-130 (README section "Fragmentação de identidades
@@ -235,7 +243,7 @@ How this compares with TA-130 (README section "Fragmentação de identidades
 | New IDs classified by cause (gap of 2 to 30 frames, pitch edge, swap) | IDSW by cause | Our classification is richer than IDSW but not standard |
 | Lost-track gaps re-linked (for example 18 of 27 for `match09`) | Part of IDSW/IDF1 recovery | Counts recoveries, ignores whether they were correct beyond a separate swap count |
 | Annotated pairs preserved (for example 46 of 54) | Association recall, close to a pairwise AssA | Pair-level only, one clip of 41.6 s, one annotator |
-| "Junções falsas" and "trocas de pessoa" | ID transfer, which IDSW does not count [8]; penalised inside AssA and IDF1 | Must be reported separately if IDSW is used |
+| "Junções falsas" and "trocas de pessoa" | ID transfer, which IDSW does not count [10]; penalized inside AssA and IDF1 | Must be reported separately if IDSW is used |
 
 Conclusion for evaluation: report IDF1, AssA/HOTA and IDSW with TrackEval [35]
 in addition to our counts, and always report false merges next to re-linked
@@ -246,23 +254,32 @@ such a file in the repository).
 ## 3. Technique table
 
 Columns: what it addresses; what it requires (data, training, GPU); license of
-code and of weights; fixed tactical camera. "Fixed camera" is my reading of
-the paper's setting, not a claim made by the authors unless noted.
+code and of weights; and applicability to **our reference clip**. That clip
+(`teste_partida.mp4`) was recorded with a **moving camera** (gradual pan and
+zoom: the ORB/RANSAC homography moved the image center by 94 to 354 px and the
+scale by 1.05 to 1.12 over 25 s, `docs/camera-motion-ta109.md` and
+`cv_pipeline/README.md`), and positions in meters need per-frame calibration
+propagated from 12 hand-calibrated keyframes (TA-109). The last column is my
+reading of each paper's setting, not a claim made by the authors unless noted;
+"image-space" means a rule written in pixels, which a panning camera distorts,
+unless camera-motion compensation or pitch coordinates are used.
 
-| # | Technique (ref) | Resolves | Needs | Training and GPU | License: code / weights | Works with a fixed tactical camera? |
+| # | Technique (ref) | Resolves | Needs | Training and GPU | License: code / weights | Applicable to our moving-camera clip? |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | OC-SORT [22] | Occlusion drift of the motion model | Detections only | None; CPU | MIT (`noahcao/OC_SORT`) / no weights of its own | Yes in principle (motion only); evaluated on MOT17 and DanceTrack [22] |
-| 2 | Hybrid-SORT [23] | Crossing and clustering ambiguity (weak cues) | Detections; optional ReID | None for the heuristic version; GPU only if ReID is used | MIT (`ymzis69/HybridSORT`) / not confirmed | Yes in principle; evaluated on MOT17, MOT20, DanceTrack [23] |
-| 3 | Deep-EIoU [2] | Irregular motion of athletes, no Kalman | Detections, ReID features | Detector and ReID model; 14.6 FPS on an RTX 4080 | **No license file** (`hsiangwei0903/Deep-EIoU`): no reuse rights granted by default / not confirmed | Evaluated on broadcast footage (SportsMOT, SoccerNet) [2]; fixed camera not tested |
+| 1 | OC-SORT [22] | Occlusion drift of the motion model | Detections only | None; CPU | MIT (`noahcao/OC_SORT`) / no weights of its own | Motion model in image space: needs camera-motion compensation (already used in the pipeline); evaluated on MOT17 and DanceTrack [22], not on a panning sports camera |
+| 2 | Hybrid-SORT [23] | Crossing and clustering ambiguity (weak cues) | Detections; optional ReID | None for the heuristic version; GPU only if ReID is used | MIT (`ymzis69/HybridSORT`) / not confirmed | Same caveat as OC-SORT; evaluated on MOT17, MOT20, DanceTrack [23] |
+| 3 | Deep-EIoU [2] | Irregular motion of athletes, no Kalman | Detections, ReID features | Detector and ReID model; 14.6 FPS on an RTX 4080 | **No license file** (`hsiangwei0903/Deep-EIoU`): no reuse rights granted by default / not confirmed | Evaluated on broadcast footage (SportsMOT, SoccerNet), which is the closer setting to ours [2] |
 | 4 | C-BIoU [15] | Irregular motion and non-overlapping boxes between frames | Detections | None | Not confirmed (repo URL not found in the paper text) / n/a | Authors discuss non-stationary cameras [15]; already tried in TA-130 |
-| 5 | GTA-Link [1] | Cut-off errors (re-entry, long gaps) and mix-up errors | Tracker output, ReID model | Inference of a ReID model (GPU helpful); thresholds to tune | MIT (`sjc042/gta-link`) / depends on the chosen ReID model, not confirmed | Spatial gate assumes fixed camera positions [1]; gain on broadcast data. Variants were tried in TA-130 (see section 4) |
-| 6 | Jersey-number split/merge with feasibility check [5][6] | Swaps and long gaps when a number is readable | Jersey number recogniser, calibration, team labels | Recogniser inference per tracklet (GPU); training or fine-tuning if domain differs | Pipeline of [6]: CC BY-NC 3.0; GSR winner's code: not located / weights not confirmed | Needs readable crops; unproven on a tactical camera (Not confirmed) |
+| 5 | GTA-Link [1] | Cut-off errors (re-entry, long gaps) and mix-up errors | Tracker output, ReID model | Inference of a ReID model (GPU helpful); thresholds to tune | MIT (`sjc042/gta-link`) / depends on the chosen ReID model, not confirmed | The paper states that its spatial gate relies on a camera whose position remains fixed, yet evaluates on broadcast datasets [1]; on our clip the gate would have to be applied in pitch coordinates (per-frame calibration) or after motion compensation. Variants were tried in TA-130 (see section 4) |
+| 6 | Jersey-number split/merge with feasibility check [5][6] | Swaps and long gaps when a number is readable | Jersey number recognizer, calibration, team labels | Recognizer inference per tracklet (GPU); training or fine-tuning if domain differs | Pipeline of [6]: CC BY-NC 3.0; GSR winner's code: not located / weights not confirmed | Needs readable crops; unproven on a tactical camera (Not confirmed) |
 | 7 | AFLink-style appearance-free linker [17] | Gaps without appearance | Tracklets only | Small model, trained on tracklet data | StrongSORT repo is **GPL-3.0**; idea can be re-implemented from the paper / n/a | Spatio-temporal only, so independent of uniforms; trained on pedestrian and driving data [17] |
-| 8 | Physical feasibility gating on calibrated coordinates [5][19] | False merges; implausible links | Calibration, positions in meters | None; CPU | Own code; TVCalib repo not verified | Yes: it is a constraint, and our calibration is by clicks. Already partially tried in TA-130 (association in meters) |
-| 9 | PRTreID joint ReID, team, role [18] | Appearance features specialised for soccer | Identity-labelled soccer crops | Training required | `VlSomers/prtreid`: Hippocratic License 3.0 (not an OSI open-source license) / not confirmed | Not tested by authors on tactical cameras |
-| 10 | MOTIP learned association [24] | Association learned from data | Tracking data from the target domain | Training; GPU | Apache-2.0 (`MCG-NJU/MOTIP`) / not confirmed | Not tested on football by authors (Not confirmed) |
-| 11 | TrackLab / `sn-gamestate` pipeline [7] | Full GSR pipeline | Several pretrained modules | GPU (11 min per 30 s sequence on an A100 for the baseline) | TrackLab: MIT; `sn-gamestate`: **GPL-3.0** / not confirmed | Broadcast footage |
+| 8 | Physical feasibility gating on calibrated coordinates [5][19] | False merges; implausible links | Calibration, positions in meters | None; CPU | Own code; TVCalib repo not verified | Yes, if applied in meters: that is exactly what removes the camera motion, but it inherits calibration error between keyframes (TA-109). Already partially tried in TA-130 (association in meters) |
+| 9 | PRTreID joint ReID, team, role [18] | Appearance features specialized for soccer | Identity-labelled soccer crops | Training required | `VlSomers/prtreid`: Hippocratic License 3.0 (not an OSI open-source license) / not confirmed | Not tested by the authors on our kind of footage |
+| 10 | MOTIP learned association [24] | Association learned from data | Tracking data from the target domain | Training; GPU | Apache-2.0 (`MCG-NJU/MOTIP`) / not confirmed | Evaluated by its authors on the SportsMOT test set after training only on its train split (HOTA 72.6, AssA 63.2, IDF1 77.1, against 68.1 / 54.8 / 68.0 for OC-SORT in the same table) [24]; SportsMOT contains football [4], but the MOTIP paper reports no per-sport result and does not mention football or soccer, so football performance is Not confirmed |
+| 11 | TrackLab / `sn-gamestate` pipeline [7] | Full GSR pipeline | Several pretrained modules | GPU (11 min per 30 s sequence on an A100 for the baseline) | TrackLab: MIT; `sn-gamestate`: **GPL-3.0** / not confirmed | Broadcast footage (moving camera) |
 | 12 | ByteTrack [20] and BoT-SORT [21] (current) | Low-score association; camera-motion compensation | Detections | None | ByteTrack MIT; BoT-SORT MIT (original repos). Our pipeline runs them through Ultralytics, **AGPL-3.0** (see `docs/inputs.md`) | In use |
+| 13 | Deep OC-SORT [14] | Occlusion drift plus camera motion and noisy appearance | Detections, ReID model | No training of its own; ReID inference (GPU helpful) | MIT (`GerardMaggiolino/Deep-OC-SORT`) / ReID weights not confirmed | Includes camera-motion compensation, so conceptually closer to our moving camera than plain OC-SORT; not evaluated on sports in the abstract |
+| 14 | BoostTrack++ [36] | Missed low-confidence detections that start new IDs | Detections | None | MIT (`vukasin-stanojevic/BoostTrack`) / n/a | Evaluated on MOT17 and MOT20 only (abstract); camera motion not discussed |
 
 Other licenses seen while checking repositories: BoxMOT (`mikel-brostrom/boxmot`)
 is AGPL-3.0; Tracktor (`phil-bergmann/tracking_wo_bnw`) GPL-3.0; AB3DMOT
@@ -295,9 +312,17 @@ make aggressive and then produces false merges between teammates** [1][5]
 that reason). Any new candidate must be judged by false merges as much as by
 re-linked gaps.
 
-Evidence gap: all published sports results above come from broadcast footage
+Camera premise: the reference clip has a moving camera (gradual pan and zoom;
+README section on development inputs and `docs/camera-motion-ta109.md`) and
+calibration by 12 hand-calibrated keyframes propagated frame by frame (TA-109),
+so any rule defined in image space (spatial gates, exit and entry points,
+fixed-camera assumptions) must be moved to pitch coordinates or preceded by
+motion compensation. Fixed-camera results [12][13] apply to such rules only
+after that change.
+
+Evidence gap: published sports results above come from broadcast footage [1][2][4][11]
 or from fixed full-pitch footage with many pixels per player [12][13]. Our
-input is a tactical broadcast camera with click calibration; whether ReID or
+input is a moving broadcast-style camera with keyframe calibration; whether ReID or
 jersey cues work at the resolution of our crops has not been shown by any of
 the sources I read (see section 7).
 
@@ -308,12 +333,13 @@ the sources I read (see section 7).
 2. Compute HOTA, AssA, IDF1 and IDSW with TrackEval [35] and keep our counts
    (IDs in JSON, re-linked gaps, preserved pairs, false merges).
 3. Report false merges (ID transfers) separately because IDSW does not count
-   them [8].
+   them [10].
 4. Use more than one clip; the TA-130 evaluation used one 41.6 s clip and one
    annotator. SoccerTrack v2 reports that identity quality degrades with
    sequence length [13].
-5. Optionally validate on a public fixed-camera set (TeamTrack [12] or
-   SoccerTrack v2 [13]) after confirming dataset terms.
+5. Optionally validate on a public set after confirming dataset terms. A
+   broadcast set with a moving camera (SportsMOT [4] or SoccerNet-Tracking
+   [11]) matches our camera better than the fixed-camera sets [12][13].
 
 ## 6. Prioritized candidates for later testing
 
@@ -321,17 +347,17 @@ Estimates are mine (engineering time on this codebase, no literature basis).
 "Closes" refers to the TA-130 cases in section 4. None of this is approved;
 each accepted item should become its own issue.
 
-| Priority | Candidate | Closes | Cost estimate | Risk and license |
-| --- | --- | --- | --- | --- |
-| 1 | Evaluation harness: MOT-format ground truth, TrackEval, false-merge count, more clips | All (enables decisions) | 2 to 4 days, mostly annotation; CPU only | MIT tool [35]; annotation time is the cost |
-| 2 | Observation-centric re-update (OC-SORT [22]) as tracker option | Crossing, short occlusion | 1 to 2 days to integrate and compare on CPU | MIT; integrating outside Ultralytics' tracker interface needs care |
-| 3 | Weak cues from Hybrid-SORT [23] (height, confidence, direction) | Crossing | 1 to 2 days; training-free | MIT |
-| 4 | Constrained tracklet linking with hard physical limits in meters (maximum speed, no temporal overlap, same team), after the base tracker | Short occlusion, edge re-entry | 2 to 3 days; CPU | Own code. TA-130 meters association produced false merges, so the constraints must be tighter than that variant. Needs team labels |
-| 5 | GTA-Link [1] re-run with a fixed-camera spatial gate and a ReID model, including the Splitter | Edge re-entry, mix-ups | 2 to 4 days; GPU for ReID features helps (Kaggle or Colab) | MIT code; ReID weights license to be checked. Past GTA variants in TA-130 raised IDs or merged people |
-| 6 | Appearance-free linker trained on our own tracklets (AFLink idea [17]) | Gaps without usable appearance | 4 to 7 days including data; small GPU job | Re-implement from paper, do not copy GPL code; training data scarce |
-| 7 | Deep-EIoU-style matching [2] | Irregular motion | 2 to 3 days | No license file: re-implement from paper only; C-BIoU already tested |
-| 8 | Jersey-number recognition [6] | Swaps, long gaps | 5 to 10 days plus a feasibility study of crop resolution | CC BY-NC pipeline (non-commercial); likely infeasible at tactical-camera resolution (Not confirmed) |
-| 9 | Learned association (MOTIP [24]) or soccer ReID (PRTreID [18]) | Appearance, association | 10+ days, training, GPU | Needs labelled data we do not have; PRTreID license is not OSI. Defer |
+| Priority | Candidate | Closes | Cost estimate | Risk and license | Evidence level |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Evaluation harness: MOT-format ground truth, TrackEval, false-merge count, more clips | All (enables decisions) | 2 to 4 days, mostly annotation; CPU only | MIT tool [35]; annotation time is the cost | R [35] (code license only) |
+| 2 | Observation-centric re-update (OC-SORT [22]; Deep OC-SORT [14] adds camera-motion compensation and ReID) as tracker option | Crossing, short occlusion | 1 to 2 days to integrate and compare on CPU | MIT; integrating outside Ultralytics' tracker interface needs care | R [22] |
+| 3 | Weak cues from Hybrid-SORT [23] (height, confidence, direction) or detection boosting from BoostTrack++ [36] | Crossing | 1 to 2 days; training-free | MIT | R partial [23]; A [36] |
+| 4 | Constrained tracklet linking with hard physical limits in meters (maximum speed, no temporal overlap, same team), after the base tracker | Short occlusion, edge re-entry | 2 to 3 days; CPU | Own code. TA-130 meters association produced false merges, so the constraints must be tighter than that variant. Needs team labels | R [5] |
+| 5 | GTA-Link [1] re-run with its spatial gate expressed in pitch coordinates (or after motion compensation) and a ReID model, including the Splitter | Edge re-entry, mix-ups | 2 to 4 days; GPU for ReID features helps (Kaggle or Colab) | MIT code; ReID weights license to be checked. Past GTA variants in TA-130 raised IDs or merged people | R [1] |
+| 6 | Appearance-free linker trained on our own tracklets (AFLink idea [17]) | Gaps without usable appearance | 4 to 7 days including data; small GPU job | Re-implement from paper, do not copy GPL code; training data scarce | A [17] |
+| 7 | Deep-EIoU-style matching [2] | Irregular motion | 2 to 3 days | No license file: re-implement from paper only; C-BIoU already tested | R [2] |
+| 8 | Jersey-number recognition [6] | Swaps, long gaps | 5 to 10 days plus a feasibility study of crop resolution | CC BY-NC pipeline (non-commercial); likely infeasible at tactical-camera resolution (Not confirmed) | A [6]; R [5] |
+| 9 | Learned association (MOTIP [24]) or soccer ReID (PRTreID [18]) | Appearance, association | 10+ days, training, GPU | Needs labelled data we do not have; PRTreID license is not OSI. Defer | A [24][18] |
 
 ## 7. Not confirmed
 
@@ -344,7 +370,7 @@ verified only in part. They must not be treated as facts.
   (for example agreements) not verified.
 - **License of pretrained weights**: not confirmed for any technique in
   section 3 (ReID models, Deep-EIoU, MOTIP, GTA ReID model, PRTreID,
-  jersey-number recogniser). Only code licenses were read.
+  jersey-number recognizer). Only code licenses were read.
 - **Deep-EIoU**: GitHub reports no license; I did not search for a license
   statement elsewhere.
 - **C-BIoU**: the paper text I read has no repository URL, and I did not locate
@@ -352,8 +378,9 @@ verified only in part. They must not be treated as facts.
 - **Winning GSR pipeline code** [5]: I did not locate or inspect its repository
   or license.
 - **CLEAR MOT metrics** [8]: only bibliographic metadata (DOI via Crossref) was
-  verified. The MOTA and IDSW definitions were read in the HOTA paper [10]
-  instead, which describes them.
+  verified; the original paper was not opened. All MOTA, IDSW and ID-transfer
+  statements in this document are taken from the HOTA paper [10], which
+  describes them, not from [8].
 - **Results sections not read, abstracts only**: ByteTrack [20], BoT-SORT [21],
   StrongSORT [17] (partly), MOTIP [24], AB3DMOT [25], SimpleTrack [26],
   CityFlow [27], WILDTRACK [28], VisDrone [29], AnimalTrack [30], Cell Tracking
@@ -369,6 +396,20 @@ verified only in part. They must not be treated as facts.
   license of its weights is unknown.
 - **Long-term identity across a whole match**: SoccerTrack v2 reports
   degradation with length [13]; I did not read the numbers per length.
+- **MOTIP on football** [24]: the paper evaluates on the SportsMOT test set
+  (which contains football [4]) and reports no per-sport numbers and never
+  mentions football or soccer, so football-only performance is unknown.
+- **SoccerNet-Tracking tables** [11]: the overall ByteTrack numbers in Table 3
+  (HOTA 71.5 with and 47.2 without ground-truth detections) differ from the
+  last row of Table 4 (74.1 and 53.5). The cause was not found in the text I
+  read. The Table 3 column order was inferred from the PDF text and the
+  paper's own description of the ranking.
+- **Deep OC-SORT [14] and BoostTrack++ [36]**: abstracts (and for [14] part
+  of the ablation) only; no sports results were read.
+- **Author names** in the reference list come from the arXiv metadata; accents
+  were dropped in WILDTRACK [28].
+- **Camera calibration quality between keyframes** for our clip: taken from
+  `docs/camera-motion-ta109.md`; I did not re-run it.
 - **Other relevant work not reviewed**: multi-camera tracking surveys, camera
   calibration alternatives beyond TVCalib, the SoccerNet 2022 and 2023 challenge
   reports (listed in search results, not opened), and "Player Re-Identification
@@ -389,7 +430,7 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
    Code: https://github.com/hsiangwei0903/Deep-EIoU (no license file). **R**
 3. *DanceTrack: Multi-Object Tracking in Uniform Appearance and
    Diverse Motion.* 2021. arXiv:2111.14690. Repo: https://github.com/DanceTrack
-   (code MIT, annotations CC BY 4.0). **A** (authors: see the arXiv page)
+   (code MIT, annotations CC BY 4.0). **A**
 4. Y. Cui, C. Zeng, X. Zhao, Y. Yang, G. Wu, L. Wang. *SportsMOT: A Large
    Multi-Object Tracking Dataset in Multiple Sports Scenes.* 2023.
    arXiv:2304.05170. Dataset: https://github.com/MCG-NJU/SportsMOT
@@ -400,7 +441,7 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
    arXiv:2504.06357. **R**
 6. *A General Framework for Jersey Number Recognition in
    Sports Video.* 2024. arXiv:2405.13896. Code:
-   https://github.com/mkoshkina/jersey-number-pipeline (CC BY-NC 3.0). **A** (authors: see the arXiv page).
+   https://github.com/mkoshkina/jersey-number-pipeline (CC BY-NC 3.0). **A**.
 7. V. Somers, V. Joos, A. Cioppa, S. Giancola, et al. *SoccerNet Game State
    Reconstruction: End-to-End Athlete Tracking and Identification on a
    Minimap.* 2024. arXiv:2404.11335. Code: https://github.com/SoccerNet/sn-gamestate
@@ -408,7 +449,7 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
 8. K. Bernardin, R. Stiefelhagen. *Evaluating Multiple Object Tracking
    Performance: The CLEAR MOT Metrics.* EURASIP Journal on Image and Video
    Processing, 2008. DOI 10.1155/2008/246309. **M**
-9. *Performance Measures
+9. E. Ristani, F. Solera, R. S. Zou, R. Cucchiara, C. Tomasi. *Performance Measures
    and a Data Set for Multi-Target, Multi-Camera Tracking.* 2016.
    arXiv:1609.01775. **A** (IDF1 formulas read; authors: see the arXiv page)
 10. J. Luiten, A. Osep, P. Dendorfer, P. Torr, A. Geiger, L. Leal-Taixe,
@@ -418,7 +459,7 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
 11. A. Cioppa, S. Giancola, A. Deliege, L. Kang, X. Zhou, Z. Cheng, B. Ghanem,
     M. Van Droogenbroeck. *SoccerNet-Tracking: Multiple Object Tracking Dataset
     and Benchmark in Soccer Videos.* 2022. arXiv:2204.06918. **R**
-12. *TeamTrack: A Dataset for Multi-Sport Multi-Object Tracking in Full-pitch
+12. A. Scott, I. Uchida, N. Ding, R. Umemoto, R. Bunker, R. Kobayashi, T. Koyama, M. Onishi, Y. Kameda, K. Fujii. *TeamTrack: A Dataset for Multi-Sport Multi-Object Tracking in Full-pitch
     Videos.* 2024. arXiv:2404.13868. Toolkit: https://github.com/AtomScott/SportsLabKit
     (GPL-3.0). **R** (Table 5)
 13. A. Scott, I. Uchida, K. Kuroda, Y. Kim, K. Fujii. *SoccerTrack v2: A
@@ -426,48 +467,51 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
     Action Spotting.* 2025 (v2 2026). arXiv:2508.01802. Code
     https://github.com/AtomScott/SoccerTrack-v2 (MIT, per paper), data CC BY 4.0
     (per paper). **A**
-14. (Unused number, kept so that the other numbers stay stable.)
-15. *Hard to Track Objects with Irregular Motions and Similar Appearances? Make
+14. G. Maggiolino, A. Ahmad, J. Cao, K. Kitani. *Deep OC-SORT: Multi-Pedestrian
+    Tracking by Adaptive Re-Identification.* 2023. arXiv:2302.11813. Code:
+    https://github.com/GerardMaggiolino/Deep-OC-SORT (MIT). **A** (plus ablation
+    table, partly read)
+15. F. Yang, S. Odashima, S. Masui, S. Jiang. *Hard to Track Objects with Irregular Motions and Similar Appearances? Make
     It Easier by Buffering the Matching Space (C-BIoU).* 2022. arXiv:2211.14317.
     **R** (Tables III, IV discussion)
-16. *GTATrack: Winner Solution to SoccerTrack 2025 with Deep-EIoU and Global
+16. R.-L. Jian, M.-C. Luo, C.-W. Huang, C.-M. Lee, Y.-F. Lin, C.-C. Hsu. *GTATrack: Winner Solution to SoccerTrack 2025 with Deep-EIoU and Global
     Tracklet Association.* 2026. arXiv:2602.00484. Code:
     https://github.com/ron941/GTATrack-STC2025 (no license file). **A**
-17. *StrongSORT: Make DeepSORT Great Again.* 2022.
-    arXiv:2202.13514. Code: https://github.com/dyhBUPT/StrongSORT (GPL-3.0). **A** (authors: see the arXiv page)
+17. Y. Du, Z. Zhao, Y. Song, Y. Zhao, F. Su, T. Gong, H. Meng. *StrongSORT: Make DeepSORT Great Again.* 2022.
+    arXiv:2202.13514. Code: https://github.com/dyhBUPT/StrongSORT (GPL-3.0). **A**
 18. A. M. Mansourian, V. Somers, C. De Vleeschouwer, S. Kasaei. *Multi-task
     Learning for Joint Re-identification, Team Affiliation, and Role
     Classification for Sports Visual Tracking.* MMSports '23, 2023.
     arXiv:2401.09942. Code: https://github.com/VlSomers/prtreid (Hippocratic
     License 3.0). **A**
-19. *TVCalib: Camera Calibration for Sports Field Registration in Soccer.*
+19. J. Theiner, R. Ewerth. *TVCalib: Camera Calibration for Sports Field Registration in Soccer.*
     2022. arXiv:2207.11709. **A** (repository and license not verified)
-20. *ByteTrack: Multi-Object Tracking by Associating Every
+20. Y. Zhang, P. Sun, Y. Jiang, D. Yu, F. Weng, Z. Yuan, P. Luo, W. Liu, X. Wang. *ByteTrack: Multi-Object Tracking by Associating Every
     Detection Box.* 2021. arXiv:2110.06864. Code:
     https://github.com/FoundationVision/ByteTrack (MIT). **A**
 21. N. Aharon, R. Orfaig, B.-Z. Bobrovsky. *BoT-SORT: Robust Associations
     Multi-Pedestrian Tracking.* 2022. arXiv:2206.14651. Code:
     https://github.com/NirAharon/BoT-SORT (MIT). **A**
-22. *Observation-Centric SORT: Rethinking SORT for Robust
+22. J. Cao, J. Pang, X. Weng, R. Khirodkar, K. Kitani. *Observation-Centric SORT: Rethinking SORT for Robust
     Multi-Object Tracking.* 2022. arXiv:2203.14360. Code:
     https://github.com/noahcao/OC_SORT (MIT). **R** (ablation tables)
-23. *Hybrid-SORT: Weak Cues Matter for Online Multi-Object
+23. M. Yang, G. Han, B. Yan, W. Zhang, J. Qi, H. Lu, D. Wang. *Hybrid-SORT: Weak Cues Matter for Online Multi-Object
     Tracking.* 2023. arXiv:2308.00783. Code: https://github.com/ymzis69/HybridSORT
     (MIT). **A** (plus result passages)
-24. *Multiple Object Tracking as ID Prediction (MOTIP).* 2024.
+24. R. Gao, J. Qi, L. Wang. *Multiple Object Tracking as ID Prediction (MOTIP).* 2024.
     arXiv:2403.16848. Code: https://github.com/MCG-NJU/MOTIP (Apache-2.0). **A**
-25. *AB3DMOT: A Baseline for 3D Multi-Object Tracking and New
+25. X. Weng, J. Wang, D. Held, K. Kitani. *AB3DMOT: A Baseline for 3D Multi-Object Tracking and New
     Evaluation Metrics.* 2020. arXiv:2008.08063. Code:
     https://github.com/xinshuoweng/AB3DMOT (academic non-profit
     non-commercial license). **A**
-26. *SimpleTrack: Understanding and Rethinking 3D Multi-object Tracking.* 2021.
+26. Z. Pang, Z. Li, N. Wang. *SimpleTrack: Understanding and Rethinking 3D Multi-object Tracking.* 2021.
     arXiv:2111.09621. Code: https://github.com/tusen-ai/SimpleTrack (MIT). **A**
-27. *CityFlow: A City-Scale Benchmark for Multi-Target Multi-Camera Vehicle
+27. Z. Tang, M. Naphade, M.-Y. Liu, X. Yang, S. Birchfield, S. Wang, R. Kumar, D. Anastasiu, J.-N. Hwang. *CityFlow: A City-Scale Benchmark for Multi-Target Multi-Camera Vehicle
     Tracking and Re-Identification.* 2019. arXiv:1903.09254. **A**
-28. *The WILDTRACK Multi-Camera Person Dataset.* 2017. arXiv:1707.09299. **A**
-29. *Detection and Tracking Meet Drones Challenge (VisDrone).* 2020.
+28. T. Chavdarova, P. Baque, S. Bouquet, A. Maksai, C. Jose, L. Lettry, P. Fua, L. Van Gool, F. Fleuret. *The WILDTRACK Multi-Camera Person Dataset.* 2017. arXiv:1707.09299. **A**
+29. P. Zhu, L. Wen, D. Du, X. Bian, H. Ling, Q. Hu, H. Fan. *Detection and Tracking Meet Drones Challenge (VisDrone).* 2020.
     arXiv:2001.06303. **A**
-30. *AnimalTrack: A Benchmark for Multi-Animal Tracking in the Wild.* 2022.
+30. L. Zhang, J. Gao, Z. Xiao, H. Fan. *AnimalTrack: A Benchmark for Multi-Animal Tracking in the Wild.* 2022.
     arXiv:2205.00158. **A**
 31. F. Romero-Ferrero, M. G. Bergomi, R. Hinz, F. J. H. Heras, G. G. de
     Polavieja. *idtracker.ai: Tracking all individuals in large collectives of
@@ -486,3 +530,6 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
 35. TrackEval (HOTA reference implementation), https://github.com/JonathonLuiten/TrackEval
     (MIT), referenced as the evaluation code in [10] and used in [15]. Repo
     license read; code not inspected.
+36. V. Stanojevic, B. Todorovic. *BoostTrack++: using tracklet information to
+    detect more objects in multiple object tracking.* 2024. arXiv:2408.13003.
+    Code: https://github.com/vukasin-stanojevic/BoostTrack (MIT). **A**
