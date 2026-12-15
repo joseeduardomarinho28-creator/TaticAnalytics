@@ -2,22 +2,34 @@
 
 The formulas follow the TrackEval reference implementation (MIT license,
 https://github.com/JonathonLuiten/TrackEval, ``metrics/hota.py``, ``identity.py`` and
-``clear.py``), which implements HOTA (Luiten et al., IJCV 2021, arXiv 2009.07736),
-the identity metrics of Ristani et al. (ECCV 2016 workshops) and CLEAR MOT
-(Bernardin and Stiefelhagen, 2008). Only numpy is needed. The module does not touch the
-tracker: it reads a ground truth (see ``docs/identity-evaluation.md``) and a
-``tracking.json`` v1 (or any mapping ``frame_id -> entities``) and reports the metrics.
+``clear.py``; evaluated version: 1.3.0 for the validation runs of TA-151), which implements:
 
-Positions are in metres on the pitch. The similarity between a ground-truth and a
-predicted entity is ``max(0, 1 - d / max_distance_m)``, the distance analogue of IoU
-(boxes are also supported with ``similarity="iou"``). HOTA averages over similarity
-thresholds from 0.05 to 0.95; IDF1, IDSW and the other counts use one threshold,
-``id_similarity`` (0.5 by default, i.e. half of ``max_distance_m``).
+- HOTA: Luiten et al., "HOTA: A Higher Order Metric for Evaluating Multi-Object Tracking",
+  IJCV 129, 2021 (arXiv 2009.07736).
+- Identity metrics (IDF1, IDP, IDR): Ristani et al., "Performance Measures and a Data Set for
+  Multi-Target, Multi-Camera Tracking", ECCV 2016 workshops (arXiv 1609.01775).
+- CLEAR MOT (MOTA, MOTP, IDSW): Bernardin and Stiefelhagen, "Evaluating Multiple Object
+  Tracking Performance: The CLEAR MOT Metrics", EURASIP JIVP 2008; fragmentation as in the
+  MOTChallenge benchmark (Dendorfer et al., IJCV 2021).
+
+Only numpy is needed. The module does not touch the tracker: it reads a ground truth (see
+``docs/identity-evaluation.md``) and a ``tracking.json`` v1 (or any mapping
+``frame_id -> entities``) and reports the metrics.
+
+Positions are in metres on the pitch. The similarity between a ground-truth and a predicted
+entity is ``max(0, 1 - d / max_distance_m)`` (boxes are also supported with
+``similarity="iou"``). This is a linear kernel, not the Gaussian kernel of GS-HOTA. HOTA
+averages over similarity thresholds from 0.05 to 0.95; IDF1, IDSW and the other counts use one
+threshold, ``id_similarity`` (0.5 by default, i.e. half of ``max_distance_m``). ``MOTP`` is the
+mean similarity of the matched pairs (dimensionless, 1 is perfect), not a distance.
 
 Not in TrackEval, added here because IDSW does not count a predicted ID that moves to a
 different person: ``id_transfers`` (events), ``false_merge_ids`` (predicted IDs that
 covered two or more ground-truth identities) and ``extra_ids`` (ground-truth identities
 that were followed by more than one predicted ID).
+
+Results do not depend on the order of the entities in a frame: ties are broken by the sorted
+text of the identities (see ``docs/identity-evaluation.md``).
 """
 
 from __future__ import annotations
@@ -28,6 +40,7 @@ import math
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +49,8 @@ import numpy as np
 GT_FORMAT = "tatic-identity-gt"
 GT_VERSION = 1
 DEFAULT_ENTITY_TYPES = ("player", "referee")
+DEFAULT_STRATUM = "unspecified"
+ENTITY_STATES = ("visible", "occluded")
 HOTA_ALPHAS = np.arange(0.05, 0.99, 0.05)
 _EPS = float(np.finfo(float).eps)
 _BIG = 1e10
@@ -43,28 +58,93 @@ MAX_REPORTED_MERGES = 50
 DEFAULT_MAX_DISTANCE_M = 5.0
 DEFAULT_ID_SIMILARITY = 0.5
 DEFAULT_MIN_FRAMES = 5
+MIN_MAX_DISTANCE_M = 1e-3  # smaller radii are out of scope (sub-millimetre tolerance)
+MIN_ID_SIMILARITY = 1e-6  # smaller values are out of scope (they are below the epsilon slack)
 
 
 class IdentityMetricsError(ValueError):
     """Invalid ground truth, tracking or configuration."""
 
 
+def _number(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise IdentityMetricsError(f"{where} must be a finite number")
+    return float(value)
+
+
+def _frame_number(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise IdentityMetricsError(f"{where} must be an integer of 1 or more")
+    return value
+
+
+def _box(value: Any, where: str) -> tuple[float, float, float, float] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple) or len(value) != 4:
+        raise IdentityMetricsError(f"{where} must be [x1, y1, x2, y2]")
+    x1, y1, x2, y2 = (_number(item, where) for item in value)
+    if x2 <= x1 or y2 <= y1:
+        raise IdentityMetricsError(f"{where} must have x2 > x1 and y2 > y1")
+    return (x1, y1, x2, y2)
+
+
+def _identity_text(value: Any, where: str, kinds: dict[str, type] | None = None) -> str:
+    """An ID is a non-empty string or an integer. ``1`` and ``"1"`` must not both occur."""
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        raise IdentityMetricsError(f"{where} must be a non-empty string or an integer")
+    text = str(value)
+    if not text:
+        raise IdentityMetricsError(f"{where} must not be empty")
+    if kinds is not None:
+        known = kinds.setdefault(text, type(value))
+        if known is not type(value):
+            raise IdentityMetricsError(
+                f"{where}: {value!r} collides with the {known.__name__} form of the same ID"
+            )
+    return text
+
+
 @dataclass(frozen=True, slots=True)
 class Point:
-    """One entity in one frame: an ID, a pitch position in metres and optionally a box."""
+    """One entity in one frame: an ID, a pitch position in metres and optionally a box.
+
+    ``state`` is ``"visible"`` or ``"occluded"``. An occluded ground-truth entity is not scored
+    (it is not a missed detection) and a prediction that matches it is ignored, not a false
+    positive. ``x`` and ``y`` may be NaN only when a box is given (box-only, ``iou`` mode).
+    """
 
     identity: str
     x: float
     y: float
     box: tuple[float, float, float, float] | None = None
+    state: str = "visible"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.identity, str) or not self.identity:
+            raise IdentityMetricsError("identity must be a non-empty string")
+        if self.state not in ENTITY_STATES:
+            raise IdentityMetricsError(f"state must be one of {ENTITY_STATES}")
+        for name, value in (("x", self.x), ("y", self.y)):
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise IdentityMetricsError(f"{name} must be a number")
+        finite = math.isfinite(self.x) and math.isfinite(self.y)
+        box_only = math.isnan(self.x) and math.isnan(self.y) and self.box is not None
+        if not (finite or box_only):
+            raise IdentityMetricsError("x and y must be finite (NaN only with a box)")
+        if self.box is not None:
+            _box(self.box, "box")
 
 
 @dataclass(frozen=True, slots=True)
 class Segment:
+    """An annotated stretch: every frame from ``start_frame`` to ``end_frame`` is annotated."""
+
     segment_id: str
     start_frame: int
     end_frame: int
     frames: dict[int, list[Point]]
+    stratum: str = DEFAULT_STRATUM
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,16 +155,18 @@ class GroundTruth:
 
 @dataclass(frozen=True, slots=True)
 class MetricsConfig:
-    max_distance_m: float = 5.0
-    id_similarity: float = 0.5
-    min_frames: int = 5
+    max_distance_m: float = DEFAULT_MAX_DISTANCE_M
+    id_similarity: float = DEFAULT_ID_SIMILARITY
+    min_frames: int = DEFAULT_MIN_FRAMES
     similarity: str = "distance"
 
     def __post_init__(self) -> None:
-        if not (math.isfinite(self.max_distance_m) and self.max_distance_m > 0):
-            raise IdentityMetricsError("max_distance_m must be a positive number")
-        if not 0 < self.id_similarity <= 1:
-            raise IdentityMetricsError("id_similarity must be in (0, 1]")
+        if not (math.isfinite(self.max_distance_m) and self.max_distance_m >= MIN_MAX_DISTANCE_M):
+            raise IdentityMetricsError(f"max_distance_m must be a number >= {MIN_MAX_DISTANCE_M}")
+        if not MIN_ID_SIMILARITY <= self.id_similarity <= 1:
+            raise IdentityMetricsError(f"id_similarity must be in [{MIN_ID_SIMILARITY}, 1]")
+        if isinstance(self.min_frames, bool) or not isinstance(self.min_frames, int):
+            raise IdentityMetricsError("min_frames must be an integer")
         if self.min_frames < 1:
             raise IdentityMetricsError("min_frames must be at least 1")
         if self.similarity not in ("distance", "iou"):
@@ -164,33 +246,37 @@ def linear_sum_assignment(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 # ---------------------------------------------------------------------------
 
 
-def _number(value: Any, where: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
-        raise IdentityMetricsError(f"{where} must be a finite number")
-    return float(value)
-
-
-def _frame_id(value: Any, where: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise IdentityMetricsError(f"{where} must be an integer")
+def _mapping(value: Any, where: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise IdentityMetricsError(f"{where} must be an object")
     return value
 
 
-def _box(value: Any, where: str) -> tuple[float, float, float, float] | None:
+def _list(value: Any, where: str) -> list[Any]:
     if value is None:
-        return None
-    if not isinstance(value, list | tuple) or len(value) != 4:
-        raise IdentityMetricsError(f"{where} must be [x1, y1, x2, y2]")
-    x1, y1, x2, y2 = (_number(item, where) for item in value)
-    if x2 <= x1 or y2 <= y1:
-        raise IdentityMetricsError(f"{where} must have x2 > x1 and y2 > y1")
-    return (x1, y1, x2, y2)
+        return []
+    if not isinstance(value, list):
+        raise IdentityMetricsError(f"{where} must be a list")
+    return value
+
+
+def _position(entity: Mapping[str, Any], box: Any, where: str) -> tuple[float, float]:
+    has_xy = "x" in entity and "y" in entity
+    if not has_xy and box is None:
+        raise IdentityMetricsError(f"{where} needs x and y (metres) or a box")
+    if not has_xy:
+        return math.nan, math.nan
+    return _number(entity["x"], f"{where}.x"), _number(entity["y"], f"{where}.y")
 
 
 def parse_ground_truth(payload: Mapping[str, Any]) -> GroundTruth:
-    """Validate a ground-truth document (format in ``docs/identity-evaluation.md``)."""
-    if not isinstance(payload, Mapping):
-        raise IdentityMetricsError("ground truth must be a JSON object")
+    """Validate a ground-truth document (format in ``docs/identity-evaluation.md``).
+
+    Coverage is explicit: a segment annotates every frame from ``start_frame`` to ``end_frame``,
+    so ``frames`` must list each of them (an empty ``entities`` list means nobody is on the
+    pitch). Frames outside the segments are not evaluated. Segments must not overlap.
+    """
+    payload = _mapping(payload, "ground truth")
     if payload.get("format") != GT_FORMAT:
         raise IdentityMetricsError(f"format must be {GT_FORMAT!r}")
     if payload.get("version") != GT_VERSION:
@@ -200,50 +286,60 @@ def parse_ground_truth(payload: Mapping[str, Any]) -> GroundTruth:
         raise IdentityMetricsError("segments must be a non-empty list")
     segments: list[Segment] = []
     seen_names: set[str] = set()
+    kinds: dict[str, type] = {}
     for index, raw in enumerate(raw_segments):
         where = f"segments[{index}]"
-        if not isinstance(raw, Mapping):
-            raise IdentityMetricsError(f"{where} must be an object")
+        raw = _mapping(raw, where)
         name = raw.get("segment_id")
         if not isinstance(name, str) or not name or name in seen_names:
             raise IdentityMetricsError(f"{where}.segment_id must be a unique non-empty string")
         seen_names.add(name)
-        start = _frame_id(raw.get("start_frame"), f"{where}.start_frame")
-        end = _frame_id(raw.get("end_frame"), f"{where}.end_frame")
+        start = _frame_number(raw.get("start_frame"), f"{where}.start_frame")
+        end = _frame_number(raw.get("end_frame"), f"{where}.end_frame")
         if end < start:
             raise IdentityMetricsError(f"{where}: end_frame is before start_frame")
+        stratum = raw.get("stratum", DEFAULT_STRATUM)
+        if not isinstance(stratum, str) or not stratum:
+            raise IdentityMetricsError(f"{where}.stratum must be a non-empty string")
         frames: dict[int, list[Point]] = {}
-        for k, frame in enumerate(raw.get("frames") or []):
+        for k, frame in enumerate(_list(raw.get("frames"), f"{where}.frames")):
             fwhere = f"{where}.frames[{k}]"
-            if not isinstance(frame, Mapping):
-                raise IdentityMetricsError(f"{fwhere} must be an object")
-            frame_id = _frame_id(frame.get("frame_id"), f"{fwhere}.frame_id")
+            frame = _mapping(frame, fwhere)
+            frame_id = _frame_number(frame.get("frame_id"), f"{fwhere}.frame_id")
             if not start <= frame_id <= end:
                 raise IdentityMetricsError(f"{fwhere}: frame {frame_id} is outside the segment")
             if frame_id in frames:
                 raise IdentityMetricsError(f"{fwhere}: duplicate frame {frame_id}")
             points: list[Point] = []
             ids: set[str] = set()
-            for e, entity in enumerate(frame.get("entities") or []):
+            for e, entity in enumerate(_list(frame.get("entities"), f"{fwhere}.entities")):
                 ewhere = f"{fwhere}.entities[{e}]"
-                if not isinstance(entity, Mapping):
-                    raise IdentityMetricsError(f"{ewhere} must be an object")
-                gt_id = entity.get("gt_id")
-                if isinstance(gt_id, bool) or not isinstance(gt_id, str | int) or gt_id == "":
-                    raise IdentityMetricsError(f"{ewhere}.gt_id must be a non-empty string or int")
-                gt_id = str(gt_id)
+                entity = _mapping(entity, ewhere)
+                gt_id = _identity_text(entity.get("gt_id"), f"{ewhere}.gt_id", kinds)
                 if gt_id in ids:
                     raise IdentityMetricsError(f"{ewhere}: gt_id {gt_id!r} repeated in the frame")
                 ids.add(gt_id)
+                state = entity.get("state", "visible")
+                if state not in ENTITY_STATES:
+                    raise IdentityMetricsError(f"{ewhere}.state must be one of {ENTITY_STATES}")
                 box = _box(entity.get("box"), f"{ewhere}.box")
-                has_xy = "x" in entity and "y" in entity
-                if not has_xy and box is None:
-                    raise IdentityMetricsError(f"{ewhere} needs x and y (metres) or a box")
-                x = _number(entity["x"], f"{ewhere}.x") if has_xy else math.nan
-                y = _number(entity["y"], f"{ewhere}.y") if has_xy else math.nan
-                points.append(Point(gt_id, x, y, box))
+                x, y = _position(entity, box, ewhere)
+                points.append(Point(gt_id, x, y, box, state))
             frames[frame_id] = points
-        segments.append(Segment(name, start, end, frames))
+        missing = [f for f in range(start, end + 1) if f not in frames]
+        if missing:
+            raise IdentityMetricsError(
+                f"{where}: {len(missing)} frame(s) of the segment are not annotated "
+                f"(first: {missing[0]}); list every frame from {start} to {end}"
+            )
+        segments.append(Segment(name, start, end, frames, stratum))
+    ordered = sorted(segments, key=lambda s: s.start_frame)
+    for before, after in pairwise(ordered):
+        if after.start_frame <= before.end_frame:
+            raise IdentityMetricsError(
+                f"segments {before.segment_id!r} and {after.segment_id!r} overlap "
+                f"({after.start_frame} <= {before.end_frame})"
+            )
     clip = payload.get("clip")
     return GroundTruth(segments, dict(clip) if isinstance(clip, Mapping) else {})
 
@@ -258,28 +354,29 @@ def tracking_from_payload(
 ) -> dict[int, list[Point]]:
     """Read a ``tracking.json`` v1 payload: ``frames[].entities[]`` with id, type, x, y."""
     types = frozenset(entity_types)
-    frames = payload.get("frames") if isinstance(payload, Mapping) else None
+    frames = _mapping(payload, "tracking").get("frames")
     if not isinstance(frames, list):
         raise IdentityMetricsError("tracking must have a 'frames' list")
     result: dict[int, list[Point]] = {}
+    kinds: dict[str, type] = {}
     for k, frame in enumerate(frames):
-        frame_id = _frame_id(frame.get("frame_id"), f"frames[{k}].frame_id")
+        frame = _mapping(frame, f"frames[{k}]")
+        frame_id = _frame_number(frame.get("frame_id"), f"frames[{k}].frame_id")
         if frame_id in result:
             raise IdentityMetricsError(f"frames[{k}]: duplicate frame {frame_id}")
         points: list[Point] = []
         ids: set[str] = set()
-        for e, entity in enumerate(frame.get("entities") or []):
+        for e, entity in enumerate(_list(frame.get("entities"), f"frames[{k}].entities")):
+            where = f"frames[{k}].entities[{e}]"
+            entity = _mapping(entity, where)
             if entity.get("type") not in types:
                 continue
-            identity = str(entity.get("id"))
+            identity = _identity_text(entity.get("id"), f"{where}.id", kinds)
             if identity in ids:
-                raise IdentityMetricsError(
-                    f"frames[{k}].entities[{e}]: id {identity} repeated in frame {frame_id}"
-                )
+                raise IdentityMetricsError(f"{where}: id {identity} repeated in frame {frame_id}")
             ids.add(identity)
-            box = _box(entity.get("box"), f"frames[{k}].entities[{e}].box")
-            x = _number(entity.get("x"), f"frames[{k}].entities[{e}].x")
-            y = _number(entity.get("y"), f"frames[{k}].entities[{e}].y")
+            box = _box(entity.get("box"), f"{where}.box")
+            x, y = _position(entity, box, where)
             points.append(Point(identity, x, y, box))
         result[frame_id] = points
     return result
@@ -295,14 +392,26 @@ def load_tracking(
 def tracking_from_entities(frames: Mapping[int, Iterable[Any]]) -> dict[int, list[Point]]:
     """Adapter for tracker output: objects with ``tracker_id``, ``x_metres`` and ``y_metres``
     (``EntityObservation`` in ``exporter.py``), grouped by frame."""
-    return {
-        frame_id: [Point(str(e.tracker_id), float(e.x_metres), float(e.y_metres)) for e in items]
-        for frame_id, items in frames.items()
-    }
+    kinds: dict[str, type] = {}
+    result: dict[int, list[Point]] = {}
+    for frame_id, items in frames.items():
+        _frame_number(frame_id, "frame id")
+        points = [
+            Point(
+                _identity_text(e.tracker_id, "tracker_id", kinds),
+                _number(e.x_metres, "x_metres"),
+                _number(e.y_metres, "y_metres"),
+            )
+            for e in items
+        ]
+        if len({p.identity for p in points}) != len(points):
+            raise IdentityMetricsError(f"frame {frame_id}: tracker_id repeated in the frame")
+        result[frame_id] = points
+    return result
 
 
 # ---------------------------------------------------------------------------
-# Per-sequence metrics
+# Per-sequence preparation
 # ---------------------------------------------------------------------------
 
 
@@ -322,11 +431,12 @@ def _similarity(gt: Sequence[Point], pred: Sequence[Point], cfg: MetricsConfig) 
         area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
         area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
         return inter / (area_a[:, None] + area_b[None, :] - inter)
-    if any(math.isnan(p.x) for p in gt):
+    if any(math.isnan(p.x) for p in (*gt, *pred)):
         raise IdentityMetricsError("similarity='distance' needs x and y on every entity")
     ga = np.array([(p.x, p.y) for p in gt], dtype=float)
     pb = np.array([(p.x, p.y) for p in pred], dtype=float)
-    dist = np.linalg.norm(ga[:, None, :] - pb[None, :, :], axis=2)
+    delta = ga[:, None, :] - pb[None, :, :]
+    dist = np.hypot(delta[..., 0], delta[..., 1])
     return np.clip(1.0 - dist / cfg.max_distance_m, 0.0, 1.0)
 
 
@@ -339,6 +449,50 @@ class _Sequence:
     tracker_names: list[str]
     num_gt_dets: int
     num_tracker_dets: int
+    ignored_tracker_dets: int = 0
+
+
+def _ignore_occluded(
+    gt: list[Point], pred: list[Point], cfg: MetricsConfig
+) -> tuple[list[Point], list[Point]]:
+    """Drop occluded ground truth and the predictions that match it (TrackEval's distractors).
+
+    A prediction is ignored when the best one-to-one matching of predictions to all ground-truth
+    entities (visible and occluded, similarity at least ``id_similarity``) pairs it with an
+    occluded entity. Predictions that fit a visible person better stay scored.
+    """
+    if not any(p.state == "occluded" for p in gt):
+        return gt, pred
+    if pred:
+        sim = _similarity(gt, pred, cfg)
+        score = np.where(sim >= cfg.id_similarity - _EPS, sim, 0.0)
+        rows, cols = linear_sum_assignment(-score)
+        drop = {
+            int(c)
+            for r, c in zip(rows, cols, strict=True)
+            if score[r, c] > _EPS and gt[r].state == "occluded"
+        }
+        pred = [p for i, p in enumerate(pred) if i not in drop]
+    return [p for p in gt if p.state == "visible"], pred
+
+
+def _unique_sorted(points: Iterable[Point], where: str) -> list[Point]:
+    ordered = sorted(points, key=lambda p: p.identity)
+    for first, second in pairwise(ordered):
+        if first.identity == second.identity:
+            raise IdentityMetricsError(f"{where}: ID {first.identity!r} repeated in the frame")
+    return ordered
+
+
+def _check_frame_ids(frame_ids: Sequence[int]) -> list[int]:
+    ids = list(frame_ids)
+    for before, after in pairwise(ids):
+        if after <= before:
+            raise IdentityMetricsError("frame_ids must be strictly increasing (no repeats)")
+    for value in ids:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise IdentityMetricsError("frame_ids must be integers")
+    return ids
 
 
 def _build_sequence(
@@ -347,21 +501,28 @@ def _build_sequence(
     tracking: Mapping[int, Sequence[Point]],
     cfg: MetricsConfig,
 ) -> _Sequence:
-    gt_index: dict[str, int] = {}
-    tr_index: dict[str, int] = {}
-    seq = _Sequence([], [], [], [], [], 0, 0)
-    for frame_id in frame_ids:
-        gt = gt_frames.get(frame_id, [])
-        pred = tracking.get(frame_id, [])
-        g = np.array([gt_index.setdefault(p.identity, len(gt_index)) for p in gt], dtype=int)
-        t = np.array([tr_index.setdefault(p.identity, len(tr_index)) for p in pred], dtype=int)
-        seq.gt_ids.append(g)
-        seq.tracker_ids.append(t)
+    ids = _check_frame_ids(frame_ids)
+    prepared: list[tuple[list[Point], list[Point]]] = []
+    ignored = 0
+    for frame_id in ids:
+        gt = _unique_sorted(gt_frames.get(frame_id, []), f"ground truth, frame {frame_id}")
+        pred = _unique_sorted(tracking.get(frame_id, []), f"tracking, frame {frame_id}")
+        before = len(pred)
+        gt, pred = _ignore_occluded(gt, pred, cfg)
+        ignored += before - len(pred)
+        prepared.append((gt, pred))
+    # Indices follow the sorted identities, so ties never depend on the order of appearance.
+    gt_names = sorted({p.identity for gt, _ in prepared for p in gt})
+    tr_names = sorted({p.identity for _, pred in prepared for p in pred})
+    gt_index = {name: i for i, name in enumerate(gt_names)}
+    tr_index = {name: i for i, name in enumerate(tr_names)}
+    seq = _Sequence([], [], [], gt_names, tr_names, 0, 0, ignored)
+    for gt, pred in prepared:
+        seq.gt_ids.append(np.array([gt_index[p.identity] for p in gt], dtype=int))
+        seq.tracker_ids.append(np.array([tr_index[p.identity] for p in pred], dtype=int))
         seq.similarity.append(_similarity(gt, pred, cfg))
         seq.num_gt_dets += len(gt)
         seq.num_tracker_dets += len(pred)
-    seq.gt_names = list(gt_index)
-    seq.tracker_names = list(tr_index)
     return seq
 
 
@@ -477,6 +638,16 @@ def _identity(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
 
 
 def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
+    """CLEAR counts plus the ID transfers of this module.
+
+    Matching and IDSW follow TrackEval: the preference for keeping the previous frame's pairs
+    (the 1000 bonus) survives frames in which one side is empty, and the last tracker ID of each
+    person is remembered for any time. ``Frag`` is local (see ``docs/identity-evaluation.md``):
+    it counts a person who, after having been matched, was annotated but not matched in at least
+    one frame and then matched again, whatever the cause of the loss (also frames with no
+    prediction at all). Absence from the annotation does not count. TrackEval counts both
+    differently when there are such gaps.
+    """
     ng, nt = len(seq.gt_names), len(seq.tracker_names)
     res: dict[str, Any] = {
         "CLR_TP": 0,
@@ -494,20 +665,17 @@ def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
         return {**res, "_pair_frames": pair_frames}
 
     prev_tracker = np.full(ng, -1)  # last tracker ID of each GT identity, any time ago
-    prev_step_tracker = np.full(ng, -1)  # tracker ID in the previous timestep
+    prev_step_tracker = np.full(ng, -1)  # tracker ID at the last timestep with both sides
     tracker_last_gt = np.full(nt, -1)  # last GT identity of each tracker ID
-    present_before = np.zeros(ng, dtype=bool)  # GT identities present in the previous timestep
+    ever = np.zeros(ng, dtype=bool)  # matched at least once
+    lost = np.zeros(ng, dtype=bool)  # matched before, then annotated but unmatched
     for g_ids, t_ids, sim in zip(seq.gt_ids, seq.tracker_ids, seq.similarity, strict=True):
         if len(g_ids) == 0:
             res["CLR_FP"] += len(t_ids)
-            prev_step_tracker[:] = -1
-            present_before[:] = False
             continue
         if len(t_ids) == 0:
             res["CLR_FN"] += len(g_ids)
-            prev_step_tracker[:] = -1
-            present_before[:] = False
-            present_before[g_ids] = True
+            lost[g_ids[ever[g_ids]]] = True
             continue
         continuing = t_ids[None, :] == prev_step_tracker[g_ids[:, None]]
         score = 1000.0 * continuing + sim
@@ -524,11 +692,11 @@ def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
         tracker_last_gt[m_tr] = m_gt
         pair_frames[m_gt, m_tr] += 1
 
-        # An interruption: tracked before, present but not matched in the previous timestep.
-        resumed = (prev_step_tracker[m_gt] < 0) & (previous >= 0) & present_before[m_gt]
-        res["Frag"] += int(np.sum(resumed))
-        present_before[:] = False
-        present_before[g_ids] = True
+        res["Frag"] += int(np.sum(lost[m_gt]))
+        lost[m_gt] = False
+        unmatched = np.setdiff1d(g_ids, m_gt)
+        lost[unmatched[ever[unmatched]]] = True
+        ever[m_gt] = True
         prev_tracker[m_gt] = m_tr
         prev_step_tracker[:] = -1
         prev_step_tracker[m_gt] = m_tr
@@ -574,6 +742,7 @@ def evaluate_sequence(
         "tracker_detections": seq.num_tracker_dets,
         "gt_ids": len(seq.gt_names),
         "tracker_ids": len(seq.tracker_names),
+        "ignored_tracker_detections": seq.ignored_tracker_dets,
         "_hota": hota,
         "_identity": ident,
         "_clear": clear,
@@ -672,12 +841,13 @@ def _evaluate_segments(
 def tracking_from_ground_truth(ground_truth: GroundTruth) -> dict[int, list[Point]]:
     """Read a ground truth as if it were a tracking: used to compare two annotators.
 
-    Segments never share frames, so their frames can be merged into one mapping.
+    Segments never share frames (the parser rejects overlaps), so their frames can be merged.
+    Occluded entities are left out, as they are not scored.
     """
     frames: dict[int, list[Point]] = {}
     for segment in ground_truth.segments:
         for frame_id, points in segment.frames.items():
-            frames.setdefault(frame_id, []).extend(points)
+            frames.setdefault(frame_id, []).extend(p for p in points if p.state == "visible")
     return frames
 
 
@@ -690,6 +860,76 @@ _BOOTSTRAP_FIELDS = {
     "id_transfers": lambda r: r["CLEAR"]["id_transfers"],
     "false_merge_ids": lambda r: r["CLEAR"]["false_merge_ids"],
 }
+SMALL_SAMPLE_SEGMENTS = 5
+
+
+def percentile_interval(values: Sequence[float], level: float) -> list[float]:
+    """Percentile interval at ``level`` (linear interpolation, numpy's default)."""
+    low, high = (1 - level) / 2 * 100, (1 + level) / 2 * 100
+    return [float(np.percentile(values, low)), float(np.percentile(values, high))]
+
+
+def _stratum_positions(ground_truth: GroundTruth) -> dict[str, list[int]]:
+    positions: dict[str, list[int]] = {}
+    for index, segment in enumerate(ground_truth.segments):
+        positions.setdefault(segment.stratum, []).append(index)
+    return dict(sorted(positions.items()))
+
+
+def _bootstrap_warnings(n: int) -> list[str]:
+    if n == 1:
+        return [
+            "one segment: every resample is the same segment, so the interval has zero width "
+            "and says nothing about uncertainty"
+        ]
+    if n < SMALL_SAMPLE_SEGMENTS:
+        return [
+            f"only {n} segments: the interval is descriptive; it does not have 95% coverage and "
+            "the number of distinct resamples is small"
+        ]
+    return []
+
+
+def _bootstrap(
+    ground_truth: GroundTruth,
+    trackings: Sequence[Mapping[int, Sequence[Point]]],
+    config: MetricsConfig | None,
+    samples: int,
+    seed: int,
+    level: float,
+) -> dict[str, Any]:
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 1:
+        raise IdentityMetricsError("samples must be an integer >= 1")
+    if not 0 < level < 1:
+        raise IdentityMetricsError("level must be in (0, 1)")
+    cfg = config or MetricsConfig()
+    parts = [_evaluate_segments(ground_truth, tracking, cfg) for tracking in trackings]
+    strata: dict[str, Any] = {}
+    for number, (name, positions) in enumerate(_stratum_positions(ground_truth).items()):
+        n = len(positions)
+        rng = np.random.default_rng([seed, number])
+        draws: dict[str, list[float]] = {key: [] for key in _BOOTSTRAP_FIELDS}
+        for _ in range(samples):
+            picked = [positions[i] for i in rng.integers(0, n, n)]
+            reports = [_report([p[i] for i in picked]) for p in parts]
+            for key, getter in _BOOTSTRAP_FIELDS.items():
+                value = float(getter(reports[0]))
+                if len(reports) == 2:
+                    value -= float(getter(reports[1]))
+                draws[key].append(value)
+        strata[name] = {
+            "segments": n,
+            "distinct_resamples": math.comb(2 * n - 1, n),
+            "warnings": _bootstrap_warnings(n),
+            "intervals": {key: percentile_interval(v, level) for key, v in draws.items()},
+        }
+    return {
+        "method": "percentile bootstrap over segments, within each stratum (descriptive)",
+        "samples": samples,
+        "seed": seed,
+        "level": level,
+        "strata": strata,
+    }
 
 
 def bootstrap_intervals(
@@ -701,31 +941,34 @@ def bootstrap_intervals(
     seed: int = 0,
     level: float = 0.95,
 ) -> dict[str, Any]:
-    """Percentile bootstrap over segments (the unit of independence), pooled like ``evaluate``.
+    """Percentile bootstrap over segments, separately for each stratum.
 
-    With a handful of segments the interval is wide, and that is the point: it tells how much
-    of a difference between two trackers could come from the choice of segments.
+    Segments are resampled with replacement and the pooled metrics are recomputed from their
+    sufficient statistics. The unit is the segment (frames inside it are strongly correlated).
+    This describes how much the numbers move with the choice of segments; it is **not** a
+    confidence interval with guaranteed coverage. With one segment the interval has zero width,
+    and with a few segments only ``C(2n-1, n)`` distinct resamples exist (``distinct_resamples``);
+    ``warnings`` says so. Strata are never pooled.
     """
-    if samples < 1 or not 0 < level < 1:
-        raise IdentityMetricsError("samples must be >= 1 and level in (0, 1)")
-    parts = _evaluate_segments(ground_truth, tracking, config or MetricsConfig())
-    rng = np.random.default_rng(seed)
-    draws: dict[str, list[float]] = {name: [] for name in _BOOTSTRAP_FIELDS}
-    for _ in range(samples):
-        picked = rng.integers(0, len(parts), len(parts))
-        report = _report([parts[i] for i in picked])
-        for name, getter in _BOOTSTRAP_FIELDS.items():
-            draws[name].append(float(getter(report)))
-    low, high = (1 - level) / 2 * 100, (1 + level) / 2 * 100
-    return {
-        "samples": samples,
-        "segments": len(parts),
-        "level": level,
-        "intervals": {
-            name: [float(np.percentile(v, low)), float(np.percentile(v, high))]
-            for name, v in draws.items()
-        },
-    }
+    return _bootstrap(ground_truth, [tracking], config, samples, seed, level)
+
+
+def bootstrap_difference(
+    ground_truth: GroundTruth,
+    tracking_a: Mapping[int, Sequence[Point]],
+    tracking_b: Mapping[int, Sequence[Point]],
+    config: MetricsConfig | None = None,
+    *,
+    samples: int = 1000,
+    seed: int = 0,
+    level: float = 0.95,
+) -> dict[str, Any]:
+    """Paired bootstrap of ``metric(tracking_a) - metric(tracking_b)`` on the same segments.
+
+    Both trackings use the same resampled segments in every draw. Same caveats as
+    ``bootstrap_intervals``.
+    """
+    return _bootstrap(ground_truth, [tracking_a, tracking_b], config, samples, seed, level)
 
 
 def evaluate(
@@ -733,12 +976,13 @@ def evaluate(
     tracking: Mapping[int, Sequence[Point]],
     config: MetricsConfig | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a tracking against a ground truth, per segment and pooled for the clip.
+    """Evaluate a tracking against a ground truth: per segment, per stratum and pooled.
 
     Every segment is a TrackEval "sequence": its ground-truth identities are local to it, and
-    only its frames are scored (tracker output elsewhere is ignored). The clip numbers pool
-    the segments the way TrackEval combines sequences (sums of counts, detections-weighted
-    association scores).
+    only its frames are scored (tracker output elsewhere is ignored). ``strata`` pools the
+    segments of each stratum the way TrackEval combines sequences (sums of counts, detections-
+    weighted association scores). ``clip`` pools everything and is only meaningful when there is a
+    single stratum (``strata_mixed`` is true otherwise): do not use it as a headline number.
     """
     cfg = config or MetricsConfig()
     parts = _evaluate_segments(ground_truth, tracking, cfg)
@@ -746,10 +990,22 @@ def evaluate(
     for seg, part in zip(ground_truth.segments, parts, strict=True):
         report = _report([part])
         report["segment_id"] = seg.segment_id
+        report["stratum"] = seg.stratum
         report["start_frame"] = seg.start_frame
         report["end_frame"] = seg.end_frame
+        report["ignored_tracker_detections"] = part["ignored_tracker_detections"]
         report["false_merges"] = part["_errors"]["false_merges"]
         segments.append(report)
+    strata: dict[str, Any] = {}
+    for name, positions in _stratum_positions(ground_truth).items():
+        report = _report([parts[i] for i in positions])
+        report["segment_ids"] = [ground_truth.segments[i].segment_id for i in positions]
+        report["false_merges"] = [
+            {"segment_id": segments[i]["segment_id"], **m}
+            for i in positions
+            for m in segments[i]["false_merges"]
+        ][:MAX_REPORTED_MERGES]
+        strata[name] = report
     clip = _report(parts)
     clip["false_merges"] = [
         {"segment_id": s["segment_id"], **m} for s in segments for m in s["false_merges"]
@@ -762,30 +1018,40 @@ def evaluate(
             "min_frames": cfg.min_frames,
             "similarity": cfg.similarity,
         },
+        "strata_mixed": len(strata) > 1,
         "clip": clip,
+        "strata": strata,
         "segments": segments,
     }
 
 
+def _summary_block(label: str, report: Mapping[str, Any]) -> list[str]:
+    h, i, c = report["HOTA"], report["Identity"], report["CLEAR"]
+    return [
+        f"[{label}] frames {report['frames']}  gt detections {report['gt_detections']}  "
+        f"tracker detections {report['tracker_detections']}",
+        f"HOTA {h['HOTA']:.4f}  DetA {h['DetA']:.4f}  AssA {h['AssA']:.4f}  LocA {h['LocA']:.4f}",
+        f"IDF1 {i['IDF1']:.4f}  IDP {i['IDP']:.4f}  IDR {i['IDR']:.4f}",
+        f"IDSW {c['IDSW']}  Frag {c['Frag']}  ID transfers {c['id_transfers']}  "
+        f"false-merge IDs {c['false_merge_ids']}  extra IDs {c['extra_ids']}  "
+        f"MOTA {c['MOTA']:.4f}",
+    ]
+
+
 def format_summary(result: Mapping[str, Any]) -> str:
-    clip = result["clip"]
-    h, i, c = clip["HOTA"], clip["Identity"], clip["CLEAR"]
-    return "\n".join(
-        [
-            f"frames {clip['frames']}  gt detections {clip['gt_detections']}  "
-            f"tracker detections {clip['tracker_detections']}",
-            f"HOTA {h['HOTA']:.4f}  DetA {h['DetA']:.4f}  AssA {h['AssA']:.4f}  "
-            f"LocA {h['LocA']:.4f}",
-            f"IDF1 {i['IDF1']:.4f}  IDP {i['IDP']:.4f}  IDR {i['IDR']:.4f}",
-            f"IDSW {c['IDSW']}  Frag {c['Frag']}  ID transfers {c['id_transfers']}  "
-            f"false-merge IDs {c['false_merge_ids']}  extra IDs {c['extra_ids']}  "
-            f"MOTA {c['MOTA']:.4f}",
-        ]
-        + [
-            f"95% interval {name}: {low:.4f} to {high:.4f}"
-            for name, (low, high) in result.get("bootstrap", {}).get("intervals", {}).items()
-        ]
-    )
+    """One block per stratum (strata are never pooled in the summary)."""
+    lines: list[str] = []
+    for name, report in result["strata"].items():
+        lines += _summary_block(f"stratum {name}: {len(report['segment_ids'])} segments", report)
+        interval = result.get("bootstrap", {}).get("strata", {}).get(name)
+        if interval:
+            lines += [f"  warning: {w}" for w in interval["warnings"]]
+            lines += [
+                f"  {int(result['bootstrap']['level'] * 100)}% bootstrap {key}: "
+                f"{low:.4f} to {high:.4f}"
+                for key, (low, high) in interval["intervals"].items()
+            ]
+    return "\n".join(lines)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -795,14 +1061,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output", type=Path, help="Write the full report as JSON")
     parser.add_argument("--max-distance-m", type=float, default=DEFAULT_MAX_DISTANCE_M)
     parser.add_argument("--id-similarity", type=float, default=DEFAULT_ID_SIMILARITY)
+    parser.add_argument("--min-frames", type=int, default=DEFAULT_MIN_FRAMES)
+    parser.add_argument("--similarity", choices=("distance", "iou"), default="distance")
     parser.add_argument(
         "--bootstrap",
         type=int,
         default=0,
         metavar="N",
-        help="Add 95%% intervals from N bootstrap resamples of the segments",
+        help="Add descriptive 95%% bootstrap intervals (N resamples) per stratum",
     )
-    parser.add_argument("--min-frames", type=int, default=DEFAULT_MIN_FRAMES)
+    parser.add_argument("--seed", type=int, default=0, help="Bootstrap seed (default: 0)")
     parser.add_argument(
         "--entity-types",
         nargs="+",
@@ -815,15 +1083,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        config = MetricsConfig(args.max_distance_m, args.id_similarity, args.min_frames)
+        config = MetricsConfig(
+            args.max_distance_m, args.id_similarity, args.min_frames, args.similarity
+        )
         ground_truth = load_ground_truth(args.gt)
         tracking = load_tracking(args.tracking, args.entity_types)
         result = evaluate(ground_truth, tracking, config)
         if args.bootstrap:
             result["bootstrap"] = bootstrap_intervals(
-                ground_truth, tracking, config, samples=args.bootstrap
+                ground_truth, tracking, config, samples=args.bootstrap, seed=args.seed
             )
-    except (OSError, json.JSONDecodeError, IdentityMetricsError) as error:
+    except (OSError, ValueError, TypeError) as error:  # ValueError includes JSON errors
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
     print(format_summary(result))

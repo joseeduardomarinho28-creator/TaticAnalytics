@@ -129,6 +129,10 @@ class MetricsTest(unittest.TestCase):
         self.assertAlmostEqual(clip["Identity"]["IDF1"], 0.75)
         self.assertAlmostEqual(clip["HOTA"]["DetA"], 1.0)
         self.assertAlmostEqual(clip["HOTA"]["AssA"], 0.75)
+        # AssRe divides by the ground-truth length, AssPr by the predicted ID length:
+        # (50 * 0.5 + 50 * 0.5 + 100) / 200 and (50 * 1 + 50 * 1 + 100) / 200.
+        self.assertAlmostEqual(clip["HOTA"]["AssRe"], 0.75)
+        self.assertAlmostEqual(clip["HOTA"]["AssPr"], 1.0)
         self.assertAlmostEqual(clip["HOTA"]["HOTA"], 0.75**0.5)
 
     def test_gap_counts_fragmentation_not_id_switch(self):
@@ -186,12 +190,17 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(counts["false_merge_ids"], 1)
         self.assertGreaterEqual(counts["id_transfers"], 90)
 
-    def test_min_frames_ignores_short_mismatches(self):
-        a = follow("A", {f: 1 for f in range(1, 98)})
-        b = follow("B", {f: 2 for f in range(1, 101)})
-        c = follow("A", {f: 2 for f in range(98, 101)})  # ID 2 touches A for 3 frames only
-        counts = run("AB", [a, b, c], min_frames=5)["clip"]["CLEAR"]
-        self.assertEqual(counts["false_merge_ids"], 0)
+    def test_min_frames_threshold_is_inclusive(self):
+        # ID 2 follows B in frames 1-95 and A in the last frames; B continues as ID 3.
+        def case(frames_on_a):
+            first = 101 - frames_on_a
+            a = follow("A", {f: 1 if f < first else 2 for f in range(1, 101)})
+            b = follow("B", {f: 2 if f < first else 3 for f in range(1, 101)})
+            return run("AB", [a, b], min_frames=5)["clip"]["CLEAR"]
+
+        self.assertEqual(case(4)["false_merge_ids"], 0)
+        self.assertEqual(case(5)["false_merge_ids"], 1)  # exactly min_frames counts
+        self.assertEqual(case(5)["extra_ids"], 2)
 
     def test_false_positives_and_misses(self):
         # 20 frames of a spurious track and 10 frames where B is lost.
@@ -281,20 +290,83 @@ def math_nan():
 
 
 class UncertaintyTest(unittest.TestCase):
-    def test_bootstrap_intervals_contain_the_estimate_and_are_reproducible(self):
-        segments = [gt_segment("A", 40, start=1 + 100 * k, segment_id=f"s{k}") for k in range(4)]
-        ids = {f: (1 if k % 2 else 2) for k in range(4) for f in range(1 + 100 * k, 41 + 100 * k)}
-        pred = tracking(follow("A", ids))
-        truth = GroundTruth(segments)
-        first = im.bootstrap_intervals(truth, pred, MetricsConfig(), samples=50, seed=1)
-        again = im.bootstrap_intervals(truth, pred, MetricsConfig(), samples=50, seed=1)
-        self.assertEqual(first, again)
-        self.assertEqual(first["segments"], 4)
-        low, high = first["intervals"]["IDF1"]
-        self.assertLessEqual(low, high)
-        self.assertAlmostEqual(low, 1.0)  # every segment is perfect on its own
-        with self.assertRaises(IdentityMetricsError):
-            im.bootstrap_intervals(truth, pred, samples=0)
+    def two_segments(self):
+        """Segment s0 is tracked perfectly, segment s1 has no prediction at all."""
+        s0 = gt_segment("A", 40, start=1, segment_id="s0")
+        s1 = gt_segment("A", 40, start=101, segment_id="s1")
+        return GroundTruth([s0, s1]), tracking(follow("A", {f: 1 for f in range(1, 41)}))
+
+    def test_bootstrap_known_percentiles(self):
+        # Pooled IDF1 is 1 for {s0, s0}, 2/3 for {s0, s1} and 0 for {s1, s1}, with
+        # probabilities 1/4, 1/2 and 1/4: the 2.5% and 97.5% percentiles are exactly 0 and 1.
+        truth, pred = self.two_segments()
+        result = im.bootstrap_intervals(truth, pred, MetricsConfig(), samples=2000, seed=1)
+        stratum = result["strata"][im.DEFAULT_STRATUM]
+        self.assertEqual(stratum["intervals"]["IDF1"], [0.0, 1.0])
+        self.assertEqual((stratum["segments"], stratum["distinct_resamples"]), (2, 3))
+        self.assertEqual((result["seed"], result["samples"]), (1, 2000))
+        again = im.bootstrap_intervals(truth, pred, MetricsConfig(), samples=2000, seed=1)
+        self.assertEqual(result, again)
+
+    def test_percentile_interval_helper(self):
+        low, high = im.percentile_interval(list(range(101)), 0.9)
+        self.assertAlmostEqual(low, 5.0)
+        self.assertAlmostEqual(high, 95.0)
+
+    def test_bootstrap_warns_for_few_segments(self):
+        truth, pred = self.two_segments()
+        stratum = im.bootstrap_intervals(truth, pred, samples=20)["strata"][im.DEFAULT_STRATUM]
+        self.assertIn("descriptive", stratum["warnings"][0])
+        single = GroundTruth([gt_segment("A", 40)])
+        stratum = im.bootstrap_intervals(single, tracking(steady("A", 1, 40)), samples=20)[
+            "strata"
+        ][im.DEFAULT_STRATUM]
+        self.assertEqual(stratum["distinct_resamples"], 1)
+        self.assertIn("zero width", stratum["warnings"][0])
+        low, high = stratum["intervals"]["HOTA"]
+        self.assertEqual(low, high)
+        many = GroundTruth(
+            [gt_segment("A", 5, start=1 + 10 * k, segment_id=f"s{k}") for k in range(5)]
+        )
+        stratum = im.bootstrap_intervals(many, {}, samples=5)["strata"][im.DEFAULT_STRATUM]
+        self.assertEqual((stratum["warnings"], stratum["distinct_resamples"]), ([], 126))
+
+    def test_bootstrap_validates_arguments(self):
+        truth, pred = self.two_segments()
+        for kwargs in ({"samples": 0}, {"samples": True}, {"level": 1.0}, {"level": 0}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(IdentityMetricsError):
+                im.bootstrap_intervals(truth, pred, **kwargs)
+
+    def test_bootstrap_is_separate_per_stratum(self):
+        good = gt_segment("A", 40, start=1, segment_id="good")
+        bad = gt_segment("A", 40, start=101, segment_id="bad")
+        truth = GroundTruth(
+            [
+                Segment(good.segment_id, 1, 40, good.frames, "random"),
+                Segment(bad.segment_id, 101, 140, bad.frames, "hard"),
+            ]
+        )
+        pred = tracking(follow("A", {f: 1 for f in range(1, 41)}))
+        result = im.bootstrap_intervals(truth, pred, samples=30)
+        self.assertEqual(sorted(result["strata"]), ["hard", "random"])
+        self.assertEqual(result["strata"]["random"]["intervals"]["IDF1"], [1.0, 1.0])
+        self.assertEqual(result["strata"]["hard"]["intervals"]["IDF1"], [0.0, 0.0])
+
+    def test_paired_difference(self):
+        # tracking a is perfect on both segments, b misses s1: a - b is 0, 1/3 or 1 in IDF1.
+        truth, perfect = self.two_segments()
+        both = tracking(
+            follow("A", {f: 1 for f in range(1, 41)}), follow("A", {f: 1 for f in range(101, 141)})
+        )
+        result = im.bootstrap_difference(truth, both, perfect, samples=2000, seed=3)
+        interval = result["strata"][im.DEFAULT_STRATUM]["intervals"]["IDF1"]
+        self.assertEqual(interval, [0.0, 1.0])
+
+    def test_bootstrap_of_a_tracking_does_not_change_the_estimate(self):
+        truth, pred = self.two_segments()
+        before = evaluate(truth, pred)
+        im.bootstrap_intervals(truth, pred, samples=5)
+        self.assertEqual(before, evaluate(truth, pred))
 
     def test_annotators_can_be_compared_as_ground_truth_against_tracking(self):
         first = GroundTruth([gt_segment("AB", 30)])
@@ -310,6 +382,427 @@ class UncertaintyTest(unittest.TestCase):
         self.assertEqual(result["clip"]["CLEAR"]["id_transfers"], 2)
 
 
+class CoverageTest(unittest.TestCase):
+    def doc(self, segments):
+        return {"format": "tatic-identity-gt", "version": 1, "segments": segments}
+
+    def segment(self, name, start, end, stratum=None, frames=None, entity=None):
+        entity = entity or {"gt_id": "A", "x": 1.0, "y": 2.0}
+        frames = range(start, end + 1) if frames is None else frames
+        raw = {
+            "segment_id": name,
+            "start_frame": start,
+            "end_frame": end,
+            "frames": [{"frame_id": f, "entities": [dict(entity)]} for f in frames],
+        }
+        if stratum:
+            raw["stratum"] = stratum
+        return raw
+
+    def test_every_frame_of_a_segment_must_be_listed(self):
+        with self.assertRaisesRegex(IdentityMetricsError, "not annotated"):
+            parse_ground_truth(self.doc([self.segment("s", 1, 300, frames=[1])]))
+
+    def test_overlapping_segments_are_rejected(self):
+        payload = self.doc([self.segment("a", 1, 50), self.segment("b", 50, 80)])
+        with self.assertRaisesRegex(IdentityMetricsError, "overlap"):
+            parse_ground_truth(payload)
+        adjacent = self.doc([self.segment("a", 1, 50), self.segment("b", 51, 80)])
+        self.assertEqual(len(parse_ground_truth(adjacent).segments), 2)
+
+    def test_stratum_is_kept_and_defaults(self):
+        truth = parse_ground_truth(
+            self.doc([self.segment("a", 1, 3, "random"), self.segment("b", 11, 13)])
+        )
+        self.assertEqual([s.stratum for s in truth.segments], ["random", im.DEFAULT_STRATUM])
+        bad = self.doc([self.segment("a", 1, 3, "")])
+        bad["segments"][0]["stratum"] = ""
+        with self.assertRaises(IdentityMetricsError):
+            parse_ground_truth(bad)
+
+    def test_prediction_in_a_frame_that_is_not_annotated_is_not_a_false_positive(self):
+        segment = gt_segment("A", 40)  # frames 1-40
+        pred = tracking(steady("A", 1, 100), {f: Point("9", 90.0, 60.0) for f in range(41, 101)})
+        counts = evaluate(GroundTruth([segment]), pred, MetricsConfig())["clip"]["CLEAR"]
+        self.assertEqual((counts["TP"], counts["FP"], counts["FN"]), (40, 0, 0))
+
+    def test_annotated_empty_frame_makes_predictions_false_positives(self):
+        segment = gt_segment("A", 40)
+        segment.frames[40] = []
+        counts = evaluate(GroundTruth([segment]), tracking(steady("A", 1, 40)), MetricsConfig())
+        self.assertEqual(counts["clip"]["CLEAR"]["FP"], 1)
+
+    def occluded_case(self, follows_during_occlusion):
+        segment = gt_segment("AB", 100)
+        for frame in range(41, 61):
+            segment.frames[frame] = [
+                Point(p.identity, p.x, p.y, None, "occluded" if p.identity == "B" else "visible")
+                for p in segment.frames[frame]
+            ]
+        window = range(1, 101) if follows_during_occlusion else [*range(1, 41), *range(61, 101)]
+        parts = [steady("A", 1), follow("B", {f: 2 for f in window})]
+        return evaluate(GroundTruth([segment]), tracking(*parts), MetricsConfig(min_frames=1))
+
+    def test_occluded_person_is_neither_missed_nor_a_false_positive(self):
+        for follows in (True, False):
+            with self.subTest(follows=follows):
+                result = self.occluded_case(follows)
+                counts = result["clip"]["CLEAR"]
+                self.assertEqual((counts["TP"], counts["FP"], counts["FN"]), (180, 0, 0))
+                self.assertEqual(counts["IDSW"], 0)
+                self.assertAlmostEqual(result["clip"]["Identity"]["IDF1"], 1.0)
+                self.assertEqual(
+                    result["segments"][0]["ignored_tracker_detections"], 20 if follows else 0
+                )
+
+    def test_occluded_does_not_hide_a_prediction_that_fits_a_visible_person_better(self):
+        # B is occluded at the position of prediction 2, but prediction 1 is on visible A.
+        gt = {1: [Point("A", 0.0, 0.0), Point("B", 1.0, 0.0, None, "occluded")]}
+        pred = {1: [Point("1", 0.0, 0.0), Point("2", 1.0, 0.0), Point("3", 50.0, 50.0)]}
+        result = evaluate(GroundTruth([Segment("s", 1, 1, gt)]), pred, MetricsConfig())
+        counts = result["clip"]["CLEAR"]
+        self.assertEqual((counts["TP"], counts["FP"], counts["FN"]), (1, 1, 0))
+
+    def test_invalid_entity_state(self):
+        payload = self.doc(
+            [self.segment("a", 1, 2, entity={"gt_id": "A", "x": 1, "y": 1, "state": "gone"})]
+        )
+        with self.assertRaises(IdentityMetricsError):
+            parse_ground_truth(payload)
+
+
+class GapSemanticsTest(unittest.TestCase):
+    def evaluate_points(self, gt, pred, frames):
+        cfg = MetricsConfig(min_frames=1)
+        return im.evaluate_sequence(frames, gt, pred, cfg)["_clear"]
+
+    def test_long_loss_without_any_prediction_is_a_fragmentation(self):
+        # TrackEval 1.3.0 gives Frag 0 here (it skips frames with no prediction).
+        gt = {f: [Point("a", 0.0, 0.0)] for f in range(40)}
+        pred = {f: [Point("x", 0.0, 0.0)] for f in (*range(0, 1), *range(39, 40))}
+        clear = self.evaluate_points(gt, pred, range(40))
+        self.assertEqual((clear["Frag"], clear["IDSW"], clear["CLR_FN"]), (1, 0, 38))
+
+    def test_interruption_with_the_person_absent_from_the_annotation_afterwards(self):
+        # matched, annotated but unmatched, absent from the annotation, matched again.
+        gt = {0: [Point("a", 0.0, 0.0)], 1: [Point("a", 0.0, 0.0)], 3: [Point("a", 0.0, 0.0)]}
+        pred = {0: [Point("x", 0.0, 0.0)], 3: [Point("x", 0.0, 0.0)]}
+        self.assertEqual(self.evaluate_points(gt, pred, range(4))["Frag"], 1)
+
+    def test_annotation_gap_is_not_a_fragmentation(self):
+        # TrackEval 1.3.0 counts 1 here: it also treats an annotation gap as an interruption.
+        gt = {0: [Point("a", 0.0, 0.0)], 9: [Point("b", 0.0, 0.0)], 19: [Point("a", 0.0, 0.0)]}
+        pred = {f: [Point("x", 0.0, 0.0)] for f in (0, 9, 19)}
+        clear = self.evaluate_points(gt, pred, range(20))
+        self.assertEqual(clear["Frag"], 0)
+        self.assertEqual((clear["IDSW"], clear["id_transfers"]), (0, 2))  # x: a -> b -> a
+
+    def test_continuity_survives_a_frame_without_predictions(self):
+        # Two people at the same place. In frame 0 only prediction y exists and goes to a (the
+        # first by ID). After an empty frame, x and y both appear: y must stay with a. Ties
+        # alone would give a to x. (TrackEval 1.3.0 also keeps the pairing across the empty frame.)
+        gt = {f: [Point("a", 0.0, 0.0), Point("b", 0.0, 0.0)] for f in range(3)}
+        pred = {
+            0: [Point("y", 0.0, 0.0)],
+            2: [Point("y", 0.0, 0.0), Point("x", 0.0, 0.0)],
+        }
+        clear = self.evaluate_points(gt, pred, range(3))
+        self.assertEqual((clear["IDSW"], clear["id_transfers"]), (0, 0))
+        self.assertEqual(clear["Frag"], 1)  # a was annotated but unmatched in frame 1
+
+    def test_matching_prefers_the_previous_pairs_over_a_slightly_better_swap(self):
+        a, b = (0.0, 0.0), (2.0, 0.0)
+        gt = {f: [Point("A", *a), Point("B", *b)] for f in (1, 2)}
+        pred = {
+            1: [Point("1", *a), Point("2", *b)],
+            # Without the preference, 1 -> B and 2 -> A has the larger total similarity.
+            2: [Point("1", 1.1, 0.0), Point("2", 0.2, 0.0)],
+        }
+        clear = self.evaluate_points(gt, pred, [1, 2])
+        self.assertEqual((clear["IDSW"], clear["id_transfers"], clear["CLR_TP"]), (0, 0, 4))
+
+    def test_identity_threshold_is_inclusive(self):
+        # 2.5 m with a 5 m tolerance is exactly similarity 0.5.
+        result = run("A", [follow("A", {f: 1 for f in range(1, 101)}, offset=(0.0, 2.5))])
+        self.assertEqual(result["clip"]["Identity"]["IDTP"], 100)
+        self.assertEqual(result["clip"]["CLEAR"]["TP"], 100)
+
+
+class OrderIndependenceTest(unittest.TestCase):
+    def scenario(self):
+        # Coincident people and predictions, so that many assignments tie.
+        gt, pred = {}, {}
+        for f in range(1, 31):
+            gt[f] = [Point(n, 0.0, 0.0) for n in ("a", "b", "c")]
+            if f % 7 == 0:
+                continue
+            ids = ("x", "y", "z") if f < 15 else ("z", "y", "x")
+            pred[f] = [Point(i, 0.0, 0.0) for i in ids] + [Point("w", 1.0, 0.0)]
+        return gt, pred
+
+    def test_results_do_not_depend_on_entity_order(self):
+        gt, pred = self.scenario()
+        truth = lambda frames: GroundTruth([Segment("s", 1, 30, frames)])  # noqa: E731
+        reference = evaluate(truth(gt), pred, MetricsConfig(min_frames=1))
+        rng = random.Random(5)
+        for _ in range(8):
+            gt2 = {f: rng.sample(v, len(v)) for f, v in gt.items()}
+            pred2 = {f: rng.sample(v, len(v)) for f, v in pred.items()}
+            self.assertEqual(evaluate(truth(gt2), pred2, MetricsConfig(min_frames=1)), reference)
+
+    def test_reordered_frames_mapping_gives_the_same_result(self):
+        gt, pred = self.scenario()
+        truth = GroundTruth([Segment("s", 1, 30, dict(reversed(list(gt.items()))))])
+        reference = evaluate(GroundTruth([Segment("s", 1, 30, gt)]), pred, MetricsConfig())
+        self.assertEqual(
+            evaluate(truth, dict(reversed(list(pred.items()))), MetricsConfig()), reference
+        )
+
+    def test_ties_resolve_to_the_lowest_index(self):
+        for size in (2, 3, 5):
+            rows, cols = linear_sum_assignment(np.zeros((size, size)))
+            self.assertEqual(list(cols), list(range(size)))
+        rows, cols = linear_sum_assignment(np.array([[1.0, 1.0], [1.0, 1.0]]))
+        self.assertEqual((list(rows), list(cols)), ([0, 1], [0, 1]))
+
+
+class InputContractTest(unittest.TestCase):
+    def gt_with(self, *ids):
+        return {
+            "format": "tatic-identity-gt",
+            "version": 1,
+            "segments": [
+                {
+                    "segment_id": "s",
+                    "start_frame": 1,
+                    "end_frame": len(ids),
+                    "frames": [
+                        {"frame_id": i + 1, "entities": [{"gt_id": g, "x": 1.0, "y": 1.0}]}
+                        for i, g in enumerate(ids)
+                    ],
+                }
+            ],
+        }
+
+    def track_with(self, *entities):
+        return {"frames": [{"frame_id": 1, "entities": list(entities)}]}
+
+    def player(self, ident, **extra):
+        return {"id": ident, "type": "player", "x": 1.0, "y": 1.0, **extra}
+
+    def test_ground_truth_ids(self):
+        self.assertEqual(len(parse_ground_truth(self.gt_with(1, 1, 2)).segments), 1)
+        for ids in ((1, "1"), (None,), (1.5,), (True,), ([1],), ({"a": 1},), ("",)):
+            with self.subTest(ids=ids), self.assertRaises(IdentityMetricsError):
+                parse_ground_truth(self.gt_with(*ids))
+
+    def test_tracking_ids(self):
+        self.assertEqual(len(tracking_from_payload(self.track_with(self.player(3)))[1]), 1)
+        self.assertEqual(len(tracking_from_payload(self.track_with(self.player("a")))[1]), 1)
+        for ident in (None, 1.5, True, [1], {"a": 1}, ""):
+            with self.subTest(ident=ident), self.assertRaises(IdentityMetricsError):
+                tracking_from_payload(self.track_with(self.player(ident)))
+        missing = self.player(1)
+        del missing["id"]
+        with self.assertRaises(IdentityMetricsError):
+            tracking_from_payload(self.track_with(missing))
+        collision = {
+            "frames": [
+                {"frame_id": 1, "entities": [self.player(1)]},
+                {"frame_id": 2, "entities": [self.player("1")]},
+            ]
+        }
+        with self.assertRaisesRegex(IdentityMetricsError, "collides"):
+            tracking_from_payload(collision)
+
+    def test_non_player_entities_with_bad_ids_are_ignored(self):
+        ball = {"id": None, "type": "ball", "x": 1.0, "y": 1.0}
+        self.assertEqual(tracking_from_payload(self.track_with(ball))[1], [])
+
+    def test_malformed_tracking_structure(self):
+        bad = [
+            [],
+            {"frames": [1]},
+            {"frames": [{"frame_id": 1, "entities": {"a": 1}}]},
+            {"frames": [{"frame_id": 1, "entities": [3]}]},
+            {"frames": [{"frame_id": 0, "entities": []}]},
+            {"frames": [{"frame_id": 1.0, "entities": []}]},
+            {"frames": [{"frame_id": True, "entities": []}]},
+            self.track_with({"id": 1, "type": "player", "x": float("nan"), "y": 1.0}),
+            self.track_with({"id": 1, "type": "player", "x": float("inf"), "y": 1.0}),
+            self.track_with({"id": 1, "type": "player", "x": 1.0}),
+        ]
+        for payload in bad:
+            with self.subTest(payload=payload), self.assertRaises(IdentityMetricsError):
+                tracking_from_payload(payload)
+
+    def test_malformed_ground_truth_structure(self):
+        for mutate in (
+            lambda d: d.update(segments=[3]),
+            lambda d: d["segments"][0].update(frames={"a": 1}),
+            lambda d: d["segments"][0].update(frames=[5]),
+            lambda d: d["segments"][0]["frames"][0].update(entities=7),
+            lambda d: d["segments"][0].update(start_frame=0),
+            lambda d: d["segments"][0].update(start_frame=True),
+            lambda d: d["segments"][0].update(segment_id=3),
+        ):
+            payload = self.gt_with("a", "a")
+            mutate(payload)
+            with self.subTest(payload=payload), self.assertRaises(IdentityMetricsError):
+                parse_ground_truth(payload)
+
+    def test_points_must_be_valid(self):
+        for args in (
+            ("", 1.0, 1.0),
+            ("a", math_nan(), 1.0),
+            ("a", math_nan(), math_nan()),  # no box
+            ("a", float("inf"), 1.0),
+            ("a", True, 1.0),
+            ("a", "1", 1.0),
+        ):
+            with self.subTest(args=args), self.assertRaises(IdentityMetricsError):
+                Point(*args)
+        with self.assertRaises(IdentityMetricsError):
+            Point("a", 1.0, 1.0, (5.0, 5.0, 1.0, 1.0))
+        with self.assertRaises(IdentityMetricsError):
+            Point("a", 1.0, 1.0, state="gone")
+
+    def test_frames_must_increase_without_repeats(self):
+        gt = {i: [Point("a", 0.0, 0.0)] for i in range(3)}
+        pred = {i: [Point("x", 0.0, 0.0)] for i in range(3)}
+        self.assertEqual(im.evaluate_sequence([0, 1, 2], gt, pred)["frames"], 3)
+        for frames in ([0, 2, 1], [0, 0, 1], [0, 1.5], [0, True, 2]):
+            with self.subTest(frames=frames), self.assertRaises(IdentityMetricsError):
+                im.evaluate_sequence(frames, gt, pred)
+
+    def test_duplicate_ids_in_a_frame_are_rejected_by_the_public_api(self):
+        gt = {0: [Point("a", 0.0, 0.0)]}
+        pred = {0: [Point("x", 0.0, 0.0), Point("x", 5.0, 0.0)]}
+        with self.assertRaisesRegex(IdentityMetricsError, "repeated"):
+            im.evaluate_sequence([0], gt, pred)
+
+    def test_tracker_observation_adapter_validates(self):
+        class Observation:
+            def __init__(self, tracker_id, x, y):
+                self.tracker_id, self.x_metres, self.y_metres = tracker_id, x, y
+
+        ok = im.tracking_from_entities({1: [Observation(3, 1.0, 2.0)]})
+        self.assertEqual(ok[1][0].identity, "3")
+        for frames in (
+            {1: [Observation(3, float("nan"), 2.0)]},
+            {1: [Observation(None, 1.0, 2.0)]},
+            {1: [Observation(1.5, 1.0, 2.0)]},
+            {1: [Observation(3, 1.0, 2.0), Observation(3, 4.0, 2.0)]},
+            {0: [Observation(3, 1.0, 2.0)]},
+        ):
+            with self.subTest(frames=frames), self.assertRaises(IdentityMetricsError):
+                im.tracking_from_entities(frames)
+
+    def test_extreme_configuration_is_rejected(self):
+        for kwargs in (
+            {"max_distance_m": 1e-180},
+            {"max_distance_m": float("nan")},
+            {"id_similarity": 1e-17},
+            {"id_similarity": 1.5},
+            {"min_frames": True},
+            {"min_frames": 2.5},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(IdentityMetricsError):
+                MetricsConfig(**kwargs)
+
+    def test_tiny_offsets_still_count_as_a_perfect_match(self):
+        gt = {1: [Point("a", 0.0, 0.0)]}
+        pred = {1: [Point("x", 1e-170, 0.0)]}
+        result = evaluate(GroundTruth([Segment("s", 1, 1, gt)]), pred, MetricsConfig())
+        self.assertAlmostEqual(result["clip"]["HOTA"]["LocA"], 1.0)
+
+    def test_command_line_reports_malformed_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "bad.json").write_text("{not json", encoding="utf-8")
+            (root / "list.json").write_text('{"frames": [1]}', encoding="utf-8")
+            gt = root / "gt.json"
+            gt.write_text(json.dumps(self.gt_with("a")), encoding="utf-8")
+            for name in ("bad.json", "list.json"):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    code = im.main(["--gt", str(gt), "--tracking", str(root / name)])
+                self.assertEqual(code, 2, name)
+                self.assertIn("ERROR", stderr.getvalue())
+
+
+class StrataTest(unittest.TestCase):
+    def test_strata_are_reported_separately_and_not_pooled_in_the_summary(self):
+        good = gt_segment("A", 40, start=1, segment_id="g")
+        bad = gt_segment("A", 40, start=101, segment_id="b")
+        truth = GroundTruth(
+            [Segment("g", 1, 40, good.frames, "random"), Segment("b", 101, 140, bad.frames, "hard")]
+        )
+        pred = tracking(follow("A", {f: 1 for f in range(1, 41)}))
+        result = evaluate(truth, pred, MetricsConfig())
+        self.assertTrue(result["strata_mixed"])
+        self.assertAlmostEqual(result["strata"]["random"]["Identity"]["IDF1"], 1.0)
+        self.assertAlmostEqual(result["strata"]["hard"]["Identity"]["IDF1"], 0.0)
+        self.assertEqual(result["strata"]["hard"]["segment_ids"], ["b"])
+        self.assertEqual([s["stratum"] for s in result["segments"]], ["random", "hard"])
+        self.assertAlmostEqual(result["clip"]["Identity"]["IDF1"], 2 * 40 / (2 * 40 + 40))
+        result["bootstrap"] = im.bootstrap_intervals(truth, pred, samples=10)
+        text = im.format_summary(result)
+        self.assertIn("[stratum random: 1 segments]", text)
+        self.assertIn("[stratum hard: 1 segments]", text)
+        self.assertIn("zero width", text)
+        self.assertNotIn("clip", text.lower().replace("clip ", ""))
+
+    def test_single_stratum_is_not_mixed(self):
+        result = run("A", [steady("A", 1)])
+        self.assertFalse(result["strata_mixed"])
+        self.assertEqual(list(result["strata"]), [im.DEFAULT_STRATUM])
+
+    def test_command_line_writes_strata_and_bootstrap(self):
+        gt = {
+            "format": "tatic-identity-gt",
+            "version": 1,
+            "segments": [
+                {
+                    "segment_id": name,
+                    "start_frame": start,
+                    "end_frame": start + 1,
+                    "stratum": name,
+                    "frames": [
+                        {"frame_id": f, "entities": [{"gt_id": "A", "x": 1.0, "y": 2.0}]}
+                        for f in (start, start + 1)
+                    ],
+                }
+                for name, start in (("random", 1), ("hard", 11))
+            ],
+        }
+        trk = {
+            "frames": [
+                {"frame_id": f, "entities": [{"id": 4, "type": "player", "x": 1.0, "y": 2.0}]}
+                for f in (1, 2)
+            ]
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "gt.json").write_text(json.dumps(gt), encoding="utf-8")
+            (root / "t.json").write_text(json.dumps(trk), encoding="utf-8")
+            out = root / "o.json"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = im.main(
+                    [
+                        *("--gt", str(root / "gt.json"), "--tracking", str(root / "t.json")),
+                        *("--bootstrap", "20", "--seed", "4", "--output", str(out)),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(sorted(report["strata"]), ["hard", "random"])
+            self.assertEqual(report["bootstrap"]["seed"], 4)
+            self.assertEqual(sorted(report["bootstrap"]["strata"]), ["hard", "random"])
+            self.assertIn("[stratum hard", stdout.getvalue())
+
+
 class LoadingTest(unittest.TestCase):
     def payload(self, **changes):
         base = {
@@ -323,6 +816,7 @@ class LoadingTest(unittest.TestCase):
                     "frames": [
                         {"frame_id": 10, "entities": [{"gt_id": "A", "x": 1.0, "y": 2.0}]},
                         {"frame_id": 11, "entities": []},
+                        {"frame_id": 12, "entities": []},
                     ],
                 }
             ],
