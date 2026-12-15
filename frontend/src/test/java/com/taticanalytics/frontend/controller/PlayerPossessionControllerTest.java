@@ -84,7 +84,7 @@ class PlayerPossessionControllerTest {
                 "0x1p1", "1.000,5", "dois", ".", "9".repeat(400))) {
             var error = assertThrows(IllegalArgumentException.class,
                     () -> PlayerPossessionController.parseRadius(invalid), invalid);
-            assertEquals(PlayerPossessionController.INVALID_RADIUS, error.getMessage());
+            assertEquals(PlayerPossessionController.invalidRadiusMessage(), error.getMessage());
         }
     }
 }

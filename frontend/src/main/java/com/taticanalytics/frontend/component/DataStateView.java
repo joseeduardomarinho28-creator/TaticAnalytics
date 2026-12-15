@@ -69,11 +69,6 @@ public final class DataStateView extends StackPane {
         LOADING, CONTENT, EMPTY, ERROR
     }
 
-    // Texts shared by every panel. Failure texts come from ApiErrorTranslator.
-    static final String LOADING_MESSAGE = text("state.loading");
-    static final String EMPTY_MESSAGE = text("state.empty");
-    static final String ERROR_MESSAGE = text("state.error");
-    static final String RETRY_TEXT = text("action.retry");
     private static final PseudoClass ERROR_STYLE = PseudoClass.getPseudoClass("error");
     private static final PseudoClass CONTENT_STYLE = PseudoClass.getPseudoClass("content");
 
@@ -81,12 +76,12 @@ public final class DataStateView extends StackPane {
     private final ProgressIndicator indicator = new ProgressIndicator();
     private final Label icon = new Label();
     private final Label message = new Label();
-    private final Button retry = new Button(RETRY_TEXT);
+    private final Button retry = new Button(text("action.retry"));
     private final VBox panel = new VBox(8, indicator, icon, message, retry);
 
     private Node content;
     private Runnable onRetry;
-    private String emptyMessage = EMPTY_MESSAGE;
+    private String emptyMessage = text("state.empty");
 
     /** Creates a view without content or retry action, for use from FXML. */
     public DataStateView() {
@@ -173,7 +168,7 @@ public final class DataStateView extends StackPane {
      * empty state is shown. {@code null} or blank restores the common text.
      */
     public void setEmptyMessage(String text) {
-        emptyMessage = orDefault(text, EMPTY_MESSAGE);
+        emptyMessage = orDefault(text, text("state.empty"));
     }
 
     public State getState() {
@@ -185,7 +180,7 @@ public final class DataStateView extends StackPane {
     }
 
     public void showLoading() {
-        showLoading(LOADING_MESSAGE, true);
+        showLoading(text("state.loading"), true);
     }
 
     /**
@@ -195,7 +190,7 @@ public final class DataStateView extends StackPane {
      * {@link #showContent()}. Null or blank text uses the common loading message.
      */
     public void showLoading(String text, boolean showSpinner) {
-        show(State.LOADING, orDefault(text, LOADING_MESSAGE), null, showSpinner);
+        show(State.LOADING, orDefault(text, text("state.loading")), null, showSpinner);
     }
 
     public void showContent() {
@@ -236,7 +231,7 @@ public final class DataStateView extends StackPane {
 
     /** Shows the error state without logging. Null or blank text uses the common error message. */
     public void showError(String text) {
-        show(State.ERROR, orDefault(text, ERROR_MESSAGE), "!");
+        show(State.ERROR, orDefault(text, text("state.error")), "!");
     }
 
     private void show(State next, String text, String symbol) {

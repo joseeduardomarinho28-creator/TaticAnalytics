@@ -38,7 +38,12 @@ class NavBarIT {
 
     @Test
     void opensEachDestinationKeepingTheSelectedMatch() throws Exception {
-        Platform.startup(() -> { });
+        try {
+            Platform.startup(() -> { });
+        } catch (IllegalStateException alreadyStarted) {
+            // JavaFX toolkit is already running in this JVM.
+        }
+        Platform.setImplicitExit(false);
         // Connections are never answered, so every screen stays loading and the focus cannot move later.
         try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             AnalyticsApiClient client = new AnalyticsApiClient(new AnalyticsApiConfig(

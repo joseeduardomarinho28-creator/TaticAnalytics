@@ -59,9 +59,25 @@ class UiTextCatalogTest {
         checkJava(used);
         checkFxml(used);
 
-        Set<String> unused = new TreeSet<>(UiText.resources().keySet());
-        unused.removeAll(used);
-        assertTrue(unused.isEmpty(), () -> "Unused catalog keys: " + unused);
+        for (UiLanguage language : UiLanguage.values()) {
+            Set<String> unused = new TreeSet<>(UiText.resources(language).keySet());
+            unused.removeAll(used);
+            assertTrue(unused.isEmpty(), () -> "Unused catalog keys in " + language.code() + ": " + unused);
+        }
+    }
+
+    @Test
+    void everyLanguageCatalogHasTheSameKeys() {
+        Set<String> ptKeys = new TreeSet<>(UiText.resources(UiLanguage.PT_BR).keySet());
+        for (UiLanguage language : UiLanguage.values()) {
+            var resources = UiText.resources(language);
+            Set<String> keys = new TreeSet<>(resources.keySet());
+            assertEquals(ptKeys, keys, () -> "Catalog keys differ between pt-BR and " + language.code());
+            for (String key : keys) {
+                assertFalse(resources.getString(key).isBlank(),
+                        () -> "Blank catalog value for " + key + " in " + language.code());
+            }
+        }
     }
 
     @Test
@@ -69,7 +85,7 @@ class UiTextCatalogTest {
         try (var stream = Objects.requireNonNull(getClass().getResourceAsStream("ui_pt_BR.snapshot.properties"));
                 var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
             var snapshot = new PropertyResourceBundle(reader);
-            var catalog = UiText.resources();
+            var catalog = UiText.resources(UiLanguage.PT_BR);
             assertEquals(new TreeSet<>(snapshot.keySet()), new TreeSet<>(catalog.keySet()), "Snapshot keys");
             assertAll(snapshot.keySet().stream().sorted()
                     .map(key -> () -> assertEquals(snapshot.getString(key), catalog.getString(key), key)));
@@ -199,33 +215,38 @@ class UiTextCatalogTest {
     }
 
     private static void checkKey(String key, int argumentCount, String location, Set<String> used) {
-        String context = location + " [" + key + "]";
-        assertTrue(UiText.resources().containsKey(key), () -> context + " references a missing key");
         used.add(key);
-        String pattern = UiText.text(key);
-        if (argumentCount == 0) {
-            assertFalse(PLACEHOLDER.matcher(pattern).find(), () -> context + " requires format arguments");
-            return;
-        }
-
-        // MessageFormat silently accepts a lone apostrophe, missing arguments and extra arguments.
-        assertFalse(pattern.replace("''", "").contains("'"), () -> context + " has an unescaped apostrophe");
-        var format = new MessageFormat(pattern, Locale.forLanguageTag("pt-BR"));
-        assertEquals(argumentCount, format.getFormatsByArgumentIndex().length, context + " has the wrong argument count");
-
-        var arguments = new Object[argumentCount];
-        Arrays.fill(arguments, 1);
-        var rendered = format.formatToCharacterIterator(arguments);
-        Set<Integer> indices = new TreeSet<>();
-        for (int i = rendered.getBeginIndex(); i < rendered.getEndIndex(); ) {
-            rendered.setIndex(i);
-            if (rendered.getAttribute(MessageFormat.Field.ARGUMENT) instanceof Integer index) {
-                indices.add(index);
+        for (UiLanguage language : UiLanguage.values()) {
+            String context = location + " [" + key + " @ " + language.code() + "]";
+            var resources = UiText.resources(language);
+            assertTrue(resources.containsKey(key), () -> context + " references a missing key");
+            String pattern = resources.getString(key);
+            assertFalse(pattern.isBlank(), () -> context + " has a blank value");
+            if (argumentCount == 0) {
+                assertFalse(PLACEHOLDER.matcher(pattern).find(), () -> context + " requires format arguments");
+                continue;
             }
-            i = rendered.getRunLimit(MessageFormat.Field.ARGUMENT);
+
+            // MessageFormat silently accepts a lone apostrophe, missing arguments and extra arguments.
+            assertFalse(pattern.replace("''", "").contains("'"), () -> context + " has an unescaped apostrophe");
+            var format = new MessageFormat(pattern, language.locale());
+            assertEquals(argumentCount, format.getFormatsByArgumentIndex().length,
+                    context + " has the wrong argument count");
+
+            var arguments = new Object[argumentCount];
+            Arrays.fill(arguments, 1);
+            var rendered = format.formatToCharacterIterator(arguments);
+            Set<Integer> indices = new TreeSet<>();
+            for (int i = rendered.getBeginIndex(); i < rendered.getEndIndex(); ) {
+                rendered.setIndex(i);
+                if (rendered.getAttribute(MessageFormat.Field.ARGUMENT) instanceof Integer index) {
+                    indices.add(index);
+                }
+                i = rendered.getRunLimit(MessageFormat.Field.ARGUMENT);
+            }
+            assertEquals(IntStream.range(0, argumentCount).boxed().toList(), List.copyOf(indices),
+                    context + " must render every argument");
         }
-        assertEquals(IntStream.range(0, argumentCount).boxed().toList(), List.copyOf(indices),
-                context + " must render every argument");
     }
 
     private static List<Path> sourceFiles(String directory, String extension) throws IOException {
