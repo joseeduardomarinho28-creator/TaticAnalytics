@@ -169,7 +169,10 @@ class SessionTests(unittest.TestCase):
 
 class AppSmokeTest(unittest.TestCase):
     def test_video_mark_mask_export_and_resume(self):
-        import tkinter as tk
+        try:
+            import tkinter as tk
+        except ImportError as error:
+            self.skipTest(f"Tkinter unavailable: {error}")
 
         from src.annotation_tool.app import WINDOWS, App
 
