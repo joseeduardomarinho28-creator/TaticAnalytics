@@ -1,30 +1,22 @@
-# TA-109: sessão de calibração e aceite
+<a name="ta-109-sessão-de-calibração-e-aceite"></a>
 
-## Material oficial desta sessão
+# TA-109: Calibration session and acceptance
 
-A referência principal da TA-109 é o clipe canônico do projeto, `teste_partida.mp4`
-(definido na TA-118 em [`cv_pipeline/docs/inputs.md`](../inputs.md)):
-1920×1080, 30 fps (H.264), 41,6 s, 1.248 quadros, câmera móvel, com marca d'água do
-gravador de tela e SHA-256 `60d716347f9c3c6334b74b3400df51de056f19bdf4bdc46f7fc0b339e147b3ab`.
-O vídeo e os quadros extraídos permanecem **fora do Git** (a pasta de calibração é
-tratada como somente leitura por `camera_motion.py`).
+<a name="material-oficial-desta-sessão"></a>
 
-Os 12 quadros-chave calibrados à mão ficam em `~/.taticanalytics/calibration/teste_partida`
-(índices `1, 114, 228, 341, 454, 568, 681, 795, 908, 1021, 1135, 1248`).
+## Official session materials
 
-A borda do gravador e a marca d'água são excluídas das correspondências por uma ROI e
-retângulos ignorados. Estes valores valem especificamente para `teste_partida.mp4`:
-`--roi 100,58,1820,1022`, `--ignore 1510,955,1800,1035` e `--ignore 1795,860,1824,940`.
-O módulo mascara separadamente os painéis de LED do estádio nos quadros-chave. Conferir
-as máscaras novamente se trocar o vídeo ou o recorte.
+The main reference of TA-109 is the project's canonical clip, `teste_partida.mp4` (defined in TA-118 in [`cv_pipeline/docs/inputs.md`](../inputs.md)): 1920×1080, 30 fps (H.264), 41,6 s, 1.248 frames, mobile camera, with watermark of the screen recorder and SHA-256 `60d716347f9c3c6334b74b3400df51de056f19bdf4bdc46f7fc0b339e147b3ab`. The video and the extracted frames remain **outside the Git** (the calibration folder is treated as read-only by `camera_motion.py`).
 
-## Preparar o ambiente e os quadros
+The 12 keyframes calibrated by hand are in `~/.taticanalytics/calibration/teste_partida` (`1, 114, 228, 341, 454, 568, 681, 795, 908, 1021, 1135, 1248` Index).
 
-Para rodar o pipeline completo, usar o ambiente descrito em
-[`cv_pipeline/README.md`](../../README.md). Para trabalhar apenas com
-calibração, sem instalar os modelos de detecção, basta um ambiente Python 3.12 com os
-pins de NumPy e OpenCV de `cv_pipeline/requirements.txt`. Exemplo no PowerShell, a
-partir de `cv_pipeline`:
+The edge of the recorder and the watermark are excluded from the correspondences by a ROI and ignored rectangles. These values are specifically valid for `teste_partida.mp4`: `--roi 100,58,1820,1022`, `--ignore 1510,955,1800,1035` and `--ignore 1795,860,1824,940`. The module maskes separately the LED panels of the stadium in keyframes. Check the masks again if you change the video or clipping.
+
+<a name="preparar-o-ambiente-e-os-quadros"></a>
+
+## Prepare the environment and frames
+
+To run the full pipeline, use the environment described in [`cv_pipeline/README.md`](../../README.md). To work only with calibration, without installing the detection models, just a Python 3.12 environment with NumPy and OpenCV pins of `cv_pipeline/requirements.txt`. Example in PowerShell, from `cv_pipeline`:
 
 ```powershell
 py -3.12 -m venv "$env:USERPROFILE\.taticanalytics-venv-calib"
@@ -36,42 +28,31 @@ $valid = "$env:USERPROFILE\.taticanalytics\calibration\teste_partida_validacao"
 $out = "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida"
 ```
 
-No macOS/Linux, definir os caminhos equivalentes com `$HOME` e trocar `& $python` por
-`"$python"` e as barras por `/`. Não transferir ambientes virtuais entre sistemas
-operacionais.
+In macOS/Linux, define the equivalent paths with `$HOME` and exchange `& $python` with `"$python"` and the bars with `/`. Do not transfer virtual environments between operating systems.
 
-Os 12 quadros-chave de referência já foram extraídos e calibrados em `$calib`. Não
-repetir a extração nem usar `--force` para retomar uma sessão: as marcações aceitas
-ficam salvas no `manifest.json`, e `status <pasta>` mostra o que ainda falta. Para
-preparar uma pasta separada de validação independente sobre `teste_partida.mp4`
-(escolhendo índices que **não** coincidam com os 12 quadros-chave):
+12 keyframes reference has already been extracted and calibrated in `$calib`. Do not repeat the extraction or use `--force` to resume a session: Accepted markings are saved in `manifest.json`, and `status <pasta>` shows what is still missing. To prepare a separate independent validation folder on `teste_partida.mp4` (choosing indices that **not** coincide with 12 keyframes):
 
 ```powershell
 & $python src/keyframes.py extract --video "$clip" --output "$valid" --frames 57,284,511,738,965,1191
 & $python src/keyframes.py calibrate "$valid" --include-skipped --include-rejected
 ```
 
-## Como marcar
+<a name="como-marcar"></a>
 
-1. Consultar o mapa numerado mostrado pela ferramenta e escolher 6–8 pontos
-   realmente visíveis. Preferir quinas e interseções, distribuídas pela imagem.
-2. Quando a grande área esquerda estiver visível, combinar suas quinas com as
-   interseções do meio-campo e do círculo central. Quando o enquadramento mudar,
-   escolher as referências visíveis da área direita. Não clicar pontos ocultos.
-3. Não confundir o início do arco, a quina da área e a marca do pênalti. O centro
-   da caixa do jogador não é um ponto de referência do campo.
-4. Usar o zoom da ferramenta para clicar no centro das linhas. Conferir os
-   nomes e a ordem dos pontos; desfazer cliques quando necessário.
-5. Aceitar somente depois de conferir as linhas sobrepostas e a orientação da
-   origem `(0,0)`. Se faltarem referências nítidas, pular o quadro para revisão.
-6. Nos quadros de validação independente, fazer novos cliques observando a imagem.
-   Não copiar coordenadas ou usar a projeção estimada como guia. Cobrir ambos
-   os lados do campo quando visíveis, inclusive bordas e trechos com zoom.
+## How to mark points
 
-## Processar e revisar
+1. Refer to the numbered map shown by the tool and choose 6 – 8 points that are really visible. Prefer quinas and intersections distributed by the image.
+2. When the large left area is visible, combine your quinas with the meio-campo and central circle intersections. When the frame changes, choose the visible references from the right area. Do not click hidden points.
+3. Do not confuse the beginning of the arc, the corner of the area and the penalty mark. The center of the player's box is not a field reference point.
+4. Use tool zoom to click on the center of the lines. Check the names and order of the points; undo clicks when needed.
+5. Accept only after checking the overlap lines and orientation of the `(0,0)` origin. If there are no clear references, skip the frame for review.
+6. In the independent validation frames, click again by watching the image. Do not copy coordinates or use the estimated projection as a guide. Cover both sides of the field when visible, including zoomed edges and snippets.
 
-Comando oficial em `teste_partida.mp4` (acrescentar `--validation "$valid"` quando os
-cliques independentes estiverem prontos):
+<a name="processar-e-revisar"></a>
+
+## Process and review
+
+Official command in `teste_partida.mp4` (add `--validation "$valid"` when independent clicks are ready):
 
 ```powershell
 & $python src/camera_motion.py --video "$clip" `
@@ -80,126 +61,54 @@ cliques independentes estiverem prontos):
   --roi 100,58,1820,1022 --ignore 1510,955,1800,1035 --ignore 1795,860,1824,940
 ```
 
-Os arquivos `verification.mp4` e `camera_calibration.json` na pasta de saída mostram
-as linhas/origem, referências, motivos de rejeição, métricas e intervalos sem
-calibração. Inspecionar especialmente as trocas de referência e a câmera parada.
+The `verification.mp4` and `camera_calibration.json` files in the output folder show linhas/origem, references, reasons for rejection, metrics and ranges without calibration. Inspect especially the reference exchanges and the camera stopped.
 
-Se aparecer o aviso de lente inconclusiva, `k1=0` é uma hipótese de trabalho,
-não uma medição de ausência de distorção. O relatório `lens_estimation` registra
-o motivo e a comparação dos erros quando houve dados suficientes para a busca.
-O método `spatial_cross_validation` ajusta cada homografia com três partições
-espaciais de correspondências e mede o erro na quarta, mantendo esses conjuntos
-separados, a partir de pelo menos um par qualificado (quatro partições espaciais
-completas, permitindo estimar também com dois quadros-chave). Para aceitar uma
-lente, exige ganho de pelo menos 5% e 0,05 pixel² sobre zero e melhoria em pelo
-menos 75% das partições — ou 4/4 partições (100%) quando há apenas um par
-qualificado, caso em que todas as partições vêm do mesmo par de imagens e o
-módulo emite aviso no `stderr` por ser menos robusto (em `teste_partida.mp4`,
-pares isolados com movimento variam entre `-0,04` e `-0,05` contra `-0,03` com
-12 quadros-chave, enquanto pares de baixo movimento ficam inconclusivos em
-`k1=0`; preferir ≥3 quadros-chave com movimento de câmera ou `lens_k1`
-explícito). Os ganhos e contagens ficam no diagnóstico. Essas
-correspondências são características de imagem; não substituem os pontos do campo
-marcados independentemente em metros. Prosseguir com os cliques independentes;
-não declarar o aceite somente porque o processamento terminou. Valores explícitos
-em `camera_motion.lens_k1` continuam disponíveis para uma lente conhecida por
-outra medição.
+If the lens warning appears inconclusive, `k1=0` The report is a working hypothesis, not a measurement of the absence of distortion. `lens_estimation`  records the reason and the comparison of errors when there was enough data for the search. `spatial_cross_validation`  adjusts each homography with three spatial matching partitions and measures the error on the fourth, keeping these sets separate, from at least one qualified pair (four complete spatial partitions, allowing also to estimate with two keyframes). To accept a lens, it requires gain of at least 5% and 0,05 pixel2 over zero and improvement in at least 75% the partitions — or 4/4 partitions (100%) when there is only one qualified pair, in which case all partitions come from the same pair of images and the module issues warning in the `stderr` for being less robust (in `teste_partida.mp4`, isolated pairs with movement vary between `-0,04` and `-0,05` contra `-0,03` with 12 keyframes, while low-movement pairs become inconclusive in `k1=0`; preferir ≥3 keyframes with camera motion or `lens_k1` The gains and counts are in the diagnosis. These matches are image characteristics; they do not replace the points of the field marked independently in meters. Continue with the independent clicks; do not declare the accepted only because the processing has ended. Explicit values in `camera_motion.lens_k1`  they remain available for a lens known as another measurement.
 
-A saída não pode apontar para o vídeo de entrada, para arquivos das pastas de
-calibração ou validação nem para o arquivo de `--config`, mesmo por link simbólico,
-hard link ou outro caminho equivalente. Uma colisão é recusada antes de carregar
-os quadros-chave ou abrir o gravador/relatório. Quando `--validation` é informado,
-o manifesto, o hash do vídeo, a disjunção em relação aos quadros-chave e a
-integridade dos arquivos de validação são verificados antes do processamento do
-vídeo. Escolher uma pasta de resultados separada como nos exemplos acima.
+The output cannot point to the input video, to files from calibration or validation folders or to the `--config` file, even by symbolic link, hard link or other equivalent path. A collision is refused before loading the keyframes or opening the gravador/relat ororio. When `--validation` is informed, the manifest, video hash, the disjunction with respect to the keyframes and the integrity of the validation files are checked before processing the video. Choose a separate result folder as in the above examples.
 
-A verificação temporal compara a continuidade entre quadros consecutivos sem
-afrouxar `max_continuity_metres` (0,20 m por padrão) e **nunca** anula um
-quadro-chave calibrado à mão. O resgate de vizinhos vale apenas em picos
-isolados flanqueados por trechos limpos corroborados (ou ancorados em
-quadros-chave manuais) que concordam na ponte dentro do limite; em transições
-ambíguas, degraus reais ou rajadas de saltos repetidos, ambas as pontas não
-manuais e ilhas curtas não corroboradas são descartadas.
+Time-checking compares continuity between consecutive frames without loosening `max_continuity_metres` (0,20 m by default) and **never** cancels a hand-calibrated quadro-chave. The rescue of neighbors is only worth in isolated peaks flanked by consistent clean stretches (or anchored in manual keyframes) that agree on the bridge within the limit; in ambiguous transitions, real steps or bursts of repeated jumps, both non-manual tips and unconfirmed short islands are discarded.
 
-Se houver lacunas, rever primeiro os cliques das referências próximas. Para
-refazer uma referência, usar `calibrate ... --frames <indice>`; a ferramenta faz
-backup antes da alteração. Para reforçar um trecho, escolher um novo quadro
-que **não** pertença à validação e acrescentá-lo sem apagar as referências:
+If there are gaps, first review the clicks of the next references. To redo a reference, use `calibrate... --frames <indice>`; the tool backups before the change. To reinforce a snippet, choose a new frame that **does not** belongs to the validation and add it without deleting the references:
 
 ```powershell
 & $python src/keyframes.py extract --video "$clip" --output "$calib" --frames <novo-indice> --append
 & $python src/keyframes.py calibrate "$calib"
 ```
 
-Reprocessar após os novos cliques. Se as medições de validação forem usadas
-para ajustar a solução, acrescentar outros quadros independentes para a
-conferência final. Não promover um quadro da validação para referência.
+Reprocess after new clicks. If validation measurements are used to adjust the solution, add other independent frames to the final conference. Do not promote a validation framework for reference.
 
-## Situação e critérios de conclusão
+<a name="situação-e-critérios-de-conclusão"></a>
 
-No clipe oficial `teste_partida.mp4`, com os 12 quadros-chave calibrados e as
-máscaras `--roi`/`--ignore` documentadas acima:
+## Status and acceptance criteria
 
-- Lente estimada automaticamente: `k1 = -0,03` (`status=estimated`, 15 pares,
-  52/60 partições melhoradas, ganho de 0,834 pixel² / 21,8%).
-- Cobertura: **1.240 / 1.248** quadros calibrados e **8** descartados pela
-  verificação temporal (`[26, 27, 124, 125, 139, 140, 1079, 1106]`; nenhum
-  quadro-chave descartado). Nenhuma transição acima de 0,20 m sobrevive após a
-  rejeição.
-- Deriva leave-one-out: cliques mediana **0,185 m**, média **0,197 m**, máximo
-  **0,544 m** (91 pontos); pontos visíveis mediana **0,104 m**, média **0,138 m**,
-  máximo **0,817 m** (228 pontos). Os números completos (incluindo alternados)
-  estão em [`cv_pipeline/README.md`](../../README.md#calibration-with-a-moving-camera-ta-109).
-- Cliques independentes de validação (`--validation`) sobre `teste_partida.mp4`
-  ainda estão pendentes; a deriva acima não substitui a validação independente.
+In the official clip `teste_partida.mp4`, with 12 keyframes calibrated and the `--roi` / `--ignore` masks documented above:
 
-Regressões sintéticas mantidas nos testes automatizados:
+- Automatic estimated lens: `k1 = -0,03` (`status=estimated`, 15 pairs, 52/60 enhanced partitions, 0,834 pixel2 / 21,8% gain).
+- Coverage: **1.240 / 1.248** calibrated frames and **8** discarded by temporal verification (`[26, 27, 124, 125, 139, 140, 1079, 1106]`; no quadro-chave discarded). No transition above 0,20 m survives after rejection.
+- Leave-one-out drift: clicked points median **0,185 m**, average **0,197 m**,max **0,544 m** (91 points); median visible points **0,104 m**, average **0,138 m**,max **0,817 m** (228 points). The full numbers (including alternates) are in [`cv_pipeline/README.md`](../../README.md#calibration-with-a-moving-camera-ta-109).
+- Independent validation clicks (`--validation`) on `teste_partida.mp4` are still pending; the drift above does not replace the independent validation.
 
-- A regressão sintética de baixo movimento usa oito cliques de calibração e
-  16 pontos independentes no lado oposto do campo, com estimação automática
-  habilitada. Contra o commit `2bf28d6`, ela reproduziu `k1=-0,12`, mediana de
-  4,241 m e máximo de 8,797 m. Com a detecção de ajuste inconclusivo, o mesmo
-  teste usa `k1=0` e mede 0,005 m e 0,011 m, respectivamente. Esses resultados
-  comprovam a regressão, não a precisão na gravação real.
-- A regressão adicional `0/8/16` usa vídeo sintético sem perdas (FFV1), oito
-  cliques de calibração e 16 pontos independentes. A compressão MJPG altera as
-  características ORB e pode esconder esse defeito. No commit `703c3bc`, o teste
-  aceita `k1=-0,09` e mede mediana de 3,183 m e máximo de 6,887 m. Com avaliação
-  espacial separada, o candidato melhora apenas 4,65% e somente 4 das 12
-  partições: o ajuste fica inconclusivo e usa zero como hipótese. A mediana passa
-  a 0,064 m e o máximo a 0,208 m. As coordenadas de validação desta regressão
-  são diferentes das usadas na revisão do PR; esses valores não são uma nova
-  medição do vídeo real.
+Synthetic regressions maintained in automated testing:
 
-Critérios para declarar o aceite:
+- The synthetic regression of low motion uses eight calibration clicks and 16 independent points on the opposite side of the field, with automatic estimation enabled. Against the `2bf28d6` commit, it reproduced `k1=-0,12`, median 4,241 m and maximum 8,797 m. With the detection of inconclusive adjustment, the same test uses `k1=0` and measures 0,005 m and 0,011 m, respectively. These results prove regression, not accuracy in the actual recording.
+- The `0/8/16` additional regression uses lossless synthetic video (FFV1), eight calibration clicks and 16 independent points. MJPG compression changes ORB characteristics and can hide this defect. No `703c3bc` commit, the test accepts `k1=-0,09` and measures median 3,183 m and maximum 6,887 m. With separate spatial evaluation, the candidate improves only 4,65% and only 4 of 12 partitions: the adjustment is inconclusive and uses zero as hypothesis. The median passes to 0,064 m and maximum to 0,208 m. The validation coordinates of this regression are different from those used in the PR review; these values are not a new measurement of real video.
 
-- Meta nos cliques independentes (`--validation`): mediana ≤ 1 m e máximo ≤ 2 m.
-  Registrar também média, quantidade de pontos, quadros não avaliáveis e
-  cobertura espacial.
-- Revisar as lacunas e os saltos no `verification.mp4` antes de concluir. Não
-  aumentar `max_continuity_metres` somente para elevar a cobertura; documentar
-  qualquer ajuste.
-- Os testes sintéticos e a deriva leave-one-out não substituem a validação com
-  cliques independentes no clipe oficial. A integração com a exportação fica na
-  TA-63.
+Criteria for declaring acceptance:
 
-Não versionar vídeos, quadros ou cliques. O manifesto, os hashes, o comando de
-preparação e a configuração identificam o material utilizado.
+- Target in independent clicks (`--validation`): median ≤ 1 m and maximum ≤ 2 m. Also record average, number of points, non-valuable frames and space coverage.
+- Review gaps and jumps in `verification.mp4` before completing. Do not increase `max_continuity_metres` only to raise coverage; document any fit.
+- Synthetic and drift tests leave-one-out do not replace validation with independent clicks on the official clip. Integration with export is in TA-63.
 
-## Procedimento opcional: gravação alternativa (Argentina–Argélia, de Bruno)
+Do not version videos, frames or clicks. The manifest, hashes, the preparation command and the configuration identify the material used.
 
-O roteiro abaixo registra o procedimento opcional usado na gravação de tela
-adicional fornecida por Bruno (`Gravação de Tela 2026-11-24 às 23.06.05.mov`,
-partida Argentina–Argélia). Ele **não** substitui o clipe oficial
-`teste_partida.mp4`; ROI, retângulos ignorados e índices de quadro desta seção
-valem somente para a cópia normalizada desse arquivo.
+<a name="procedimento-opcional-gravação-alternativa-argentinaargélia-de-bruno"></a>
 
-O arquivo original tem 2880×1800, 1.133 quadros, duração de 32,836667 s e taxa
-variável (média aproximada de 34,49 fps). Ele permanece intacto. A preparação
-seleciona 30 segundos a partir de 2,8 s da gravação, remove as barras superior
-e inferior com `crop=2880:1620:0:90`, preserva a proporção 16:9 e gera
-1920×1080, 30 fps, 900 quadros. O início corresponde aproximadamente a 2:58 da
-fonte exibida pelo player, não ao antigo trecho 2:30–3:00:
+## Optional procedure: alternative recording (Argentina–Algeria, provided by Bruno)
+
+The script below records the optional procedure used in the additional screen recording provided by Bruno (`Gravação de Tela 2026-11-24 às 23.06.05.mov`, Argentina–Algeria match). He **not** replaces the official clip `teste_partida.mp4`; ROI, ignored rectangles and frame indexes of this section are only valid for the normalized copy of this file.
+
+The original file has 2880×1800, 1.133 frames, 32,836667 s duration and variable rate (approximately 34,49 fps). It remains intact. The preparation selects 30 seconds from 2,8 s of the recording, removes the upper and lower bars with `crop=2880:1620:0:90`, preserves the 16:9 ratio and generates 1920×1080, 30 fps, 900 frames. The start corresponds approximately to 2:58 from the font displayed by the player, not the old 2:30 – 3:00:
 
 ```sh
 ffmpeg -ss 2.8 -i "<gravacao.mov>" \
@@ -208,20 +117,9 @@ ffmpeg -ss 2.8 -i "<gravacao.mov>" \
   -movflags +faststart "<pasta-fora-do-git>/trecho_mvp.mp4"
 ```
 
-Os controles ainda visíveis no começo, o ponteiro e a barra de progresso são
-excluídos das correspondências com `--roi 0,0,1920,1050`,
-`--ignore 1520,970,1920,1050` e `--ignore 943,650,980,695` (válidos somente
-para essa cópia normalizada). O recorte não remove os painéis de LED do
-estádio; o módulo os mascara nas referências.
+The controls still visible at the beginning, the pointer and the progress bar are excluded from the matches with `--roi 0,0,1920,1050`, `--ignore 1520,970,1920,1050` and `--ignore 943,650,980,695` (valid only for this standard copy). The clipping does not remove the LED panels from the stadium; the module masks them in the references.
 
-No Mac dessa sessão opcional, o ambiente fica em `~/.taticanalytics/ta109/venv`
-e os artefatos em `~/.taticanalytics/ta109`, com os atalhos
-`01-calibrar.command`, `02-validar.command` e `03-processar.command` abrindo as
-etapas no Terminal (as etapas de cliques podem ser interrompidas e retomadas).
-No PowerShell, definir `$pasta = "$env:USERPROFILE\.taticanalytics\ta109"` e
-transferir a cópia normalizada para `$pasta\trecho_mvp.mp4` (no macOS/Linux,
-usar `python="$HOME/.taticanalytics/ta109/venv/bin/python"` e
-`pasta="$HOME/.taticanalytics/ta109"`):
+On the Mac of this optional session, the environment is in `~/.taticanalytics/ta109/venv` and the artifacts in `~/.taticanalytics/ta109`, with the shortcuts `01-calibrar.command`, `02-validar.command` and `03-processar.command` opening the steps in Terminal (click steps can be interrupted and resumed). In PowerShell, set `$pasta = "$env:USERPROFILE\.taticanalytics\ta109"` and download the standard copy to `$pasta\trecho_mvp.mp4` (in macOS/Linux, use `python="$HOME/.taticanalytics/ta109/venv/bin/python"` and `pasta="$HOME/.taticanalytics/ta109"`):
 
 ```powershell
 & $python src/keyframes.py extract --video "$pasta/trecho_mvp.mp4" --output "$pasta/calibration" --frames 1,91,181,271,361,451,541,631,721,811,900
@@ -231,10 +129,8 @@ usar `python="$HOME/.taticanalytics/ta109/venv/bin/python"` e
 & $python src/camera_motion.py --video "$pasta/trecho_mvp.mp4" --calibration "$pasta/calibration" --validation "$pasta/validation" --output "$pasta/result" --roi 0,0,1920,1050 --ignore 1520,970,1920,1050 --ignore 943,650,980,695
 ```
 
-Observações registradas nessa preparação opcional (macOS):
+Observations recorded in this optional preparation (macOS):
 
-- 900 quadros decodificados, 30 fps, 1920×1080, 30 s.
-- Nenhuma mudança de cena detectada pelo FFmpeg com limiar 0,35; isso não
-  substitui assistir ao clipe inteiro e confirmar a ausência de cortes/replays.
-- 11 referências e 6 quadros independentes extraídos; cliques, precisão real e
-  vídeo de sobreposição ainda pendentes nessa gravação alternativa.
+- 900 frames decodificados, 30 fps, 1920×1080, 30 s.
+- No scene changes detected by FFmpeg with 0,35 threshold; this does not replace watching the entire clip and confirming the absence of cortes/replays.
+- 11 references and 6 independent frames extracted; clicks, real accuracy and video overlap still pending in this alternative recording.

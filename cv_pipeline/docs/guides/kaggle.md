@@ -1,25 +1,23 @@
-# Execução completa no Kaggle com GPU (TA-63)
+<a name="execução-completa-no-kaggle-com-gpu-ta-63"></a>
 
-Processe os **1.248 quadros** de `teste_partida.mp4` duas vezes. A execução A
-usa os detectores de futebol da TA-54. A execução B usa `yolo26n.pt` para
-comparação. Cada execução gera seu próprio JSON de tracking v1 e resumo.
+# Full GPU run on Kaggle (TA-63)
 
-## 1. Preparar os quatro datasets privados
+Process **1.248** `teste_partida.mp4` frames twice. Execution A uses TA-54 football detectors. Execution B uses `yolo26n.pt` for comparison. Each execution generates its own JSON of tracking v1 and abstract.
 
-| Dataset em **Add Input → Datasets → Your Datasets** | Conteúdo |
+<a name="1-preparar-os-quatro-datasets-privados"></a>
+
+## 1. Prepare the four private datasets
+
+| Dataset on **Add Input → Datasets → Your Datasets** | Content |
 | --- | --- |
 | `ycurli3/tatic-video` | `teste_partida.mp4` |
-| `ycurli3/tatic-modelos` | `football-player-detection-v9.pt`, `football-ball-detection-v2.pt` e `yolo26n.pt` |
-| `ycurli3/tatic-calibracao` | Pasta TA-121 com `manifest.json`, `frames/` e `calibrations/`, ou o `camera_calibration.json` já propagado |
-| `ycurli3/tatic-codigo` | `tatic-codigo.zip` gerado do commit local |
+| `ycurli3/tatic-modelos` | `football-player-detection-v9.pt`, `football-ball-detection-v2.pt` and `yolo26n.pt` |
+| `ycurli3/tatic-calibracao` | TA-121 folder with `manifest.json`, `frames/` and `calibrations/`, or `camera_calibration.json` already propagated |
+| `ycurli3/tatic-codigo` | `tatic-codigo.zip` generated from local commit |
 
-Gere o ZIP na raiz do repositório em PowerShell. O comando inclui do `HEAD`
-somente os arquivos do pipeline necessários à execução. Preserve os caminhos
-dentro da pasta de calibração e mantenha vídeo, pesos e calibração fora do Git.
+Generate ZIP at the root of the repository in PowerShell. The command includes `HEAD` only the pipeline files required for execution. Preserve the paths within the calibration folder and keep video, weights and calibration out of Git.
 
-Se tiver a calibração local já propagada para os 1.248 quadros, envie o arquivo
-`camera_calibration.json` para `ycurli3/tatic-calibracao`. A célula 1 dá
-prioridade a esse arquivo e as duas execuções o reutilizam.
+If you have the local calibration already propagated to the 1.248 frames, send the `camera_calibration.json` file to `ycurli3/tatic-calibracao`. The 1 cell gives priority to that file and the two executions reuse it.
 
 ```powershell
 $zip = Join-Path $env:TEMP "tatic-codigo.zip"
@@ -28,24 +26,23 @@ if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar o ZIP do pipeline" }
 $zip
 ```
 
-Envie esse arquivo para `ycurli3/tatic-codigo` e mantenha os quatro datasets
-como **Private**. Consulte as notas de licença dos pesos antes de distribuir
-os insumos. [Manifesto de entradas](../inputs.md)
+Send this file to `ycurli3/tatic-codigo` and keep the four datasets as **Private**. Consult the weights license notes before distributing the inputs. [Input Manifesto](../inputs.md)
 
-## 2. Configurar o notebook
+<a name="2-configurar-o-notebook"></a>
 
-Crie um notebook privado, adicione os quatro datasets e selecione uma GPU em
-**Settings → Accelerator**. Confira o saldo da cota no painel e ative
-**Internet** para instalar os pacotes. A célula 2 verifica se o PyTorch da
-sessão oferece suporte à arquitetura escolhida. [Documentação de Notebooks do Kaggle](https://www.kaggle.com/docs/notebooks), [cota e uso de GPU](https://www.kaggle.com/page/GPU-tips-and-tricks)
+## 2. Configure the notebook
 
-## 3. Células do notebook
+Create a private notebook, add the four datasets, and select a GPU in **Settings → Accelerator**. Check the balance of the quota in the panel and activate **Internet** to install the packages. The 2 cell checks that the PyTorch session supports the chosen architecture. [Kaggle Notebook Documentation](https://www.kaggle.com/docs/notebooks), [quota and use of GPU](https://www.kaggle.com/page/GPU-tips-and-tricks)
 
-### Célula 1 — Localizar o código e as entradas
+<a name="3-células-do-notebook"></a>
 
-A célula busca pelo nome dos arquivos em `/kaggle/input`, inclusive em
-subdiretórios criados pelo Kaggle. O código funciona com o ZIP montado ou com
-seu conteúdo já extraído.
+## 3. Notebook cells
+
+<a name="célula-1--localizar-o-código-e-as-entradas"></a>
+
+### Cell 1 — Locate the code and inputs
+
+The cell searches for the name of the files in `/kaggle/input`, including in subdirectories created by Kaggle. The code works with the ZIP mounted or with its already extracted content.
 
 ```python
 import json
@@ -98,12 +95,11 @@ else:
 print(f"Código {pipeline_dir}\nVídeo {video}\nCalibração {calibration}")
 ```
 
-### Célula 2 — Instalar dependências e verificar a GPU e o vídeo
+<a name="célula-2--instalar-dependências-e-verificar-a-gpu-e-o-vídeo"></a>
 
-Use o PyTorch, o torchvision CUDA e o OpenCV que já vêm na imagem do Kaggle.
-Instale os pacotes abaixo com `--no-deps` para preservar essa instalação.
-Uma P100 requer `sm_60`. A imagem da sessão pode trazer um build compilado
-sem essa arquitetura.
+### Cell 2 — Install dependencies and verify the GPU and video
+
+Use PyTorch, the CUDA Torchvision and OpenCV that already come in Kaggle image. Install the packages below with `--no-deps` to preserve this installation. A P100 requires `sm_60`. The session image can bring a built without this architecture.
 
 ```python
 pins = {}
@@ -202,12 +198,11 @@ def run_tracking(output_dir, calibration_path, model_args, extra_args):
         raise subprocess.CalledProcessError(status, command)
 ```
 
-### Sessão interativa — Medir 60 quadros
+<a name="sessão-interativa--medir-60-quadros"></a>
 
-Execute as células 1 e 2 e rode o trecho abaixo em uma célula temporária. Use
-o JSON já propagado para medir os 60 quadros sem propagar a calibração. Com um
-manifesto TA-121, a propagação percorre o vídeo inteiro e o tempo de tracking
-é medido à parte.
+### Interactive session — Measure 60 frames
+
+Run the 1 and 2 cells and rotate the passage below into a temporary cell. Use the JSON already propagated to measure the 60 frames without spreading the calibration. With a TA-121 manifest, the propagation runs through the entire video and tracking time is measured separately.
 
 ```python
 smoke_dir = WORK / "ta63-smoke-A"
@@ -219,17 +214,13 @@ print(f"Tracking: {smoke['timings']['tracking_seconds'] / frames:.3f} s/quadro")
 print(f"Pipeline completo: {smoke['timings']['elapsed_seconds'] / frames:.3f} s/quadro")
 ```
 
-Depois que o teste passar, retire a célula temporária, adicione as células 3 e
-4 e escolha **Save Version → Save & Run All** para rodar em uma sessão nova.
+After the test passes, remove the temporary cell, add the 3 and 4 cells and choose **Save Version → Save & Run All** to run in a new session.
 
-### Célula 3 — Rodar as duas configurações no clipe inteiro
+<a name="célula-3--rodar-as-duas-configurações-no-clipe-inteiro"></a>
 
-A e B usam a mesma calibração, máscara e configuração de tracking. Se
-a entrada for o manifesto, B recebe
-`ta63-A/work/camera_motion/camera_calibration.json` produzido por A em
-`--calibration`. O parâmetro `--no-ball-model` faz B usar só as detecções do
-`yolo26n.pt`, inclusive para a bola. A saída inclui o progresso que o pipeline
-envia para stderr.
+### Cell 3 — Run both configurations on the full clip
+
+A and B use the same calibration, mask and tracking configuration. If the input is the manifest, B receives `ta63-A/work/camera_motion/camera_calibration.json` produced by A in `--calibration`. The `--no-ball-model` parameter makes B use only the `yolo26n.pt` detections, including for the ball. The output includes the progress that the pipeline sends to stderr.
 
 ```python
 calibration_for_b = (
@@ -272,21 +263,13 @@ if failed_runs:
     raise RuntimeError(f"Execuções com falha: {', '.join(failed_runs)}")
 ```
 
-Quando o agrupamento de cores não consegue ajustar dois times no clipe, a
-execução termina com `Could not fit two team color clusters`. Com o
-agrupamento ajustado, trilhas de jogador sem recorte de camisa válido ficam
-fora do tracking. O resumo registra essas trilhas em
-`team_classification.omitted_tracks` e suas observações em
-`export_rules.omitted.missing_team.player` quando houver omissões.
+When the color grouping cannot adjust two teams in the clip, the execution ends with `Could not fit two team color clusters`. With the grouping adjusted, valid uncut shirt tracks stay off track. The summary records these tracks in `team_classification.omitted_tracks` and their observations in `export_rules.omitted.missing_team.player` when there are omissions.
 
-Em uma sessão com os checkpoints disponíveis, execute a célula novamente
-para retomar dos lotes gravados em `ta63-A/work` e `ta63-B/work`.
-O estado do BoT-SORT é reiniciado na retomada. Os IDs das trilhas podem
-diferir na fronteira em relação a uma execução ininterrupta.
-`progress.json` indica o estágio e o andamento de cada execução.
-**Save & Run All** inicia uma sessão limpa.
+In a session with available checkspoints, run the cell again to resume the batches recorded in `ta63-A/work` and `ta63-B/work`. The state of BoT-SORT is restarted on the resume. Track IDs may differ at the border in relation to uninterrupted execution. `progress.json` indicates the stage and progress of each execution. **Save & Run All** starts a clean session.
 
-### Célula 4 — Validar e comparar os resultados
+<a name="célula-4--validar-e-comparar-os-resultados"></a>
+
+### Cell 4 — Validate and compare the results
 
 ```python
 for name in runs:
@@ -303,26 +286,21 @@ for name in runs:
     print(name, json.dumps(summary, indent=2))
 ```
 
-Compare `ball_detection_rate` (fração dos quadros com bola exportada),
-IDs de jogadores e árbitros, trilhas omitidas
-por falta de time e tempos de execução. Uma execução pode ter zero bolas
-exportadas. O validador deve indicar **VALID** e zero erros nas duas saídas.
+Compare `ball_detection_rate` (faction of tables with exported ball), Player IDs and referees, trails omitted for lack of time and runtimes. An execution may have zero balls exported. The validator must indicate **VALID** and zero errors in both outputs.
 
-## 4. Conferir no Java Core
+<a name="4-conferir-no-java-core"></a>
 
-Baixe o `tracking.json` e o `summary.json` de cada pasta na aba **Output** do
-notebook. Guarde-os fora do Git, por exemplo em
-`~/.taticanalytics/outputs/ta63/ta63-A/` e `~/.taticanalytics/outputs/ta63/ta63-B/`.
+## 4. Verify in Java Core
 
-Suba o Java Core a partir de `java_core/` com JDK 17.
+Download the `tracking.json` and `summary.json` of each folder in the **Output** tab of the notebook. Guarde-os outside of Git, for example in `~/.taticanalytics/outputs/ta63/ta63-A/` and `~/.taticanalytics/outputs/ta63/ta63-B/`.
+
+Up Java Core from `java_core/` with JDK 17.
 
 ```powershell
 mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081"
 ```
 
-Em outro terminal PowerShell, envie o tracking de cada execução e confira os
-endpoints com o `matchId` retornado. Troque `ta63-A` por `ta63-B` na segunda
-verificação.
+In another PowerShell terminal, send the tracking of each execution and check the endpoints with the `matchId` returned. Change `ta63-A` by `ta63-B` on the second check.
 
 ```powershell
 $json = "$env:USERPROFILE\.taticanalytics\outputs\ta63\ta63-A\tracking.json"
@@ -336,6 +314,4 @@ curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/possession/teams?matchId=$
 curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/player/1/heatmap?matchId=$matchId"
 ```
 
-Confira se as distâncias percorridas são plausíveis para os 41,6 s do clipe,
-se a posse total dos times cabe nesse intervalo e se o heatmap contém células
-preenchidas.
+Check if the distances traveled are plausible for the 41,6 s of the clip, whether the total ownership of the teams fits in this interval and whether the heatmap contains filled cells.
