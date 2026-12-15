@@ -39,7 +39,7 @@ Evidence rules used in this document:
    for weak base trackers (for example SORT+GTA: IDF1 +12.68 and 3281 to 1374 ID
    switches on SoccerNet) and smaller gains for a strong base tracker
    (Deep-EIoU: IDF1 +6.26, 2803 to 2188) [1].
-3. P. Sun, J. Cao, Y. Jiang, Z. Yuan, S. Bai, K. Kitani, P. Luo. **That remedy depends on appearance (ReID) features and on a camera that
+3. **That remedy depends on appearance (ReID) features and on a camera that
    moves little or on crops that are large enough to tell people apart.**
    Uniforms hide identity: DanceTrack and SportsMOT were built because appearance
    alone is not enough when people dress alike [3][4]. In TA-130 the
@@ -60,7 +60,7 @@ Evidence rules used in this document:
    some merge errors (it does not count one predicted ID swapping to a different
    ground-truth person, called ID transfer in [10]). We should add TrackEval-style
    metrics before claiming gains from any candidate (section 5).
-6. M. Koshkina, J. H. Elder. **Recommended order of tests** (section 6): first make the evaluation
+6. **Recommended order of tests** (section 6): first make the evaluation
    comparable (HOTA, IDF1, IDSW plus false-merge count), then cheap
    no-training association changes (observation-centric or weak-cue trackers),
    then constrained tracklet linking with physical limits, and only after that
@@ -428,7 +428,7 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
    J.-N. Hwang. *Iterative Scale-Up ExpansionIoU and Deep Features Association
    for Multi-Object Tracking in Sports (Deep-EIoU).* 2023. arXiv:2306.13074.
    Code: https://github.com/hsiangwei0903/Deep-EIoU (no license file). **R**
-3. *DanceTrack: Multi-Object Tracking in Uniform Appearance and
+3. P. Sun, J. Cao, Y. Jiang, Z. Yuan, S. Bai, K. Kitani, P. Luo. *DanceTrack: Multi-Object Tracking in Uniform Appearance and
    Diverse Motion.* 2021. arXiv:2111.14690. Repo: https://github.com/DanceTrack
    (code MIT, annotations CC BY 4.0). **A**
 4. Y. Cui, C. Zeng, X. Zhao, Y. Yang, G. Wu, L. Wang. *SportsMOT: A Large
@@ -439,9 +439,9 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
    A. Afanasiev, S. Ulasen, A. Boiarov. *From Broadcast to Minimap: Achieving
    State-of-the-Art SoccerNet Game State Reconstruction.* 2025.
    arXiv:2504.06357. **R**
-6. *A General Framework for Jersey Number Recognition in
+6. M. Koshkina, J. H. Elder. *A General Framework for Jersey Number Recognition in
    Sports Video.* 2024. arXiv:2405.13896. Code:
-   https://github.com/mkoshkina/jersey-number-pipeline (CC BY-NC 3.0). **A**.
+   https://github.com/mkoshkina/jersey-number-pipeline (CC BY-NC 3.0). **A**
 7. V. Somers, V. Joos, A. Cioppa, S. Giancola, et al. *SoccerNet Game State
    Reconstruction: End-to-End Athlete Tracking and Identification on a
    Minimap.* 2024. arXiv:2404.11335. Code: https://github.com/SoccerNet/sn-gamestate
@@ -527,7 +527,7 @@ read; M = metadata verified only. All arXiv entries were opened on 2026-12-15
     biological scales.* Nature Methods, 2025. DOI 10.1038/s41592-025-02778-0
     (preprint DOI 10.1101/2024.09.02.610652). Code:
     https://github.com/royerlab/ultrack (BSD-3-Clause). **A**
-35. TrackEval (HOTA reference implementation), https://github.com/JonathonLuiten/TrackEval
+35. TrackEval (HOTA reference implementation; repository owner J. Luiten), https://github.com/JonathonLuiten/TrackEval
     (MIT), referenced as the evaluation code in [10] and used in [15]. Repo
     license read; code not inspected.
 36. V. Stanojevic, B. Todorovic. *BoostTrack++: using tracklet information to
