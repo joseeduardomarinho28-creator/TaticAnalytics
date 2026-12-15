@@ -124,6 +124,14 @@ public final class NavBar extends VBox {
         mark(upload, current == Page.UPLOAD);
     }
 
+    /** Disables or re-enables the language switcher (for example, while an upload is in progress). */
+    public void setLanguageBlocked(boolean blocked) {
+        language.setDisable(blocked);
+        String hint = blocked ? text("nav.language.uploadBlocked") : text("nav.language.tooltip");
+        language.setTooltip(new Tooltip(hint));
+        language.setAccessibleHelp(blocked ? hint : null);
+    }
+
     /** Focuses the item of the current page, or the first one when the page has no item. */
     public void focusCurrent() {
         Button target = switch (current) {

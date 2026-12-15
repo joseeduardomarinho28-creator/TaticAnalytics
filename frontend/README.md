@@ -10,10 +10,23 @@ textos de acessibilidade dos layouts, ficam nos catálogos UTF-8 em
 (português do Brasil, padrão) e
 [`ui_en.properties`](src/main/resources/com/taticanalytics/frontend/text/ui_en.properties)
 (inglês). O idioma pode ser alternado a qualquer momento pelo botão **EN** / **PT** na barra
-superior (`NavBar`), com efeito imediato na tela atual. A escolha é salva em
+superior (`NavBar`), com efeito imediato na tela atual (bloqueado enquanto um envio de partida
+estiver em andamento para não cancelar o upload). A troca preserva a partida selecionada, o
+jogador selecionado (na Home e na análise), o nível de detalhe do mapa de calor, o raio
+personalizado da posse e o arquivo selecionado na tela de envio; a posição de rolagem e a
+ordenação manual das tabelas são recriadas com a tela. A escolha é salva de forma atômica em
 `preferences.properties` no diretório de dados do usuário (`%LOCALAPPDATA%\TaticAnalytics` no
 Windows ou `~/.taticanalytics` nos demais sistemas, sem dados pessoais; sobrescrevível via
-`-Dtaticanalytics.preferences.file=...`) e restaurada na próxima execução.
+`-Dtaticanalytics.preferences.file=...`) e restaurada na próxima execução. Se o arquivo estiver
+malformado ou ilegível, o app abre em português sem apagar o arquivo do usuário; se a gravação
+falhar por permissão/E/S, a troca continua válida na sessão atual, o aviso é registrado no log
+e a preferência anterior permanece para a próxima execução.
+
+Para executar os testes gráficos de navegação e troca de idioma (isolados ou juntos na mesma JVM):
+
+```sh
+mvn -B -T 1 -f frontend/pom.xml -DforkCount=1 "-Dtest=LanguageSwitchIT,NavBarIT" test
+```
 
 1. Procure uma chave que já expresse o mesmo conceito. Se precisar de uma nova,
    adicione a mesma chave descritiva em `ui_pt_BR.properties` e em `ui_en.properties`

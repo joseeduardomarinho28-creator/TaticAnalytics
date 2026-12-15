@@ -70,8 +70,13 @@ class UiTextCatalogTest {
     void everyLanguageCatalogHasTheSameKeys() {
         Set<String> ptKeys = new TreeSet<>(UiText.resources(UiLanguage.PT_BR).keySet());
         for (UiLanguage language : UiLanguage.values()) {
-            Set<String> keys = new TreeSet<>(UiText.resources(language).keySet());
+            var resources = UiText.resources(language);
+            Set<String> keys = new TreeSet<>(resources.keySet());
             assertEquals(ptKeys, keys, () -> "Catalog keys differ between pt-BR and " + language.code());
+            for (String key : keys) {
+                assertFalse(resources.getString(key).isBlank(),
+                        () -> "Blank catalog value for " + key + " in " + language.code());
+            }
         }
     }
 
@@ -216,6 +221,7 @@ class UiTextCatalogTest {
             var resources = UiText.resources(language);
             assertTrue(resources.containsKey(key), () -> context + " references a missing key");
             String pattern = resources.getString(key);
+            assertFalse(pattern.isBlank(), () -> context + " has a blank value");
             if (argumentCount == 0) {
                 assertFalse(PLACEHOLDER.matcher(pattern).find(), () -> context + " requires format arguments");
                 continue;

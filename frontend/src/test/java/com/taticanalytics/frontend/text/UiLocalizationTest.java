@@ -1,6 +1,8 @@
 package com.taticanalytics.frontend.text;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +49,42 @@ class UiLocalizationTest {
         Files.writeString(file, "language=xx-UNKNOWN\n", StandardCharsets.UTF_8);
 
         assertEquals(UiLanguage.PT_BR, new UiPreferences(file).loadLanguage());
+    }
+
+    @Test
+    void preferencesFallsBackToPortugueseForEmptyFile(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("preferences.properties");
+        Files.writeString(file, "", StandardCharsets.UTF_8);
+
+        assertEquals(UiLanguage.PT_BR, new UiPreferences(file).loadLanguage());
+    }
+
+    @Test
+    void preferencesHandlesMalformedUnicodeEscapeWithoutDeletingUserFile(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("preferences.properties");
+        String malformed = "language=\\u00ZZ\n";
+        Files.writeString(file, malformed, StandardCharsets.UTF_8);
+
+        UiPreferences preferences = new UiPreferences(file);
+        assertEquals(UiLanguage.PT_BR, preferences.loadLanguage());
+        assertEquals(malformed, Files.readString(file, StandardCharsets.UTF_8));
+
+        // Saving a new choice still succeeds cleanly despite the malformed previous content.
+        preferences.saveLanguage(UiLanguage.EN);
+        assertEquals(UiLanguage.EN, preferences.loadLanguage());
+    }
+
+    @Test
+    void preferencesFailsCleanlyWhenTargetIsNotWritable(@TempDir Path dir) throws IOException {
+        Path directoryAsTarget = Files.createDirectory(dir.resolve("readonly-target"));
+        UiPreferences preferences = new UiPreferences(directoryAsTarget);
+
+        assertEquals(UiLanguage.PT_BR, preferences.loadLanguage());
+        assertThrows(IOException.class, () -> preferences.saveLanguage(UiLanguage.EN));
+        try (var entries = Files.list(dir)) {
+            assertTrue(entries.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
+                    "Temporary files must be cleaned up on write failure");
+        }
     }
 
     @Test

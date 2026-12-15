@@ -214,6 +214,18 @@ public final class PlayerPossessionController {
     }
 
     /** Sets the client supplier used by this component and loads the table, now or when it is next shown. */
+    public Double appliedRadius() {
+        return radius;
+    }
+
+    public void restoreRadius(Double savedRadius) {
+        if (savedRadius == null) {
+            return;
+        }
+        radiusField.setText(formatRadius(savedRadius));
+        applyRadius();
+    }
+
     public void setClientSupplier(Supplier<AnalyticsApiClient> clientSupplier) {
         this.client = Objects.requireNonNull(clientSupplier, "clientSupplier");
         reload();

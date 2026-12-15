@@ -107,6 +107,24 @@ public class MatchUploadController {
         });
     }
 
+    public boolean isUploading() {
+        return pendingUpload != null;
+    }
+
+    public Path selectedFile() {
+        return selectedFile;
+    }
+
+    public void restoreSelectedFile(Path file) {
+        if (file == null || pendingUpload != null) {
+            return;
+        }
+        selectedFile = file;
+        fileLabel.setText(fileNameOf(file));
+        statusLabel.setText("");
+        showIdle();
+    }
+
     public void setSceneManager(SceneManager sceneManager) {
         this.sceneManager = sceneManager;
         navBar.configure(sceneManager, NavBar.Page.UPLOAD);
@@ -171,6 +189,7 @@ public class MatchUploadController {
         sendButton.setDisable(true);
         // Leaving mid-upload goes through Cancel, so the user reads what cancelling does not guarantee.
         navBar.setDisable(true);
+        navBar.setLanguageBlocked(true);
         cancelButton.setVisible(true);
         progressBox.setVisible(true);
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -294,6 +313,7 @@ public class MatchUploadController {
         chooseButton.setDisable(false);
         sendButton.setDisable(selectedFile == null);
         navBar.setDisable(false);
+        navBar.setLanguageBlocked(false);
         cancelButton.setVisible(false);
         progressBox.setVisible(false);
     }

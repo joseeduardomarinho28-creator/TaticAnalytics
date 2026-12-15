@@ -82,6 +82,7 @@ public class HomeController {
     private ObservableValue<Boolean> showing;
     private Task<List<TrackedEntitySummary>> pendingQuery;
     private long queryVersion;
+    private Integer pendingSelectedPlayerId;
 
     @FXML
     private void initialize() {
@@ -180,6 +181,21 @@ public class HomeController {
         matchLabel.setFocusTraversable(matchId != null && !showCode);
     }
 
+    public Integer selectedPlayerId() {
+        TrackedEntitySummary selected = playerSelector.getValue();
+        return selected != null ? Integer.valueOf(selected.id()) : pendingSelectedPlayerId;
+    }
+
+    public void restoreSelectedPlayerId(Integer playerId) {
+        this.pendingSelectedPlayerId = playerId;
+        if (playerId != null && !playerSelector.getItems().isEmpty()) {
+            playerSelector.getItems().stream()
+                    .filter(player -> player.id() == playerId)
+                    .findFirst()
+                    .ifPresent(playerSelector::setValue);
+        }
+    }
+
     Task<List<TrackedEntitySummary>> pendingQuery() {
         return pendingQuery;
     }
@@ -258,7 +274,17 @@ public class HomeController {
     private void showPlayers(long version, List<TrackedEntitySummary> players) {
         if (version == queryVersion) {
             pendingQuery = null;
-            playersState.showResult(players, List::isEmpty, playerSelector.getItems()::setAll);
+            playersState.showResult(players, List::isEmpty, items -> {
+                playerSelector.getItems().setAll(items);
+                if (pendingSelectedPlayerId != null) {
+                    int targetId = pendingSelectedPlayerId;
+                    items.stream()
+                            .filter(player -> player.id() == targetId)
+                            .findFirst()
+                            .ifPresent(playerSelector::setValue);
+                    pendingSelectedPlayerId = null;
+                }
+            });
             var focusOwner = root.getScene().getFocusOwner();
             if (!players.isEmpty() && (focusOwner == matchLabel || focusOwner == playersState)) {
                 playerSelector.requestFocus();

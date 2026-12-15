@@ -159,6 +159,10 @@ public final class PlayerHeatmapView extends VBox {
         detailGroup.selectToggle(toggleFor(level));
     }
 
+    public DetailLevel detailLevel() {
+        return detailLevel;
+    }
+
     @FXML
     private void initialize() {
         configureDetailToggle(detailZones, DetailLevel.ZONES);
