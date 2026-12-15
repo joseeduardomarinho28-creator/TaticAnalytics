@@ -4,6 +4,10 @@
 
 Da raiz do repositório, execute `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1` para checar os pré-requisitos e gerar a imagem. Use `-Check` para apenas conferir. O setup reaproveita a imagem existente. Para empacotar novamente após alterações no código, mova a imagem ou use o comando de empacotamento direto com outro destino, conforme abaixo.
 
+`-ExecutionPolicy Bypass` vale apenas para o processo do PowerShell iniciado pelo comando. Com `-Models`, o setup usa `%USERPROFILE%\.taticanalytics\models` por padrão. Defina `TATIC_MODELS_DIR` para usar outra pasta fora do repositório.
+
+A instalação via WinGet e o fluxo completo, incluindo o PATH em um novo PowerShell, a criação da `.venv`, o primeiro download do peso e a abertura do executável, ainda não foram validados em um Windows limpo.
+
 A distribuição usa uma **`app-image` para Windows x64** com o frontend JavaFX e o servidor `java_core`.
 
 - **Por que `app-image`:** a pasta gerada incorpora o runtime Java 17 x64 e os módulos JavaFX 21 necessários, evitando instalar JDK, Maven ou configurar `--module-path` na máquina da apresentação.

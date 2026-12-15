@@ -1,4 +1,21 @@
-﻿#requires -Version 5.1
+﻿<#
+.SYNOPSIS
+    Confere os pré-requisitos e empacota o TaticAnalytics no Windows x64.
+.DESCRIPTION
+    Procura JDK 17 x64 e Maven e reutiliza uma imagem existente.
+    Responda s ou sim para confirmar uma ação.
+.PARAMETER Check
+    Confere os itens solicitados sem perguntar, instalar, baixar ou compilar.
+.PARAMETER Pipeline
+    Confere ou prepara o ambiente Python 3.12 x64 em cv_pipeline/.venv.
+.PARAMETER Models
+    Verifica o peso YOLO26n por SHA-256 e oferece o download se necessário.
+    Com -Check, verifica somente o arquivo local. Respeita TATIC_MODELS_DIR.
+.EXAMPLE
+    .\setup-windows.ps1 -Check -Pipeline -Models
+#>
+
+#requires -Version 5.1
 [CmdletBinding()]
 param(
     [switch]$Check,
@@ -67,11 +84,20 @@ function Confirm-SetupAction {
 }
 
 function Invoke-SetupNative {
-    param([string]$Executable, [string[]]$ArgumentList, [string]$Action)
+    param([string]$Executable, [string[]]$ArgumentList, [string]$Action, [int[]]$AdditionalSuccessCodes = @())
     & $Executable @ArgumentList | Out-Host
-    if ($LASTEXITCODE -ne 0) {
+    if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -notin $AdditionalSuccessCodes) {
         throw "$Action falhou (código $LASTEXITCODE)."
     }
+}
+
+function Show-SetupCommand {
+    param([string]$Executable, [string[]]$ArgumentList)
+    $tokens = foreach ($token in $ArgumentList) {
+        if ($token -match '^[\w.-]+$') { $token }
+        else { "'" + $token.Replace("'", "''") + "'" }
+    }
+    Write-Host ("Comando: & '" + $Executable.Replace("'", "''") + "' " + ($tokens -join ' '))
 }
 
 function Test-SetupRequirements {
@@ -126,11 +152,13 @@ function Invoke-WindowsSetup {
         Write-Host 'Instalação manual: https://learn.microsoft.com/java/openjdk/install'
         $winget = Find-SetupApplication 'winget.exe'
         if ($winget) {
-            $install = @('install', '--id', 'Microsoft.OpenJDK.17', '--exact', '--source', 'winget', '--architecture', 'x64')
+            $install = @('install', '--id', 'Microsoft.OpenJDK.17', '--exact', '--source', 'winget', '--architecture', 'x64', '--no-upgrade')
             Write-Host "Comando disponível: winget $($install -join ' ')"
             if (-not $Check -and (Confirm-SetupAction 'Instalar o JDK 17 x64 via winget?')) {
-                Invoke-SetupNative $winget $install 'A instalação do JDK'
-                Write-Host 'Após a instalação, abra outro PowerShell e execute o setup novamente.'
+                # O WinGet e o instalador têm códigos próprios para pacote já instalado.
+                Invoke-SetupNative $winget $install 'A instalação do JDK' -AdditionalSuccessCodes @(0x8A150061, 0x8A15010D)
+                Write-Host 'O JDK foi instalado ou já estava presente. Abra outro PowerShell e execute o setup novamente.'
+                return
             }
         }
     }
@@ -191,11 +219,17 @@ function Invoke-WindowsSetup {
             } else {
                 Write-Host 'Ambiente do pipeline: faltam dependências de cv_pipeline/requirements.txt.'
                 if ($python -and -not $Check) {
+                    $venvArgs = @('-I', '-m', 'venv', $venv)
+                    $pipArgs = @('-I', '-m', 'pip', 'install', '-r', $requirements)
+                    if (-not $venvValid) {
+                        Show-SetupCommand $python $venvArgs
+                    }
+                    Show-SetupCommand $venvPython $pipArgs
                     if (Confirm-SetupAction 'Preparar cv_pipeline/.venv e instalar as dependências do pipeline?') {
                         if (-not $venvValid) {
-                            Invoke-SetupNative $python @('-I', '-m', 'venv', $venv) 'A criação do ambiente Python'
+                            Invoke-SetupNative $python $venvArgs 'A criação do ambiente Python'
                         }
-                        Invoke-SetupNative $venvPython @('-I', '-m', 'pip', 'install', '-r', $requirements) 'A instalação das dependências Python'
+                        Invoke-SetupNative $venvPython $pipArgs 'A instalação das dependências Python'
                     } else {
                         $ready = $false
                     }
@@ -204,8 +238,7 @@ function Invoke-WindowsSetup {
         }
 
         if ($Models -and $python) {
-            $fetchArgs = @('-B', (Join-Path $cv 'scripts/fetch_models.py'),
-                '--models-dir', (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.taticanalytics/models'))
+            $fetchArgs = @('-B', (Join-Path $cv 'scripts/fetch_models.py'))
             if ($Check) {
                 Write-Host 'Pesos em modo de checagem (SHA-256, sem download):'
                 try {
@@ -213,10 +246,13 @@ function Invoke-WindowsSetup {
                 } catch {
                     Write-Host 'Peso ausente, inválido ou inacessível. Confira a mensagem do verificador e execute com -Models para baixar se necessário.'
                 }
-            } elseif (Confirm-SetupAction 'Verificar o peso e baixar se necessário?') {
-                Invoke-SetupNative $python $fetchArgs 'A obtenção do peso'
             } else {
-                $ready = $false
+                Show-SetupCommand $python $fetchArgs
+                if (Confirm-SetupAction 'Verificar o peso e baixar se necessário?') {
+                    Invoke-SetupNative $python $fetchArgs 'A obtenção do peso'
+                } else {
+                    $ready = $false
+                }
             }
         }
     }
