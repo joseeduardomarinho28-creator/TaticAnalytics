@@ -70,9 +70,9 @@ class ExportRulesTest(unittest.TestCase):
         distant = player(7, 30, 30)
         frames = sequence(*([[ball(10), distant]] * (6 * FPS)))
         baseline, baseline_report = self.apply(frames)
-        self.assertEqual((baseline, baseline_report), self.apply(
-            frames, stationary_ball_min_seconds=0
-        ))
+        self.assertEqual(
+            (baseline, baseline_report), self.apply(frames, stationary_ball_min_seconds=0)
+        )
         self.assertTrue(all(ball(10) in frame.entities for frame in baseline))
         filtered, report = self.apply(frames, stationary_ball_min_seconds=6)
         self.assertEqual(6 * FPS, report.count(STATIONARY_BALL))
@@ -124,8 +124,20 @@ class ExportRulesTest(unittest.TestCase):
         self.assertEqual(baseline, filtered)
 
     def test_invalid_stationary_ball_thresholds(self):
-        invalid = (-1, 1, True, False, 6.0, 6.5, "6", None, float("nan"),
-                   float("inf"), float("-inf"), [6])
+        invalid = (
+            -1,
+            1,
+            True,
+            False,
+            6.0,
+            6.5,
+            "6",
+            None,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            [6],
+        )
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 PipelineConfig.from_mapping({"export": {"stationary_ball_min_seconds": value}})

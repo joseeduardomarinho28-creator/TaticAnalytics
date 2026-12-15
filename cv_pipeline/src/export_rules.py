@@ -163,7 +163,12 @@ def apply_export_rules(
     )
     if stationary_ball_min_seconds:
         _omit_stationary_ball(
-            frames, entities, points, omitted, frame_rate, stationary_ball_min_seconds,
+            frames,
+            entities,
+            points,
+            omitted,
+            frame_rate,
+            stationary_ball_min_seconds,
             clamp_tolerance_metres,
         )
 
@@ -361,8 +366,10 @@ def _omit_stationary_ball(
     for (position, index), (x, y) in balls.items():
         slot = position, index
         nearby_people = people.get(position)
-        if slot in omitted or not nearby_people or any(
-            hypot(px - x, py - y) <= protection_radius for px, py in nearby_people
+        if (
+            slot in omitted
+            or not nearby_people
+            or any(hypot(px - x, py - y) <= protection_radius for px, py in nearby_people)
         ):
             continue
         cell_x, cell_y = int(x // radius), int(y // radius)
