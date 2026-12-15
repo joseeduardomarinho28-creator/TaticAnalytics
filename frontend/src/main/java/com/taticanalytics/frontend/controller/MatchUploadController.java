@@ -20,6 +20,7 @@ import com.taticanalytics.frontend.client.UploadProgress;
 import com.taticanalytics.frontend.component.Icon;
 import com.taticanalytics.frontend.component.NavBar;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.application.Platform;
 import javafx.beans.value.ObservableValue;
@@ -41,7 +42,6 @@ import javafx.stage.Window;
 public class MatchUploadController {
     private static final System.Logger LOGGER = System.getLogger(MatchUploadController.class.getName());
     private static final double MIB = 1024.0 * 1024.0;
-    private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
     private static final PseudoClass COMPACT = PseudoClass.getPseudoClass("compact");
     private static final PseudoClass WIDE = PseudoClass.getPseudoClass("wide");
 
@@ -105,6 +105,24 @@ public class MatchUploadController {
                 cancelUpload();
             }
         });
+    }
+
+    public boolean isUploading() {
+        return pendingUpload != null;
+    }
+
+    public Path selectedFile() {
+        return selectedFile;
+    }
+
+    public void restoreSelectedFile(Path file) {
+        if (file == null || pendingUpload != null) {
+            return;
+        }
+        selectedFile = file;
+        fileLabel.setText(fileNameOf(file));
+        statusLabel.setText("");
+        showIdle();
     }
 
     public void setSceneManager(SceneManager sceneManager) {
@@ -171,6 +189,7 @@ public class MatchUploadController {
         sendButton.setDisable(true);
         // Leaving mid-upload goes through Cancel, so the user reads what cancelling does not guarantee.
         navBar.setDisable(true);
+        navBar.setLanguageBlocked(true);
         cancelButton.setVisible(true);
         progressBox.setVisible(true);
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -189,7 +208,7 @@ public class MatchUploadController {
         // A false result means the outcome is already queued; let it reach the screen.
         if (pendingUpload != null && pendingUpload.cancel()) {
             finishUpload();
-            statusLabel.setText(ApiErrorTranslator.UPLOAD_CANCELLED);
+            statusLabel.setText(ApiErrorTranslator.uploadCancelled());
         }
     }
 
@@ -244,7 +263,8 @@ public class MatchUploadController {
 
     static String formatProgress(long bytes, long total) {
         return text("upload.progress", bytes * 100 / total,
-                String.format(PT_BR, "%.1f", bytes / MIB), String.format(PT_BR, "%.1f", total / MIB));
+                String.format(UiText.locale(), "%.1f", bytes / MIB),
+                String.format(UiText.locale(), "%.1f", total / MIB));
     }
 
     private void showSuccess(long version, String matchId, String fileName) {
@@ -277,7 +297,7 @@ public class MatchUploadController {
         if (pendingUpload != null) {
             Task<?> upload = pendingUpload;
             finishUpload();
-            statusLabel.setText(ApiErrorTranslator.UPLOAD_CANCELLED);
+            statusLabel.setText(ApiErrorTranslator.uploadCancelled());
             upload.cancel();
         }
     }
@@ -293,6 +313,7 @@ public class MatchUploadController {
         chooseButton.setDisable(false);
         sendButton.setDisable(selectedFile == null);
         navBar.setDisable(false);
+        navBar.setLanguageBlocked(false);
         cancelButton.setVisible(false);
         progressBox.setVisible(false);
     }

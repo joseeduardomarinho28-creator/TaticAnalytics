@@ -65,6 +65,16 @@ public final class PossessionScreenController {
         layoutPanels(false);
     }
 
+    public Double appliedRadius() {
+        return playerPossessionController.appliedRadius();
+    }
+
+    public void restoreRadius(Double radius) {
+        if (radius != null) {
+            playerPossessionController.restoreRadius(radius);
+        }
+    }
+
     public void configure(SceneManager sceneManager, String matchId, String matchName, Integer playerId) {
         this.sceneManager = sceneManager;
         HomeController.applyMatchLabel(matchLabel, matchId, matchName);

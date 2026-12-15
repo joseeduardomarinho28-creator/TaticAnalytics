@@ -4,20 +4,18 @@ import static com.taticanalytics.frontend.text.UiText.text;
 
 import java.math.RoundingMode;
 import java.text.NumberFormat;
-import java.util.Locale;
 
-/** Portuguese UI text for ranking rows and summaries. */
+import com.taticanalytics.frontend.text.UiText;
+
+/** Localized UI text for ranking rows and summaries. */
 public final class RankingText {
-    private static final Locale LOCALE = Locale.forLanguageTag("pt-BR");
-    private static final String NONE = text("value.unavailable");
-    /** Partial results keep the table, so the load button is the only way to repeat them. */
-    private static final String REPEAT_HINT = text("ranking.repeatHint", text("ranking.load"));
-
     private RankingText() {
     }
 
     static String position(RankingEntry entry) {
-        return entry.position() == RankingEntry.UNRANKED ? NONE : entry.position() + "º";
+        return entry.position() == RankingEntry.UNRANKED
+                ? text("value.unavailable")
+                : UiText.formatOrdinal(entry.position());
     }
 
     static String player(RankingEntry entry) {
@@ -29,12 +27,12 @@ public final class RankingText {
     }
 
     static String distance(RankingEntry entry) {
-        return entry.distanceMeters() == null ? NONE : meters(entry.distanceMeters());
+        return entry.distanceMeters() == null ? text("value.unavailable") : meters(entry.distanceMeters());
     }
 
     /** A distance as the screens show it: whole meters, because the measurement is approximate. */
     public static String meters(double distance) {
-        NumberFormat format = NumberFormat.getIntegerInstance(LOCALE);
+        NumberFormat format = NumberFormat.getIntegerInstance(UiText.locale());
         format.setRoundingMode(RoundingMode.HALF_UP);
         return format.format(distance) + " m";
     }
@@ -79,7 +77,8 @@ public final class RankingText {
                     ? text("ranking.failed")
                     : text("ranking.partial");
             return head + text("ranking.failureSummary",
-                    result.failed(), result.requested(), unconfirmedNote, insufficientNote, failureMessage, REPEAT_HINT);
+                    result.failed(), result.requested(), unconfirmedNote, insufficientNote, failureMessage,
+                    text("ranking.repeatHint", text("ranking.load")));
         }
         if (measured == 0) {
             if (unconfirmedZero > 0) {

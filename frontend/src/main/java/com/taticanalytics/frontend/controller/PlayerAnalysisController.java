@@ -129,6 +129,20 @@ public class PlayerAnalysisController {
     }
 
     /** Configures the screen; a {@code null} player asks the user to choose one. */
+    public Integer selectedPlayerId() {
+        return playerId;
+    }
+
+    public PlayerHeatmapView.DetailLevel heatmapDetailLevel() {
+        return playerHeatmap.detailLevel();
+    }
+
+    public void setHeatmapDetailLevel(PlayerHeatmapView.DetailLevel level) {
+        if (level != null) {
+            playerHeatmap.setDetailLevel(level);
+        }
+    }
+
     public void configure(SceneManager sceneManager, Integer playerId, List<TrackedEntitySummary> players,
             String matchId, String matchName) {
         this.sceneManager = sceneManager;

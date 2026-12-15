@@ -12,6 +12,7 @@ import com.taticanalytics.frontend.component.Icon;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.ranking.RankingText;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.Task;
@@ -22,11 +23,6 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 public class PlayerStatsController {
-    private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
-    private static final String LOADING_MESSAGE = text("stats.loading");
-    private static final String INSUFFICIENT_MESSAGE =
-            text("stats.insufficient");
-
     @FXML
     private DataStateView statsState;
 
@@ -86,11 +82,11 @@ public class PlayerStatsController {
         speedValue.setText(text("value.unavailable"));
         statsNote.setText("");
         if (frameCount != null && frameCount < 2) {
-            statsState.showEmpty(INSUFFICIENT_MESSAGE);
+            statsState.showEmpty(text("stats.insufficient"));
             return;
         }
 
-        statsState.showLoading(LOADING_MESSAGE, true);
+        statsState.showLoading(text("stats.loading"), true);
         int requestedId = playerId;
         long version = ++queryVersion;
         pendingQuery = ApiTasks.submit(
@@ -109,7 +105,7 @@ public class PlayerStatsController {
         Double speedKmh = stats.maxSpeedKmh();
         distanceValue.setText(RankingText.meters(meters));
         speedValue.setText(speedKmh == null ? text("value.unavailable")
-                : String.format(PT_BR, "%.1f km/h", speedKmh));
+                : String.format(UiText.locale(), "%.1f km/h", speedKmh));
         statsNote.setText(speedKmh == null ? text("stats.speedUnavailable") : "");
         statsState.showContent();
     }

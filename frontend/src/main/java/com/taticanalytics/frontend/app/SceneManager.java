@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.app;
 
+import com.taticanalytics.frontend.text.UiLanguage;
+import com.taticanalytics.frontend.text.UiPreferences;
 import com.taticanalytics.frontend.text.UiText;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -8,6 +10,7 @@ import java.util.List;
 
 import com.taticanalytics.frontend.client.AnalyticsApiClient;
 import com.taticanalytics.frontend.component.NavBar;
+import com.taticanalytics.frontend.component.PlayerHeatmapView;
 import com.taticanalytics.frontend.component.Theme;
 import com.taticanalytics.frontend.controller.DistanceRankingScreenController;
 import com.taticanalytics.frontend.controller.HomeController;
@@ -27,12 +30,17 @@ import javafx.scene.control.ScrollPane;
 import javafx.stage.Stage;
 
 public class SceneManager {
+    private static final System.Logger LOGGER = System.getLogger(SceneManager.class.getName());
     private final Stage stage;
     private final Object apiClientLock = new Object();
     private final PlayerStatsCache playerStatsCache = new PlayerStatsCache();
     private volatile AnalyticsApiClient apiClient;
     private String selectedMatchId;
     private String selectedMatchName;
+    private String currentFxmlPath;
+    private Integer currentPlayerId;
+    private List<TrackedEntitySummary> currentPlayers = List.of();
+    private Object currentController;
 
     public SceneManager(Stage stage) {
         this(stage, null);
@@ -123,8 +131,61 @@ public class SceneManager {
         showPlayerPossession();
     }
 
+    public Object currentController() {
+        return currentController;
+    }
+
     public void showDistanceRanking() throws IOException {
         show("/fxml/distance-ranking-screen.fxml");
+    }
+
+    /**
+     * Switches the active UI language, reloads the current screen preserving local state, and
+     * persists the choice. Refuses to switch while a match upload is in progress so the upload is
+     * never cancelled, and rolls back the active language if reloading the screen fails.
+     */
+    public void switchLanguage(UiLanguage language) throws IOException {
+        if (currentController instanceof MatchUploadController upload && upload.isUploading()) {
+            return;
+        }
+        java.nio.file.Path uploadFile = currentController instanceof MatchUploadController upload
+                ? upload.selectedFile() : null;
+        Integer homeSelectedPlayer = currentController instanceof HomeController home
+                ? home.selectedPlayerId() : null;
+        Integer activePlayer = currentController instanceof PlayerAnalysisController analysis
+                ? analysis.selectedPlayerId() : currentPlayerId;
+        PlayerHeatmapView.DetailLevel heatmapDetail = currentController instanceof PlayerAnalysisController analysis
+                ? analysis.heatmapDetailLevel() : null;
+        Double possessionRadius = currentController instanceof PossessionScreenController possession
+                ? possession.appliedRadius() : null;
+
+        UiLanguage previous = UiText.language();
+        UiText.setLanguage(language);
+        try {
+            if (currentFxmlPath != null) {
+                show(currentFxmlPath, activePlayer, currentPlayers, selectedMatchId, selectedMatchName);
+            }
+        } catch (IOException | RuntimeException error) {
+            UiText.setLanguage(previous);
+            throw error;
+        }
+
+        if (currentController instanceof MatchUploadController upload && uploadFile != null) {
+            upload.restoreSelectedFile(uploadFile);
+        } else if (currentController instanceof HomeController home && homeSelectedPlayer != null) {
+            home.restoreSelectedPlayerId(homeSelectedPlayer);
+        } else if (currentController instanceof PlayerAnalysisController analysis && heatmapDetail != null) {
+            analysis.setHeatmapDetailLevel(heatmapDetail);
+        } else if (currentController instanceof PossessionScreenController possession && possessionRadius != null) {
+            possession.restoreRadius(possessionRadius);
+        }
+
+        stage.setTitle(UiText.text("app.title"));
+        try {
+            UiPreferences.defaultStore().saveLanguage(language);
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.WARNING, "Could not save language preference.", error);
+        }
     }
 
     private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId,
@@ -167,6 +228,11 @@ public class SceneManager {
         if (navBar != null) {
             navBar.configure(this, pageOf(resourcePath));
         }
+
+        currentFxmlPath = resourcePath;
+        currentPlayerId = playerId;
+        currentPlayers = players == null ? List.of() : List.copyOf(players);
+        currentController = loader.getController();
 
         Scene scene = stage.getScene();
         if (scene == null) {

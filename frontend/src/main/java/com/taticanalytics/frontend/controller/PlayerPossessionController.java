@@ -23,6 +23,7 @@ import com.taticanalytics.frontend.component.MetricBar;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.PlayerPossessionRow;
 import com.taticanalytics.frontend.model.TrackedEntitySummary;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.beans.value.ObservableValue;
@@ -83,10 +84,6 @@ import javafx.stage.Window;
  * local Java core serving the sample data.
  */
 public final class PlayerPossessionController {
-    static final String INVALID_RADIUS =
-            text("playerPossession.radius.invalid");
-    static final String UNKNOWN_TEAM = text("table.team.unknown");
-    private static final Locale PORTUGUESE = Locale.forLanguageTag("pt-BR");
     private static final Pattern DECIMAL = Pattern.compile("\\d+(?:[.,]\\d*)?|[.,]\\d+");
     private static final PseudoClass HIGHLIGHTED = PseudoClass.getPseudoClass("dashboard-selected");
 
@@ -217,6 +214,18 @@ public final class PlayerPossessionController {
     }
 
     /** Sets the client supplier used by this component and loads the table, now or when it is next shown. */
+    public Double appliedRadius() {
+        return radius;
+    }
+
+    public void restoreRadius(Double savedRadius) {
+        if (savedRadius == null) {
+            return;
+        }
+        radiusField.setText(formatRadius(savedRadius));
+        applyRadius();
+    }
+
     public void setClientSupplier(Supplier<AnalyticsApiClient> clientSupplier) {
         this.client = Objects.requireNonNull(clientSupplier, "clientSupplier");
         reload();
@@ -420,7 +429,7 @@ public final class PlayerPossessionController {
                 return parsed;
             }
         }
-        throw new IllegalArgumentException(INVALID_RADIUS);
+        throw new IllegalArgumentException(text("playerPossession.radius.invalid"));
     }
 
     /**
@@ -435,16 +444,21 @@ public final class PlayerPossessionController {
         return String.format(Locale.ROOT, "%02d:%02d", whole / 60, whole % 60);
     }
 
+    static String invalidRadiusMessage() {
+        return text("playerPossession.radius.invalid");
+    }
+
     static String formatPercentage(double percentage) {
-        return String.format(PORTUGUESE, "%.1f%%", percentage);
+        return String.format(UiText.locale(), "%.1f%%", percentage);
     }
 
     static String formatTeam(Integer teamId) {
-        return teamId == null ? UNKNOWN_TEAM : text("team.id", teamId);
+        return teamId == null ? text("table.team.unknown") : text("team.id", teamId);
     }
 
     private static String formatRadius(double radius) {
-        return BigDecimal.valueOf(radius).stripTrailingZeros().toPlainString().replace('.', ',');
+        return BigDecimal.valueOf(radius).stripTrailingZeros().toPlainString()
+                .replace('.', UiText.decimalSeparator());
     }
 
     private static ApiClientException invalidResponse(String detail) {

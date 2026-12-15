@@ -21,11 +21,10 @@ public final class ApiErrorTranslator {
     private static final int MAX_CAUSES = 10;
     private static final int MAX_FRAMES_PER_CAUSE = 8;
     private static final String UPLOAD_ROUTE = "/matches";
-    // A request that got no usable answer may still be, or become, a registered match.
-    private static final String UNCONFIRMED_UPLOAD = text("upload.unconfirmedNote");
-
-    /** UI text for an upload cancelled by the user. */
-    public static final String UPLOAD_CANCELLED = text("upload.cancelled") + UNCONFIRMED_UPLOAD;
+    /** UI text for an upload cancelled by the user (resolved in the active language). */
+    public static String uploadCancelled() {
+        return text("upload.cancelled") + text("upload.unconfirmedNote");
+    }
 
     // IllegalArgumentException messages from the backend can contain arbitrary text.
     // Only pass through the fixed validation messages for this API's parameters.
@@ -124,11 +123,11 @@ public final class ApiErrorTranslator {
             case HTTP_ERROR -> uploadHttpMessage(error);
             // A connection timeout happens before anything is sent.
             case TIMEOUT -> isConnectionTimeout(error)
-                    ? null : text("upload.timeout") + UNCONFIRMED_UPLOAD;
+                    ? null : text("upload.timeout") + text("upload.unconfirmedNote");
             case CONNECTION_ERROR -> null;
-            case TRANSPORT_ERROR -> text("upload.transport") + UNCONFIRMED_UPLOAD;
-            case DESERIALIZATION_ERROR -> text("upload.deserialization") + UNCONFIRMED_UPLOAD;
-            case INTERRUPTED -> text("upload.interrupted") + UNCONFIRMED_UPLOAD;
+            case TRANSPORT_ERROR -> text("upload.transport") + text("upload.unconfirmedNote");
+            case DESERIALIZATION_ERROR -> text("upload.deserialization") + text("upload.unconfirmedNote");
+            case INTERRUPTED -> text("upload.interrupted") + text("upload.unconfirmedNote");
         };
     }
 
@@ -137,7 +136,7 @@ public final class ApiErrorTranslator {
         String http = text("api.http.code", status);
         return switch (status) {
             // An intermediary may answer 408 without knowing whether the Core processed the upload.
-            case 408 -> text("upload.http.timeout", http) + UNCONFIRMED_UPLOAD;
+            case 408 -> text("upload.http.timeout", http) + text("upload.unconfirmedNote");
             case 400 -> text("upload.http.invalid", http);
             case 413 -> text("upload.http.tooLarge", http);
             case 415 -> text("upload.http.mediaType", http);
@@ -146,7 +145,7 @@ public final class ApiErrorTranslator {
                     yield null;
                 }
                 yield (error.isServerError() ? text("upload.http.serverError", http) : text("upload.http.unexpected", http))
-                        + UNCONFIRMED_UPLOAD;
+                        + text("upload.unconfirmedNote");
             }
         };
     }

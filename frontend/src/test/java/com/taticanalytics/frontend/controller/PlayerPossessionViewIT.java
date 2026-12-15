@@ -156,7 +156,7 @@ class PlayerPossessionViewIT {
                         assertFalse(view.radius().isDisabled());
                         apply(view, "50");
                         assertTrue(view.radiusError().isVisible());
-                        assertEquals(PlayerPossessionController.INVALID_RADIUS, view.radiusError().getText());
+                        assertEquals(PlayerPossessionController.invalidRadiusMessage(), view.radiusError().getText());
                         assertEquals(LOADING, view.status(), "An invalid radius keeps the request");
                         apply(view, "3,5");
                         assertFalse(view.radiusError().isVisible());
