@@ -4,6 +4,13 @@ TaticAnalytics is a Windows desktop app for exploring football tracking data. It
 
 **Demo video** · [Watch on LinkedIn](https://lnkd.in/p/eaqiwd_B)
 
+## Start here
+
+- [Install and open the Windows app](#getting-started-on-windows).
+- [Run the CV pipeline on a match video](cv_pipeline/README.md#pipeline-ponta-a-ponta-ta-63) (Portuguese).
+- [Check the tracking JSON v1 contract](docs/tracking-json-v1.md).
+- [Browse research and experiment reports](docs/README.md#research-and-reports).
+
 ## Screenshots
 
 The screenshots show the current Portuguese-language app. The player, ranking, and possession views come from a 60-second Norway–France clip processed by the pipeline, so their numbers are experimental estimates. The upload screen is ready to accept a tracking JSON file.
@@ -62,7 +69,7 @@ The app starts its local analytics server and opens the sample match. Choose **A
 
 ## Documentation and contributing
 
-- [Technical documentation](docs/README.md) covers architecture, design patterns, algorithms, and the roadmap.
+- [Documentation index](docs/README.md) links to usage guides, module documentation, architecture, contracts, and research.
 - [Study guide](docs/study-guide/README.md) walks through the code and the data flow.
 - [Java core](java_core/README.md) and [JavaFX frontend](frontend/README.md) cover development setup and tests. For CV changes, follow the [Python test instructions](cv_pipeline/README.md#testes).
 

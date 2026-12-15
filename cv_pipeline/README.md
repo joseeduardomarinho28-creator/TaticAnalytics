@@ -1,6 +1,8 @@
 # TaticAnalytics — CV Pipeline
 
-[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU)](docs/kaggle.md)
+[Project README](../README.md) · [Documentation index](../docs/README.md) · [Tracking JSON v1 contract](../docs/tracking-json-v1.md) · [Research and reports](../docs/README.md#research-and-reports)
+
+[Instalação local](#instalação-limpa) · [Pipeline ponta a ponta](#pipeline-ponta-a-ponta-ta-63) · [Execução completa no Kaggle (GPU)](docs/kaggle.md) · [Testes](#testes)
 
 Pipeline Python responsável por transformar vídeo de futebol em dados de
 tracking consumidos pelo núcleo Java. O comando único (`src/main.py` com
