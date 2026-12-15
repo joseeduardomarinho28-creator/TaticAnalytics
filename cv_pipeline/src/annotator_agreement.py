@@ -3,7 +3,10 @@
 Reproducible procedure (TA-151, see ``docs/identity-evaluation.md``):
 
 1. Both files must annotate the same segments (same ``segment_id``, ``start_frame``,
-   ``end_frame``). Only ``visible`` entities are used; occluded ones are counted in the coverage.
+   ``end_frame`` and ``stratum``) and agree on shared clip metadata (such as video,
+   calibration hashes and frame rate). Only ``visible`` entities are used; occluded ones are
+   counted in the coverage. Every visible entity must carry finite ``x`` and ``y`` pitch
+   coordinates.
 2. Frames: in each segment, sampled frames are ``start_frame + k * step`` up to ``end_frame``,
    with ``step = floor(frame_rate + 0.5)`` (about one second, ties round up). Candidate pairs
    come from consecutive sampled frames, never across segments.
@@ -21,10 +24,12 @@ Reproducible procedure (TA-151, see ``docs/identity-evaluation.md``):
    prevalence of "same" for each annotator, the raw agreement and kappa
    ``(po - pe) / (1 - pe)``.
 6. Kappa is ``None`` with a ``kappa_status`` reason when there are no candidate pairs or when
-   the expected agreement is 1 (an annotator never or always says "same").
+   the expected agreement is 1 (both annotators always pick the same single label, i.e. every
+   pair is ``both_same`` or every pair is ``both_diff``).
 7. Uncertainty: percentile bootstrap over segments of the pooled table (descriptive, see
    ``identity_metrics.bootstrap_intervals``); draws with an undefined kappa are counted and
-   skipped.
+   skipped. Pooled agreement across mixed strata is conditional on the pilot's stratum mix;
+   per-segment and per-stratum summaries are reported alongside it.
 """
 
 from __future__ import annotations
@@ -49,13 +54,39 @@ DEFAULT_GATE_M = 8.0
 _FAR = 1e6
 
 
+_CLIP_SHARED_KEYS = (
+    "video",
+    "video_name",
+    "video_sha256",
+    "calibration_file",
+    "calibration_sha256",
+    "frame_rate",
+    "transform",
+    "position_transform",
+    "anchor",
+    "position_anchor",
+)
+
+
 def _visible(segment: Segment, frame: int) -> tuple[list[Point], int]:
     points = sorted(segment.frames[frame], key=lambda p: p.identity)
     visible = [p for p in points if p.state == "visible"]
+    for p in visible:
+        if not (math.isfinite(p.x) and math.isfinite(p.y)):
+            raise IdentityMetricsError(
+                f"segment {segment.segment_id!r}, frame {frame}: annotator agreement requires "
+                "finite x and y pitch coordinates on every visible entity"
+            )
     return visible, len(points) - len(visible)
 
 
 def _match(a: list[Point], b: list[Point], tolerance: float) -> list[tuple[Point, Point]]:
+    for p in (*a, *b):
+        if not (math.isfinite(p.x) and math.isfinite(p.y)):
+            raise IdentityMetricsError(
+                "annotator agreement requires finite x and y pitch coordinates "
+                "on every visible entity"
+            )
     if not a or not b:
         return []
     ga = np.array([(p.x, p.y) for p in a])
@@ -138,6 +169,29 @@ def _segment_agreement(
     return {"table": table, "coverage": cover}
 
 
+def _pool_parts(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    tables = np.array([p["table"] for p in parts])
+    pooled = kappa_from_table(*(int(v) for v in tables.sum(axis=0)))
+    cover = {
+        k: sum(p["coverage"][k] for p in parts)
+        for k in parts[0]["coverage"]
+        if k != "matched_fraction"
+    }
+    total = cover["entities_a"] + cover["entities_b"]
+    cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
+    pooled["coverage"] = cover
+    return pooled
+
+
+def _check_shared_clip(first: GroundTruth, second: GroundTruth) -> None:
+    for key in _CLIP_SHARED_KEYS:
+        if key in first.clip and key in second.clip and first.clip[key] != second.clip[key]:
+            raise IdentityMetricsError(
+                f"clip.{key} differs between annotations "
+                f"({first.clip[key]!r} vs {second.clip[key]!r})"
+            )
+
+
 def annotator_agreement(
     first: GroundTruth,
     second: GroundTruth,
@@ -150,35 +204,54 @@ def annotator_agreement(
     level: float = 0.95,
 ) -> dict[str, Any]:
     """Cohen's kappa on same-person pairs between two annotations of the same segments."""
+    _check_shared_clip(first, second)
     rate = frame_rate if frame_rate is not None else first.clip.get("frame_rate")
-    if isinstance(rate, bool) or not isinstance(rate, int | float) or not rate > 0:
-        raise IdentityMetricsError("frame_rate must be a positive number (argument or clip)")
-    if not (match_distance_m > 0 and gate_m > 0):
-        raise IdentityMetricsError("match_distance_m and gate_m must be positive")
-    if samples < 1 or not 0 < level < 1:
-        raise IdentityMetricsError("samples must be >= 1 and level in (0, 1)")
-    key = lambda s: (s.segment_id, s.start_frame, s.end_frame)  # noqa: E731
+    if (
+        isinstance(rate, bool)
+        or not isinstance(rate, int | float)
+        or not math.isfinite(rate)
+        or not rate > 0
+    ):
+        raise IdentityMetricsError("frame_rate must be a finite positive number (argument or clip)")
+    if (
+        isinstance(match_distance_m, bool)
+        or not isinstance(match_distance_m, int | float)
+        or not math.isfinite(match_distance_m)
+        or not match_distance_m > 0
+        or isinstance(gate_m, bool)
+        or not isinstance(gate_m, int | float)
+        or not math.isfinite(gate_m)
+        or not gate_m > 0
+    ):
+        raise IdentityMetricsError("match_distance_m and gate_m must be finite positive numbers")
+    if (
+        isinstance(samples, bool)
+        or not isinstance(samples, int)
+        or samples < 1
+        or isinstance(level, bool)
+        or not isinstance(level, int | float)
+        or not math.isfinite(level)
+        or not 0 < level < 1
+    ):
+        raise IdentityMetricsError("samples must be an integer >= 1 and level finite in (0, 1)")
+    key = lambda s: (s.segment_id, s.start_frame, s.end_frame, s.stratum)  # noqa: E731
     left = sorted(first.segments, key=key)
     right = sorted(second.segments, key=key)
     if [key(s) for s in left] != [key(s) for s in right]:
-        raise IdentityMetricsError("both annotations must cover the same segments")
+        raise IdentityMetricsError("both annotations must cover the same segments and strata")
     step = max(1, math.floor(rate + 0.5))
     segments = []
     for seg_a, seg_b in zip(left, right, strict=True):
         part = _segment_agreement(seg_a, seg_b, step, match_distance_m, gate_m)
         report = kappa_from_table(*part["table"])
-        report.update(segment_id=seg_a.segment_id, coverage=part["coverage"])
-        segments.append((part, report))
-    tables = np.array([p["table"] for p, _ in segments])
-    pooled = kappa_from_table(*(int(v) for v in tables.sum(axis=0)))
-    cover = {
-        k: sum(p["coverage"][k] for p, _ in segments)
-        for k in segments[0][0]["coverage"]
-        if k != "matched_fraction"
-    }
-    total = cover["entities_a"] + cover["entities_b"]
-    cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
-    pooled["coverage"] = cover
+        report.update(segment_id=seg_a.segment_id, stratum=seg_a.stratum, coverage=part["coverage"])
+        segments.append((seg_a.stratum, part, report))
+    pooled = _pool_parts([p for _, p, _ in segments])
+    by_stratum: dict[str, list[dict[str, Any]]] = {}
+    for stratum, part, _ in segments:
+        by_stratum.setdefault(stratum, []).append(part)
+    strata = {name: _pool_parts(parts) for name, parts in by_stratum.items()}
+    tables = np.array([p["table"] for _, p, _ in segments])
     rng = np.random.default_rng(seed)
     draws, undefined = [], 0
     n = len(segments)
@@ -194,10 +267,15 @@ def annotator_agreement(
         "frame_step": step,
         "match_distance_m": match_distance_m,
         "gate_m": gate_m,
+        "strata_mixed": len(strata) > 1,
         "pooled": pooled,
-        "segments": [r for _, r in segments],
+        "strata": strata,
+        "segments": [r for _, _, r in segments],
         "bootstrap": {
-            "method": "percentile bootstrap over segments of the pooled table (descriptive)",
+            "method": (
+                "percentile bootstrap over segments of the pooled table "
+                "(descriptive; conditional on the pilot stratum mix)"
+            ),
             "samples": samples,
             "seed": seed,
             "level": level,

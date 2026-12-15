@@ -75,20 +75,36 @@ Calibration error counts against the tracker, because positions come from the ca
 homography. For ground truth made as boxes use `--similarity iou` (every entity needs a box).
 Ground-truth positions must come from the **same calibration** as the tracking being scored.
 
-### Order independence
+### Order independence and tie-breaking
 
 The result does not depend on the order of the entities in a frame or on the order of frames in
 the input mappings. Entities are sorted by the text of their ID before any assignment, ID indices
-follow the sorted IDs, and the assignment breaks ties toward the lowest index. Note that IDs are
-compared as text (`"10"` sorts before `"9"`); this only decides ties, and it is fixed.
+follow the sorted IDs, and the local Hungarian solver breaks equal-cost ties deterministically
+toward the lowest sorted index (for example, if GT `"a"` and GT `"b"` are equidistant from
+prediction `"p"`, `"p"` is assigned to `"a"` because `"a" < "b"`). Note that IDs are compared as
+text (`"10"` sorts before `"9"`); this only decides ties, and it is fixed.
 
 ### Differences from TrackEval
 
 The module reimplements HOTA, IDF1 and the CLEAR counts with numpy only (no scipy, no
 TrackEval); its own Hungarian assignment replaces `scipy.optimize.linear_sum_assignment`.
-Differences: `Frag` (above); the occluded state (below, TrackEval's distractors in spirit);
-no class filter beyond `--entity-types` (default `player` and `referee`, never the ball); no
-MOTChallenge file reader.
+Differences:
+
+- **Tie-breaking in equal-cost assignments.** When the optimal assignment is unique (the usual
+  case with continuous pitch coordinates), our solver and SciPy's return the same matching and
+  all common HOTA, Identity and CLEAR fields (other than `Frag` on gaps) coincide. When a frame
+  or global cost matrix has equal-cost ties (for example, symmetric or discrete grid positions),
+  our solver and SciPy's can select different equal-cost assignments. Because a different valid
+  matching in one frame can change continuity in CLEAR or trajectory overlaps in HOTA, ties can
+  cause HOTA (and AssA/AssRe/AssPr), CLEAR TP/FN/FP, IDSW, MOTP and Frag to differ from
+  TrackEval even on identical similarity matrices and sorted IDs. In an independent stress test of
+  100 six-frame scenarios on an integer grid (seed 71), 13 scenarios differed outside `Frag`, and
+  swapping only the local solver for `scipy.optimize.linear_sum_assignment` eliminated all 13.
+- **`Frag`** (above): local rule does not count ground-truth absences as fragmentations.
+- **Occluded state** (below): two-stage distractor suppression (visible first, then unmatched
+  predictions against occluded entities).
+- **Scope**: no class filter beyond `--entity-types` (default `player` and `referee`, never the
+  ball); no MOTChallenge file reader.
 
 ### Validation of the implementation
 
@@ -186,11 +202,14 @@ Rules (checked by `parse_ground_truth`):
     out of the frame. If you cannot estimate the position of someone who is on the pitch, do
     not guess: split the segment so the frames in question are not annotated.
   - **Occluded** (on the pitch, hidden, best-estimate position known): write the entity with
-    `state: "occluded"` and the estimated position. It is not scored (not a miss), and a
-    tracker entity that matches it better than any visible person (one-to-one matching at the
-    identity threshold, as TrackEval does with distractors) is ignored instead of counting as a
-    false positive. Ignored predictions are counted in `ignored_tracker_detections`. The same
-    `gt_id` should be kept when the person is visible again.
+    `state: "occluded"` and the estimated position. It is not scored (not a miss). Visible
+    ground truth always has priority: predictions are matched one-to-one against visible entities
+    first (at `id_similarity`), and every prediction matched to a visible person is kept. Only
+    the remaining unmatched predictions are matched one-to-one against occluded entities at
+    `id_similarity`; those matches are ignored instead of counting as false positives, and
+    counted in `ignored_tracker_detections`. An occluded entity therefore never steals a
+    prediction from a visible person. The same `gt_id` should be kept when the person is visible
+    again.
 - Annotate every person on the pitch, players and referees alike. Leave out the ball and people
   off the pitch (bench, spectators).
 
@@ -199,7 +218,7 @@ only `player` and `referee` are scored by default). `id` must be an integer or a
 string; a missing or invalid ID, a repeated ID in a frame, non-finite coordinates, a repeated
 frame, or `1` together with `"1"` are errors. From code, any mapping `frame_id -> list[Point]`
 works (`tracking_from_entities` adapts the exporter's `EntityObservation`);
-`evaluate_sequence` requires strictly increasing integer frame ids.
+`evaluate_sequence` requires strictly increasing non-negative integer frame ids.
 
 ### Provenance the exported ground truth should carry (TA-166)
 
@@ -284,11 +303,17 @@ parameters recorded in its output):
 4. Each annotator labels a pair *same person* or *different*. Output: the 2x2 table, the
    prevalence of "same" per annotator, raw agreement, Cohen's kappa
    `(po - pe) / (1 - pe)`, and `kappa_status`.
-5. Kappa is `null` when there are no candidate pairs or when expected agreement is 1 (an
-   annotator never or always says "same"); the table is then the result. With the default gate
-   most candidates are true positives, so a very high raw agreement can come with an undefined
-   or low kappa: read raw agreement, prevalence and kappa together.
-6. Uncertainty: percentile bootstrap over windows of the pooled table (descriptive).
+5. Kappa is `null` when there are no candidate pairs or when expected agreement is 1 (both
+   annotators always pick the same single label, i.e., every pair is `both_same` or every pair
+   is `both_diff`); the table is then the result. A single constant annotator is not enough for
+   `pe = 1` when the other annotator uses both labels. With the default gate most candidates are
+   true positives, so a very high raw agreement can come with an undefined or low kappa: read raw
+   agreement, prevalence and kappa together.
+6. Uncertainty: percentile bootstrap over windows of the pooled table (descriptive). Both files
+   must share the same segments, strata, and clip metadata (such as video, calibration hashes and
+   frame rate), and every visible entity must carry finite `x` and `y` pitch coordinates. Pooled
+   agreement across mixed strata (`strata_mixed: true`) is conditional on the pilot's stratum
+   mix; per-stratum and per-segment summaries are reported alongside it.
 
 Also run `evaluate(gt_a, tracking_from_ground_truth(gt_b))` and report annotator-vs-annotator
 IDF1, HOTA, AssA and `id_transfers` as an **operational reference** for how well two people agree

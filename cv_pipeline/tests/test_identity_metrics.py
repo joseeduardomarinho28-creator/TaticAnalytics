@@ -671,9 +671,56 @@ class InputContractTest(unittest.TestCase):
         gt = {i: [Point("a", 0.0, 0.0)] for i in range(3)}
         pred = {i: [Point("x", 0.0, 0.0)] for i in range(3)}
         self.assertEqual(im.evaluate_sequence([0, 1, 2], gt, pred)["frames"], 3)
-        for frames in ([0, 2, 1], [0, 0, 1], [0, 1.5], [0, True, 2]):
+        for frames in ([0, 2, 1], [0, 0, 1], [0, 1.5], [0, True, 2], [-1], [1, "2"]):
             with self.subTest(frames=frames), self.assertRaises(IdentityMetricsError):
                 im.evaluate_sequence(frames, gt, pred)
+
+    def test_non_string_entity_type_is_rejected(self):
+        with self.assertRaises(IdentityMetricsError):
+            im.tracking_from_payload({"frames": [{"frame_id": 1, "entities": [{"type": []}]}]})
+
+    def test_occluded_entity_never_steals_a_visible_prediction(self):
+        # Coincident occluded and visible GT: visible GT must keep the prediction.
+        res1 = im.evaluate_sequence(
+            [1],
+            {1: [Point("a", 0.0, 0.0, state="occluded"), Point("b", 0.0, 0.0)]},
+            {1: [Point("p", 0.0, 0.0)]},
+        )
+        self.assertEqual(res1["_clear"]["CLR_TP"], 1)
+        self.assertEqual(res1["_clear"]["CLR_FN"], 0)
+        self.assertEqual(res1["ignored_tracker_detections"], 0)
+
+        # Visible at x=0, occluded at x=2, predictions at x=0.9 and x=-2.4:
+        # x=0.9 is closer to visible (sim=0.82) than x=-2.4 (sim=0.52), so visible keeps x=0.9.
+        res2 = im.evaluate_sequence(
+            [1],
+            {1: [Point("a", 2.0, 0.0, state="occluded"), Point("b", 0.0, 0.0)]},
+            {1: [Point("p", 0.9, 0.0), Point("q", -2.4, 0.0)]},
+        )
+        self.assertEqual(res2["_clear"]["CLR_TP"], 1)
+        self.assertEqual(res2["_clear"]["CLR_FP"], 1)
+        self.assertAlmostEqual(res2["_clear"]["MOTP_sum"], 0.82)
+        self.assertEqual(res2["ignored_tracker_detections"], 0)
+
+    def test_tie_breaking_favours_lowest_sorted_id(self):
+        # Equidistant GTs "a" and "b" with one prediction "p": "p" always matches "a"
+        # regardless of input order, so in frame 2 when "p" follows "a" there is no IDSW/transfer.
+        gt_ab = {
+            1: [Point("a", 0.0, 0.0), Point("b", 2.0, 0.0)],
+            2: [Point("a", 0.0, 0.0), Point("b", 10.0, 0.0)],
+        }
+        gt_ba = {
+            1: [Point("b", 2.0, 0.0), Point("a", 0.0, 0.0)],
+            2: [Point("b", 10.0, 0.0), Point("a", 0.0, 0.0)],
+        }
+        pred = {1: [Point("p", 1.0, 0.0)], 2: [Point("p", 0.0, 0.0)]}
+        r1 = im.evaluate_sequence([1, 2], gt_ab, pred)
+        r2 = im.evaluate_sequence([1, 2], gt_ba, pred)
+        self.assertEqual(r1["_clear"]["IDSW"], 0)
+        self.assertEqual(r1["_clear"]["id_transfers"], 0)
+        self.assertEqual(r1["_clear"], r2["_clear"])
+        for key, arr in r1["_hota"].items():
+            self.assertEqual(arr.tolist(), r2["_hota"][key].tolist())
 
     def test_duplicate_ids_in_a_frame_are_rejected_by_the_public_api(self):
         gt = {0: [Point("a", 0.0, 0.0)]}

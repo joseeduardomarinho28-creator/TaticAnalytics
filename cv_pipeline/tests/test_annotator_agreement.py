@@ -164,6 +164,66 @@ class AgreementTest(unittest.TestCase):
                 code = aa.main(["--a", str(root / "no.json"), "--b", str(root / "b.json")])
             self.assertEqual(code, 2)
 
+    def test_validation_rejects_non_finite_mismatched_strata_metadata_and_box_only(self):
+        a = GroundTruth(
+            [Segment("s1", 1, 2, {1: [Point("a", 0.0, 0.0)], 2: [Point("a", 0.0, 0.0)]}, "random")],
+            {"frame_rate": 1, "calibration_sha256": "abc"},
+        )
+        b_same = GroundTruth(
+            [Segment("s1", 1, 2, {1: [Point("x", 0.0, 0.0)], 2: [Point("x", 0.0, 0.0)]}, "random")],
+            {"frame_rate": 1, "calibration_sha256": "abc"},
+        )
+        for kwargs in (
+            {"frame_rate": float("inf")},
+            {"match_distance_m": float("inf")},
+            {"gate_m": float("nan")},
+            {"level": float("nan")},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(IdentityMetricsError):
+                aa.annotator_agreement(a, b_same, **kwargs)
+
+        b_stratum = GroundTruth(
+            [Segment("s1", 1, 2, {1: [Point("x", 0.0, 0.0)], 2: [Point("x", 0.0, 0.0)]}, "hard")],
+            {"frame_rate": 1, "calibration_sha256": "abc"},
+        )
+        with self.assertRaisesRegex(IdentityMetricsError, "strata"):
+            aa.annotator_agreement(a, b_stratum)
+
+        b_meta = GroundTruth(
+            [Segment("s1", 1, 2, {1: [Point("x", 0.0, 0.0)], 2: [Point("x", 0.0, 0.0)]}, "random")],
+            {"frame_rate": 1, "calibration_sha256": "xyz"},
+        )
+        with self.assertRaisesRegex(IdentityMetricsError, "calibration_sha256"):
+            aa.annotator_agreement(a, b_meta)
+
+        box_only = Point("a", float("nan"), float("nan"), (0.0, 0.0, 1.0, 1.0))
+        with self.assertRaisesRegex(IdentityMetricsError, "finite x and y"):
+            aa._match([box_only], [Point("x", 0.0, 0.0)], 2.5)
+        a_box = GroundTruth(
+            [Segment("s1", 1, 2, {1: [box_only], 2: [Point("a", 0.0, 0.0)]}, "random")],
+            {"frame_rate": 1},
+        )
+        with self.assertRaisesRegex(IdentityMetricsError, "finite x and y"):
+            aa.annotator_agreement(a_box, b_same)
+
+    def test_mixed_strata_preserved_and_single_constant_annotator_defined(self):
+        # Single constant annotator (A always "same") with varying B -> pe = 0.5 < 1, kappa = 0.0.
+        tab = aa.kappa_from_table(both_same=2, a_only=2, b_only=0, both_diff=0)
+        self.assertEqual(tab["kappa"], 0.0)
+        self.assertEqual(tab["kappa_status"], "ok")
+
+        seg_r = Segment(
+            "r1", 1, 2, {1: [Point("a", 0.0, 0.0)], 2: [Point("a", 0.0, 0.0)]}, "random"
+        )
+        seg_h = Segment(
+            "h1", 10, 11, {10: [Point("a", 0.0, 0.0)], 11: [Point("a", 0.0, 0.0)]}, "hard"
+        )
+        gt = GroundTruth([seg_r, seg_h], {"frame_rate": 1})
+        res = aa.annotator_agreement(gt, gt, samples=10)
+        self.assertTrue(res["strata_mixed"])
+        self.assertEqual(sorted(res["strata"]), ["hard", "random"])
+        self.assertEqual([s["stratum"] for s in res["segments"]], ["hard", "random"])
+
 
 if __name__ == "__main__":
     unittest.main()

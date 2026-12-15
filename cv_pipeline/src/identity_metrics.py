@@ -369,7 +369,10 @@ def tracking_from_payload(
         for e, entity in enumerate(_list(frame.get("entities"), f"frames[{k}].entities")):
             where = f"frames[{k}].entities[{e}]"
             entity = _mapping(entity, where)
-            if entity.get("type") not in types:
+            entity_type = entity.get("type")
+            if entity_type is not None and not isinstance(entity_type, str):
+                raise IdentityMetricsError(f"{where}.type must be a string")
+            if entity_type not in types:
                 continue
             identity = _identity_text(entity.get("id"), f"{where}.id", kinds)
             if identity in ids:
@@ -455,25 +458,37 @@ class _Sequence:
 def _ignore_occluded(
     gt: list[Point], pred: list[Point], cfg: MetricsConfig
 ) -> tuple[list[Point], list[Point]]:
-    """Drop occluded ground truth and the predictions that match it (TrackEval's distractors).
+    """Drop occluded ground truth and unmatched predictions that fit it (TrackEval's distractors).
 
-    A prediction is ignored when the best one-to-one matching of predictions to all ground-truth
-    entities (visible and occluded, similarity at least ``id_similarity``) pairs it with an
-    occluded entity. Predictions that fit a visible person better stay scored.
+    Visible ground truth always has priority: predictions are matched one-to-one against visible
+    entities first (similarity at least ``id_similarity``), and every prediction matched to a
+    visible person is kept. Only the remaining unmatched predictions are matched one-to-one
+    against occluded entities; those that match an occluded entity are dropped so they do not
+    become false positives.
     """
-    if not any(p.state == "occluded" for p in gt):
+    occluded = [p for p in gt if p.state == "occluded"]
+    if not occluded:
         return gt, pred
-    if pred:
-        sim = _similarity(gt, pred, cfg)
-        score = np.where(sim >= cfg.id_similarity - _EPS, sim, 0.0)
-        rows, cols = linear_sum_assignment(-score)
+    visible = [p for p in gt if p.state == "visible"]
+    if not pred:
+        return visible, pred
+    kept: set[int] = set()
+    if visible:
+        vis_sim = _similarity(visible, pred, cfg)
+        vis_score = np.where(vis_sim >= cfg.id_similarity - _EPS, vis_sim, 0.0)
+        rows, cols = linear_sum_assignment(-vis_score)
+        kept = {int(c) for r, c in zip(rows, cols, strict=True) if vis_score[r, c] > _EPS}
+    remaining = [i for i in range(len(pred)) if i not in kept]
+    drop: set[int] = set()
+    if remaining:
+        rem_pred = [pred[i] for i in remaining]
+        occ_sim = _similarity(occluded, rem_pred, cfg)
+        occ_score = np.where(occ_sim >= cfg.id_similarity - _EPS, occ_sim, 0.0)
+        rows, cols = linear_sum_assignment(-occ_score)
         drop = {
-            int(c)
-            for r, c in zip(rows, cols, strict=True)
-            if score[r, c] > _EPS and gt[r].state == "occluded"
+            remaining[int(c)] for r, c in zip(rows, cols, strict=True) if occ_score[r, c] > _EPS
         }
-        pred = [p for i, p in enumerate(pred) if i not in drop]
-    return [p for p in gt if p.state == "visible"], pred
+    return visible, [p for i, p in enumerate(pred) if i not in drop]
 
 
 def _unique_sorted(points: Iterable[Point], where: str) -> list[Point]:
@@ -486,12 +501,12 @@ def _unique_sorted(points: Iterable[Point], where: str) -> list[Point]:
 
 def _check_frame_ids(frame_ids: Sequence[int]) -> list[int]:
     ids = list(frame_ids)
+    for value in ids:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise IdentityMetricsError("frame_ids must be non-negative integers")
     for before, after in pairwise(ids):
         if after <= before:
             raise IdentityMetricsError("frame_ids must be strictly increasing (no repeats)")
-    for value in ids:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise IdentityMetricsError("frame_ids must be integers")
     return ids
 
 
@@ -1047,7 +1062,7 @@ def format_summary(result: Mapping[str, Any]) -> str:
         if interval:
             lines += [f"  warning: {w}" for w in interval["warnings"]]
             lines += [
-                f"  {int(result['bootstrap']['level'] * 100)}% bootstrap {key}: "
+                f"  {int(result['bootstrap']['level'] * 100)}% nominal percentile bootstrap {key}: "
                 f"{low:.4f} to {high:.4f}"
                 for key, (low, high) in interval["intervals"].items()
             ]
@@ -1068,7 +1083,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=int,
         default=0,
         metavar="N",
-        help="Add descriptive 95%% bootstrap intervals (N resamples) per stratum",
+        help=(
+            "Add descriptive 95%% nominal percentile bootstrap intervals (N resamples) per stratum"
+        ),
     )
     parser.add_argument("--seed", type=int, default=0, help="Bootstrap seed (default: 0)")
     parser.add_argument(
