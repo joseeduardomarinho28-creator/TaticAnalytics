@@ -1,6 +1,7 @@
 """Video and image-folder readers with bounded background read-ahead."""
 
 import hashlib
+import logging
 import math
 import re
 from collections import OrderedDict
@@ -62,8 +63,9 @@ class Frames:
                 fps = self.capture.get(cv2.CAP_PROP_FPS)
                 self.fps = fps if math.isfinite(fps) and fps > 0 else None
                 fingerprint = digest(self.path)
-            size = self._read(1).size
-            self.source = Source(kind, str(self.path), fingerprint, *size, count)
+            first = self._read(1)
+            self.source = Source(kind, str(self.path), fingerprint, *first.size, count)
+            self.cache[1] = first
             self.pool = ThreadPoolExecutor(max_workers=1)
         except BaseException:
             if self.capture is not None:
@@ -102,6 +104,12 @@ class Frames:
             self.pending.cancel()
         if 1 <= following <= self.source.frame_count and self.capacity > 1:
             self.pending = self.pool.submit(self.get, following)
+            self.pending.add_done_callback(self.report_prefetch_error)
+
+    @staticmethod
+    def report_prefetch_error(future):
+        if not future.cancelled() and (error := future.exception()) is not None:
+            logging.getLogger(__name__).warning("Frame read-ahead failed: %s", error)
 
     def close(self):
         self.pool.shutdown(wait=True, cancel_futures=True)

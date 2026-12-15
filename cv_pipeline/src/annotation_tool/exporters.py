@@ -3,6 +3,7 @@
 import csv
 import json
 from dataclasses import asdict
+from datetime import datetime, timezone
 
 from .session import atomic_write
 
@@ -11,15 +12,25 @@ def export(session, path, kind, progress=lambda done, total: None):
     if kind not in ("csv", "json"):
         raise ValueError("Formato de exportação inválido.")
 
+    metadata = {
+        "annotator": session.annotator or None,
+        "clip_id": session.source.sha256,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
     def write(stream):
         if kind == "csv":
-            fields = ("frame", "x", "y", "visibility", "masks")
+            fields = ("frame", "x", "y", "visibility", "masks", *metadata)
             writer = csv.DictWriter(stream, fieldnames=fields)
             writer.writeheader()
         else:
-            metadata = {"version": 1, "source": asdict(session.source)}
-            stream.write(json.dumps(metadata)[:-1])
-            stream.write(', "rows": [\n')
+            stream.write("{")
+            header = {"version": 1, "source": asdict(session.source), **metadata}
+            for key, value in header.items():
+                stream.write(f'"{key}": ')
+                json.dump(value, stream, ensure_ascii=False)
+                stream.write(", ")
+            stream.write('"rows": [\n')
         # Advance active rectangles as frames pass, including unannotated frames.
         pending = iter(sorted(session.masks, key=lambda mask: mask.start_frame))
         upcoming = next(pending, None)
@@ -47,18 +58,25 @@ def export(session, path, kind, progress=lambda done, total: None):
                     }
                     if kind == "csv":
                         writer.writerow(
-                            {**row, "masks": json.dumps([asdict(m) for m in active.values()])}
+                            {
+                                **row,
+                                **metadata,
+                                "masks": json.dumps(
+                                    [asdict(mask) for mask in active.values()],
+                                    ensure_ascii=False,
+                                ),
+                            }
                         )
                     else:
                         if not first:
                             stream.write(",\n")
-                        stream.write(json.dumps(row))
+                        json.dump(row, stream, ensure_ascii=False)
                         first = False
             if frame == total or frame % max(1, total // 100) == 0:
                 progress(frame, total)
         if kind == "json":
             stream.write('\n], "masks": ')
-            json.dump([asdict(mask) for mask in session.masks], stream)
+            json.dump([asdict(mask) for mask in session.masks], stream, ensure_ascii=False)
             stream.write("}\n")
 
     atomic_write(path, write)

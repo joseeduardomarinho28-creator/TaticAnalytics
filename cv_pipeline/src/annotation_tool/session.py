@@ -3,7 +3,7 @@
 import json
 import os
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 VISIBILITIES = ("visible", "blurred", "occluded", "absent")
@@ -91,6 +91,38 @@ class Session:
     current_frame: int = 1
     ball: dict[int, Annotation] = field(default_factory=dict)
     masks: list[MaskRect] = field(default_factory=list)
+    annotator: str = ""
+
+    def snapshot(self):
+        return replace(self, ball=self.ball.copy(), masks=self.masks.copy())
+
+    def next_mask_id(self):
+        return max((mask.id for mask in self.masks), default=0) + 1
+
+    def edit_mask(self, mask, frame, position=None):
+        if mask not in self.masks_at(frame):
+            raise ValueError("Máscara inativa neste quadro.")
+        end = mask.start_frame + mask.duration
+        intervals = []
+        if mask.start_frame < frame:
+            intervals.append(replace(mask, duration=frame - mask.start_frame))
+        start = frame + 1 if position is None else frame
+        if start < end:
+            x, y = position if position is not None else (mask.x, mask.y)
+            intervals.append(
+                replace(
+                    mask,
+                    id=self.next_mask_id(),
+                    start_frame=start,
+                    duration=end - start,
+                    x=x,
+                    y=y,
+                )
+            )
+        updated = replace(self, masks=[item for item in self.masks if item != mask])
+        for item in intervals:
+            updated.add_mask(item)
+        self.masks = updated.masks
 
     def frame(self, frame):
         return integer(frame, 1, self.source.frame_count)
@@ -147,6 +179,7 @@ class Session:
                 "version": 1,
                 "source": asdict(self.source),
                 "current_frame": self.current_frame,
+                "annotator": self.annotator,
                 "annotations": {"ball": {frame: asdict(mark) for frame, mark in self.ball.items()}},
                 "masks": [asdict(mask) for mask in self.masks],
             },
@@ -159,6 +192,9 @@ class Session:
             integer(data["version"], 1, 1)
             session = cls(Source(**data["source"]))
             session.current_frame = session.frame(data["current_frame"])
+            session.annotator = data.get("annotator", "")
+            if not isinstance(session.annotator, str):
+                raise ValueError("Identificador de marcador inválido.")
             for frame, mark in data["annotations"]["ball"].items():
                 session.set_ball(
                     int(frame),

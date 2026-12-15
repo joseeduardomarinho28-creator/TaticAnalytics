@@ -1,6 +1,8 @@
 """Tkinter ball annotation. Design inspired by the author's TracknetAnnotV2."""
 
+import sys
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -14,6 +16,11 @@ from .exporters import export
 from .frames import Frames
 from .session import VISIBILITIES, Annotation, MaskRect, Session
 
+WINDOWS = sys.platform == "win32"
+SIDE_BUTTON_DIRECTION = {4: -1, 5: 1} if WINDOWS else {8: -1, 9: 1}
+SIDE_BUTTON_DEBOUNCE_MS = 120
+REMOVE_RADIUS = 14
+
 LABELS = ("Visível", "Borrada", "Oculta", "Ausente")
 
 
@@ -23,13 +30,18 @@ class App:
         self.frames = self.session = self.session_path = None
         self.photo = None
         self.export_events = None
+        self.save_pool = ThreadPoolExecutor(max_workers=1)
+        self.save_job = self.save_callback = None
+        self.dirty = False
+        self.redraw = None
+        self.last_side_click = {}
+        self.selected_mask = None
         self.zoom = 1.0
         self.pan = (0, 0)
         self.view = None
         self.mask_mode = tk.BooleanVar()
         self.drag = None
         self.anchor = None
-        self.preview = None
 
         root.title("TaticAnalytics · Marcação de bola")
         root.geometry("1024x740")
@@ -40,6 +52,7 @@ class App:
         for label, action in (
             ("Abrir vídeo…", self.open_video),
             ("Abrir pasta…", self.open_folder),
+            ("Identificar marcador...", self.identify_annotator),
             ("Retomar sessão…", self.resume),
             ("Exportar CSV…", lambda: self.start_export("csv")),
             ("Exportar JSON…", lambda: self.start_export("json")),
@@ -71,6 +84,10 @@ class App:
         ttk.Checkbutton(tools, text="Máscara [M]", variable=self.mask_mode).pack(
             side="left", padx=(12, 2)
         )
+        ttk.Label(tools, text="Quadros:").pack(side="left")
+        self.mask_duration = ttk.Spinbox(tools, from_=1, to=999999, width=5)
+        self.mask_duration.set("1")
+        self.mask_duration.pack(side="left", padx=2)
         ttk.Button(tools, text="Remover máscara", command=self.remove_mask).pack(
             side="left", padx=2
         )
@@ -92,8 +109,6 @@ class App:
         for event, action in (
             ("<Configure>", lambda _: self.draw()),
             ("<MouseWheel>", self.wheel),
-            ("<Button-4>", self.wheel),
-            ("<Button-5>", self.wheel),
             ("<ButtonPress-1>", self.press),
             ("<B1-Motion>", self.motion),
             ("<ButtonRelease-1>", self.release),
@@ -103,12 +118,15 @@ class App:
             ("<ButtonRelease-2>", lambda _: self.pan_end()),
         ):
             self.canvas.bind(event, action)
-        # Mouse side-button navigation is exposed only on Tk builds that accept it.
-        for button, direction in ((8, -1), (9, 1)):
+        if not WINDOWS:
+            self.canvas.bind("<Button-4>", self.wheel)
+            self.canvas.bind("<Button-5>", self.wheel)
+        for button in SIDE_BUTTON_DIRECTION:
             try:
-                self.canvas.bind(f"<Button-{button}>", lambda _, step=direction: self.step(step))
+                self.canvas.bind(f"<Button-{button}>", self.side_click)
             except tk.TclError:
                 break
+        self.bind("Delete", self.remove_mask)
         for key, action in (
             ("a", lambda: self.step(-1)),
             ("d", lambda: self.step(1)),
@@ -150,6 +168,8 @@ class App:
             self.open_source(None, path)
 
     def open_source(self, path, session_path=None):
+        if not self.flush_save():
+            return
         reader = None
         try:
             if session_path is None:
@@ -175,7 +195,24 @@ class App:
                 raise ValueError("O conteúdo da origem é diferente do registrado na sessão.")
             session.source = reader.source
             reader.get(session.current_frame)
-            session.save(session_path)
+            try:
+                session.save(session_path)
+            except OSError as error:
+                target = filedialog.asksaveasfilename(
+                    parent=self.root,
+                    title=f"Escolha onde salvar a sessão ({error.strerror})",
+                    initialdir=Path.home(),
+                    initialfile=session_path.name,
+                    defaultextension=".json",
+                    filetypes=[("Sessão JSON", "*.json")],
+                )
+                if not target:
+                    reader.close()
+                    return
+                session_path = Path(target).resolve()
+                if session_path in (reader.path, *reader.files):
+                    raise ValueError("Escolha um arquivo separado da origem.") from error
+                session.save(session_path)
         except (OSError, ValueError) as error:
             if reader is not None:
                 reader.close()
@@ -184,6 +221,7 @@ class App:
         if self.frames:
             self.frames.close()
         self.frames, self.session, self.session_path = reader, session, session_path
+        self.selected_mask = self.anchor = None
         self.reset_view()
         self.canvas.focus_set()
         reader.prefetch(session.current_frame)
@@ -191,29 +229,84 @@ class App:
     def error(self, error):
         messagebox.showerror("Marcação de bola", str(error), parent=self.root)
 
+    def identify_annotator(self):
+        if not self.session:
+            return
+        name = simpledialog.askstring(
+            "Marcador",
+            "Identificador do marcador",
+            initialvalue=self.session.annotator,
+            parent=self.root,
+        )
+        if name is not None:
+            self.session.annotator = name.strip()
+            self.save()
+
     def save(self):
+        self.dirty = True
+        if self.save_callback is None:
+            self.save_callback = self.root.after(75, self.poll_save)
+
+    def submit_save(self):
+        self.save_job = self.save_pool.submit(self.session.snapshot().save, self.session_path)
+        self.dirty = False
+
+    def finish_save(self):
+        job, self.save_job = self.save_job, None
+        if job is None:
+            return True
         try:
-            self.session.save(self.session_path)
-        except (OSError, ValueError) as error:
+            job.result()
+        except OSError as error:
+            self.dirty = True
             self.error(error)
             return False
         return True
+
+    def poll_save(self):
+        self.save_callback = None
+        if self.save_job is None or self.save_job.done():
+            if not self.finish_save():
+                return
+            if self.dirty:
+                self.submit_save()
+        if self.save_job is not None:
+            self.save_callback = self.root.after(75, self.poll_save)
+
+    def flush_save(self):
+        if self.save_callback is not None:
+            self.root.after_cancel(self.save_callback)
+            self.save_callback = None
+        if not self.finish_save():
+            return False
+        if self.dirty:
+            self.submit_save()
+            return self.finish_save()
+        return True
+
+    def side_click(self, event):
+        previous = self.last_side_click.get(event.num)
+        if previous is None or not 0 <= event.time - previous < SIDE_BUTTON_DEBOUNCE_MS:
+            self.last_side_click[event.num] = event.time
+            self.step(SIDE_BUTTON_DIRECTION[event.num])
+        return "break"
 
     def go(self, frame):
         if not self.session:
             return
         previous = self.session.current_frame
+        if frame == previous:
+            return
         try:
             self.frames.get(frame)
         except (OSError, ValueError) as error:
             self.error(error)
             return
         self.session.current_frame = frame
-        if not self.save():
-            self.session.current_frame = previous
-            return
+        self.anchor = None
+        self.save()
         self.draw()
-        self.frames.prefetch(frame, 1 if frame >= previous else -1)
+        self.frames.prefetch(frame, 1 if frame > previous else -1)
 
     def step(self, offset):
         if self.session:
@@ -247,7 +340,14 @@ class App:
             self.pan = (self.pan[0] + dx, self.pan[1] + dy)
             self.draw()
 
+    def schedule_draw(self):
+        if self.redraw is None:
+            self.redraw = self.root.after_idle(self.draw)
+
     def draw(self):
+        if self.redraw is not None:
+            self.root.after_cancel(self.redraw)
+            self.redraw = None
         self.canvas.delete("all")
         if not self.session:
             return
@@ -257,6 +357,11 @@ class App:
         cw, ch = self.canvas.winfo_width(), self.canvas.winfo_height()
         scale = min(cw / width, ch / height) * self.zoom
         sw, sh = max(1, round(width * scale)), max(1, round(height * scale))
+        limit_x, limit_y = max(0, (sw - cw) / 2), max(0, (sh - ch) / 2)
+        self.pan = (
+            max(-limit_x, min(limit_x, self.pan[0])),
+            max(-limit_y, min(limit_y, self.pan[1])),
+        )
         left = (cw - sw) / 2 + self.pan[0]
         top = (ch - sh) / 2 + self.pan[1]
         sx, sy = sw / width, sh / height
@@ -284,7 +389,7 @@ class App:
                 top + (mask.y + mask.height) * sy,
                 fill="#41464c",
                 stipple="gray50",
-                outline="#fab95d",
+                outline="#ffffff" if mask == self.selected_mask else "#fab95d",
                 width=2,
             )
             self.canvas.create_text(
@@ -322,7 +427,7 @@ class App:
             event.y - cy + (cy + self.pan[1] - event.y) * factor,
         )
         self.zoom = zoom
-        self.draw()
+        self.schedule_draw()
 
     def point(self, event, clamp=False):
         if not self.view:
@@ -353,8 +458,18 @@ class App:
         if event.state & 0x0004:
             self.pan_start(event)
         elif self.mask_mode.get():
-            if self.point(event) is not None:
-                self.anchor = (event.x, event.y, self.point(event))
+            if (point := self.point(event)) is not None:
+                x, y = point
+                self.selected_mask = next(
+                    (
+                        mask
+                        for mask in reversed(self.session.masks_at(self.session.current_frame))
+                        if mask.x <= x < mask.x + mask.width and mask.y <= y < mask.y + mask.height
+                    ),
+                    None,
+                )
+                self.anchor = point
+                self.draw()
         elif (point := self.point(event)) is not None:
             mark = self.mark()
             visibility = "visible" if mark.visibility == "absent" else mark.visibility
@@ -362,71 +477,78 @@ class App:
                 replace(mark, candidates=(*mark.candidates, point), visibility=visibility)
             )
 
+    def mask_box(self, point):
+        x, y = self.anchor
+        nx, ny = point
+        mask = self.selected_mask
+        if mask is None:
+            return min(x, nx), min(y, ny), abs(x - nx) + 1, abs(y - ny) + 1
+        source = self.session.source
+        return (
+            max(0, min(source.width - mask.width, mask.x + nx - x)),
+            max(0, min(source.height - mask.height, mask.y + ny - y)),
+            mask.width,
+            mask.height,
+        )
+
     def motion(self, event):
         if self.drag is not None:
             self.pan_motion(event)
         elif self.anchor:
-            self.canvas.delete(self.preview or "mask-preview")
-            self.preview = self.canvas.create_rectangle(
-                *self.anchor[:2], event.x, event.y, outline="#fab95d", dash=(4, 2)
+            x, y, width, height = self.mask_box(self.point(event, clamp=True))
+            left, top, sx, sy = self.view
+            self.canvas.delete("mask-preview")
+            self.canvas.create_rectangle(
+                left + x * sx,
+                top + y * sy,
+                left + (x + width) * sx,
+                top + (y + height) * sy,
+                outline="#fab95d",
+                dash=(4, 2),
+                tags="mask-preview",
             )
 
     def release(self, event):
         self.pan_end()
         if not self.anchor:
             return
-        _, _, (x, y) = self.anchor
+        point = self.point(event, clamp=True)
+        x, y, width, height = self.mask_box(point)
+        moved = point != self.anchor
         self.anchor = None
-        self.canvas.delete(self.preview or "mask-preview")
-        nx, ny = self.point(event, clamp=True)
-        if x == nx or y == ny:
+        self.canvas.delete("mask-preview")
+        if not moved:
             return
         session = self.session
-        remaining = session.source.frame_count - session.current_frame + 1
-        duration = simpledialog.askinteger(
-            "Duração da máscara",
-            f"Quantidade de quadros (1 a {remaining})",
-            initialvalue=1,
-            minvalue=1,
-            maxvalue=remaining,
-            parent=self.root,
-        )
-        if duration is not None:
-            mask_id = max((mask.id for mask in session.masks), default=0) + 1
-            session.add_mask(
-                MaskRect(
-                    mask_id,
-                    session.current_frame,
-                    duration,
-                    min(x, nx),
-                    min(y, ny),
-                    abs(x - nx) + 1,
-                    abs(y - ny) + 1,
-                )
+        frame = session.current_frame
+        if self.selected_mask is not None:
+            if (x, y) == (self.selected_mask.x, self.selected_mask.y):
+                return
+            session.edit_mask(self.selected_mask, frame, (x, y))
+            self.selected_mask = session.masks[-1]
+        elif width > 1 and height > 1:
+            try:
+                duration = int(self.mask_duration.get())
+                if duration < 1:
+                    raise ValueError
+            except ValueError:
+                self.error("Informe uma quantidade positiva de quadros para a máscara.")
+                return
+            duration = min(duration, session.source.frame_count - frame + 1)
+            self.selected_mask = MaskRect(
+                session.next_mask_id(), frame, duration, x, y, width, height
             )
-            if not self.save():
-                session.masks.pop()
-            self.draw()
+            session.add_mask(self.selected_mask)
+        else:
+            return
+        self.save()
+        self.draw()
 
     def remove_mask(self):
-        active = self.session.masks_at(self.session.current_frame) if self.session else []
-        if active:
-            ids = ", ".join(str(mask.id) for mask in active)
-            mask_id = simpledialog.askinteger(
-                "Remover máscara",
-                f"Identificador da máscara ativa ({ids})",
-                initialvalue=active[-1].id,
-                parent=self.root,
-            )
-            if mask_id is None:
-                return
-            if mask_id not in {mask.id for mask in active}:
-                self.error("A máscara indicada não está ativa neste quadro.")
-                return
-            previous = self.session.masks.copy()
-            self.session.masks[:] = [mask for mask in previous if mask.id != mask_id]
-            if not self.save():
-                self.session.masks[:] = previous
+        if self.session and self.selected_mask in self.session.masks_at(self.session.current_frame):
+            self.session.edit_mask(self.selected_mask, self.session.current_frame)
+            self.selected_mask = self.anchor = None
+            self.save()
             self.draw()
 
     def mark(self):
@@ -434,13 +556,8 @@ class App:
 
     def set_mark(self, mark):
         frame = self.session.current_frame
-        previous = self.session.ball.get(frame)
         self.session.set_ball(frame, mark)
-        if not self.save():
-            if previous is None:
-                self.session.ball.pop(frame, None)
-            else:
-                self.session.ball[frame] = previous
+        self.save()
         self.draw()
 
     def visibility(self, visibility):
@@ -455,11 +572,14 @@ class App:
         mark = self.mark()
         candidates = list(mark.candidates)
         if candidates:
-            x, y = point
-            index = min(
-                range(len(candidates)),
-                key=lambda i: (candidates[i][0] - x) ** 2 + (candidates[i][1] - y) ** 2,
-            )
+            left, top, sx, sy = self.view
+            distances = [
+                (left + (x + 0.5) * sx - event.x) ** 2 + (top + (y + 0.5) * sy - event.y) ** 2
+                for x, y in candidates
+            ]
+            index = min(range(len(candidates)), key=distances.__getitem__)
+            if distances[index] > REMOVE_RADIUS**2:
+                return
             candidates.pop(index)
             self.set_mark(replace(mark, candidates=tuple(candidates)))
 
@@ -481,9 +601,7 @@ class App:
         ):
             self.error("Escolha um arquivo de exportação com a extensão correta.")
             return
-        snapshot = replace(
-            self.session, ball=self.session.ball.copy(), masks=self.session.masks.copy()
-        )
+        snapshot = self.session.snapshot()
         events = self.export_events = Queue()
         self.progress.configure(maximum=snapshot.source.frame_count, value=0)
         self.progress.pack(side="bottom", fill="x", padx=6, pady=3)
@@ -521,6 +639,9 @@ class App:
         if self.export_events is not None:
             self.root.bell()
             return
+        if not self.flush_save():
+            return
+        self.save_pool.shutdown()
         if self.frames:
             self.frames.close()
         self.root.destroy()
