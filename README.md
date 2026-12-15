@@ -13,15 +13,15 @@ TaticAnalytics is a Windows desktop app for exploring football tracking data. It
 
 ## Screenshots
 
-The screenshots show the current Portuguese-language app. The player, ranking, and possession views come from a 60-second Norway–France clip processed by the pipeline, so their numbers are experimental estimates. The upload screen is ready to accept a tracking JSON file.
+The app supports English and Brazilian Portuguese. The screenshots show the English interface. The player, ranking, and possession views come from a 60-second Norway–France clip processed by the pipeline, so their numbers are experimental estimates. The upload screen is ready to accept a tracking JSON file.
 
 ![Home screen with the sample match and upload options](docs/images/home.png)
 
 | Player analysis | Distance ranking |
 | --- | --- |
-| ![Selected player's metrics and pitch heatmap](docs/images/player.png) | ![Players ranked by distance covered](docs/images/ranking.png) |
+| ![Player 8's metrics and pitch heatmap](docs/images/player.png) | ![Players ranked by distance covered](docs/images/ranking.png) |
 | **Ball possession** | **Match upload** |
-| ![Team possession comparison and player breakdown](docs/images/possession.png) | ![Match upload screen with a JSON file picker](docs/images/upload.png) |
+| ![Team possession comparison and player breakdown](docs/images/possession.png) | ![Match upload screen with a button to select a tracking JSON file](docs/images/upload.png) |
 
 ## Getting started on Windows
 
@@ -81,5 +81,5 @@ Use [GitHub Issues](https://github.com/joseeduardomarinho28-creator/TaticAnalyti
 - **Models and tracking** — Ultralytics YOLO, Roboflow Sports football detectors, and BoT-SORT and ByteTrack trackers. The repository records AGPL-3.0 for Ultralytics YOLO26n, the Roboflow Sports dedicated ball checkpoint, and Martin Jolif's YOLO11 ball detector. The Roboflow Sports player checkpoint license is unconfirmed. [Model provenance and license notes](cv_pipeline/docs/inputs.md#licenças-dos-pesos)
 - **Data** — The desktop app ships with [sample tracking coordinates](tracking_sample.json). The pipeline documentation credits the Argentina–Algeria tactical-camera reference footage and records CC BY 4.0 for the public Roboflow Universe football-ball-detection v2 dataset. [Reference footage provenance](cv_pipeline/README.md#vídeo-de-referência-do-mvp) · [Input and dataset notes](cv_pipeline/docs/inputs.md)
 - **Fonts and icons** — Oswald and Inter Tight from Google Fonts under the SIL Open Font License 1.1. Phosphor icons under MIT. [Oswald license](frontend/src/main/resources/fonts/OFL-Oswald.txt) · [Inter Tight license](frontend/src/main/resources/fonts/OFL-InterTight.txt) · [Phosphor license](frontend/src/main/resources/icons/LICENSE-Phosphor.txt)
-- **Artwork** — The stadium background and the hands holding the laptop were generated with Canva's AI image tool. The laptop display in the Home artwork contains a UI mockup with illustrative data. [Frontend visual credits](frontend/README.md#base-visual)
+- **Artwork** — The stadium background and the hands holding the laptop were generated with Canva's AI image tool. The laptop display in the Home screenshot shows the English player analysis view from the Norway-France clip. [Frontend visual credits](frontend/README.md#base-visual)
 - **README template** — Adapted from [Best-README-Template](https://github.com/othneildrew/Best-README-Template/blob/main/BLANK_README.md).
