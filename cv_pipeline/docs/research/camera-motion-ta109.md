@@ -3,7 +3,7 @@
 ## Material oficial desta sessão
 
 A referência principal da TA-109 é o clipe canônico do projeto, `teste_partida.mp4`
-(definido na TA-118 em [`cv_pipeline/docs/inputs.md`](../cv_pipeline/docs/inputs.md)):
+(definido na TA-118 em [`cv_pipeline/docs/inputs.md`](../inputs.md)):
 1920×1080, 30 fps (H.264), 41,6 s, 1.248 quadros, câmera móvel, com marca d'água do
 gravador de tela e SHA-256 `60d716347f9c3c6334b74b3400df51de056f19bdf4bdc46f7fc0b339e147b3ab`.
 O vídeo e os quadros extraídos permanecem **fora do Git** (a pasta de calibração é
@@ -21,7 +21,7 @@ as máscaras novamente se trocar o vídeo ou o recorte.
 ## Preparar o ambiente e os quadros
 
 Para rodar o pipeline completo, usar o ambiente descrito em
-[`cv_pipeline/README.md`](../cv_pipeline/README.md). Para trabalhar apenas com
+[`cv_pipeline/README.md`](../../README.md). Para trabalhar apenas com
 calibração, sem instalar os modelos de detecção, basta um ambiente Python 3.12 com os
 pins de NumPy e OpenCV de `cv_pipeline/requirements.txt`. Exemplo no PowerShell, a
 partir de `cv_pipeline`:
@@ -149,7 +149,7 @@ máscaras `--roi`/`--ignore` documentadas acima:
 - Deriva leave-one-out: cliques mediana **0,185 m**, média **0,197 m**, máximo
   **0,544 m** (91 pontos); pontos visíveis mediana **0,104 m**, média **0,138 m**,
   máximo **0,817 m** (228 pontos). Os números completos (incluindo alternados)
-  estão em [`cv_pipeline/README.md`](../cv_pipeline/README.md#calibração-com-a-câmera-em-movimento-ta-109).
+  estão em [`cv_pipeline/README.md`](../../README.md#calibração-com-a-câmera-em-movimento-ta-109).
 - Cliques independentes de validação (`--validation`) sobre `teste_partida.mp4`
   ainda estão pendentes; a deriva acima não substitui a validação independente.
 

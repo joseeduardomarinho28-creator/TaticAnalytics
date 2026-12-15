@@ -13,7 +13,7 @@ https://github.com/JonathonLuiten/TrackEval, ``metrics/hota.py``, ``identity.py`
   MOTChallenge benchmark (Dendorfer et al., IJCV 2021).
 
 Only numpy is needed. The module does not touch the tracker: it reads a ground truth (see
-``docs/identity-evaluation.md``) and a ``tracking.json`` v1 (or any mapping
+``docs/guides/identity-evaluation.md``) and a ``tracking.json`` v1 (or any mapping
 ``frame_id -> entities``) and reports the metrics.
 
 Positions are in metres on the pitch. The similarity between a ground-truth and a predicted
@@ -29,7 +29,7 @@ covered two or more ground-truth identities) and ``extra_ids`` (ground-truth ide
 that were followed by more than one predicted ID).
 
 Results do not depend on the order of the entities in a frame: ties are broken by the sorted
-text of the identities (see ``docs/identity-evaluation.md``).
+text of the identities (see ``docs/guides/identity-evaluation.md``).
 """
 
 from __future__ import annotations
@@ -270,7 +270,7 @@ def _position(entity: Mapping[str, Any], box: Any, where: str) -> tuple[float, f
 
 
 def parse_ground_truth(payload: Mapping[str, Any]) -> GroundTruth:
-    """Validate a ground-truth document (format in ``docs/identity-evaluation.md``).
+    """Validate a ground-truth document (format in ``docs/guides/identity-evaluation.md``).
 
     Coverage is explicit: a segment annotates every frame from ``start_frame`` to ``end_frame``,
     so ``frames`` must list each of them (an empty ``entities`` list means nobody is on the
@@ -657,7 +657,8 @@ def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
 
     Matching and IDSW follow TrackEval: the preference for keeping the previous frame's pairs
     (the 1000 bonus) survives frames in which one side is empty, and the last tracker ID of each
-    person is remembered for any time. ``Frag`` is local (see ``docs/identity-evaluation.md``):
+    person is remembered for any time. ``Frag`` is local
+    (see ``docs/guides/identity-evaluation.md``):
     it counts a person who, after having been matched, was annotated but not matched in at least
     one frame and then matched again, whatever the cause of the loss (also frames with no
     prediction at all). Absence from the annotation does not count. TrackEval counts both

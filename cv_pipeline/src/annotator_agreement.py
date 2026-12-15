@@ -1,6 +1,6 @@
 """Agreement between two annotators of identity ground truth: Cohen's kappa on same-person pairs.
 
-Reproducible procedure (TA-151, see ``docs/identity-evaluation.md``):
+Reproducible procedure (TA-151, see ``docs/guides/identity-evaluation.md``):
 
 1. Both files must annotate the same segments (same ``segment_id``, ``start_frame``,
    ``end_frame`` and ``stratum``) and agree on shared clip metadata (such as video,
