@@ -149,6 +149,7 @@ class PipelineSummary:
                 "total_omitted": self.export_rules.total_omitted,
                 "retyped": self.export_rules.retyped,
                 "max_ball_speed_kmh": self.export_rules.max_ball_speed_kmh,
+                "stationary_ball_min_seconds": self.export_rules.stationary_ball_min_seconds,
                 "exported_player_ids": len(self.export_rules.player_ids),
                 "exported_referee_ids": len(self.export_rules.referee_ids),
             },
@@ -733,6 +734,7 @@ def run_pipeline(
         min_player_trail_frames=effective_min_trail,
         require_player_teams=True,
         max_ball_speed_kmh=cfg.export.max_ball_speed_kmh,
+        stationary_ball_min_seconds=cfg.export.stationary_ball_min_seconds,
     )
     ball_frames = sum(
         any(entity.entity_type == "ball" for entity in frame.entities) for frame in ruled_frames
