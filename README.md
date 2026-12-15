@@ -18,14 +18,16 @@ The screenshots show the current Portuguese-language app. The player, ranking, a
 
 ## Getting started on Windows
 
-To build the desktop app, use Windows x64, a JDK 17 x64 that includes `jpackage`, and Maven on your `PATH`. Set `JAVA_HOME` to that JDK or make `jpackage` available on your `PATH`.
-
-Clone the repository and run these commands from its root in PowerShell.
+Clone the repository and run these commands from its root on Windows x64.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\package-windows.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1
 & .\frontend\target\windows-app\TaticAnalytics\TaticAnalytics.exe
 ```
+
+Setup checks for JDK 17 with `jpackage` and Maven. It offers to install the JDK through WinGet and points to Apache's manual Maven installation instructions if needed. It asks before installing anything or building the app and reuses an existing app image. If prompted after installing tools, open a new PowerShell and run setup again.
+
+Append `-Check` to inspect readiness without installing, downloading, or building. Append `-Pipeline` to check or prepare the optional Python 3.12 x64 environment. Append `-Models` to request the `yolo26n.pt` download with SHA-256 verification, or combine it with `-Check` to verify a local copy. The weights stay outside the repository. The downloaded weight is AGPL-3.0, and some other pipeline weights have unconfirmed licenses. [Model sources and licenses](cv_pipeline/docs/inputs.md)
 
 The app starts its local analytics server and opens the sample match. Choose **Abrir a amostra** to browse players, or use **Enviar partida** to import a tracking JSON file. You can copy the entire generated `TaticAnalytics` folder to another Windows x64 machine and open `TaticAnalytics.exe` there. The folder includes Java and JavaFX. [Packaging guide and troubleshooting](frontend/EMPACOTAMENTO-WINDOWS.md)
 

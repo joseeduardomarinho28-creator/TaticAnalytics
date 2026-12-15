@@ -2,6 +2,8 @@
 
 ## Imagem do aplicativo para Windows
 
+Da raiz do repositório, execute `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1` para checar os pré-requisitos e gerar a imagem. Use `-Check` para apenas conferir. O setup reaproveita a imagem existente. Para empacotar novamente após alterações no código, mova a imagem ou use o comando de empacotamento direto com outro destino, conforme abaixo.
+
 A distribuição usa uma **`app-image` para Windows x64** com o frontend JavaFX e o servidor `java_core`.
 
 - **Por que `app-image`:** a pasta gerada incorpora o runtime Java 17 x64 e os módulos JavaFX 21 necessários, evitando instalar JDK, Maven ou configurar `--module-path` na máquina da apresentação.
