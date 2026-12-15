@@ -13,15 +13,15 @@ TaticAnalytics is a Windows desktop app for exploring football tracking data. It
 
 ## Screenshots
 
-The screenshots show the current Portuguese-language app. The player, ranking, and possession views come from a 60-second Norway–France clip processed by the pipeline, so their numbers are experimental estimates. The upload screen is ready to accept a tracking JSON file.
+The app supports English and Brazilian Portuguese. The screenshots show the English interface. The player, ranking, and possession views come from a 60-second Norway–France clip processed by the pipeline, so their numbers are experimental estimates. The upload screen is ready to accept a tracking JSON file.
 
 ![Home screen with the sample match and upload options](docs/images/home.png)
 
 | Player analysis | Distance ranking |
 | --- | --- |
-| ![Selected player's metrics and pitch heatmap](docs/images/player.png) | ![Players ranked by distance covered](docs/images/ranking.png) |
+| ![Player 8's metrics and pitch heatmap](docs/images/player.png) | ![Players ranked by distance covered](docs/images/ranking.png) |
 | **Ball possession** | **Match upload** |
-| ![Team possession comparison and player breakdown](docs/images/possession.png) | ![Match upload screen with a JSON file picker](docs/images/upload.png) |
+| ![Team possession comparison and player breakdown](docs/images/possession.png) | ![Match upload screen with a button to select a tracking JSON file](docs/images/upload.png) |
 
 ## Getting started on Windows
 
