@@ -96,12 +96,20 @@ class PitchConfig:
 class ExportConfig:
     min_player_trail_frames: int = 15  # shorter player tracks get no id (0.5 s at 30 fps)
     max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH  # players and referees are fixed at 40
+    stationary_ball_min_seconds: int = 0  # 0 disables the producer-side filter
 
     def __post_init__(self) -> None:
         _check_count("export.min_player_trail_frames", self.min_player_trail_frames, 1)
+        validate_stationary_ball_min_seconds(self.stationary_ball_min_seconds)
         _check_range("export.max_ball_speed_kmh", self.max_ball_speed_kmh, 0, None)
         if self.max_ball_speed_kmh == 0:
             raise ConfigError("export.max_ball_speed_kmh must be positive")
+
+
+def validate_stationary_ball_min_seconds(value: int) -> None:
+    _check_count("export.stationary_ball_min_seconds", value, 0)
+    if value == 1:
+        raise ConfigError("export.stationary_ball_min_seconds must be 0 or at least 2")
 
 
 @dataclass(frozen=True, slots=True)
