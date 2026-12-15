@@ -14,6 +14,8 @@ TA-60 segments expired visual tracks upstream, before team voting and these rule
 3. Player tracks with fewer than ``min_player_trail_frames`` positions are omitted.
 4. Ball speed (limit ``max_ball_speed_kmh``, 100 km/h by default, TA-129): compared only
    with the ball detected in the immediately previous frame.
+   The optional stationary-ball filter runs after speed checks without changing their
+   references (TA-141).
 5. Player and referee speed (40 km/h): compared with the last *exported* position of the
    identity over the elapsed time. The first reference is the earliest position that one of the
    next two observations agrees with; positions before it are omitted. When none is
@@ -37,7 +39,7 @@ from dataclasses import dataclass, field, replace
 from math import hypot, isfinite
 from numbers import Real
 
-from config import ExportConfig
+from config import ExportConfig, validate_stationary_ball_min_seconds
 from exporter import (
     DEFAULT_CLAMP_TOLERANCE_METRES,
     ENTITY_TYPES,
@@ -52,6 +54,7 @@ OUTSIDE_FIELD = "outside_field"
 MISSING_TEAM = "missing_team"
 SHORT_TRAIL = "short_trail"
 SPEED_JUMP = "speed_jump"
+STATIONARY_BALL = "stationary_ball"
 UNCONFIRMED_START = "unconfirmed_start"
 PLAYER_LIMIT = "player_limit"
 _CONFIRMATION_WINDOW = 2
@@ -75,6 +78,8 @@ class ExportRulesReport:
     starting at ``EXPORT_REFEREE_ID_BASE`` (in ``FrameResult``, their ``tracker_id``
     is dense from ``0`` so ``exporter`` offsets it into that range).
     ``max_ball_speed_kmh`` is the ball limit applied.
+    ``stationary_ball_min_seconds`` is the minimum number of one-second intervals
+    with nearby ball observations (0 when disabled).
     ``retyped`` counts observations whose type was changed to their track's majority.
     """
 
@@ -83,6 +88,7 @@ class ExportRulesReport:
     retyped: int = 0
     referee_ids: Mapping[int, int] = field(default_factory=dict)
     max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH
+    stationary_ball_min_seconds: int = ExportConfig().stationary_ball_min_seconds
 
     @property
     def total_omitted(self) -> int:
@@ -101,6 +107,7 @@ def apply_export_rules(
     min_player_trail_frames: int = ExportConfig().min_player_trail_frames,
     require_player_teams: bool = False,
     max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
+    stationary_ball_min_seconds: int = ExportConfig().stationary_ball_min_seconds,
 ) -> tuple[tuple[FrameResult, ...], ExportRulesReport]:
     """Filter and renumber a whole sequence.
 
@@ -122,6 +129,7 @@ def apply_export_rules(
         raise ValueError("min_player_trail_frames must be a positive integer")
     if not (_is_finite(max_ball_speed_kmh) and max_ball_speed_kmh > 0):
         raise ValueError("max_ball_speed_kmh must be a positive finite number")
+    validate_stationary_ball_min_seconds(stationary_ball_min_seconds)
     frames = tuple(frames)
     original = _validated_entities(frames)
     entities, retyped = _stable_types(original)
@@ -153,6 +161,16 @@ def apply_export_rules(
     omitted = _filter_movement_and_limit(
         frames, entities, points, omitted, confidence, frame_rate, max_ball_speed_kmh
     )
+    if stationary_ball_min_seconds:
+        _omit_stationary_ball(
+            frames,
+            entities,
+            points,
+            omitted,
+            frame_rate,
+            stationary_ball_min_seconds,
+            clamp_tolerance_metres,
+        )
 
     player_ids: dict[int, int] = {}
     referee_tracker_ids: dict[int, int] = {}
@@ -201,6 +219,7 @@ def apply_export_rules(
         retyped,
         referee_ids,
         max_ball_speed_kmh,
+        stationary_ball_min_seconds,
     )
     return tuple(results), report
 
@@ -309,6 +328,60 @@ def _omit_short_trails(
     for slots in trails.values():
         if len(slots) < minimum:
             omitted.update(dict.fromkeys(slots, SHORT_TRAIL))
+
+
+def _omit_stationary_ball(
+    frames: tuple[FrameResult, ...],
+    entities: list[tuple[EntityObservation, ...]],
+    points: Mapping[_Slot, _Point],
+    omitted: dict[_Slot, str],
+    frame_rate: float,
+    minimum: int,
+    clamp_tolerance_metres: float,
+) -> None:
+    """Count intervals with nearby observations, with a same-frame proximity veto."""
+    radius = 0.5
+    protection_radius = 3.0
+    balls: dict[_Slot, _Point] = {}
+    people: dict[int, list[_Point]] = {}
+    cells: dict[tuple[int, int], dict[int, set[_Point]]] = {}
+    for (position, index), point in points.items():
+        if entities[position][index].entity_type != "ball":
+            people.setdefault(position, []).append(point)
+            continue
+        balls[position, index] = point
+        x, y = point
+        cell = int(x // radius), int(y // radius)
+        second = int((frames[position].frame_index - 1) / frame_rate)
+        cells.setdefault(cell, {}).setdefault(second, set()).add(point)
+
+    # A player without a team is still evidence that a restart may be in progress.
+    for (position, index), reason in omitted.items():
+        if reason == MISSING_TEAM:
+            entity = entities[position][index]
+            point = exported_position(entity.x_metres, entity.y_metres, clamp_tolerance_metres)
+            if point is not None:
+                people.setdefault(position, []).append(point)
+
+    for (position, index), (x, y) in balls.items():
+        slot = position, index
+        nearby_people = people.get(position)
+        if (
+            slot in omitted
+            or not nearby_people
+            or any(hypot(px - x, py - y) <= protection_radius for px, py in nearby_people)
+        ):
+            continue
+        cell_x, cell_y = int(x // radius), int(y // radius)
+        seconds = {
+            second
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+            for second, samples in cells.get((cell_x + dx, cell_y + dy), {}).items()
+            if any(hypot(bx - x, by - y) < radius for bx, by in samples)
+        }
+        if len(seconds) >= minimum:
+            omitted[slot] = STATIONARY_BALL
 
 
 def _reachable(
