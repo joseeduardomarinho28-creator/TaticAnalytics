@@ -4,7 +4,7 @@
 
 [Project README](../README.md) · [Documentation index](../docs/README.md)
 
-[Executar localmente](#run) · [ Packaging for Windows](EMPACOTAMENTO-WINDOWS.md) · [Identidade visual](../docs/reference/identidade-visual.md) · [Java core API](../docs/README.md#rest-api)
+[Run locally](#run) · [ Packaging for Windows](EMPACOTAMENTO-WINDOWS.md) · [Visual identity](../docs/reference/identidade-visual.md) · [Java core API](../docs/README.md#rest-api)
 
 JavaFX 21 desktop application. The window opens without the backend, but the list of players requires the running API.
 
@@ -50,12 +50,12 @@ mvn clean javafx:run
 
 On launch, the Home screen queries `GET /api/v1/analytics/players` in the background and lists only entities of type `player`, such as `Jogador 7 (Time 1)` (or `Jogador 21 (Time não informado)` when the team is null). While loading, it displays `Carregando jogadores…` with the selector and the button disabled. Matches without players show `Nenhum jogador encontrado nesta partida.`, and failures display the error message with **Tentar novamente**.
 
-Select a player and click **Analisar jogador**to open `player-analysis.fxml`.**Jogadores**, in the top bar, opens the same screen without a chosen player: it displays the list and asks for the choice. On the left is the list of players of the match, with each team; click (or use arrows) changes the player. On the right is the header, four cards (approximate distance, maximum speed, time with the ball and position in the distance ranking), the heat map and ball possession per team and per player. Everything loads in the background, and exits the queries. In narrow windows, the panels stack with scrolling.
+Select a player and click **Analisar jogador** to open `player-analysis.fxml`. **Jogadores**, in the top bar, opens the same screen without a chosen player: it displays the list and asks for the choice. On the left is the list of players of the match, with each team; click (or use arrows) changes the player. On the right is the header, four cards (approximate distance, maximum speed, time with the ball and position in the distance ranking), the heat map and ball possession per team and per player. Everything loads in the background, and exits the queries. In narrow windows, the panels stack with scrolling.
 
-- **List and ranking** reuse the load of [ distance ranking](#distance-ranking), one query at a time, so as not to delay the analysis of the chosen player. The list is reordered by distance when the load ends. No measured distance players show `—` and the situation; partial failures appear above the list in a short line (the full explanation is in the tooltip and accessibility text), with **Carregar ranking**. The distances already answered remain in memory, by departure (the sample and each separate sent match), until the application closes: back to the screen query the list of players and only the missing distances. Failures are not saved.
+- **List and ranking** reuse the load of [distance ranking](#distance-ranking), one query at a time, so as not to delay the analysis of the chosen player. The list is reordered by distance when the load ends. No measured distance players show `—` and the situation; partial failures appear above the list in a short line (the full explanation is in the tooltip and accessibility text), with **Carregar ranking**. The distances already answered remain in memory, by departure (the sample and each separate sent match), until the application closes: back to the screen query the list of players and only the missing distances. Failures are not saved.
 - **Tempo com a bola** and **Posse de bola** use the API’s default radius. Change the radius in **Posse por jogador**. The interface shows `—` when the API does not list the player in possession.
 
-- **Statistics** query `GET /api/v1/analytics/player/{id}/stats` and shows **Distância aproximada**(in whole meters, in `pt-BR`, as in the player list and ranking; the order uses the full value) and**Velocidade máxima** (`km/h`), with the “sustentada por 0,5 s” support line. For less than two frames (`frame_count < 2`), displays `—` with insufficient data warning without calling `/stats`. If API returns `null` speed, the screen displays the distance and displays `—` on the speed card, with a warning that a continuous 0,5 s window is missing. A zero measured speed appears as `0,0 km/h`. The ranking uses approximate distance and can classify players with unavailable speed.
+- **Statistics** queries `GET /api/v1/analytics/player/{id}/stats` and shows **Distância aproximada** (in whole meters, in `pt-BR`, as in the player list and ranking; the order uses the full value) and **Velocidade máxima** (`km/h`), with the “sustentada por 0,5 s” support line. For less than two frames (`frame_count < 2`), displays `—` with insufficient data warning without calling `/stats`. If API returns `null` speed, the screen displays the distance and displays `—` on the speed card, with a warning that a continuous 0.5 s window is missing. A zero measured speed appears as `0,0 km/h`. The ranking uses approximate distance and can classify players with unavailable speed.
 - **Heatmap** queries `GET /api/v1/analytics/player/{id}/heatmap` and overlays time accumulated per cell on the pitch. The **Detalhe do mapa** control offers three levels (**Zonas** `4 × 6`, **Médio** `10 × 15` by default, and **Detalhado** `20 × 30`), applied immediately when selecting. The field adjusts to the available height by keeping the `105 × 68 m` ratio to fit without scrolling in a `1000 × 780` window, while smaller windows remain usable with scrolling. A zero-valued grid shows a message that no time on the pitch was recorded.
 
 The panels display loading, content, void and failure states. In case of failure, **Tentar novamente** repeats only the query of that panel. Switching players cancels pending queries and updates the panels to the new selection. **Início**, in the top bar, cancels the queries and reloads the list on the home screen. Close the dialog cancels the queries and closes the execution.
@@ -68,7 +68,7 @@ In IDE, import `frontend/pom.xml` as Maven project. Set up the IDE Maven executa
 
 Java packages stay in `src/main/java/com/taticanalytics/frontend/`.
 
-| Pacote | Responsabilidade |
+| Package | Responsibility |
 | --- | --- |
 | `app` | JavaFX input, FXML root swap from `Scene` and HTTP client on-demand sharing by `SceneManager`. |
 | `controller` | `HomeController` loads and selects players. `MatchUploadController` selects and sends a match file. `PlayerAnalysisController` mounts the player's screen: the list (`PlayerSidebar`), the cards, the heat map and possession (`PossessionOverview`). `PlayerStatsController` query and format approximate distance and maximum speed in `player-stats.fxml`. |
@@ -87,7 +87,7 @@ Pass the path from the root of the classpath, such as `sceneManager.show("/fxml/
 ## Visual foundation
 
 - `src/main/resources/css/application.css` is the only style sheet: colors (`-ta-*`), typography and reusable classes `screen-title`, `section-title`, `muted`, `error-text`, `glass-panel`, `page-header`, `stat-card` (with `stat-label` and `stat-value`), `pill`, `team-swatch` (with `team1-swatch` or `team2-swatch`) and `primary` for the main button. Unclass buttons are secondary. Brand red is not used in small text and the time color always appears with the name of the time.
-- `component/Theme`  loads the fonts, applies the sheet to the scene and sets the window icon. `component/NavBar` is the top bar (`<NavBar fx:id="navBar"/>`), connected by `SceneManager`: **Início**, **Jogadores**, **Ranking**, **Posse de bola** (opens possession per team; possession per player remains on the home screen) and **Enviar partida** When changing screen, the focus goes to the first control of the content (**Cancelar** ranking and **Voltar para a partida de amostra** the panels are left out) or, if none is available, for the current item of the bar; the initial screen of a sent match keeps the focus on the start name. `mvn -f frontend/pom.xml "-Dtest=NavBarIT" test`. `component/Logo` and `component/Icon`  They draw the mark and the icons.
+- `component/Theme` loads the fonts, applies the sheet to the scene and sets the window icon. `component/NavBar` is the top bar (`<NavBar fx:id="navBar"/>`), connected by `SceneManager`: **Início**, **Jogadores**, **Ranking**, **Posse de bola** (opens possession per team; possession per player remains on the home screen) and **Enviar partida**. When changing screen, the focus goes to the first control of the content (**Cancelar** ranking and **Voltar para a partida de amostra** the panels are left out) or, if none is available, for the current item of the bar; the initial screen of a sent match keeps the focus on the start name. `mvn -f frontend/pom.xml "-Dtest=NavBarIT" test`. `component/Logo` and `component/Icon` They draw the mark and the icons.
 - `fonts/` brings static instances of Oswald (600 and 700) and Inter Tight (400, 500, 600 and 700), generated with `fontTools.varLib.instancer` (`updateFontNames=True`) from variable sources of [google/fonts](https://github.com/google/fonts/tree/0563c9ef06e118672be21b6b403b34676762d00a/ofl), with OFL licenses. The 500 and 600 weights are own families in CSS (`"Inter Tight Medium"`, `"Inter Tight SemiBold"`, `"Oswald SemiBold"`).
 - The icons are from [Phosphor](https://github.com/phosphor-icons/core) (MIT, `icons/LICENSE-Phosphor.txt`). `images/estadio-escuro.jpg` is the background of the stadium, already blurred and darkened. The image was generated by Canva's IA image tool at the request of the project author, without identifiable marks or people.
 - `images/maos-notebook.png` from the home screen brings together two images: the hands holding the notebook, generated by the IA image tool of Canva at the request of the project author, and, in the transparent area of the screen, the approved model of the player's screen (illustrative data). The set was cut and reduced to 1440 × 730. `component/HomeShowcase` draws the image on the watermark and hides it when it lacks height; the tilted cards appear from 1100 px wide.
@@ -108,9 +108,9 @@ To overwrite data, get the current conversion with `field.fieldTransform()` (emp
 
 | Input | Origin and meaning of y | Method |
 | --- | --- | --- |
-| Tracking (contrato TA-50) | Top left corner, y down | `fromTracking(x, y)` |
+| Tracking (TA-50 contract) | Top left corner, y down | `fromTracking(x, y)` |
 | Heatmap cell | Row 0 at the top, column 0 at the left | `heatmapCell(rows, cols, row, col)` |
-| Cartesiana (TA-97) | Bottom left corner, y up | `fromCartesian(x, yUp)` |
+| Cartesian (TA-97) | Bottom left corner, y up | `fromCartesian(x, yUp)` |
 
 Tracking and heatmap data should not be inverted before conversion or pass through `fromCartesian`: the result would be mirrored vertically.
 
@@ -122,9 +122,9 @@ field.fieldTransform().ifPresent(transform -> {
 });
 ```
 
-The drawing does not include meias-luas, corner arches, central mark or goals. The strokes use nominal coordinates as central axis (approaching presentation in relation to measurement by the external edge of IFAB), and lines and marks maintain minimal thickness in pixels to remain visible in reduced sizes.
+The drawing does not include penalty arcs, corner arcs, central mark or goals. The strokes use nominal coordinates as central axis (approaching presentation in relation to measurement by the external edge of IFAB), and lines and marks maintain minimal thickness in pixels to remain visible in reduced sizes.
 
-To avoid overlapping markings in impracticable sizes without distorting geometry, `FieldCanvas` requires minimum `0,75 px/m` scale (about `103 × 75 px` without inserts, considering the `12 px` margin on each side; below `24 px` on any axis there is no internal useful area). Below this limit, the component paints only the pitch and `fieldTransform()` returns `Optional.empty()`. To crop future layers of overlap to the field, use `transform.fromTracking(FieldGeometry.BOUNDARY)`.
+To avoid overlapping markings in impracticable sizes without distorting geometry, `FieldCanvas` requires minimum `0.75 px/m` scale (about `103 × 75 px` without inserts, considering the `12 px` margin on each side; below `24 px` on any axis there is no internal useful area). Below this limit, the component paints only the pitch and `fieldTransform()` returns `Optional.empty()`. To crop future layers of overlap to the field, use `transform.fromTracking(FieldGeometry.BOUNDARY)`.
 
 <a name="configuração-do-cliente-http"></a>
 
@@ -142,7 +142,7 @@ Optional query parameters (`radius`, `rows`, `cols`, `fieldWidth` and `fieldHeig
 
 Default values are in `frontend/src/main/resources/application.properties`:
 
-| Propriedade (`application.properties` / `-D`) | Environment variable | Default | Description |
+| Property (`application.properties` / `-D`) | Environment variable | Default | Description |
 | --- | --- | --- | --- |
 | `taticanalytics.api.base-url` | `TATICANALYTICS_API_BASE_URL` | `http://localhost:8080` | URL server base of API (without `/api/v1/analytics`; end bars are normalized). |
 | `taticanalytics.api.connect-timeout-ms` | `TATICANALYTICS_API_CONNECT_TIMEOUT_MS` | `5000` | Timeout of HTTP connection in milliseconds (all positive). |
@@ -162,7 +162,7 @@ Default values are in `frontend/src/main/resources/application.properties`:
 
 Blank values in the system property or environment variable are ignored and fall to the next level. Invalid non-empty values (cheme outside `http` / `https`, URL malformed, explicit port outside the `1..65535` range or timeout less than or equal to zero) immediately fail with `IllegalArgumentException`, indicating in the message the source (`propriedade de sistema`, `variável de ambiente` or `application.properties`). When the port is not informed in URL, the default scheme port (`80` for `http`, `443` for `https`) is preserved.
 
-When running the application with `mvn javafx:run`, use **environment variables**to overwrite the configuration: `javafx-maven-plugin` (`0.0.8`) starts the JavaFX application in a JVM daughter that inherits the environment, but**does not forward** `-Dtaticanalytics.api.*` flags passed to the Maven process (`mvn javafx:run -Dtaticanalytics.api.base-url=...` is ignored by the application JVM).
+When running the application with `mvn javafx:run`, use **environment variables** to overwrite the configuration: `javafx-maven-plugin` (`0.0.8`) starts the JavaFX application in a JVM daughter that inherits the environment, but **does not forward** `-Dtaticanalytics.api.*` flags passed to the Maven process (`mvn javafx:run -Dtaticanalytics.api.base-url=...` is ignored by the application JVM).
 
 Playable commands from the repository root to overwrite via environment variable in `mvn javafx:run`:
 
@@ -193,13 +193,13 @@ System properties (`-Dtaticanalytics.api.base-url=http://localhost:8081`) take p
 
 ### Match upload
 
-`uploadMatch(Path, UploadProgress)` sends a `.json` file up to 640 MiB (671.088.640 bytes, the default limit per Java Core file) in `POST /api/v1/analytics/matches` and returns `matchId` from the 201 response, which needs to be a UUID in 8-4-4-4-12 format; another value generates `DESERIALIZATION_ERROR`. The call is blocking: execute-a outside JavaFX Application Thread and interrupts the caller thread to cancel. Progress counts the bytes of the file delivered to the HTTP client; reaching 100% does not confirm reception or server processing. Keep the file stable until the method returns.
+`uploadMatch(Path, UploadProgress)` sends a `.json` file up to 640 MiB (671,088,640 bytes, the default limit per Java Core file) in `POST /api/v1/analytics/matches` and returns `matchId` from the 201 response, which needs to be a UUID in 8-4-4-4-12 format; another value generates `DESERIALIZATION_ERROR`. The call is blocking: execute-a outside JavaFX Application Thread and interrupts the caller thread to cancel. Progress counts the bytes of the file delivered to the HTTP client; reaching 100% does not confirm reception or server processing. Keep the file stable until the method returns.
 
 The file is read in blocks, in validation and in upload, without being loaded whole in memory. The submission deadline is the base term (`upload-timeout-ms`, 60 s by default) plus 1 s by entire MiB file: 700 s for 640 MiB. In connections that do not support this pace, increase the base time. Local validation takes place before the deadline starts.
 
 There is no automatic retry. Timeout, cancellation or failure without **response do not guarantee that the server has stopped registering the** match: it may already have registered it or still register it. Repeating the upload can create a duplicate and remove an older match from the Core storage.
 
-Local Failures Launch `UploadValidationException` (`INVALID_FILE` , `FILE_TOO_LARGE` or `FILE_CHANGED` ). When there is evidence of change or read error during uploading, the original cause is preserved; exceptions of progress callback are propagated as they came. The change detection compares size and modification date before uploading and size during reading, so a rewriting of the same size during uploading may go unnotified. E/S They continue as `ApiClientException` ; one `TRANSPORT_ERROR` in the status of the not indicated, or discard, exceed size on the server.
+Local Failures Launch `UploadValidationException` (`INVALID_FILE`, `FILE_TOO_LARGE` or `FILE_CHANGED` ). When there is evidence of change or read error during uploading, the original cause is preserved; exceptions of progress callback are propagated as they came. The change detection compares size and modification date before uploading and size during reading, so a rewriting of the same size during uploading may go unnotified. E/S They continue as `ApiClientException`; one `TRANSPORT_ERROR` in the status of the not indicated, or discard, exceed size on the server.
 
 <a name="tela-de-envio-de-partida"></a>
 
@@ -209,7 +209,7 @@ Local Failures Launch `UploadValidationException` (`INVALID_FILE` , `FILE_TOO_LA
 
 After a valid 201 response, the dashboard automatically opens in the sent match and the selector gets the focus when the players arrive. If the opening fails, **Abrir dashboard** tries to open the confirmed match and **Início** returns to the previous selection. The initial screen, player analysis and the other panels identify the match by the filename. On the home screen, the starting code appears below the name and gets focused by the keyboard. On the other panels, the code is in the tooltip and in the auxiliary accessible text. In the distance ranking, the tooltip also shows the full name when the header abbreviates it. The queries use the `matchId` of the selected match. **Abrir a amostra**, on the home screen, and **Voltar para a partida de amostra**, on the other panels, change the selection and cancel the previous queries. When the sample is already open, **Abrir a amostra** rolls up to the player selector and takes the focus on it. In low windows, the initial screen gains vertical scrolling.
 
-Core keeps up to four games sent in memory. An unknown, deleted or lost match after restarting the server returns HTTP 404. The interface indicates that you need to send the file again or return to the sample. **Posse por jogador**, **Posse por time**and**Ranking de distância** panels are accessible from the home screen via `SceneManager` (`showPlayerPossession()`, `showTeamPossession()` and `showDistanceRanking()`), use the same selected `matchId`, have the upper bar and offer **Voltar para a partida de amostra**.
+Core keeps up to four games sent in memory. An unknown, deleted or lost match after restarting the server returns HTTP 404. The interface indicates that you need to send the file again or return to the sample. **Posse por jogador**, **Posse por time** and **Ranking de distância** panels are accessible from the home screen via `SceneManager` (`showPlayerPossession()`, `showTeamPossession()` and `showDistanceRanking()`), use the same selected `matchId`, have the upper bar and offer **Voltar para a partida de amostra**.
 
 ```sh
 mvn -f frontend/pom.xml "-Dtest=MatchUploadViewIT" test
@@ -227,7 +227,7 @@ mvn -f frontend/pom.xml "-Dtest=MatchDashboardViewIT" test
 mvn -f frontend/pom.xml "-Dtest=PanelNavigationIT" test
 ```
 
-`DashboardNavigationIT` checks the focus, scrolling of the Home and recovery of the HTTP 404 in the Home and analysis. `MatchDashboardViewIT` checks the automatic transition, cancellation, exit with a queued response and recovery of navigation failure against a loopback stub. With `"-DmatchDashboard.test.backend.url=http://127.0.0.1:<porta>"`, it also checks the data of the sent departure and the return to the sample after expulsion. `PanelNavigationIT` checks the navigation of the home screen to **Posse por jogador**, **Posse por time**and**Ranking de distância** (sample, sent departure, local retry, cancellation on return, HTTP 404 and small windows); with `"-DpanelNavigation.test.backend.url=http://127.0.0.1:<porta>"`, exercise the three panels against a disposable Core. Use a disposable instance of the Color, because the scenario records additional matches.
+`DashboardNavigationIT` checks the focus, scrolling of the Home and recovery of the HTTP 404 in the Home and analysis. `MatchDashboardViewIT` checks the automatic transition, cancellation, exit with a queued response and recovery of navigation failure against a loopback stub. With `"-DmatchDashboard.test.backend.url=http://127.0.0.1:<porta>"`, it also checks the data of the uploaded match and the return to the sample after eviction. `PanelNavigationIT` checks the navigation of the home screen to **Posse por jogador**, **Posse por time** and **Ranking de distância** (sample, uploaded match, local retry, cancellation on return, HTTP 404 and small windows); with `"-DpanelNavigation.test.backend.url=http://127.0.0.1:<porta>"`, exercise the three panels against a disposable Core. Use a disposable Core instance, because the scenario records additional matches.
 
 <a name="mensagens-de-erro-e-validação-com-o-backend"></a>
 
@@ -255,18 +255,18 @@ Real validation covers HTTP 400 for invalid radius, invalid grid, and non-numeri
 
 `src/main/resources/fxml/ranking/distance-ranking.fxml` (`com.taticanalytics.frontend.ranking.DistanceRankingController` controller) is a reusable panel, either directly loaded or by `fx:include` and accessible by the dashboard on `distance-ranking-screen.fxml` (`SceneManager.showDistanceRanking()`). When used alone, nothing is consulted until the user clicks on **Carregar ranking** or the host calls `load()`; by the dashboard screen, the load starts by displaying the screen using the client of the selected match. Cancel, hide the panel or close the window discards the pending load.
 
-The distance is approximate (Core softens the positions in 0,2 s), and the interface warns this on the player's card, player list, and ranking.
+The distance is approximate (Core softens the positions in 0.2 s), and the interface warns this on the player's card, player list, and ranking.
 
 The table is within `DataStateView` `rankingState`, and the controller defines the action of **Tentar novamente** in Java with `setOnRetry`:
 
-| Situation | Estado exibido |
+| Situation | Displayed state |
 | --- | --- |
 | Before first charge or after cancel | Content, empty table. |
 | List or statistics in progress | Charging, with the progress bar above and without the spinning indicator. |
-| List without players | Vazio. |
-| Player list failed (except HTTP 404 departure sent) | Failed, with **Tentar novamente**, which reloads the ranking. |
+| List without players | Empty. |
+| Player list failed (except HTTP 404 uploaded match) | Failed, with **Tentar novamente**, which reloads the ranking. |
 | Partial or all statistics failed (except HTTP 404 for an uploaded match) | Content: The affected players appear as `Falha ao carregar` and no position. The summary informs the amount and the first cause (it is only registered on the console), and **Carregar ranking** repeats the entire load. |
-| Departure sent unavailable (HTTP 404 in the list or any statistics) | Failed, without **Tentar novamente**, clean table and **Carregar ranking** disabled; pending statistics are interrupted. |
+| Uploaded match unavailable (HTTP 404 in the list or any statistics) | Failed, without **Tentar novamente**, clean table and **Carregar ranking** disabled; pending statistics are interrupted. |
 
 When the height is insufficient, the panel gains vertical scrolling. In the failure state, it rolls the necessary to display the message and, when present, **Tentar novamente**.
 
@@ -276,6 +276,8 @@ The window test uses a local loopback server. Rode-o from the clone root, in a g
 mvn -f frontend/pom.xml "-Dtest=DistanceRankingViewIT" test
 ```
 
+<a name="abrir-o-fxml-no-scene-builder"></a>
+
 ## Open the FXML in Scene Builder
 
 1. Use [ Gluon Scene Builder 21.0.0](https://github.com/gluonhq/scenebuilder/releases/tag/21.0.0), the version tested with the frontend FXML.
@@ -284,7 +286,7 @@ mvn -f frontend/pom.xml "-Dtest=DistanceRankingViewIT" test
 4. Select `ComboBox` and check out `playerSelector` in the inspector's **field fx:id** section **Code**.
 5. Select the **Analisar jogador** button and check out the **On Action** link with `handleAnalyze` in the same section. In FXML, this link appears as `onAction="#handleAnalyze"`.
 6. On the home screen, check out the `DataStateView` `playersState`, which involves the selector and the **Analisar jogador** button. The controller sets up **Tentar novamente** to recharge the player list. In `player-analysis.fxml`, check out `PlayerAnalysisController`, `playerLabel`, `sidebar` (`PlayerSidebar`), `possession` (`PossessionOverview`), `statusLabel`, the `navBar` (`NavBar`) bar, the panel included `player-stats.fxml` and `playerHeatmap` (`PlayerHeatmapView`, defined in `player-heatmap.fxml`).
-7. Check out `statsState`, `distanceValue`, `speedValue` and `statsNote` in `player-stats.fxml`. `statsState` and the state of heatmap (`heatmapDataState` in CSS) are `DataStateView` controls. The panels link **Tentar novamente**in Java with `setOnRetry`. Opening of the own controls in Scene Builder has not been verified. If the classes are not resolved, manage the frontend JAR and try to import it into**JAR/FXML Manager**.
+7. Check out `statsState`, `distanceValue`, `speedValue` and `statsNote` in `player-stats.fxml`. `statsState` and the state of heatmap (`heatmapDataState` in CSS) are `DataStateView` controls. The panels link **Tentar novamente** in Java with `setOnRetry`. Opening of the own controls in Scene Builder has not been verified. If the classes are not resolved, build the frontend JAR and try to import it into **JAR/FXML Manager**.
 
 <a name="verificar-a-consulta-em-segundo-plano"></a>
 
@@ -303,7 +305,7 @@ mvn -f frontend/pom.xml "-Dtest=PlayerScreenIT" test
 
 Turn a Maven invocation window test class.
 
-O `HomeQueryIT`  uses loopback ports chosen by the system. Covers invalid configuration with new attempt after correction, unavailable server with message line break, HTTP 503 with new attempt, timeout response with recovery in new attempt, match without players (empty list or no entities) `player`), filtering and labeling in `ComboBox`, preservation of the prompt by re-showing the Home after selection, selection, navigation for analysis and return reusing the customer HTTP Do not `SceneManager`, Statistical panel in analysis (formatting in `pt-BR` of `m` and `km/h`, player exchange with time label, insufficient data with `frame_count < 2`, warning of ambiguous zero, new attempt after HTTP 503, cancellation when changing players or returning and readability in narrow and low windows), cancellation of pending query when closing the window or changing screen, and discard of callbacks already lined up (success and error) after cancellation.
+`HomeQueryIT` uses loopback ports chosen by the system. Covers invalid configuration with new attempt after correction, unavailable server with message line break, HTTP 503 with new attempt, timeout response with recovery in new attempt, match without players (empty list or no entities) `player`), filtering and labeling in `ComboBox`, preservation of the prompt by re-showing the Home after selection, selection, navigation for analysis and return reusing the customer HTTP Do not `SceneManager`, Statistical panel in analysis (formatting in `pt-BR` of `m` and `km/h`, player exchange with time label, insufficient data with `frame_count < 2`, warning of ambiguous zero, new attempt after HTTP 503, cancellation when changing players or returning and readability in narrow and low windows), cancellation of pending query when closing the window or changing screen, and discard of callbacks already lined up (success and error) after cancellation.
 
 Add `"-DqueryState.test.evidence.dir=<pasta temporária>"` when running `HomeQueryIT` to capture the four states or `DashboardNavigationIT` to capture the unavailable starting error in small windows and the **Tentar novamente** action after a HTTP 503 in 320 × 240.
 
@@ -317,4 +319,4 @@ The `PlayerStatsPanelIT` covers the loading, data, empty and failed states of th
 
 In `frontend`, run `mvn package` to generate `target/frontend-1.0-SNAPSHOT.jar`. This thin JAR contains the classes and FXML resources of the project and is generated without JavaFX dependencies, native components and the `Main-Class` entry in the manifest.
 
-To distribute and execute the frontend on Windows x64 without depending on installed JDK or Maven (decision adopted in TA-105 for the presentation), manages `app-image` with Java 17 runtime and JavaFX embedded following [EMPACOTAMENTO-WINDOWS.md](EMPACOTAMENTO-WINDOWS.md).
+To distribute and execute the frontend on Windows x64 without depending on installed JDK or Maven (decision adopted in TA-105 for the presentation), build the `app-image` with Java 17 runtime and JavaFX embedded following [EMPACOTAMENTO-WINDOWS.md](EMPACOTAMENTO-WINDOWS.md).

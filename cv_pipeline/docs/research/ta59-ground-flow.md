@@ -9,9 +9,9 @@
 ## Method and safeguards against false acceptance
 
 - `ground_flow` is opt-in. `orb_keyframe` remains the default. It does not change the Java contract or the export of entities in frames without calibration.
-- Track corners on the pitch with Lucas–Kanade forward–backward (error ≤ 0,5 px), pitch, HUD, and player masks and composition in both directions from manual references. It retains only two decoded images.
+- Track corners on the pitch with Lucas–Kanade forward–backward (error ≤ 0.5 px), pitch, HUD, and player masks and composition in both directions from manual references. It retains only two decoded images.
 - Separates approximately 25% from the tracks in each 4×4 cell before adjustment. Requires ≥ 30 fitting inliers, ≥ 10 held-out tracks, ≥ 50% from inliers and area ≥ 5% from the frame. Accepts homography, affine or similarity in this order only if independent median ≤ 1 px and ≥ 75% from held-out tracks have error ≤ 2 px.
-- The final continuity is measured in meters on these held-out tracks, never in the same homography used to adjust the movement. It maintains the limit of 0,2 m, median disagreement of 2 m and maximum of 4 m between anchors; it does not cross a lost edge.
+- The final continuity is measured in meters on these held-out tracks, never in the same homography used to adjust the movement. It maintains the limit of 0.2 m, median disagreement of 2 m and maximum of 4 m between anchors; it does not cross a lost edge.
 - The ORB requirement of 100 inliers for single source is not transferred to the population other than optical tracks. The single source requires the ≥ 30 inliers above, 150 frame limit and independent time confirmation.
 - Preserve manual references and gaps. It does not smooth raw speeds and does not fill in rejected frames. The ORB leave-one-keyframe-out diagnosis is omitted and explicitly refused for `ground_flow`; it does not represent this algorithm.
 
@@ -38,7 +38,7 @@ Videos, original images and clicks are outside Git. This report only reviews met
 | ground_flow | 16 | 892 | 99.11% |
 | orb_keyframe | 16 | 98 | 10.89% |
 
-Compare methods with the same amount of references; the transition from 11 to 16 also includes annotation work. The largest final gap has 2 frames (0,0667 s), below 0,5 s. Eight frames remain uncalibrated: 85 – 86, 178 – 179, 308 – 309 and 881 – 882. The coverage goal ≥ 95% was achieved.
+Compare methods with the same amount of references; the transition from 11 to 16 also includes annotation work. The largest final gap has 2 frames (0.0667 s), below 0.5 s. Eight frames remain uncalibrated: 85 – 86, 178 – 179, 308 – 309 and 881 – 882. The coverage goal ≥ 95% was achieved.
 
 <a name="pontos-independentes-aceite-por-quadro"></a>
 
@@ -77,9 +77,9 @@ The final pair next to the right area (lower penalty arc → lower corner of the
 
 ## Trajectory, orientation, and visual review
 
-The path of the yellow goalkeeper is continuous in 31 frames (46 – 76), all calibrated. The existing raw pixels were maintained: 30 steps, maximum **41,52 km/h** in step 75 → 76; maximum in window 0,5 s **2,97 km/h**. The window does not erase or approve the gross peak. The independent continuity of the grass in the 76 framework is **0,0561 m**.
+The path of the yellow goalkeeper is continuous in 31 frames (46 – 76), all calibrated. The existing raw pixels were maintained: 30 steps, maximum **41.52 km/h** in step 75 → 76; maximum in window 0.5 s **2.97 km/h**. The window does not erase or approve the raw peak. The independent pitch continuity in the frame 76 is **0.0561 m**.
 
-The foot revision to 8 × shows blur and change of the selected contact. Raw pixels remain in the external annotations file. It was not possible to safely separate foot selection error and local geometric error. The peak is **inconclusive**, without stating that the goalkeeper ran the 41,52 km/h. A curta/lenta track does not need to reach 20 km/h to be valid.
+The foot revision to 8 × shows blur and change of the selected contact. Raw pixels remain in the external annotations file. It was not possible to safely separate foot selection error and local geometric error. The peak is **inconclusive**, without stating that the goalkeeper ran the 41.52 km/h. A short or slow track does not need to reach 20 km/h to be valid.
 
 Algebraic orientation passed in 892/892 calibrated frames. The inspection of overlaps in 31, 571 and 841 confirmed lados/eixos without mirroring and was linked to SHA of the JSON final. This does not approve metric alignment: the deviations measured in the 31 and 841 tables remain registered. `verification.mp4`, three overlaps and `speed-spike-zoom.png` were generated for review. Video generation does not equal to a continuous human review of all 900 frames.
 
@@ -116,7 +116,7 @@ The second command saves the diagnosis and returns 2 while there is pending crit
 
 ## Remaining steps for acceptance of this recording
 
-1. Fix the three frames out of the targets: **31** (median 1,1667 m > 1 m), **211** (maximum 2,1947 m > 2 m) and **841** (median 1,0513 m > 1 m). Investigate conditioning of references and lens hypothesis without using blind points as adjustment; repeat with new blind set.
+1. Fix the three frames out of the targets: **31** (median 1.1667 m > 1 m), **211** (maximum 2.1947 m > 2 m) and **841** (median 1.0513 m > 1 m). Investigate conditioning of references and lens hypothesis without using blind points as adjustment; repeat with new blind set.
 2. Repeat the nine measurements; maintain the 5% limit in all pairs.
 3. Solve the uncertainty of foot contact at peak 75 → 76 with additional visual evidence, keeping the raw step in the report.
 4. Review the final video and approve the accuracy of this clip only when all goals pass.

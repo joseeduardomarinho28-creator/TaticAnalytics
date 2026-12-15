@@ -55,7 +55,7 @@ curl.exe "$api/player/81/heatmap?matchId=$matchId&rows=1&cols=1"
 curl.exe "$api/ball-in-play?matchId=$matchId"
 ```
 
-`POST /api/v1/analytics/matches` answers `201 Created` with an object `{"matchId":"<UUID>"}`. The six queries accept `matchId` as an optional parameter. By omitting the parameter, the query uses the sample included in the module. In the synthetic match, the player 81 runs 1,5 m, maintains ownership by 0,5 s and `/ball-in-play` returns `{"ballInPlaySeconds":0.5}`.
+`POST /api/v1/analytics/matches` answers `201 Created` with an object `{"matchId":"<UUID>"}`. The six queries accept `matchId` as an optional parameter. By omitting the parameter, the query uses the sample included in the module. In the synthetic match, the player 81 runs 1.5 m, retains possession for 0.5 s and `/ball-in-play` returns `{"ballInPlaySeconds":0.5}`.
 
 | HTTP | When it occurs |
 | --- | --- |
@@ -67,11 +67,11 @@ curl.exe "$api/ball-in-play?matchId=$matchId"
 
 The default limit is **640 MiB per file** and **641 MiB by multipart request**. To adjust these limits, configure `spring.servlet.multipart.max-file-size` and `spring.servlet.multipart.max-request-size` (e.g. `640MB` and `641MB` in Spring Boot properties). Reserve space for headers and other fields at the request limit. With `spring.servlet.multipart.file-size-threshold=0B`, the server saves disk parts during multipart reception before `MatchStore` starts reading JSON.
 
-`MatchStore` processes a JSON at a time, but the server can receive multiple multipart uploads at the same time. Size the temporary directory (`spring.servlet.multipart.location`) for the files on reception and those awaiting processing. Six uploads of the synthetic 486,84 MiB match about 2,85 GiB only in files. Book about 3,1 GiB for this free scenario, or more than 3,75 GiB for six files within the 640 MiB limit.
+`MatchStore` processes a JSON at a time, but the server can receive multiple multipart uploads at the same time. Size the temporary directory (`spring.servlet.multipart.location`) for the files on reception and those awaiting processing. Six uploads of the synthetic 486.84 MiB match about 2.85 GiB only in files. Book about 3.1 GiB for this free scenario, or more than 3.75 GiB for six files within the 640 MiB limit.
 
 API maintains the four games sent more recently by instance, in addition to the sample. Upon reaching capacity, the next valid upload removes the game registered longer. During the reading of a new file, the frames under construction coexist with the previously published matches. Ongoing queries can also maintain a reference to a deleted match. A rejected upload preserves the already registered matches. Upload IDs last until the match is removed or the instance is restarted.
 
-To maintain four 90 minutes matches with a similar profile to the test below, set at least **1,5 GiB from heap** (`-Xmx1536m`). Use **2 GiB** (`-Xmx2g`) to take off during new uploads and queries. Multipart limits restrict incoming bytes and `MatchStore` limits the amount of departures, without a heap ceiling for objects under construction or held by query. Files with more frames or entities may require more heap. The `-XX:+ExitOnOutOfMemoryError` option closes the JVM if memory runs out. When restarts, API starts without previous uploads.
+To maintain four 90 minutes matches with a similar profile to the test below, set at least **1.5 GiB from heap** (`-Xmx1536m`). Use **2 GiB** (`-Xmx2g`) to take off during new uploads and queries. Multipart limits restrict incoming bytes and `MatchStore` limits the number of matches, without a heap ceiling for objects under construction or held by query. Files with more frames or entities may require more heap. The `-XX:+ExitOnOutOfMemoryError` option closes the JVM if memory runs out. When restarts, API starts without previous uploads.
 
 The JavaFX client accepts `.json` files up to 640 MiB. Your progress counts the bytes of the file delivered to the HTTP client, and the upload deadline, which includes the sending and response of the server, is the base time of 60 s plus 1 s by entire MiB file.
 
@@ -81,9 +81,9 @@ The JavaFX client accepts `.json` files up to 640 MiB. Your progress counts the 
 
 `GET /api/v1/analytics/player/{id}/stats` returns `totalDistance` in meters, `maxSpeed` in m/s and `maxSpeedKmh` in km/h.
 
-The distance is approximate. Before adding the steps, each position turns the average of the positions to 0,1 s before and after it (7 frames to 30 fps). The window does not cross `frame_id` gaps or stops and shrinks at the edges of each stretch. Speed, possession and heat map use the observed positions.
+The distance is approximate. Before adding the steps, each position turns the average of the positions to 0.1 s before and after it (7 frames to 30 fps). The window does not cross `frame_id` gaps or stops and shrinks at the edges of each stretch. Speed, possession and heat map use the observed positions.
 
-The maximum sustained speed is the highest straight-line offset value divided by the time between the timestamps. For each initial frame, the first observation that reaches 0,5 s closes the window. The 1 ms tolerance compensates for the rounding of the tracking timestamps. All frames in the window need to have consecutive IDs, be `IN_PLAY` and contain the same player.
+The maximum sustained speed is the highest straight-line offset value divided by the time between the timestamps. For each initial frame, the first observation that reaches 0.5 s closes the window. The 1 ms tolerance compensates for the rounding of the tracking timestamps. All frames in the window need to have consecutive IDs, be `IN_PLAY` and contain the same player.
 
 When there is no full window, the two speed fields come as `null` and the distance remains available. A full window with zero offset can result in `0` speed. CSV leaves the `maxSpeed` cell empty when the measurement is unavailable, and the console displays `unavailable`.
 
@@ -93,33 +93,33 @@ When there is no full window, the two speed fields come as `null` and the distan
 
 When the request uses `Transfer-Encoding: chunked`, the total size is unknown at first. The server only detects the excess during reading, when exceeding the limit of the file or request. To this point, upload can consume band and occupy temporary space near the limit.
 
-The server maintains the multipart limits and the limited disposal standard of the Tomcat (`max-swallow-size`) to not drain unlimited bodies after rejecting a large upload. Therefore, by rejecting a file far above the limit in HTTP/1.1, the server can close the connection immediately after sending `413 Payload Too Large`. In local loopback, `curl.exe` and `http.client` (Python) leem `413` consistently, but `java.net.http.HttpClient` of JDK 17 can receive `IOException` (with or without `expectContinue(true)`) before reading `413` status.
+The server maintains the multipart limits and the limited disposal standard of the Tomcat (`max-swallow-size`) to not drain unlimited bodies after rejecting a large upload. Therefore, by rejecting a file far above the limit in HTTP/1.1, the server can close the connection immediately after sending `413 Payload Too Large`. In local loopback, `curl.exe` and `http.client` (Python) consistently read `413`, but `java.net.http.HttpClient` of JDK 17 can receive `IOException` (with or without `expectContinue(true)`) before reading `413` status.
 
-Clientes HTTP — especialmente clientes Java 17 — devem:
+HTTP clients, especially Java 17 clients, should follow these steps.
 
 1. **Validate the file size before sending**, locally rejecting files above the limit set on the server with clear message to the user.
-2. ** Treat `IOException` while uploading ** considering that an early termination of the connection may represent server size rejection, avoiding relying solely on receiving `413` status or using `expectContinue(true)` as an outline.
+2. **Treat `IOException` while uploading** considering that an early termination of the connection may represent server size rejection, avoiding relying solely on receiving `413` status or using `expectContinue(true)` as an outline.
 
 <a name="partida-de-90-minutos-ta-126"></a>
 
 ### 90-minute match (TA-126)
 
-The local test used 162.000 frames to 30 fps, 22 players and one ball per frame. Eleven tracks of the 2 team were replaced every minute, exercising dense IDs up to 1001 in the TA-125 range. The pipeline validator approved the v1 file without errors or warnings. The indent JSON occupied 486,84 MiB (510.492.334 bytes).
+The local test used 162,000 frames to 30 fps, 22 players and one ball per frame. Eleven tracks of the 2 team were replaced every minute, exercising dense IDs up to 1001 in the TA-125 range. The pipeline validator approved the v1 file without errors or warnings. The indent JSON occupied 486.84 MiB (510,492,334 bytes).
 
-| Operation | Previous Time | Pico anterior | Time with flow reading | Peak with flow reading |
+| Operation | Previous time | Previous peak | Streaming read time | Streaming read peak |
 | --- | ---: | ---: | ---: | ---: |
-| Reading, validation and registration | 9,34 s | 776 MiB | 8,28 s | 279 MiB |
-| Possession per player | 0,250 s | 207 MiB | 0,243 s | 208 MiB |
-| Distance of player 1 | 0,106 s | 195 MiB | 0,103 s | 195 MiB |
-| 1 Player Heat Map | 0,103 s | 195 MiB | 0,107 s | 195 MiB |
+| Reading, validation and registration | 9.34 s | 776 MiB | 8.28 s | 279 MiB |
+| Possession per player | 0.250 s | 207 MiB | 0.243 s | 208 MiB |
+| Distance of player 1 | 0.106 s | 195 MiB | 0.103 s | 195 MiB |
+| 1 Player Heat Map | 0.103 s | 195 MiB | 0.107 s | 195 MiB |
 
-These measurements used `MatchStore.register` and `AnalyticsService` directly, without HTTP transfer, with JDK 17.0.20.1 on Windows, G1, `-Xms128m -Xmx2g` and inference of disabled stops. Each version was measured in a new JVM. The absolute peak of heap was sampled with `Runtime.totalMemory() - Runtime.freeMemory()` at 1 ms intervals. With the loaded start, the heap used after GC was about 186 MiB in both versions. Posse and heat map totaled 5.399,967 s and the distance was 1.619,99 m in both versions.
+These measurements used `MatchStore.register` and `AnalyticsService` directly, without HTTP transfer, with JDK 17.0.20.1 on Windows, G1, `-Xms128m -Xmx2g` and stoppage inference disabled. Each version was measured in a new JVM. The absolute peak of heap was sampled with `Runtime.totalMemory() - Runtime.freeMemory()` at 1 ms intervals. With the loaded start, the heap used after GC was about 186 MiB in both versions. Possession and the heatmap totaled 5,399.967 s and the distance was 1,619.99 m in both versions.
 
-In loopback, with the default multipart limits and `-Xmx2g`, five sequential uploads of this file returned `201` in 17,81 to 19,56 s each, including the transfer and registration. The first ID returned `404` after the fifth upload. The remaining four matches returned the same results in the HTTP queries, with 737 MiB of heap in use after GC in the server process.
+In loopback, with the default multipart limits and `-Xmx2g`, five sequential uploads of this file returned `201` in 17.81 to 19.56 s each, including the transfer and registration. The first ID returned `404` after the fifth upload. The remaining four matches returned the same results in the HTTP queries, with 737 MiB of heap in use after GC in the server process.
 
 - **Larger limit and flow reading.** Keeps the JSON v1 and the existing multipart. Avoids maintaining the DTOs of all frames simultaneously and holds the synthetic departure with clearance at the 640 MiB limit.
-- **Gzip.** Synthetic file dropped to 13,69 MiB with Gzip level 6. Gain varies according to data and is limited to storage and transfer. Accepting gzip on API would also require a limit of bytes after decompressing, in addition to the multipart limit, and support for format in the client. The current API receives simple JSON.
-- **JSON minus verbose.** Removing spaces and line breaks preserves v1 and reduced this file to 203,34 MiB. The file still exceeds the original limit of 20 MiB. Removing fields or representing frames otherwise would require reviewing the contract with the producer and consumers.
+- **Gzip.** Synthetic file dropped to 13.69 MiB with Gzip level 6. Gain varies according to data and is limited to storage and transfer. Accepting gzip on API would also require a limit of bytes after decompressing, in addition to the multipart limit, and support for format in the client. The current API receives simple JSON.
+- **Compact JSON.** Removing spaces and line breaks preserves v1 and reduced this file to 203.34 MiB. The file still exceeds the original limit of 20 MiB. Removing fields or representing frames otherwise would require reviewing the contract with the producer and consumers.
 
 The limit in bytes controls the size of the upload. The required heap varies with the density of frames and entities. If the retention of the frames becomes a problem in machines with less memory or in instances with more departures, the alternative is to store the disk frames in blocks and calculate the queries on demand, preserving the state between blocks for possession and distance.
 
@@ -127,16 +127,16 @@ The limit in bytes controls the size of the upload. The required heap varies wit
 
 ### Possession confirmation (TA-127)
 
-To prevent deviations and rasante passes from containing as a change of ownership, `PossessionStrategy` requires a player (or team, in possession per team) to accumulate a minimum time with the ball within the control radius (`MatchConstants.POSSESSION_CONFIRMATION_SECONDS`, provisional standard of `0.3` s, to be calibrated with the real clip).
+To avoid counting deflections and low passes as changes in possession, `PossessionStrategy` requires a player (or team, in possession per team) to accumulate a minimum time with the ball within the control radius (`MatchConstants.POSSESSION_CONFIRMATION_SECONDS`, provisional standard of `0.3` s, to be calibrated with the real clip).
 
 - **Configurable parameter:** both `/possession/players` and `/possession/teams` accept the optional parameter `confirmationSeconds` (finite number `>= 0`; negative or non-finite values return `400 Bad Request`). In Java, `AnalyticsService` offers overloads with `confirmationSeconds` and `MetricParams.forPossession(radiusMeters, confirmationSeconds)`. The value `0` reproduces exactly the immediate exchange per frame.
 - **Time during confirmation:** while a candidate accumulates consecutive time (`frameId - previousFrameId == 1`, `Δt > 0`, `IN_PLAY`), the interval is held in buffer (nor the previous owner nor the unconfirmed candidate gets that time). If the candidate reaches `confirmationSeconds`, the possession changes, the retained time is credited to the new owner and the event is issued in the timeline in the confirmation frame. If it does not reach, the pending time is discarded without inventing ownership.
 - **Possession per team:** count uses `teamId`, so a direct pass between colleagues on the same team does not restart the pending countdown or interrupt a confirmed team possession.
-- **Absent ball.** In play, the candidate and the confirmed possession are preserved by up to `MatchConstants.POSSESSION_MISSING_BALL_TOLERANCE_SECONDS` (0,2 s) since the last detection, including in the frame where the ball reappears. Breaks starting or ending without ball stay out of totals and confirmation. The first frame above tolerance clears the state. Set the constant as `0` restores cleaning in the first absence. With `confirmationSeconds = 0`, it is worth the immediate cleaning of the original logic.
+- **Absent ball.** In play, the candidate and the confirmed possession are preserved by up to `MatchConstants.POSSESSION_MISSING_BALL_TOLERANCE_SECONDS` (0.2 s) since the last detection, including in the frame where the ball reappears. Breaks starting or ending without ball stay out of totals and confirmation. The first frame above tolerance clears the state. Set the constant as `0` restores cleaning in the first absence. With `confirmationSeconds = 0`, it is worth the immediate cleaning of the original logic.
 - **Loose Ball.** If the ball is visible and no player is in the radius, possession and candidate are cleaned immediately. The valid range until this frame is credited to the owner confirmed if there was no pending candidate.
 - **Game stopped and discontinuities.** With confirmation enabled, the state is clean and the interval is discarded when the game leaves `IN_PLAY`, there is a `frameId` gap or the timestamp delta is negative or not finite. A repeated timestamp preserves continuity and adds zero seconds. With `confirmationSeconds = 0`, a player in the radius can take possession immediately in the first frame after a gap.
 - **Note per time.** Those who use `PossessionStrategy.perTeam().addObserver(...)` receive events with Player IDs. Once the team has been confirmed, exchange between colleagues is reported immediately. Individual confirmation of the recipient is applied in player mode.
-- ** Effect on the sample included (`tracking_sample.json`):** in the sample of 30 frames (0,967 s totais), o jogador 1 Stay in the ray by 0,434 s (frames 1–14, before the ball looses in the frame 15) and the player 5 by 0,467 s (frames 16–30). With the standard of `0.3` s, ambos confirmam (jogador 1 no frame 10 / `0.333` s, perda no frame 15 / `0.500` s, jogador 5 no frame 25 / `0.833` (s) keeping the totals of `0.467` s for each player and each team; `?confirmationSeconds=0`  reproduces the immediate timeline (tables) 1, 15 and 16).
+- **Effect on the bundled sample (`tracking_sample.json`):** Over 30 frames (0.967 s total), player 1 stays within the possession radius for 0.434 s (frames 1–14, before losing the ball in frame 15), and player 5 does so for 0.467 s (frames 16–30). With the default `0.3` s confirmation window, both confirm possession (player 1 at frame 10 / `0.333` s, loss at frame 15 / `0.500` s, and player 5 at frame 25 / `0.833` s). Each player and each team retains `0.467` s in total. `?confirmationSeconds=0` reproduces the immediate timeline transitions at frames 1, 15, and 16.
 
 <a name="inferência-de-paradas-ta-84"></a>
 
@@ -169,7 +169,7 @@ The stop inference is outside the JAR of the core. Frames start at `IN_PLAY`, an
 
 ### Decision
 
-Cut with an extra execution of `maven-jar-plugin` in the same module. Practical gain today is small, because the frontend consumes API by HTTP. Gain is academic: the artifact demonstrates that the analysis engine runs without API, and verification in CI proves the JAR border (classes included, API/Spring exclusion Boot/recursos and external dependencies via `jdeps`) in addition to running the independent consumer. Cost is one block in `pom.xml`, two exemplo/verifica files outside `src/`, one step in CI and a JAR of about 28 KB in `mvn package`. `mvn test` does not change.
+The build attaches the artifact using an extra execution of `maven-jar-plugin` in the same module. Practical gain today is small, because the frontend consumes API by HTTP. Gain is academic: the artifact demonstrates that the analysis engine runs without API, and verification in CI proves the JAR border (classes included, API/Spring exclusion Boot/recursos and external dependencies via `jdeps`) in addition to running the independent consumer. Cost is one block in `pom.xml`, two exemplo/verifica files outside `src/`, one step in CI and a JAR of about 28 KB in `mvn package`. `mvn test` does not change.
 
 The separation into Maven modules was discarded for the time being, as it would require a parent POM and changes in paths and CI. Consequences of maintaining a module:
 
@@ -192,7 +192,7 @@ java -cp target/java_core-1.0-SNAPSHOT-core.jar examples/core-consumer/CoreConsu
 
 The [ border checker](examples/core-consumer/VerifyCoreJar.java) provides the inventory of JAR `core` entries, validates with `jdeps` that bytecode depends only on `java.base`, core itself classes and documented optional annotations, and ensures that the main JAR maintains `Start-Class: com.taticanalytics.Application`, `JarLauncher`, API resources and identical core classes.
 
-[exemplo consumidor](examples/core-consumer/CoreConsumer.java) calls `AnalyticsService` with a list of `FrameData` code mounted and ends with `Core JAR consumer: OK` . It spins only with the JAR of the nucleus in classpath, both via direct execution ( `java -cp ... CoreConsumer.java` ) as compiled with `javac -cp target/java_core-1.0-SNAPSHOT-core.jar ...` . `javac` may warn `unknown enum constant Include.ALWAYS` , because `TrackedEntitySummary` has Jackson's notes; add `jackson-annotations` to classpath to remove the warning. To serialize this record with the names `team_id` and `frame_count` , add `jackson-databind` . Annotation `@Service` is ignored by JVM without Spring; in a consumer with Spring, register `AnalyticsService` explicitly in the context itself.
+The [consumer example](examples/core-consumer/CoreConsumer.java) calls `AnalyticsService` with a list of `FrameData` objects constructed in code and prints `Core JAR consumer: OK`. It runs with only the core JAR on the classpath, either directly (`java -cp ... CoreConsumer.java`) or compiled (`javac -cp target/java_core-1.0-SNAPSHOT-core.jar ...`). Because `TrackedEntitySummary` uses Jackson annotations, `javac` may report `unknown enum constant Include.ALWAYS`. Add `jackson-annotations` to the classpath to suppress the warning and `jackson-databind` to serialize the record with the names `team_id` and `frame_count`. Without Spring, the JVM ignores `@Service`. In a Spring consumer, explicitly register `AnalyticsService` in the application context.
 
 <a name="consumir-pelo-maven"></a>
 

@@ -4,9 +4,9 @@
 
 <a name="imagem-do-aplicativo-para-windows"></a>
 
-## Image of the Windows application
+## Windows app image
 
-From the repository root, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File.\setup-windows.ps1` to check the prerequisites and generate the image. Use `-Check` to just check. Setup reuses the existing image. To repackage after code changes, move the image or use the direct packaging command with another destination as below.
+From the repository root, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1` to check the prerequisites and generate the image. Use `-Check` to just check. Setup reuses the existing image. To repackage after code changes, move the image or use the direct packaging command with another destination as below.
 
 `-ExecutionPolicy Bypass` is only valid for the PowerShell process initiated by the command. With `-Models`, setup uses `%USERPROFILE%\.taticanalytics\models` by default. Set `TATIC_MODELS_DIR` to use another folder outside the repository.
 
@@ -14,10 +14,12 @@ The installation via WinGet and the full flow, including PATH in a new PowerShel
 
 The distribution uses a **`app-image` for Windows x64** with JavaFX frontend and `java_core` server.
 
-- ** Why `app-image`: ** the generated folder incorporates Java 17 x64 runtime and the required JavaFX 21 modules, avoiding installing JDK, Maven or configuring `--module-path` on the presentation machine.
-- **Distribution:** just copy the entire `TaticAnalytics` folder. The image dispenses WiX, administrative privileges and binary publication in Git.
+- **Why `app-image`:** the generated folder incorporates Java 17 x64 runtime and the required JavaFX 21 modules, avoiding installing JDK, Maven or configuring `--module-path` on the presentation machine.
+- **Distribution:** just copy the entire `TaticAnalytics` folder. The app image requires no WiX installation, administrator privileges, or binaries checked into Git.
 
-## Gerar a imagem
+<a name="gerar-a-imagem"></a>
+
+## Build the app image
 
 On the build machine, use Windows x64, JDK 17 x64 with `jpackage` and Maven in `PATH`. The script uses `JAVA_HOME` when set and, in the absence of it, locates JDK by `jpackage.exe` in `PATH`. Maven compiles, tests and packages the frontend and server in isolated staging directories (`clean package`). `jpackage` includes Java runtime, JavaFX modules for Windows, locale data for English and English and JAR executable `app\server\TaticAnalyticsServer.jar`.
 
@@ -27,9 +29,9 @@ Run this command in PowerShell from the repository root.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\package-windows.ps1
 ```
 
-The image is in `frontend\target\windows-app\TaticAnalytics`. To generate another image, move the previous folder or report a new output directory with `-Destination`, for example `-Destination "$env:TEMP\ta105-imagem"` (spaced paths are supported). The script preserves an existing image in the default destination even when generating new images in another `-Destination`. When calling the script via `powershell.exe -File`, avoid finishing a path between quotes with reversed bar (`\`) because of the Windows argument escape rule; in direct calls in PowerShell (`.\frontend\package-windows.ps1 -Destination...`), endbars are automatically normalized.
+The image is in `frontend\target\windows-app\TaticAnalytics`. To generate another image, move the previous folder or specify a new output directory with `-Destination`, for example `-Destination "$env:TEMP\ta105-imagem"` (paths with spaces are supported). The script preserves an existing image in the default destination even when generating new images in another `-Destination`. When calling the script via `powershell.exe -File`, avoid finishing a path between quotes with backslash (`\`) because of the Windows argument escape rule; in direct calls in PowerShell (`.\frontend\package-windows.ps1 -Destination ...`), trailing backslashes are automatically normalized.
 
-`mvn clean` on the frontend (without packing profile) completely removes `frontend\target`, including the default `target\windows-app` output. Do not view or publish the generated binaries (`frontend/target/` is ignored by Git).
+`mvn clean` on the frontend (without packing profile) completely removes `frontend\target`, including the default `target\windows-app` output. Keep generated binaries out of version control and avoid publishing them (`frontend/target/` is ignored by Git).
 
 The script passes `--icon` to `jpackage` to incorporate the 3×3 logo from the app to `TaticAnalytics.exe`. The `src/main/resources/images/taticanalytics.ico` file brings together the versions of 16, 32, 48 and 256 pixels from the logo.
 
@@ -57,7 +59,7 @@ In server autostart mode, the image opens a window per Windows user. If you open
 
 The server created by the app closes when the interface process closes, including if it is terminated by force. The server detects the closing of a channel kept open by the interface process. This mechanism depends on the server's JVM being able to execute the monitor and Windows closing the channel. A locked app that is still running keeps the server active. The native `jpackage` launcher can also appear as `TaticAnalytics.exe`. Closing only that launcher leaves the interface and its server active while the process of the window is running. Ongoing queries and uploads are interrupted when closing. Temporary server files, including incomplete uploads, are left in `server-tmp` next to `logs`. The app recreates that folder when starting the next embedded server after the previous process closes.
 
-To use an external server, set `TATICANALYTICS_API_BASE_URL` before opening the image. The app uses this address and skips the autostart. Inform URL base without the `/api/v1/analytics` suffix.
+To use an external server, set `TATICANALYTICS_API_BASE_URL` before opening the image. The app uses this address and skips the autostart. Set the base URL without the `/api/v1/analytics` suffix.
 
 ```powershell
 $env:TATICANALYTICS_API_BASE_URL = 'http://127.0.0.1:8080'
@@ -67,15 +69,15 @@ $env:TATICANALYTICS_API_BASE_URL = 'http://127.0.0.1:8080'
 Na Home:
 
 1. When opening, the `GET /api/v1/analytics/players` query window automatically in the background (showing `Carregando jogadores…`) and fills the **Player selector** player with the players returned by the backend (e.g. `Jogador 7 (Time 1)`).
-2. Select a player and click **Analisar jogador**to open the**Player Analysis** screen.
+2. Select a player and click **Analisar jogador** to open the **Player Analysis** screen.
 3. Use **Back** to return to the home screen and reload the list.
 4. If the backend is inaccessible, the Home displays the translated error message and the **Tentar novamente** button; if the match has no players, it displays `Nenhum jogador encontrado nesta partida.`.
 
 <a name="runtime-incorporado-locale-e-cache-do-javafx"></a>
 
-## JavaFX Embedded Runtime, Location and Cache
+## Bundled runtime, locale, and JavaFX cache
 
-- **Runtime included:** in addition to JavaFX and modules for HTTP, SQL, HTTPS and locale, the image includes the management modules, JNDI and instrumentation used by the server. The `runtime\bin\java.exe` executable starts the server's JAR and redirects the output to the registry file.
+- **Runtime included:** in addition to JavaFX and modules for HTTP, SQL, HTTPS and locale, the image includes the management modules, JNDI and instrumentation used by the server. The `runtime\bin\java.exe` executable starts the server's JAR and redirects the output to the log file.
 - **Locale `pt-BR`:** the `jlink` uses `--include-locales=pt,en` to preserve numerical formatting in Brazilian Portuguese (e.g., `1.234,5` instead of `1,234.5`) keeping runtime lean.
 - **Extraction of DLLs and JavaFX cache:** as packaging consumes OpenJFX platform JARs via Maven Central (without requiring external download of `jmods`), JavaFX native DLLs are embedded in the `runtime` and are extracted in the first run to `%USERPROFILE%\.openjfx\cache\<versão>\amd64`. When this folder does not allow writing, JavaFX uses `%TEMP%\.openjfx_<usuario>`.
 - **Impact on tests and restricted environments:** on development machines, a pre-existing cache in `%USERPROFILE%\.openjfx\cache` can mask extraction problems. On computers with corporate policies that block the execution of DLLs on the user profile or `%TEMP%` (such as AppLocker or WDAC), opening of the application can be prevented even with embedded runtime.
@@ -91,7 +93,7 @@ The image was locally validated on Windows with path containing spaces, `PATH` r
 3. Leave the 8080 port free and `TATICANALYTICS_API_BASE_URL` missing to exercise the automatic start.
 4. Open `TaticAnalytics.exe` and confirm:
    - automatic loading of the player list in the Home;
-   - selection of a player, navigation by **Analisar jogador**and return by**Back**;
+   - selection of a player, navigation by **Analisar jogador** and return by **Back**;
    - no dependence on external JDK/Maven (modules loaded by the `TaticAnalytics` process come from `TaticAnalytics\runtime`, Windows system and native cache extracted in `%USERPROFILE%\.openjfx\cache` or `%TEMP%`).
 5. See `http://127.0.0.1:8080/api/v1/analytics/players` and confirm with `netstat -ano` that the server listens to `127.0.0.1:8080`. Close the window and confirm that the port is free. Open again and repeat the verification after finishing only the `TaticAnalytics.exe` process that has the window in the Task Manager.
 6. **Restoration after test:** remove the copied `TaticAnalytics` folder and the logs and cache created for the test.

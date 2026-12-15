@@ -2,7 +2,7 @@
 
 # Full GPU run on Kaggle (TA-63)
 
-Process **1.248** `teste_partida.mp4` frames twice. Execution A uses TA-54 football detectors. Execution B uses `yolo26n.pt` for comparison. Each execution generates its own JSON of tracking v1 and abstract.
+Process **1,248** `teste_partida.mp4` frames twice. Execution A uses TA-54 football detectors. Execution B uses `yolo26n.pt` for comparison. Each execution generates its own JSON of tracking v1 and abstract.
 
 <a name="1-preparar-os-quatro-datasets-privados"></a>
 
@@ -17,7 +17,7 @@ Process **1.248** `teste_partida.mp4` frames twice. Execution A uses TA-54 footb
 
 Generate ZIP at the root of the repository in PowerShell. The command includes `HEAD` only the pipeline files required for execution. Preserve the paths within the calibration folder and keep video, weights and calibration out of Git.
 
-If you have the local calibration already propagated to the 1.248 frames, send the `camera_calibration.json` file to `ycurli3/tatic-calibracao`. The 1 cell gives priority to that file and the two executions reuse it.
+If you have the local calibration already propagated to the 1,248 frames, send the `camera_calibration.json` file to `ycurli3/tatic-calibracao`. The 1 cell gives priority to that file and the two executions reuse it.
 
 ```powershell
 $zip = Join-Path $env:TEMP "tatic-codigo.zip"
@@ -292,7 +292,7 @@ Compare `ball_detection_rate` (faction of tables with exported ball), Player IDs
 
 ## 4. Verify in Java Core
 
-Download the `tracking.json` and `summary.json` of each folder in the **Output** tab of the notebook. Guarde-os outside of Git, for example in `~/.taticanalytics/outputs/ta63/ta63-A/` and `~/.taticanalytics/outputs/ta63/ta63-B/`.
+Download the `tracking.json` and `summary.json` of each folder in the **Output** tab of the notebook. Keep both files outside Git, for example in `~/.taticanalytics/outputs/ta63/ta63-A/` and `~/.taticanalytics/outputs/ta63/ta63-B/`.
 
 Up Java Core from `java_core/` with JDK 17.
 
@@ -314,4 +314,4 @@ curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/possession/teams?matchId=$
 curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/player/1/heatmap?matchId=$matchId"
 ```
 
-Check if the distances traveled are plausible for the 41,6 s of the clip, whether the total ownership of the teams fits in this interval and whether the heatmap contains filled cells.
+Check if the distances traveled are plausible for the 41.6 s of the clip, whether the total team possession fits in this interval and whether the heatmap contains filled cells.

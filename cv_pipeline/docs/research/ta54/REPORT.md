@@ -8,11 +8,11 @@ Chosen C: Football detector for people and dedicated detector for ball. The user
 
 ## Protocol and evidence
 
-Ten uniform indexes of the clip from Argentina × Algeria, 719 frames, 30 fps. CPU, 1280 inference, 0,25 confidence, IoU 0,7. Same pixels by alternative, without spatial filter. Three measurements after heating; C includes the two models.
+Ten uniform indexes of the clip from Argentina × Algeria, 719 frames, 30 fps. CPU, 1280 inference, 0.25 confidence, IoU 0.7. Same pixels by alternative, without spatial filter. Three measurements after heating; C includes the two models.
 
 - [Manifesto](manifest.json): hashes of inputs/pesos, classes, versions and parameters.
-- [Results medidos](results.json) and [resumo](summary.json).
-- [Original human evaluations](human-reviews.json) and [tabela consolidada](review.csv).
+- [Measured results](results.json) and [summary](summary.json).
+- [Original human evaluations](human-reviews.json) and [consolidated review table](review.csv).
 - [Pilot Manifesto](pilot-manifest.json) and [Pilot results](pilot-results.json).
 
 Human evaluation of the 0 frame came from the pilot; consolidated times came from complete execution. Video hashes, weights and pixels allow checking the match. Paths are relative identifiers: media and weights are not included. New executions generate their own manifests.
@@ -33,14 +33,14 @@ This is not recall: there was no independent note of the ball visibility in all 
 
 ## Frame-by-frame review and alternative
 
-Defaults are those reported by the user; uncounted fields are as unmeasured. Notes preserve qualitative assessments and uncertain numbers. Unrelevant people (e.g. flags) are not automatically false class positives. Do not subtract 22 omissions to deduce corrects when there are grouped boxes.
+Defaults are those reported by the user; uncounted fields are as unmeasured. Notes preserve qualitative assessments and uncertain numbers. People outside the analysis scope (e.g. assistant referees) are not automatically false class positives. Do not subtract 22 omissions to deduce corrects when there are grouped boxes.
 
 | Frame / Index | Model | Informed omissions | Ball | False ball candidates | Remarks |
 | --- | --- | --- | --- | --- | --- |
-| 1 / 0 | A | 3 players: 1 Argentina, 2 Algeria | omitted | not measured | Non-players: 25,28,32,22,20,19,18,29,17,30,26,31,13 IDs; plus one box next to 31 without confirmed ID. No players automatically do not imply non-existent or non-existent person from the field. |
+| 1 / 0 | A | 3 players: 1 Argentina, 2 Algeria | omitted | not measured | Non-players: 25, 28, 32, 22, 20, 19, 18, 29, 17, 30, 26, 31, 13 IDs; plus one box next to 31 without confirmed ID. No players automatically do not imply non-existent or non-existent person from the field. |
 | 1 / 0 | B | not measured | omitted | not measured | Field referee also rated player; save on ID 21 referee; 1 entity: IDs 22 referee and 23 player in the same box (technical check); User reports all recognized players and goalkeeper correctly identified. No exact scores of correct answers per class. |
 | 1 / 0 | C | not measured | omitted | not measured | Field referee also rated player; save on ID 21 referee; 1 entity: IDs 22 referee and 23 player in the same box (technical check); User reports all recognized players and goalkeeper correctly identified. No exact scores of correct answers per class. |
-| 2 / 80 | A | 9 of the 22 players (user evaluation) | omitted | not measured | 11,16,14 IDs: non-relevant people; ID 15 groups two players into one box. Do not infer subtraction hits. |
+| 2 / 80 | A | 9 of the 22 players (user evaluation) | omitted | not measured | 11, 16, 14 IDs: non-relevant people; ID 15 groups two players into one box. Do not infer subtraction hits. |
 | 2 / 80 | B | not measured | correct | not measured | All players and the ball identified according to user; lacked distinct identification from the referee. |
 | 2 / 80 | C | not measured | correct | not measured | All players and the ball identified according to user; lacked distinct identification from the referee. |
 | 3 / 160 | A | 3 players | omitted | not measured | People outside the field; list of ambiguous IDs in transcription, preserved in human-review.json. Additional box maybe 14; not 4. |
@@ -62,7 +62,7 @@ Defaults are those reported by the user; uncounted fields are as unmeasured. Not
 | 8 / 558 | B | not measured | omitted | not measured | {"player_coverage": "All marked", "goalkeeper": "Correct", "referee": "Correct", "assistant_referees": "Neither was detected. Both are irrelevant to the analysis.", "ball_status": "omitted"} |
 | 8 / 558 | C | not measured | omitted | not measured | {"assessment": "Same assessment as B", "ball_status": "omitted"} |
 | 9 / 638 | A | 2: 1 Argentina and 1 Algeria | omitted | not measured | {"irrelevant_ids_confirmed": [24, 28, 11, 23, 22, 3, 7], "overlapping_ids_uncertain": [26, 27], "overlap_note": "The reviewer reports overlapping boxes at the top. Their IDs are uncertain.", "omitted_players": "2: 1 Argentine player and 1 Algerian player", "merged_entities": {"detection_id": 5, "entities": ["Argentine player", "referee"]}, "goalkeeper": "No class distinction", "ball_status": "omitted"} |
-| 9 / 638 | B | 1 Algeria near 8,19,2 detections | omitted | not measured | {"irrelevant_assistant_referee_id": 21, "wrong_class": {"detection_id": 22, "predicted": "referee", "actual": "security staff"}, "goalkeeper": "Correct", "referee": "Correct", "omitted_players": "1 Algerian player near detections 8, 19, and 2", "ball_status": "omitted"} |
+| 9 / 638 | B | 1 Algeria near 8, 19, 2 detections | omitted | not measured | {"irrelevant_assistant_referee_id": 21, "wrong_class": {"detection_id": 22, "predicted": "referee", "actual": "security staff"}, "goalkeeper": "Correct", "referee": "Correct", "omitted_players": "1 Algerian player near detections 8, 19, and 2", "ball_status": "omitted"} |
 | 9 / 638 | C | 1 Algeria, as explicitly corrected at the end of the evaluation | correct | not measured | {"assessment": "Same assessment as B, with a correct ball detection", "omitted_players": "1 Algerian player, as explicitly corrected at the end of the review", "wrong_class": {"detection_id": 22, "predicted": "referee", "actual": "security staff"}, "irrelevant_assistant_referee_id": 21, "ball_status": "correct"} |
 | 10 / 718 | A | 2 Algeria | omitted | 1 | {"irrelevant_ids_confirmed": [16, 25, 24, 19, 18, 2], "irrelevant_id_uncertain": 21, "omitted_players": "2 Algerian players", "goalkeeper": "No class distinction", "false_ball": {"detection_id": 28, "actual": "security staff outside the pitch"}, "ball_status": "omitted", "false_ball_candidates": 1} |
 | 10 / 718 | B | not measured | omitted | not measured | {"player_coverage": "All marked", "referee": "Correct", "goalkeeper": "Correct", "assistant_referees": "None identified, as desired according to the reviewer", "ball_status": "omitted"} |
@@ -72,11 +72,11 @@ Defaults are those reported by the user; uncounted fields are as unmeasured. Not
 
 ## Limitations and next steps
 
-- In the 6 table, C has two candidates: the user confirmed the ball, without identifying which candidate or judging the other. Do not affirm the absence of false positives.
+- In review frame 6, C has two candidates: the user confirmed the ball, without identifying which candidate or judging the other. Do not affirm the absence of false positives.
 - The list of IDs in the 3/A table, parts of the 9/A table and the 10/A table remain uncertain. Doubt about the goalkeeper in 4/B is not confirmed error.
-- Security classified as arbitrator, grouped boxes and player omissions remain pending.
+- Security staff classified as a referee, grouped boxes and player omissions remain pending.
 - Goalkeeper and player have seen `player`; referee turns `referee`; ball turns `ball`. COCO `person` remains paperless confirmed in the report and is not exported to Java.
-- The V1/V2/V3 optimization belongs to later delivery. The threshold chosen in this TA-54 continues 0,25; V2 was not adopted.
+- The V1/V2/V3 optimization belongs to later delivery. The threshold chosen in this TA-54 continues 0.25; V2 was not adopted.
 - Keep videos, images and weights out of Git; do not embed `sources/` files.
 
 <a name="reprodução"></a>
