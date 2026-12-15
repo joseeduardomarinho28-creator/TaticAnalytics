@@ -1,5 +1,7 @@
 # Java Core
 
+[Project README](../README.md) · [Documentation index](../docs/README.md) · [Architecture](../docs/README.md#architecture) · [REST API](../docs/README.md#rest-api) · [Tracking JSON v1 contract](../docs/reference/tracking-json-v1.md)
+
 O módulo roda com JDK 17 e Maven. Na pasta `java_core`, execute os testes e inicie a API em loopback.
 
 ```powershell

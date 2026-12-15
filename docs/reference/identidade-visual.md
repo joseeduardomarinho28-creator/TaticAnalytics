@@ -1,6 +1,6 @@
 # Identidade visual
 
-Decisões de design do aplicativo (TA-124). A implementação fica em [`application.css`](../frontend/src/main/resources/css/application.css).
+Decisões de design do aplicativo (TA-124). A implementação fica em [`application.css`](../../frontend/src/main/resources/css/application.css).
 
 ## Tema e cores
 

@@ -4,6 +4,13 @@ TaticAnalytics is a Windows desktop app for exploring football tracking data. It
 
 **Demo video** · [Watch on LinkedIn](https://lnkd.in/p/eaqiwd_B)
 
+## Start here
+
+- [Install and open the Windows app](#getting-started-on-windows).
+- [Run the CV pipeline on a match video](cv_pipeline/README.md#pipeline-ponta-a-ponta-ta-63) (Portuguese).
+- [Check the tracking JSON v1 contract](docs/reference/tracking-json-v1.md).
+- [Browse research and experiment reports](docs/README.md#research-and-reports).
+
 ## Screenshots
 
 The screenshots show the current Portuguese-language app. The player, ranking, and possession views come from a 60-second Norway–France clip processed by the pipeline, so their numbers are experimental estimates. The upload screen is ready to accept a tracking JSON file.
@@ -39,7 +46,7 @@ The app starts its local analytics server and opens the sample match. Choose **A
 
 1. **Calibrate the pitch.** Click pitch landmarks on keyframes and propagate the calibration as the camera moves.
 2. **Detect and track.** Run the Python pipeline to detect players, referees, and the ball, track detections across frames, and classify players by team.
-3. **Export and validate.** Project observations onto a 105 × 68 m pitch and export validated tracking JSON. [CV pipeline setup and commands](cv_pipeline/README.md) · [Tracking JSON v1 contract](docs/tracking-json-v1.md)
+3. **Export and validate.** Project observations onto a 105 × 68 m pitch and export validated tracking JSON. [CV pipeline setup and commands](cv_pipeline/README.md) · [Tracking JSON v1 contract](docs/reference/tracking-json-v1.md)
 4. **Analyze.** Import the JSON in the JavaFX app. The Spring Boot API computes the metrics and supplies the desktop views. The Java core also has a console mode with CSV export. [REST API](docs/README.md#rest-api) · [Console and CSV usage](docs/README.md#running-the-project)
 
 ## Known limitations
@@ -48,7 +55,7 @@ The app starts its local analytics server and opens the sample match. Choose **A
 - Player identities can fragment when players are occluded or leave the camera view. One player can appear under several tracking IDs, splitting their metrics. [Tracking fragmentation findings](cv_pipeline/README.md#fragmentação-de-identidades-ta-130)
 - Team classification relies on kit colour, so goalkeepers, who wear a different colour, can be assigned to the wrong team. A referee can also be classified as a player of one of the teams. Their positions then count towards that team's figures.
 - Distance is approximate. Positions are smoothed over 0.2 s, but jitter in the estimates can still inflate it, while missed observations leave parts of a player's movement unmeasured.
-- Pitch calibration depends on manually clicked landmarks. Camera movement and inaccurate clicks can affect the projected positions. [Camera-motion validation](docs/camera-motion-ta109.md)
+- Pitch calibration depends on manually clicked landmarks. Camera movement and inaccurate clicks can affect the projected positions. [Camera-motion validation](cv_pipeline/docs/research/camera-motion-ta109.md)
 - Only what the camera sees is measured. Players outside the frame are not tracked, so per-player and team totals are partial.
 - Stoppages are not detected: the pipeline treats every frame as ball in play.
 - Calibration may not carry from the clicked keyframes to the whole video. On one 60-second test clip only about a third of the frames were calibrated, and the rest produced no positions.
@@ -56,13 +63,13 @@ The app starts its local analytics server and opens the sample match. Choose **A
 - The ball detector also produces false positives.
 - Maximum speed is the fastest value sustained over 0.5 s, which smooths out shorter real peaks. Positions implying more than 40 km/h for players and referees, or more than 100 km/h for the ball, are dropped on export, leaving gaps.
 - There are no event statistics such as passes or shots, and teams are identified only as 1 and 2.
-- Processing needs a GPU in practice. On a T4, a 42-second clip took about 28 minutes. [Processing cost notes](docs/custo-de-processamento.md)
+- Processing needs a GPU in practice. On a T4, a 42-second clip took about 28 minutes. [Processing cost notes](cv_pipeline/docs/research/custo-de-processamento.md)
 - Only footage from a tactical camera has been tested. The app supports Portuguese and English, runs on Windows, and has not yet been tried on a clean machine or with a screen reader.
-- Validation covers only a few clips. Treat the figures as experimental estimates. They are not official match statistics. [Pipeline validation notes](cv_pipeline/docs/ta60-validation.md)
+- Validation covers only a few clips. Treat the figures as experimental estimates. They are not official match statistics. [Pipeline validation notes](cv_pipeline/docs/research/ta60-validation.md)
 
 ## Documentation and contributing
 
-- [Technical documentation](docs/README.md) covers architecture, design patterns, algorithms, and the roadmap.
+- [Documentation index](docs/README.md) links to usage guides, module documentation, architecture, contracts, and research.
 - [Study guide](docs/study-guide/README.md) walks through the code and the data flow.
 - [Java core](java_core/README.md) and [JavaFX frontend](frontend/README.md) cover development setup and tests. For CV changes, follow the [Python test instructions](cv_pipeline/README.md#testes).
 

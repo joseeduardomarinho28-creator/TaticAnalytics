@@ -83,12 +83,12 @@ Isto não é parecer jurídico.
 
 ```bash
 python scripts/benchmark_detector.py --video "$CLIP" --model "$MODELS/yolo26n.pt" \
-  --samples 50 --output docs/benchmark-yolo26n-cpu.json
+  --samples 50 --output docs/research/benchmark-yolo26n-cpu.json
 ```
 
 O benchmark confere o SHA-256 do clipe e do peso antes de carregar o modelo e grava
 os hashes no JSON. O resultado completo, com as 50 amostras por quadro, está em
-[`benchmark-yolo26n-cpu.json`](benchmark-yolo26n-cpu.json) (9 KB: pequeno, sem vídeo
+[`benchmark-yolo26n-cpu.json`](research/benchmark-yolo26n-cpu.json) (9 KB: pequeno, sem vídeo
 nem peso, permite recalcular mediana, média e p95).
 
 * Máquina: AMD Ryzen 7 7735HS (8 núcleos/16 threads; PyTorch usou 8 threads), 13,7 GB de RAM, Windows 11. Inferência em CPU (`device=cpu`); a Radeon integrada não foi usada.

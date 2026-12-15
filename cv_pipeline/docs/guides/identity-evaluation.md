@@ -4,7 +4,7 @@ How we measure whether the tracker keeps one ID per person, with metrics that ca
 compared between runs. Code: `src/identity_metrics.py` (metrics, bootstrap) and
 `src/annotator_agreement.py` (agreement between two annotators). Tests:
 `tests/test_identity_metrics.py`, `tests/test_annotator_agreement.py`.
-Background: `docs/literature-id-tracking.md` (TA-143, sections 2.3 and 5).
+Background: `docs/research/literature-id-tracking.md` (TA-143, sections 2.3 and 5).
 
 The tracker is not changed by this work. Until a real identity ground truth exists, the
 modules have no evaluation value on our clips; they have only been run end to end on

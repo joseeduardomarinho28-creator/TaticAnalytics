@@ -1,5 +1,9 @@
 # Frontend TaticAnalytics
 
+[Project README](../README.md) · [Documentation index](../docs/README.md)
+
+[Executar localmente](#executar) · [Empacotamento para Windows](EMPACOTAMENTO-WINDOWS.md) · [Identidade visual](../docs/reference/identidade-visual.md) · [API do núcleo Java](../docs/README.md#rest-api)
+
 Aplicação desktop JavaFX 21. A janela abre sem o backend, mas a lista de jogadores exige a API em execução.
 
 ## Textos da interface e idiomas

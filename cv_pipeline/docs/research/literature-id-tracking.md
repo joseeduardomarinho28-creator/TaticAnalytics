@@ -257,7 +257,7 @@ Columns: what it addresses; what it requires (data, training, GPU); license of
 code and of weights; and applicability to **our reference clip**. That clip
 (`teste_partida.mp4`) was recorded with a **moving camera** (gradual pan and
 zoom: the ORB/RANSAC homography moved the image center by 94 to 354 px and the
-scale by 1.05 to 1.12 over 25 s, `docs/camera-motion-ta109.md` and
+scale by 1.05 to 1.12 over 25 s, `cv_pipeline/docs/research/camera-motion-ta109.md` and
 `cv_pipeline/README.md`), and positions in meters need per-frame calibration
 propagated from 12 hand-calibrated keyframes (TA-109). The last column is my
 reading of each paper's setting, not a claim made by the authors unless noted;
@@ -313,7 +313,7 @@ that reason). Any new candidate must be judged by false merges as much as by
 re-linked gaps.
 
 Camera premise: the reference clip has a moving camera (gradual pan and zoom;
-README section on development inputs and `docs/camera-motion-ta109.md`) and
+README section on development inputs and `cv_pipeline/docs/research/camera-motion-ta109.md`) and
 calibration by 12 hand-calibrated keyframes propagated frame by frame (TA-109),
 so any rule defined in image space (spatial gates, exit and entry points,
 fixed-camera assumptions) must be moved to pitch coordinates or preceded by
@@ -409,7 +409,7 @@ verified only in part. They must not be treated as facts.
 - **Author names** in the reference list come from the arXiv metadata; accents
   were dropped in WILDTRACK [28].
 - **Camera calibration quality between keyframes** for our clip: taken from
-  `docs/camera-motion-ta109.md`; I did not re-run it.
+  `cv_pipeline/docs/research/camera-motion-ta109.md`; I did not re-run it.
 - **Other relevant work not reviewed**: multi-camera tracking surveys, camera
   calibration alternatives beyond TVCalib, the SoccerNet 2022 and 2023 challenge
   reports (listed in search results, not opened), and "Player Re-Identification

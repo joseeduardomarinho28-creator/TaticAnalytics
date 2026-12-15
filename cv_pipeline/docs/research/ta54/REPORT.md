@@ -71,6 +71,6 @@ Omissões são as relatadas pelo usuário; campos sem contagem ficam como não m
 
 ## Reprodução
 
-Usar o comando de comparação do [README](../../README.md#comparação-supervisionada-ta-54) com `--all-frames` e uma pasta nova. Conferir os SHA-256 dos pesos antes de comparar resultados; os nomes dos arquivos não garantem que os pesos são os mesmos. Nenhuma chave de API foi usada.
+Usar o comando de comparação do [README](../../../README.md#comparação-supervisionada-ta-54) com `--all-frames` e uma pasta nova. Conferir os SHA-256 dos pesos antes de comparar resultados; os nomes dos arquivos não garantem que os pesos são os mesmos. Nenhuma chave de API foi usada.
 
 Os pesos especializados foram obtidos dos IDs públicos descritos no README e registrados no manifesto. As dependências permanecem as do projeto; os resultados publicados não foram recalculados após a correção de hashing e formatação.

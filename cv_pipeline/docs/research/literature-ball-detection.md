@@ -122,6 +122,6 @@ The original TrackNet, TrackNetV2 and DeepBall papers, SoccerNet Ball Action Spo
 
 10. Cioppa, A., Giancola, S., Deliege, A., Kang, L., Zhou, X., Cheng, Z., Ghanem, B., & Van Droogenbroeck, M. (2022). *SoccerNet-Tracking: Multiple Object Tracking Dataset and Benchmark in Soccer Videos*. CVPR Workshops. Dataset statistics and benchmark analysis. [arXiv:2204.06918](https://arxiv.org/abs/2204.06918), [full text](https://arxiv.org/pdf/2204.06918), [official repository](https://github.com/SoccerNet/sn-tracking), [video access terms](https://www.soccer-net.org/data).
 
-- **L1** TaticAnalytics. [CV pipeline README](../README.md), TA-56, TA-108 and TA-129 sections.
-- **L2** TaticAnalytics. [Development inputs and checkpoint provenance](inputs.md), TA-118.
+- **L1** TaticAnalytics. [CV pipeline README](../../README.md), TA-56, TA-108 and TA-129 sections.
+- **L2** TaticAnalytics. [Development inputs and checkpoint provenance](../inputs.md), TA-118.
 - **L3** TaticAnalytics. Local TA-129 `~/.taticanalytics/outputs/ta129/RELATORIO.md` and TA-141 `~/.taticanalytics/outputs/ta141/relatorio.md`. [TA-129 issue](https://linear.app/taticanalytics/issue/TA-129/auditar-falsos-positivos-da-bola-e-revisar-limite-de-velocidade-100), [TA-141 issue](https://linear.app/taticanalytics/issue/TA-141/descartar-objetos-parados-exportados-como-bola).

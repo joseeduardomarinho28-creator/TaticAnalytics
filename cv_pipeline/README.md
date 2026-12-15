@@ -1,6 +1,10 @@
 # TaticAnalytics — CV Pipeline
 
-[README principal](../README.md) · [Documentação do projeto](../docs/README.md) · [Contrato JSON de tracking v1](../docs/README.md#tracking-json-v1-contract) · [Execução completa no Kaggle (GPU)](docs/kaggle.md)
+[Project README](../README.md) · [Documentation index](../docs/README.md) · [Tracking JSON v1 contract](../docs/reference/tracking-json-v1.md) · [Research and reports](../docs/README.md#research-and-reports)
+
+[Instalação local](#instalação-limpa) · [Pipeline ponta a ponta](#pipeline-ponta-a-ponta-ta-63) · [Execução completa no Kaggle (GPU)](docs/guides/kaggle.md) · [Testes](#testes)
+
+[Ball annotation tool](docs/guides/annotation-tool.md) · [Identity evaluation](docs/guides/identity-evaluation.md)
 
 Pipeline Python responsável por transformar vídeo de futebol em dados de
 tracking consumidos pelo núcleo Java. O comando único (`src/main.py` com
@@ -376,7 +380,7 @@ de novas trilhas), `detection.ball_confidence` (piso mínimo e admissão de bola
 limitado pelo `new_track_thresh` único do tracker), `detection.agnostic_nms` e
 `weights.person`.
 `export.min_player_trail_frames` é usado pelas
-[regras de exportação](#regras-de-exportação-ta-122).
+[regras de exportação](#regras-de-exportação-ta-122-ta-125).
 
 `detection.agnostic_nms` (padrão `true`, TA-130) vale para o rastreamento no
 pipeline completo, em `track_video.py` e em `team_classifier.py`: caixas
@@ -562,7 +566,7 @@ A avaliação cobre um único clipe de 41,6 s. O gabarito foi anotado por uma pe
 fragmentação, trocas de ID (`id_transfers`) e fusões falsas (`false_merge_ids`), com
 casamento por distância em metros. Usa só numpy e foi conferido contra o TrackEval.
 Trechos e estratos são avaliados separadamente (`--bootstrap` dá intervalos descritivos por estrato) e `src/annotator_agreement.py` mede a concordância entre dois marcadores. O formato do gabarito, o protocolo de marcação e a incerteza estão em
-`docs/identity-evaluation.md`. Ainda não há gabarito real: o módulo não muda o rastreamento.
+`docs/guides/identity-evaluation.md`. Ainda não há gabarito real: o módulo não muda o rastreamento.
 
 ```
 python src/identity_metrics.py --gt gabarito.json --tracking tracking.json --output metricas.json --bootstrap 1000
@@ -888,7 +892,7 @@ python src/camera_motion.py --video "$env:USERPROFILE\Downloads\teste_partida.mp
 ```
 
 O procedimento completo de sessão e aceite está em
-[TA-109: sessão e aceite](../docs/camera-motion-ta109.md). Nessa execução, a
+[TA-109: sessão e aceite](docs/research/camera-motion-ta109.md). Nessa execução, a
 lente automática estimou `k1 = −0,03` (`spatial_cross_validation`: 15 pares,
 52/60 partições melhoradas, ganho de 0,834 pixel² / 21,8%).
 
@@ -1226,8 +1230,8 @@ bruto de 41,52 km/h inconclusivo. As oito omissões continuam explícitas.
 Isso não altera o resultado já documentado abaixo para o clipe canônico.
 
 As tabelas de distância, deriva por quadro, procedência, limites e comandos estão
-em [docs/ta59-ground-flow.md](docs/ta59-ground-flow.md). Os números consolidados
-estão em [docs/ta59-ground-flow-results.json](docs/ta59-ground-flow-results.json).
+em [docs/research/ta59-ground-flow.md](docs/research/ta59-ground-flow.md). Os números consolidados
+estão em [docs/research/ta59-ground-flow-results.json](docs/research/ta59-ground-flow-results.json).
 `validate_calibration.py evaluate --annotations ... --require-session-pass`
 salva os relatórios e retorna **2** quando os critérios da sessão falham; uma
 mediana global boa não aprova quadros ou pares ruins. Sem essa opção, o
@@ -1634,7 +1638,7 @@ com `entities: []`.
 Para a verificação local, use `yolo26n.pt` em CPU com `--max-frames 60`.
 Rode os **1.248 quadros** das duas configurações no Kaggle com uma GPU
 compatível com o PyTorch da sessão.
-[`docs/kaggle.md`](docs/kaggle.md)
+[`docs/guides/kaggle.md`](docs/guides/kaggle.md)
 
 ```powershell
 # A partir de cv_pipeline/ (saídas fora do Git)
@@ -1744,7 +1748,7 @@ Usar os pesos localmente; este caminho não exige chave de API nem baixar o data
 Não executar o setup inteiro, que também baixa vídeos alheios ao experimento.
 YOLO26n: `https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt`.
 Os pesos testados estão fora do Git; hashes, versões e parâmetros da execução
-estão no [manifesto portátil](docs/ta54/manifest.json).
+estão no [manifesto portátil](docs/research/ta54/manifest.json).
 
 Com a venv ativa, a partir de `cv_pipeline`:
 
@@ -1842,7 +1846,7 @@ Conferência visual continua com o usuário. Para velocidade, avaliar aceleraç�
 compatível com a máquina em comparação separada. Erros de pessoas e distinção de
 papéis também permanecem abertos; a escolha de C não os resolve automaticamente.
 
-As evidências textuais estão no [relatório da comparação](docs/ta54/REPORT.md),
+As evidências textuais estão no [relatório da comparação](docs/research/ta54/REPORT.md),
 com avaliações humanas, resultados, manifesto e hashes portáteis. Imagens, vídeos
 e pesos permanecem fora do Git. A revisão do primeiro quadro tem origem no piloto
 separado, indicada no relatório. Publicação do PR ainda pendente.
@@ -2111,4 +2115,4 @@ por ausência. Retomar uma execução já completa reproduz o diagnóstico dos l
 
 Testes específicos: `python -m unittest discover -s tests -p test_track_lifecycle.py -v`.
 O relato da execução real, seus insumos e limitações está em
-[Validação da TA-60](docs/ta60-validation.md).
+[Validação da TA-60](docs/research/ta60-validation.md).

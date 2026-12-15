@@ -30,7 +30,7 @@ $zip
 
 Envie esse arquivo para `ycurli3/tatic-codigo` e mantenha os quatro datasets
 como **Private**. Consulte as notas de licença dos pesos antes de distribuir
-os insumos. [Manifesto de entradas](inputs.md)
+os insumos. [Manifesto de entradas](../inputs.md)
 
 ## 2. Configurar o notebook
 

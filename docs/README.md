@@ -2,13 +2,29 @@
 
 [Project README](../README.md)
 
-This guide covers the Java analytics core and the tracking JSON it receives. The [CV pipeline guide](../cv_pipeline/README.md) covers Python setup, video inspection, pitch calibration, single-frame detection, export, and validation.
+## Installation and use
 
-The desktop application's design decisions are in [identidade-visual.md](identidade-visual.md) (Portuguese).
+- [Windows installation and first run](../README.md#getting-started-on-windows) covers opening the sample match and importing your own tracking data. See [Windows packaging and troubleshooting](../frontend/EMPACOTAMENTO-WINDOWS.md) for distribution details.
+- [CV pipeline setup](../cv_pipeline/README.md#instalação-limpa) and [end-to-end commands](../cv_pipeline/README.md#pipeline-ponta-a-ponta-ta-63) cover local video processing. [Kaggle GPU workflow](../cv_pipeline/docs/guides/kaggle.md) covers a hosted run.
+- [Console and CSV usage](#running-the-project) covers running the Java analytics engine with the bundled sample.
 
-To learn from the project, or to build a similar one, follow the [study guide](study-guide/README.md).
+## Development, architecture, and contracts
+
+- [Java core](../java_core/README.md) covers starting the backend, running tests, and building the library. This guide's [architecture](#architecture) and [REST API](#rest-api) sections explain how the analytics engine and its HTTP endpoints work.
+- [JavaFX frontend](../frontend/README.md) covers running and developing the desktop client. [Visual identity](reference/identidade-visual.md) documents its design decisions.
+- [CV pipeline](../cv_pipeline/README.md) covers calibration, detection, tracking, export, and [Python tests](../cv_pipeline/README.md#testes). See [development inputs and licenses](../cv_pipeline/docs/inputs.md), the [ball annotation tool](../cv_pipeline/docs/guides/annotation-tool.md), and [identity evaluation](../cv_pipeline/docs/guides/identity-evaluation.md) for those workflows.
+- [Tracking JSON v1 contract](reference/tracking-json-v1.md) defines the exchange format between the Python exporter and Java importer.
+- [Contributing](#contributing) covers where to start in the Java code and how to maintain the docs. The [multilingual study guide](study-guide/README.md) walks through the code and data flow.
+
+## Research and reports
+
+- **CV literature reviews** — [Identity tracking (TA-143)](../cv_pipeline/docs/research/literature-id-tracking.md), [ball detection and tracking (TA-144)](../cv_pipeline/docs/research/literature-ball-detection.md), and [pass detection (TA-145)](../cv_pipeline/docs/research/literature-pass-detection.md).
+- **CV experiments and validation** — [Detector comparison (TA-54)](../cv_pipeline/docs/research/ta54/REPORT.md), [ground-flow calibration (TA-59)](../cv_pipeline/docs/research/ta59-ground-flow.md), [absence and occlusion (TA-60)](../cv_pipeline/docs/research/ta60-validation.md), [camera-motion validation (TA-109)](../cv_pipeline/docs/research/camera-motion-ta109.md), and [processing costs](../cv_pipeline/docs/research/custo-de-processamento.md). The [pipeline README](../cv_pipeline/README.md) also records experiments alongside their commands.
+- **Frontend and visualization explorations** — [Frontend alternatives (TA-142)](research/frontend-alternatives-ta142.md), [pitch replay (TA-150)](research/pitch-replay-exploration.md), and [SoccerMap (TA-167)](research/soccermap-exploration.md).
 
 ## Table of Contents
+
+Reference sections for the Java analytics core and its tracking input.
 
 - [Overview](#overview)
 - [Features](#features)
@@ -698,7 +714,7 @@ Both Java entry points load the [bundled sample](../java_core/src/main/resources
 
 ### Tracking JSON v1 contract
 
-The [Python exporter](../cv_pipeline/src/exporter.py) writes files for the Java core. The [Python validator](../cv_pipeline/src/validate_output.py) checks the producer contract before ingestion. The [full v1 contract](tracking-json-v1.md) records the format agreement, a worked example, and the differences between exporter, validator, and reader behavior.
+The [Python exporter](../cv_pipeline/src/exporter.py) writes files for the Java core. The [Python validator](../cv_pipeline/src/validate_output.py) checks the producer contract before ingestion. The [full v1 contract](reference/tracking-json-v1.md) records the format agreement, a worked example, and the differences between exporter, validator, and reader behavior.
 
 | Object | Fields and rules |
 | --- | --- |
