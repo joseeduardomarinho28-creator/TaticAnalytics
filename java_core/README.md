@@ -182,7 +182,7 @@ Review the decision when there is a second real library consumer.
 
 ### Build and test
 
-Na pasta `java_core`:
+Run the following command from `java_core`.
 
 ```powershell
 mvn clean package
