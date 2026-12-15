@@ -658,6 +658,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 - La calibrazione calcola una trasformazione dai punti in pixel ai punti noti del campo di gioco. Per un giocatore si converte sempre il punto di appoggio, al centro del bordo inferiore del riquadro, al posto del centro del riquadro.
 - L'esportatore genera `frame_id` e `timestamp` e rifiuta di scrivere un file che non supera la convalida.
 - Il lato Python è più rigoroso del lato Java. Per esempio, una velocità tra due fotogrammi oltre 40 km/h per un giocatore o un arbitro, oppure oltre 100 km/h per la palla, è un errore. Le [questioni aperte](../tracking-json-v1.md#tracking-json-v1-contract) nel README della radice elencano le conseguenze.
+- Il [filtro facoltativo per la palla ferma in esportazione](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) verifica se una posizione ricorre in più secondi e conserva i candidati vicini a una persona rilevata.
 - Per convertire le classi delle squadre `0` e `1` negli identificativi di squadra `1` e `2`, devi indicare esplicitamente l'opzione `--team-ids-zero-based`. Il progetto è privo di un classificatore delle squadre. L'opzione si limita a convertire gli identificativi prodotti dal classificatore che fornisci tu.
 
 **Esercizio.** Esegui prima i test dell'esportatore e del validatore, che non richiedono installazione. Parti dalla radice del repository:

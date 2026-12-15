@@ -658,6 +658,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 - Le calibrage calcule une transformation des points en pixels vers des points connus du terrain de jeu. Pour un joueur, la transformation porte sur le point d’appui au sol (le milieu du bord inférieur de la boîte de détection), jamais sur le centre de la boîte.
 - L’exportateur génère lui-même `frame_id` et `timestamp` et refuse d’écrire un fichier qui échoue à sa propre validation.
 - La partie Python est plus stricte que la partie Java. Par exemple, une vitesse entre deux images supérieure à 40 km/h pour un joueur ou un arbitre, ou à 100 km/h pour le ballon, est une erreur. La section sur [les lacunes restantes](../tracking-json-v1.md#tracking-json-v1-contract) du README racine en liste les conséquences.
+- Le [filtre facultatif des ballons immobiles à l’export](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) vérifie si une position revient sur plusieurs secondes et conserve les candidats proches d’une personne détectée.
 - La conversion des classes d’équipe `0` et `1` en identifiants d’équipe `1` et `2` n’est pas automatique : elle nécessite l’option explicite `--team-ids-zero-based`. Le projet ne fournit aucun classificateur d’équipes : l’option convertit seulement les identifiants produits par un classificateur que tu fournis.
 
 **Exercice :** exécute d’abord les tests de l’exportateur et du validateur. Ils ne nécessitent aucune installation. Depuis la racine du dépôt :

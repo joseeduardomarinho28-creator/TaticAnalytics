@@ -10,12 +10,14 @@ import numpy as np
 
 import export_rules
 from calibration import CalibrationResult
+from config import ConfigError, PipelineConfig
 from export_rules import (
     MAX_PLAYER_ID,
     OUTSIDE_FIELD,
     PLAYER_LIMIT,
     SHORT_TRAIL,
     SPEED_JUMP,
+    STATIONARY_BALL,
     UNCONFIRMED_START,
     PlayerIdRangeError,
     apply_export_rules,
@@ -63,6 +65,33 @@ class ExportRulesTest(unittest.TestCase):
         kwargs.setdefault("min_player_trail_frames", 1)
         kwargs.setdefault("frame_rate", FPS)
         return apply_export_rules(frames, **kwargs)
+
+    def test_stationary_ball_with_people_far_away_is_omitted(self):
+        distant = player(7, 30, 30)
+        frames = sequence(*([[ball(10), distant]] * 6))
+        baseline, _ = self.apply(frames, frame_rate=1)
+        filtered, report = self.apply(frames, frame_rate=1, stationary_ball_min_seconds=6)
+        self.assertEqual(6, report.count(STATIONARY_BALL))
+        self.assertEqual(
+            [tuple(e for e in frame.entities if e.entity_type == "player") for frame in baseline],
+            [frame.entities for frame in filtered],
+        )
+
+    def test_stationary_ball_at_restart_is_preserved(self):
+        taker = EntityObservation(7, "player", None, 12, 30)
+        distant = player(8, 30, 30)
+        frames = sequence(*([[ball(10), taker, distant]] * 6))
+        baseline, _ = self.apply(frames, frame_rate=1, require_player_teams=True)
+        filtered, report = self.apply(
+            frames, frame_rate=1, require_player_teams=True, stationary_ball_min_seconds=6
+        )
+        self.assertEqual(0, report.count(STATIONARY_BALL))
+        self.assertEqual(baseline, filtered)
+
+    def test_invalid_stationary_ball_thresholds(self):
+        for value in (-1, 1, True, 6.5, "6"):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                PipelineConfig.from_mapping({"export": {"stationary_ball_min_seconds": value}})
 
     def validate(self, frames, **limits):
         with tempfile.TemporaryDirectory() as directory:

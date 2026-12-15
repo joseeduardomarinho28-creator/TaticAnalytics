@@ -1547,6 +1547,27 @@ integrada ao comando ponta a ponta em `src/pipeline.py` (TA-63). Justificativa
 do limiar e demais limitações em
 [`docs/README.md`](../docs/README.md#producer-export-rules-ta-122-ta-125).
 
+#### Filtro opcional de bola parada (TA-141)
+
+`export.stationary_ball_min_seconds` aceita `0` (desativado) ou um inteiro a
+partir de `2`. Para reproduzir a avaliação, use `6`. O filtro considera
+observações de bola válidas no campo em todo o clipe, incluindo as barradas
+por velocidade, e conta em quantos intervalos distintos de um segundo há
+uma posição a menos de 0,5 m do candidato. Os intervalos começam no primeiro
+quadro e as ocorrências podem ser descontínuas. O raio tolera pequenas
+variações da projeção e a contagem evita que poucos quadros consecutivos
+sejam evidência suficiente.
+
+A omissão exige também pelo menos uma pessoa detectada no campo e nenhuma
+até 3 m da bola no mesmo quadro. Essa distância protege cobranças com um
+jogador por perto e a exigência de uma detecção preserva quadros sem
+observações de pessoas. A proteção depende do rastreamento e uma cobrança
+longa com o cobrador fora do quadro ainda pode ser afetada.
+
+A regra atua depois da checagem de velocidade, mantém suas referências e
+registra `stationary_ball` no relatório de omissões. O JSON de tracking v1
+aceita esses quadros sem bola com o mesmo contrato de validação.
+
 ## Pipeline ponta a ponta (TA-63)
 
 Um único comando conecta todas as etapas do vídeo + calibração até o
