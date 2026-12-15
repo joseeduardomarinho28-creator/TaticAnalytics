@@ -561,7 +561,7 @@ A avaliação cobre um único clipe de 41,6 s. O gabarito foi anotado por uma pe
 `tracking.json`, HOTA (DetA e AssA em 19 limiares), IDF1 (IDP e IDR), IDSW,
 fragmentação, trocas de ID (`id_transfers`) e fusões falsas (`false_merge_ids`), com
 casamento por distância em metros. Usa só numpy e foi conferido contra o TrackEval.
-O formato do gabarito, o protocolo de marcação e a incerteza estão em
+Trechos e estratos são avaliados separadamente (`--bootstrap` dá intervalos descritivos por estrato) e `src/annotator_agreement.py` mede a concordância entre dois marcadores. O formato do gabarito, o protocolo de marcação e a incerteza estão em
 `docs/identity-evaluation.md`. Ainda não há gabarito real: o módulo não muda o rastreamento.
 
 ```
