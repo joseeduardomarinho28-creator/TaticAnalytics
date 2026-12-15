@@ -17,6 +17,7 @@ import com.taticanalytics.frontend.ranking.PlayerStatsCache;
 import com.taticanalytics.frontend.ranking.RankingEntry;
 import com.taticanalytics.frontend.ranking.RankingLoader;
 import com.taticanalytics.frontend.ranking.RankingText;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.application.Platform;
 import javafx.beans.value.ObservableValue;
@@ -173,7 +174,7 @@ public final class PlayerSidebar extends VBox {
         long ranked = entries.values().stream()
                 .filter(other -> other.status() == RankingEntry.Status.MEASURED)
                 .count();
-        return new CardValue(text("rank.value", entry.position(), ranked),
+        return new CardValue(text("rank.value", UiText.formatOrdinal(entry.position()), ranked),
                 result.failed() > 0 ? text("rank.partial") : text("rank.among"));
     }
 

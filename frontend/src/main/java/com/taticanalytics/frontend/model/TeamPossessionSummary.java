@@ -2,6 +2,8 @@ package com.taticanalytics.frontend.model;
 
 import static com.taticanalytics.frontend.text.UiText.text;
 
+import com.taticanalytics.frontend.text.UiText;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collections;
@@ -22,7 +24,6 @@ public final class TeamPossessionSummary {
     public static final int TEAM_1_ID = 1;
     public static final int TEAM_2_ID = 2;
 
-    private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
     private static final double MAX_DURATION_SECONDS = 0x1.0p63;
 
     /** Classification of the normalized API response for UI state rendering. */
@@ -168,13 +169,14 @@ public final class TeamPossessionSummary {
 
     private static String formatDisplayDuration(BigDecimal seconds) {
         BigDecimal rounded = roundMilliseconds(seconds);
+        char decimalSeparator = UiText.decimalSeparator();
         if (seconds.signum() > 0 && rounded.signum() == 0) {
-            return "< 00:00,001";
+            return "< 00:00" + decimalSeparator + "001";
         }
         long wholeSeconds = rounded.longValue();
         int millis = rounded.remainder(BigDecimal.ONE).movePointRight(3).intValueExact();
         String wholeTime = formatWholeSeconds(wholeSeconds);
-        return millis == 0 ? wholeTime : wholeTime + String.format(Locale.ROOT, ",%03d", millis);
+        return millis == 0 ? wholeTime : wholeTime + decimalSeparator + String.format(Locale.ROOT, "%03d", millis);
     }
 
     private static String formatWholeSeconds(long seconds) {
@@ -191,18 +193,18 @@ public final class TeamPossessionSummary {
         return seconds.setScale(3, RoundingMode.HALF_UP);
     }
 
-    /** Formats a percentage in Brazilian Portuguese with one decimal place (e.g. {@code 57,1%}). */
+    /** Formats a percentage in the active locale with one decimal place (e.g. {@code 57,1%} or {@code 57.1%}). */
     public static String formatPercentage(double percentage) {
         if (!Double.isFinite(percentage) || percentage < 0.0) {
             throw new IllegalArgumentException("Percentage must be finite and non-negative.");
         }
-        return String.format(PT_BR, "%.1f%%", normalizeZero(percentage));
+        return String.format(UiText.locale(), "%.1f%%", normalizeZero(percentage));
     }
 
-    /** Formats seconds to two decimal places in Brazilian Portuguese. */
+    /** Formats seconds to two decimal places in the active locale. */
     public static String formatExactSeconds(double seconds) {
         validateDuration(seconds);
-        return String.format(PT_BR, "%.2f s", normalizeZero(seconds));
+        return String.format(UiText.locale(), "%.2f s", normalizeZero(seconds));
     }
 
     public State state() {
@@ -276,10 +278,10 @@ public final class TeamPossessionSummary {
             return text("value.unavailable");
         }
         if (percentage == 0.0 && seconds > 0.0) {
-            return "< 0,1%";
+            return String.format(UiText.locale(), "< %.1f%%", 0.1);
         }
         if (percentage == 100.0 && opponentSeconds > 0.0) {
-            return "> 99,9%";
+            return String.format(UiText.locale(), "> %.1f%%", 99.9);
         }
         return formatPercentage(percentage);
     }

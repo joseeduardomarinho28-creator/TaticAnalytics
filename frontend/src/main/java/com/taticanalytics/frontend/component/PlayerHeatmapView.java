@@ -17,6 +17,7 @@ import com.taticanalytics.frontend.client.ApiClientException;
 import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.HeatmapGrid;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
@@ -64,9 +65,6 @@ import javafx.stage.Window;
  * to save snapshots from the loopback test.
  */
 public final class PlayerHeatmapView extends VBox {
-    private static final Locale PORTUGUESE = Locale.forLanguageTag("pt-BR");
-    private static final String NO_PLAYER = text("heatmap.noPlayer");
-
     /** Preset grid resolutions exposed as understandable detail levels. */
     public enum DetailLevel {
         ZONES(4, 6),
@@ -181,7 +179,7 @@ public final class PlayerHeatmapView extends VBox {
             }
         });
 
-        dataState.showEmpty(NO_PLAYER);
+        dataState.showEmpty(text("heatmap.noPlayer"));
         status.visibleProperty().bind(dataState.stateProperty().isEqualTo(DataStateView.State.CONTENT));
 
         scale.setBackground(new Background(
@@ -224,7 +222,7 @@ public final class PlayerHeatmapView extends VBox {
         setDetailControlsDisabled(false);
 
         if (playerId == null) {
-            dataState.showEmpty(NO_PLAYER);
+            dataState.showEmpty(text("heatmap.noPlayer"));
             return;
         }
         int id = playerId;
@@ -324,9 +322,10 @@ public final class PlayerHeatmapView extends VBox {
     }
 
     static String formatSeconds(double seconds) {
-        NumberFormat format = NumberFormat.getNumberInstance(PORTUGUESE);
+        Locale locale = UiText.locale();
+        NumberFormat format = NumberFormat.getNumberInstance(locale);
         if (seconds < 0.001 || seconds >= 1_000_000) {
-            format = new DecimalFormat("0.##E0", DecimalFormatSymbols.getInstance(PORTUGUESE));
+            format = new DecimalFormat("0.##E0", DecimalFormatSymbols.getInstance(locale));
         }
         return format.format(seconds) + " s";
     }

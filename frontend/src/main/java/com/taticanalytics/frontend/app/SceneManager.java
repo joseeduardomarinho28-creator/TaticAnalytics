@@ -1,5 +1,7 @@
 package com.taticanalytics.frontend.app;
 
+import com.taticanalytics.frontend.text.UiLanguage;
+import com.taticanalytics.frontend.text.UiPreferences;
 import com.taticanalytics.frontend.text.UiText;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -27,12 +29,16 @@ import javafx.scene.control.ScrollPane;
 import javafx.stage.Stage;
 
 public class SceneManager {
+    private static final System.Logger LOGGER = System.getLogger(SceneManager.class.getName());
     private final Stage stage;
     private final Object apiClientLock = new Object();
     private final PlayerStatsCache playerStatsCache = new PlayerStatsCache();
     private volatile AnalyticsApiClient apiClient;
     private String selectedMatchId;
     private String selectedMatchName;
+    private String currentFxmlPath;
+    private Integer currentPlayerId;
+    private List<TrackedEntitySummary> currentPlayers = List.of();
 
     public SceneManager(Stage stage) {
         this(stage, null);
@@ -127,6 +133,20 @@ public class SceneManager {
         show("/fxml/distance-ranking-screen.fxml");
     }
 
+    /** Switches the active UI language, persists the choice, and reloads the current screen. */
+    public void switchLanguage(UiLanguage language) throws IOException {
+        UiText.setLanguage(language);
+        try {
+            UiPreferences.defaultStore().saveLanguage(language);
+        } catch (IOException error) {
+            LOGGER.log(System.Logger.Level.WARNING, "Could not save language preference.", error);
+        }
+        stage.setTitle(UiText.text("app.title"));
+        if (currentFxmlPath != null) {
+            show(currentFxmlPath, currentPlayerId, currentPlayers, selectedMatchId, selectedMatchName);
+        }
+    }
+
     private void show(String fxmlPath, Integer playerId, List<TrackedEntitySummary> players, String matchId,
             String matchName) throws IOException {
         if (fxmlPath == null || fxmlPath.isBlank()) {
@@ -167,6 +187,10 @@ public class SceneManager {
         if (navBar != null) {
             navBar.configure(this, pageOf(resourcePath));
         }
+
+        currentFxmlPath = resourcePath;
+        currentPlayerId = playerId;
+        currentPlayers = players == null ? List.of() : List.copyOf(players);
 
         Scene scene = stage.getScene();
         if (scene == null) {

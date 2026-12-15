@@ -56,7 +56,7 @@ class ApiErrorTranslatorUploadTest {
             String message = ApiErrorTranslator.userMessage(failure);
             assertTrue(message.contains(UNCONFIRMED), message);
         }
-        assertTrue(ApiErrorTranslator.UPLOAD_CANCELLED.contains(UNCONFIRMED));
+        assertTrue(ApiErrorTranslator.uploadCancelled().contains(UNCONFIRMED));
     }
 
     @Test

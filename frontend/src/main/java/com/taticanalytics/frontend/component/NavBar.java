@@ -5,11 +5,13 @@ import static com.taticanalytics.frontend.text.UiText.text;
 import java.io.IOException;
 
 import com.taticanalytics.frontend.app.SceneManager;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.css.PseudoClass;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
@@ -42,6 +44,7 @@ public final class NavBar extends VBox {
     private final Button ranking = new Button(text("nav.ranking"));
     private final Button possession = new Button(text("nav.possession"));
     private final Button upload = new Button(text("action.upload"));
+    private final Button language = new Button(text("nav.language.switch"));
     private final Label error = new Label();
     private SceneManager sceneManager;
     private Page current = Page.OTHER;
@@ -70,7 +73,24 @@ public final class NavBar extends VBox {
         upload.getStyleClass().add("nav-action");
         upload.setGraphic(Icon.UPLOAD_SIMPLE.node(14));
 
-        FlowPane bar = new FlowPane(8, 6, brand, home, players, ranking, possession, upload);
+        language.setId("navLanguage");
+        language.getStyleClass().addAll("nav-item", "nav-language");
+        language.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        language.setAccessibleText(text("nav.language.accessible"));
+        language.setTooltip(new Tooltip(text("nav.language.tooltip")));
+        language.setOnAction(event -> {
+            if (sceneManager == null) {
+                return;
+            }
+            try {
+                sceneManager.switchLanguage(UiText.language().next());
+            } catch (IOException exception) {
+                LOGGER.log(System.Logger.Level.ERROR, "Failed to switch UI language.", exception);
+                error.setText(text("nav.language.error"));
+            }
+        });
+
+        FlowPane bar = new FlowPane(8, 6, brand, home, players, ranking, possession, upload, language);
         bar.getStyleClass().add("nav-bar");
         bar.setAlignment(Pos.CENTER);
         bar.setRowValignment(javafx.geometry.VPos.CENTER);

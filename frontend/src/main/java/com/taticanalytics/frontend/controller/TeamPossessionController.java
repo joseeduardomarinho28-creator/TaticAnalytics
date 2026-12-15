@@ -12,6 +12,7 @@ import com.taticanalytics.frontend.client.ApiErrorTranslator;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
 import com.taticanalytics.frontend.model.TeamPossessionSummary;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanExpression;
@@ -63,21 +64,6 @@ public class TeamPossessionController {
     private static final String BAR_RIGHT_CLASS = "bar-segment-right";
     private static final String BAR_FULL_CLASS = "bar-segment-full";
     private static final PseudoClass WIDE = PseudoClass.getPseudoClass("wide");
-
-    private static final String IDLE_MESSAGE = text("teamPossession.idle");
-    private static final String LOADING_MESSAGE = text("teamPossession.loading");
-    private static final String EMPTY_MESSAGE =
-            text("teamPossession.empty");
-    private static final String TEAM_1_NAME = text("teamPossession.team1");
-    private static final String TEAM_2_NAME = text("teamPossession.team2");
-    private static final String ZERO_POSSESSION_MESSAGE =
-            text("teamPossession.zero", text("value.zeroDuration"));
-    private static final String NO_COMPARABLE_TEAMS_MESSAGE =
-            text("teamPossession.noComparableTeams", TEAM_1_NAME, TEAM_2_NAME);
-    private static final String INVALID_DATA_MESSAGE =
-            text("teamPossession.invalid");
-    private static final String DEFAULT_UNATTRIBUTED_NOTE =
-            text("teamPossession.help");
 
     @FXML
     private VBox rootPane;
@@ -376,7 +362,7 @@ public class TeamPossessionController {
             currentSummary = null;
             hasSettledState = true;
             setDetailNote("");
-            possessionState.showError(INVALID_DATA_MESSAGE);
+            possessionState.showError(text("teamPossession.invalid"));
             return;
         }
         applySummary(summary);
@@ -388,9 +374,10 @@ public class TeamPossessionController {
         updateDetailNote(summary);
 
         switch (summary.state()) {
-            case EMPTY -> possessionState.showEmpty(EMPTY_MESSAGE);
-            case ZERO_TOTAL -> possessionState.showEmpty(ZERO_POSSESSION_MESSAGE);
-            case NO_COMPARABLE_TEAMS -> possessionState.showEmpty(NO_COMPARABLE_TEAMS_MESSAGE);
+            case EMPTY -> possessionState.showEmpty(text("teamPossession.empty"));
+            case ZERO_TOTAL -> possessionState.showEmpty(text("teamPossession.zero", text("value.zeroDuration")));
+            case NO_COMPARABLE_TEAMS -> possessionState.showEmpty(
+                    text("teamPossession.noComparableTeams", text("teamPossession.team1"), text("teamPossession.team2")));
             case AVAILABLE -> {
                 team1PercentageLabel.setText(summary.team1PercentageText());
                 team2PercentageLabel.setText(summary.team2PercentageText());
@@ -400,8 +387,8 @@ public class TeamPossessionController {
 
                 updateComparisonBar(summary);
                 possessionBar.setAccessibleText(text("teamPossession.bar.accessible",
-                        TEAM_1_NAME, team1PercentageLabel.getText(), team1TimeLabel.getText(),
-                        TEAM_2_NAME, team2PercentageLabel.getText(), team2TimeLabel.getText(),
+                        text("teamPossession.team1"), team1PercentageLabel.getText(), team1TimeLabel.getText(),
+                        text("teamPossession.team2"), team2PercentageLabel.getText(), team2TimeLabel.getText(),
                         totalAttributedTimeLabel.getText()));
                 possessionState.showContent();
                 Scene scene = possessionState.getScene();
@@ -442,7 +429,7 @@ public class TeamPossessionController {
     private void updateDetailNote(TeamPossessionSummary summary) {
         StringBuilder note = new StringBuilder();
         if (summary.isSingleTeamPossession()) {
-            String team = summary.team1Seconds() > 0.0 ? TEAM_1_NAME : TEAM_2_NAME;
+            String team = summary.team1Seconds() > 0.0 ? text("teamPossession.team1") : text("teamPossession.team2");
             note.append(text("teamPossession.singleTeam", team));
         } else if (summary.hasDurationRoundingDifference()) {
             note.append(text("teamPossession.roundingNote"));
@@ -466,20 +453,21 @@ public class TeamPossessionController {
 
     private void updateSubtitle() {
         String radius = controlRadius == null ? text("teamPossession.radius.default")
-                : text("teamPossession.radius.custom", controlRadius.toString().replace('.', ','));
+                : text("teamPossession.radius.custom",
+                        controlRadius.toString().replace('.', UiText.decimalSeparator()));
         subtitleLabel.setText(text("teamPossession.subtitle", radius));
     }
 
     private void showLoadingState() {
         refreshButton.setDisable(true);
-        possessionState.showLoading(LOADING_MESSAGE, true);
+        possessionState.showLoading(text("teamPossession.loading"), true);
     }
 
     private void showIdleState() {
         refreshButton.setDisable(false);
         setDetailNote("");
         // The shared view has four display states. Use its text-only loading layout for idle.
-        possessionState.showLoading(IDLE_MESSAGE, false);
-        unattributedNoteLabel.setText(DEFAULT_UNATTRIBUTED_NOTE);
+        possessionState.showLoading(text("teamPossession.idle"), false);
+        unattributedNoteLabel.setText(text("teamPossession.help"));
     }
 }

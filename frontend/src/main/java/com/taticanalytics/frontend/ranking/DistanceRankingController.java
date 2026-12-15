@@ -70,9 +70,6 @@ import javafx.stage.Window;
 public final class DistanceRankingController {
     /** Matches the size of the {@link ApiTasks} pool, so other screens wait behind one request at most. */
     private static final int MAX_IN_FLIGHT = 2;
-    private static final String IDLE = text("ranking.idle");
-    private static final String LISTING = text("players.loading");
-    private static final String CANCELLED = text("ranking.cancelled");
     private static final List<PseudoClass> PODIUM = List.of(
             PseudoClass.getPseudoClass("first"),
             PseudoClass.getPseudoClass("second"),
@@ -177,12 +174,12 @@ public final class DistanceRankingController {
         showing = effectiveVisibility(root, windowShowing);
         showing.addListener((observable, wasShowing, isShowing) -> {
             if (!isShowing && loader.isLoading()) {
-                stop(IDLE);
+                stop(text("ranking.idle"));
             }
         });
         windowShowing.addListener((observable, wasOpen, isOpen) -> {
             if (!isOpen && loader.isLoading()) {
-                stop(IDLE);
+                stop(text("ranking.idle"));
             }
         });
     }
@@ -269,7 +266,7 @@ public final class DistanceRankingController {
         root.setVvalue(root.getVmin());
         rankingState.setOnRetry(this::load);
         setLoading(true);
-        showProgress(LISTING);
+        showProgress(text("players.loading"));
         progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         loader.load(new RankingLoader.Listener() {
             @Override
@@ -333,7 +330,7 @@ public final class DistanceRankingController {
         loader.cancel();
         if (table != null) {
             table.getItems().clear();
-            statusLabel.setText(IDLE);
+            statusLabel.setText(text("ranking.idle"));
             rankingState.setOnRetry(this::load);
             rankingState.showContent();
             setLoading(false);
@@ -343,7 +340,7 @@ public final class DistanceRankingController {
     /** Cancels a pending load. Does nothing when idle. */
     public void cancel() {
         if (loader.isLoading()) {
-            stop(CANCELLED);
+            stop(text("ranking.cancelled"));
         }
     }
 

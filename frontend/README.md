@@ -2,16 +2,22 @@
 
 Aplicação desktop JavaFX 21. A janela abre sem o backend, mas a lista de jogadores exige a API em execução.
 
-## Textos da interface
+## Textos da interface e idiomas
 
 Mensagens de carregamento, vazio, erro, validação e envio, bem como os rótulos e
-textos de acessibilidade dos layouts, ficam em
-[`ui_pt_BR.properties`](src/main/resources/com/taticanalytics/frontend/text/ui_pt_BR.properties).
-O Java lê esse catálogo como UTF-8, sempre em português do Brasil, independentemente
-do idioma e da codificação padrão do Windows.
+textos de acessibilidade dos layouts, ficam nos catálogos UTF-8 em
+[`ui_pt_BR.properties`](src/main/resources/com/taticanalytics/frontend/text/ui_pt_BR.properties)
+(português do Brasil, padrão) e
+[`ui_en.properties`](src/main/resources/com/taticanalytics/frontend/text/ui_en.properties)
+(inglês). O idioma pode ser alternado a qualquer momento pelo botão **EN** / **PT** na barra
+superior (`NavBar`), com efeito imediato na tela atual. A escolha é salva em
+`preferences.properties` no diretório de dados do usuário (`%LOCALAPPDATA%\TaticAnalytics` no
+Windows ou `~/.taticanalytics` nos demais sistemas, sem dados pessoais; sobrescrevível via
+`-Dtaticanalytics.preferences.file=...`) e restaurada na próxima execução.
 
 1. Procure uma chave que já expresse o mesmo conceito. Se precisar de uma nova,
-   adicione uma chave descritiva com o prefixo do painel ou do fluxo.
+   adicione a mesma chave descritiva em `ui_pt_BR.properties` e em `ui_en.properties`
+   com o prefixo do painel ou do fluxo.
 2. No Java, use `UiText.text("chave")`. Para parâmetros, escreva o padrão com
    `{0}`, `{1}` etc. e passe os argumentos na ordem do `MessageFormat`. Use
    `{0,number,0}` para um identificador numérico sem separador de milhar e
@@ -21,15 +27,16 @@ do idioma e da codificação padrão do Windows.
    `UiText.resources()` ao `FXMLLoader`. Os arquivos incluídos herdam o
    catálogo do layout que os contém.
 4. Nos testes, monte o valor esperado com a chave e os argumentos esperados.
-   `mvn test` verifica referências, literais e argumentos de formatação.
-   Atualize `ui_pt_BR.snapshot.properties` junto com alterações intencionais de redação.
+   `mvn test` verifica referências, literais, paridade de chaves entre os dois idiomas e
+   argumentos de formatação. Atualize `ui_pt_BR.snapshot.properties` junto com alterações
+   intencionais de redação em português.
 
-Os formatos numéricos e símbolos de unidade ficam junto do código que os aplica.
-Isso inclui os tempos, percentuais e limites de arredondamento em
-`TeamPossessionSummary` (`< 00:00,001`, `< 0,1%`, `> 99,9%` e `s`), as medidas
-em `PlayerStatsController` (`km/h`) e o ordinal `º` e a unidade `m`
-em `RankingText`. O painel de posse reutiliza os rótulos dos times e a duração
-inicial do FXML nas mensagens.
+Os formatos numéricos e símbolos de unidade seguem o `Locale` do idioma ativo (`UiText.locale()`
+e `UiText.decimalSeparator()`). Isso inclui tempos, percentuais e limites de arredondamento em
+`TeamPossessionSummary`, as medidas em `PlayerStatsController` (`km/h`), a legenda em
+`PlayerHeatmapView`, o progresso em `MatchUploadController` e os ordinais (`UiText.formatOrdinal`,
+como `1º` / `1st`) e a unidade `m` em `RankingText`. A imagem decorativa `images/maos-notebook.png`
+na tela inicial contém uma captura estática ilustrativa em português.
 
 ## Pré-requisitos
 

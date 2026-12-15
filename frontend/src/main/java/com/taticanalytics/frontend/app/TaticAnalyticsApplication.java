@@ -11,6 +11,8 @@ import com.taticanalytics.frontend.client.AnalyticsApiConfig;
 import com.taticanalytics.frontend.component.DataStateView;
 import com.taticanalytics.frontend.component.Theme;
 import com.taticanalytics.frontend.concurrent.ApiTasks;
+import com.taticanalytics.frontend.text.UiPreferences;
+import com.taticanalytics.frontend.text.UiText;
 
 import javafx.application.Application;
 import javafx.scene.Scene;
@@ -23,6 +25,7 @@ public class TaticAnalyticsApplication extends Application {
 
     @Override
     public void start(Stage stage) throws IOException {
+        UiText.setLanguage(UiPreferences.defaultStore().loadLanguage());
         stage.setTitle(text("app.title"));
         Theme.setWindowIcons(stage);
         if (!EmbeddedServer.isEnabled(Boolean.getBoolean(EmbeddedServer.ENABLED_PROPERTY),
