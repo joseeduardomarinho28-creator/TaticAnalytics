@@ -658,7 +658,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 - A calibração calcula uma transformação de pontos em pixels para pontos conhecidos do campo. Para um jogador, converte-se o ponto dos pés (o centro da base da caixa), nunca o centro da caixa.
 - O exportador gera `frame_id` e `timestamp` por conta própria e se recusa a gravar um arquivo que não passe no próprio validador.
 - O lado Python é mais rigoroso que o lado Java: por exemplo, uma velocidade entre frames acima de 40 km/h para jogador ou árbitro, ou acima de 100 km/h para a bola, é um erro. As [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) no README da raiz listam as consequências.
-- O [filtro opcional de bola parada na exportação](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) verifica se a posição se repete em vários segundos e preserva candidatos próximos a uma pessoa detectada.
+- O [filtro experimental de bola parada](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) vem desligado por padrão. Quando ligado, pode remover a bola quase imóvel enquanto o cobrador espera a mais de 3 m.
 - A conversão das classes de time `0` e `1` para os IDs de time `1` e `2` não é automática. Ela exige a opção explícita `--team-ids-zero-based`. O projeto não tem um classificador de times: a opção só converte IDs produzidos por um classificador que você fornece.
 
 **Exercício:** primeiro, execute os testes do exportador e do validador, que não precisam de instalação. A partir da raiz do repositório:

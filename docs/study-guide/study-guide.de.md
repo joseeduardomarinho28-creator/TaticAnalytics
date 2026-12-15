@@ -658,7 +658,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 - Die Kalibrierung berechnet eine Transformation von Pixelpunkten auf bekannte Spielfeldpunkte. Bei einem Spieler wird der Fußpunkt (Mitte der Unterkante des Erkennungsrahmens) umgerechnet, nie die Mitte der Box.
 - Der Exporter erzeugt `frame_id` und `timestamp` selbst und weigert sich, eine Datei zu schreiben, die seinen eigenen Validator nicht besteht.
 - Die Python-Seite ist strenger als die Java-Seite: Zum Beispiel ist eine Geschwindigkeit zwischen Frames über 40 km/h bei Spielern oder Schiedsrichtern oder über 100 km/h beim Ball ein Fehler. Die [offenen Lücken](../tracking-json-v1.md#tracking-json-v1-contract) im README im Wurzelverzeichnis listen die Folgen auf.
-- Der [optionale Exportfilter für ruhende Bälle](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) prüft, ob eine Position in mehreren Sekunden erneut auftritt, und behält Kandidaten in der Nähe einer erkannten Person.
+- Der [experimentelle Filter für ruhende Bälle](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) ist standardmäßig deaktiviert. Ist er aktiv, kann ein fast ruhender Ball verschwinden, wenn die ausführende Person bei einer Spielfortsetzung mehr als 3 m entfernt wartet.
 - Die Umwandlung der Teamklassen `0` und `1` in die Team-IDs `1` und `2` ist nicht automatisch. Sie braucht die ausdrückliche Option `--team-ids-zero-based`. Das Projekt hat keinen Teamklassifikator: Die Option wandelt nur IDs um, die ein Klassifikator liefert, den du bereitstellst.
 
 **Übung:** Führe zuerst die Tests des Exporters und des Validators aus, die keine Installation brauchen. Vom Stammverzeichnis des Repositorys aus:

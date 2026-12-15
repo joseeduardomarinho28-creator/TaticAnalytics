@@ -1549,20 +1549,26 @@ do limiar e demais limitações em
 
 #### Filtro opcional de bola parada (TA-141)
 
-`export.stationary_ball_min_seconds` aceita `0` (desativado) ou um inteiro a
-partir de `2`. Para reproduzir a avaliação, use `6`. O filtro considera
+O filtro é **experimental e desligado por padrão**. A opção
+`export.stationary_ball_min_seconds` aceita `0` (desligado) ou um inteiro a
+partir de `2`, pois uma observação isolada já ocupa um intervalo. Com o
+valor experimental `6`, uma bola quase imóvel por cerca de 6 s em qualquer
+ponto do clipe já pode preencher o limiar. O filtro considera
 observações de bola válidas no campo em todo o clipe, incluindo as barradas
 por velocidade, e conta em quantos intervalos distintos de um segundo há
 uma posição a menos de 0,5 m do candidato. Os intervalos começam no primeiro
-quadro e as ocorrências podem ser descontínuas. O raio tolera pequenas
-variações da projeção e a contagem evita que poucos quadros consecutivos
-sejam evidência suficiente.
+quadro e podem ser preenchidos por observações consecutivas ou separadas.
+O raio tolera pequenas variações da projeção.
 
 A omissão exige também pelo menos uma pessoa detectada no campo e nenhuma
-até 3 m da bola no mesmo quadro. Essa distância protege cobranças com um
-jogador por perto e a exigência de uma detecção preserva quadros sem
-observações de pessoas. A proteção depende do rastreamento e uma cobrança
-longa com o cobrador fora do quadro ainda pode ser afetada.
+até 3 m da bola no mesmo quadro. Durante uma cobrança, a bola de jogo pode
+sumir enquanto o cobrador espera a mais de 3 m, mesmo quando ele está no
+quadro. A marca do pênalti foi um dos cinco pontos da amostra e suas
+observações podem completar a contagem para uma bola colocada ali.
+Os dois clipes não continham cobrança real com bola parada. Os cinco objetos
+fixos observados delimitam a evidência de zero falsos descartes. A próxima
+avaliação deve combinar o estado de jogo parado (TA-134) com um clipe que
+contenha cobrança real.
 
 A regra atua depois da checagem de velocidade, mantém suas referências e
 registra `stationary_ball` no relatório de omissões. O JSON de tracking v1

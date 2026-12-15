@@ -78,7 +78,8 @@ class ExportRulesReport:
     starting at ``EXPORT_REFEREE_ID_BASE`` (in ``FrameResult``, their ``tracker_id``
     is dense from ``0`` so ``exporter`` offsets it into that range).
     ``max_ball_speed_kmh`` is the ball limit applied.
-    ``stationary_ball_min_seconds`` is the recurrence threshold (0 when disabled).
+    ``stationary_ball_min_seconds`` is the minimum number of one-second intervals
+    with nearby ball observations (0 when disabled).
     ``retyped`` counts observations whose type was changed to their track's majority.
     """
 
@@ -333,7 +334,7 @@ def _omit_stationary_ball(
     minimum: int,
     clamp_tolerance_metres: float,
 ) -> None:
-    """Look for recurring locations across the clip, with a same-frame proximity veto."""
+    """Count intervals with nearby observations, with a same-frame proximity veto."""
     radius = 0.5
     protection_radius = 3.0
     balls: dict[_Slot, _Point] = {}

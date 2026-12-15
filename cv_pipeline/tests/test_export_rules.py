@@ -68,14 +68,19 @@ class ExportRulesTest(unittest.TestCase):
 
     def test_stationary_ball_with_people_far_away_is_omitted(self):
         distant = player(7, 30, 30)
-        frames = sequence(*([[ball(10), distant]] * 6))
-        baseline, _ = self.apply(frames, frame_rate=1)
-        filtered, report = self.apply(frames, frame_rate=1, stationary_ball_min_seconds=6)
-        self.assertEqual(6, report.count(STATIONARY_BALL))
+        frames = sequence(*([[ball(10), distant]] * (6 * FPS)))
+        baseline, baseline_report = self.apply(frames)
+        self.assertEqual((baseline, baseline_report), self.apply(
+            frames, stationary_ball_min_seconds=0
+        ))
+        self.assertTrue(all(ball(10) in frame.entities for frame in baseline))
+        filtered, report = self.apply(frames, stationary_ball_min_seconds=6)
+        self.assertEqual(6 * FPS, report.count(STATIONARY_BALL))
         self.assertEqual(
             [tuple(e for e in frame.entities if e.entity_type == "player") for frame in baseline],
             [frame.entities for frame in filtered],
         )
+        self.assertEqual([], self.validate(filtered).errors)
 
     def test_stationary_ball_at_restart_is_preserved(self):
         taker = EntityObservation(7, "player", None, 12, 30)
@@ -88,8 +93,40 @@ class ExportRulesTest(unittest.TestCase):
         self.assertEqual(0, report.count(STATIONARY_BALL))
         self.assertEqual(baseline, filtered)
 
+    def test_stationary_ball_at_restart_depends_on_taker_distance_known_limitation(self):
+        for distance, kept in ((5.0, 0), (2.5, 8 * FPS)):
+            with self.subTest(distance=distance):
+                frames = sequence(*([[ball(10), player(7, 10 + distance, 30)]] * (8 * FPS)))
+                filtered, report = self.apply(frames, stationary_ball_min_seconds=6)
+                self.assertEqual(kept, sum(ball(10) in frame.entities for frame in filtered))
+                self.assertEqual(8 * FPS - kept, report.count(STATIONARY_BALL))
+
+    def test_stationary_ball_without_detected_people_is_preserved(self):
+        frames = sequence(*([[ball(10)]] * (6 * FPS)))
+        self.assert_stationary_filter_preserves(frames)
+
+    def test_five_seconds_of_stationary_ball_do_not_reach_six_intervals(self):
+        frames = sequence(*([[ball(10), player(7, 30, 30)]] * (5 * FPS)))
+        self.assert_stationary_filter_preserves(frames)
+
+    def test_stationary_ball_positions_more_than_half_a_metre_apart_count_separately(self):
+        distant = player(7, 30, 30)
+        frames = sequence(
+            *([[ball(10), distant]] * (3 * FPS)),
+            *([[ball(10.6), distant]] * (3 * FPS)),
+        )
+        self.assert_stationary_filter_preserves(frames)
+
+    def assert_stationary_filter_preserves(self, frames):
+        baseline, _ = self.apply(frames)
+        filtered, report = self.apply(frames, stationary_ball_min_seconds=6)
+        self.assertEqual(0, report.count(STATIONARY_BALL))
+        self.assertEqual(baseline, filtered)
+
     def test_invalid_stationary_ball_thresholds(self):
-        for value in (-1, 1, True, 6.5, "6"):
+        invalid = (-1, 1, True, False, 6.0, 6.5, "6", None, float("nan"),
+                   float("inf"), float("-inf"), [6])
+        for value in invalid:
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 PipelineConfig.from_mapping({"export": {"stationary_ball_min_seconds": value}})
 

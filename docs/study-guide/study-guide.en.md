@@ -658,7 +658,7 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 - Calibration computes a transform from pixel points to known pitch points. For a player, the foot point (bottom center of the box) is converted, never the box center.
 - The exporter generates `frame_id` and `timestamp` itself and refuses to write a file that fails its own validator.
 - The Python side is stricter than the Java side, for example a speed between frames above 40 km/h for a player or referee, or above 100 km/h for the ball, is an error. The [open gaps](../tracking-json-v1.md#tracking-json-v1-contract) in the root README list the consequences.
-- The optional [stationary-ball export filter](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) checks whether the same position recurs over several seconds and preserves candidates near a detected person.
+- The [experimental stationary-ball filter](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) is off by default. When enabled, a nearly still ball can disappear while a restart taker waits more than 3 m away.
 - Conversion from team classes `0` and `1` to team IDs `1` and `2` is not automatic. It needs the explicit option `--team-ids-zero-based`. The project has no team classifier: the option only converts IDs produced by a classifier that you provide.
 
 **Exercise:** first run the exporter and validator tests, which need no installation. From the repository root:
