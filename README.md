@@ -31,6 +31,8 @@ The app starts its local analytics server and opens the sample match. Choose **A
 
 ## Pipeline
 
+**The app does not process video.** It imports the tracking JSON that the Python pipeline produces. To analyze your own match, run the pipeline on the video first (it needs Python and, in practice, a GPU), then import the resulting file with **Enviar partida**. The bundled sample match works without that step.
+
 1. **Calibrate the pitch.** Click pitch landmarks on keyframes and propagate the calibration as the camera moves.
 2. **Detect and track.** Run the Python pipeline to detect players, referees, and the ball, track detections across frames, and classify players by team.
 3. **Export and validate.** Project observations onto a 105 × 68 m pitch and export validated tracking JSON. [CV pipeline setup and commands](cv_pipeline/README.md) · [Tracking JSON v1 contract](docs/tracking-json-v1.md)
