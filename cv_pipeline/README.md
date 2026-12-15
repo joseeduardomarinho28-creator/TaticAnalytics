@@ -555,6 +555,19 @@ A base adotada ainda atribuiu o time errado no quadro 1000.
 
 A avaliação cobre um único clipe de 41,6 s. O gabarito foi anotado por uma pessoa.
 
+#### Métricas de identidade comparáveis (TA-151)
+
+`src/identity_metrics.py` calcula, a partir de um gabarito de identidades e de um
+`tracking.json`, HOTA (DetA e AssA em 19 limiares), IDF1 (IDP e IDR), IDSW,
+fragmentação, trocas de ID (`id_transfers`) e fusões falsas (`false_merge_ids`), com
+casamento por distância em metros. Usa só numpy e foi conferido contra o TrackEval.
+O formato do gabarito, o protocolo de marcação e a incerteza estão em
+`docs/identity-evaluation.md`. Ainda não há gabarito real: o módulo não muda o rastreamento.
+
+```
+python src/identity_metrics.py --gt gabarito.json --tracking tracking.json --output metricas.json --bootstrap 1000
+```
+
 ## Detecção da bola e sua intermitência (TA-56)
 
 **Decisão:** a bola vem de um modelo dedicado (`football-ball-detection-v2.pt`, o mesmo
