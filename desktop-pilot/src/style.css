@@ -40,7 +40,17 @@ button, select {
 }
 button, select { cursor: pointer; }
 button { display: inline-flex; align-items: center; gap: var(--space); }
-button:hover, button[aria-current] { background: #343b42; }
+button:hover { background: #343b42; }
+nav button[aria-current="page"] { position: relative; }
+nav button[aria-current="page"]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 0;
+  height: 3px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .toolbar {
   background: var(--toolbar);

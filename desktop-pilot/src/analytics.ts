@@ -13,6 +13,10 @@ export async function query<T>(view: 'players' | 'stats' | 'heatmap', player?: n
   return response.json() as Promise<T>
 }
 
+export async function loadPlayers() {
+  return (await query<Player[]>('players')).filter(player => player.type.toLowerCase() === 'player')
+}
+
 export function rankPlayers(players: RankedPlayer[], sort: 'distance' | 'speed') {
   return [...players].sort((a, b) => {
     const difference = sort === 'distance' ? b.totalDistance - a.totalDistance

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeft, ChartBar, Clock, Gauge, GridFour, IconContext, Pa
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { occupiedZones, query, rankPlayers } from './analytics'
+import { loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { copy } from './copy'
 import type { Language } from './copy'
@@ -162,10 +162,6 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
   </div>
 }
 
-async function loadPlayers() {
-  return (await query<Player[]>('players')).filter(player => player.type.toLowerCase() === 'player')
-}
-
 function TopNav({ language, setLanguage, ranking, navigate }: {
   language: Language; setLanguage: (language: Language) => void; ranking: boolean; navigate: (ranking: boolean) => void
 }) {
@@ -187,6 +183,10 @@ function Workspace({ language, setLanguage }: { language: Language; setLanguage:
   const { result, retry } = useQuery(loadPlayers)
   const [selected, select] = useState<number>()
   const [ranking, navigate] = useState(false)
+  const viewTitle = ranking ? t.ranking : t.profile
+  useEffect(() => {
+    document.title = `TaticAnalytics · ${viewTitle}`
+  }, [viewTitle])
   const players = result.status === 'ready' ? result.value : []
   const player = players.find(entry => entry.id === selected) ?? players[0]
   return <>
