@@ -18,7 +18,7 @@
 
 ## Research and reports
 
-- **CV literature reviews** — [Identity tracking (TA-143)](../cv_pipeline/docs/research/literature-id-tracking.md), [ball detection and tracking (TA-144)](../cv_pipeline/docs/research/literature-ball-detection.md), and [pass detection (TA-145)](../cv_pipeline/docs/research/literature-pass-detection.md).
+- **CV literature reviews** — [Identity tracking (TA-143)](../cv_pipeline/docs/research/literature-id-tracking.md), [ball detection and tracking (TA-144)](../cv_pipeline/docs/research/literature-ball-detection.md), [pass detection (TA-145)](../cv_pipeline/docs/research/literature-pass-detection.md), and [video data trust](research/video-data-trust-exploration.md).
 - **CV experiments and validation** — [Detector comparison (TA-54)](../cv_pipeline/docs/research/ta54/REPORT.md), [ground-flow calibration (TA-59)](../cv_pipeline/docs/research/ta59-ground-flow.md), [absence and occlusion (TA-60)](../cv_pipeline/docs/research/ta60-validation.md), [camera-motion validation (TA-109)](../cv_pipeline/docs/research/camera-motion-ta109.md), and [processing costs](../cv_pipeline/docs/research/custo-de-processamento.md). The [pipeline README](../cv_pipeline/README.md) also records experiments alongside their commands.
 - **Frontend and visualization explorations** — [Frontend alternatives (TA-142)](research/frontend-alternatives-ta142.md), [pitch replay (TA-150)](research/pitch-replay-exploration.md), and [SoccerMap (TA-167)](research/soccermap-exploration.md).
 
