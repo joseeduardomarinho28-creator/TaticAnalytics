@@ -141,7 +141,7 @@ Les écrans sont des fichiers FXML dans [`frontend/src/main/resources/fxml/`](..
 
 ### Structure du pipeline de vision par ordinateur
 
-Les fichiers sources sont dans [`cv_pipeline/src/`](../../cv_pipeline/src/). Le [README du pipeline de vision par ordinateur](../../cv_pipeline/README.md) est en portugais.
+Les fichiers sources sont dans [`cv_pipeline/src/`](../../cv_pipeline/src/). Le [README du pipeline de vision par ordinateur](../../cv_pipeline/README.md) explique comment le lancer.
 
 | Fichier | Rôle |
 | --- | --- |
@@ -628,7 +628,7 @@ Les deux fichiers Python ci-dessus testent l’exportateur et le validateur et n
 
 **Objectif :** voir comment un seul module Maven produit à la fois une application et une petite bibliothèque.
 
-**À lire :** la section [Núcleo como biblioteca (TA-86)](../../java_core/README.md#núcleo-como-biblioteca-ta-86) du README du noyau Java (en portugais), le bloc `maven-jar-plugin` de [`java_core/pom.xml`](../../java_core/pom.xml) et les deux exemples [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) et [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
+**À lire :** la section [Core as a library (TA-86)](../../java_core/README.md#core-as-a-library-ta-86) du README du noyau Java, le bloc `maven-jar-plugin` de [`java_core/pom.xml`](../../java_core/pom.xml) et les deux exemples [`VerifyCoreJar.java`](../../java_core/examples/core-consumer/VerifyCoreJar.java) et [`CoreConsumer.java`](../../java_core/examples/core-consumer/CoreConsumer.java).
 
 **À observer :**
 
@@ -651,14 +651,14 @@ java -cp java_core/target/java_core-1.0-SNAPSHOT-core.jar java_core/examples/cor
 
 **Objectif :** comprendre comment les pixels deviennent des mètres et comment le JSON est écrit, même si tu n’exécutes jamais de détecteur.
 
-**À lire :** les sections du [README du pipeline de vision par ordinateur](../../cv_pipeline/README.md) (en portugais) sur l’installation à partir de zéro, le calibrage du terrain de jeu, les tests, puis l’exportation et la validation du JSON. Lis ensuite [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) et [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
+**À lire :** les sections du [README du pipeline de vision par ordinateur](../../cv_pipeline/README.md) sur l’installation à partir de zéro, le calibrage du terrain de jeu, les tests, puis l’exportation et la validation du JSON. Lis ensuite [`calibration.py`](../../cv_pipeline/src/calibration.py), [`exporter.py`](../../cv_pipeline/src/exporter.py) et [`validate_output.py`](../../cv_pipeline/src/validate_output.py).
 
 **À observer :**
 
 - Le calibrage calcule une transformation des points en pixels vers des points connus du terrain de jeu. Pour un joueur, la transformation porte sur le point d’appui au sol (le milieu du bord inférieur de la boîte de détection), jamais sur le centre de la boîte.
 - L’exportateur génère lui-même `frame_id` et `timestamp` et refuse d’écrire un fichier qui échoue à sa propre validation.
 - La partie Python est plus stricte que la partie Java. Par exemple, une vitesse entre deux images supérieure à 40 km/h pour un joueur ou un arbitre, ou à 100 km/h pour le ballon, est une erreur. La section sur [les lacunes restantes](../reference/tracking-json-v1.md#tracking-json-v1-contract) du README racine en liste les conséquences.
-- Le [filtre expérimental des ballons immobiles](../../cv_pipeline/README.md#filtro-opcional-de-bola-parada-ta-141) est désactivé par défaut. Une fois activé, il peut supprimer le ballon presque immobile si la personne chargée de la remise en jeu attend à plus de 3 m.
+- Le [filtre expérimental des ballons immobiles](../../cv_pipeline/README.md#optional-stationary-ball-filter-ta-141) est désactivé par défaut. Une fois activé, il peut supprimer le ballon presque immobile si la personne chargée de la remise en jeu attend à plus de 3 m.
 - La conversion des classes d’équipe `0` et `1` en identifiants d’équipe `1` et `2` n’est pas automatique : elle nécessite l’option explicite `--team-ids-zero-based`. Le projet ne fournit aucun classificateur d’équipes : l’option convertit seulement les identifiants produits par un classificateur que tu fournis.
 
 **Exercice :** exécute d’abord les tests de l’exportateur et du validateur. Ils ne nécessitent aucune installation. Depuis la racine du dépôt :
@@ -708,7 +708,7 @@ Si `python3.12` n’existe pas, installe d’abord Python 3.12. Réactive l’en
 
 **Objectif :** voir comment un client de bureau communique avec l’API sans partager de code avec elle.
 
-**À lire :** le [README du frontend](../../frontend/README.md) (en portugais), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) avec [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java) et [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
+**À lire :** le [README du frontend](../../frontend/README.md), [`SceneManager`](../../frontend/src/main/java/com/taticanalytics/frontend/app/SceneManager.java), [`HomeController`](../../frontend/src/main/java/com/taticanalytics/frontend/controller/HomeController.java) avec [`home.fxml`](../../frontend/src/main/resources/fxml/home.fxml), [`AnalyticsApiClient`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiClient.java), [`AnalyticsApiConfig`](../../frontend/src/main/java/com/taticanalytics/frontend/client/AnalyticsApiConfig.java) et [`ApiTasks`](../../frontend/src/main/java/com/taticanalytics/frontend/concurrent/ApiTasks.java).
 
 **À observer :**
 

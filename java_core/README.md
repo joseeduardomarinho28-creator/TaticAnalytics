@@ -2,40 +2,44 @@
 
 [Project README](../README.md) · [Documentation index](../docs/README.md) · [Architecture](../docs/README.md#architecture) · [REST API](../docs/README.md#rest-api) · [Tracking JSON v1 contract](../docs/reference/tracking-json-v1.md)
 
-O módulo roda com JDK 17 e Maven. Na pasta `java_core`, execute os testes e inicie a API em loopback.
+The module runs with JDK 17 and Maven. In the `java_core` folder, run the tests and start the API in loopback.
 
 ```powershell
 mvn test
 mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081"
 ```
 
-Para executar apenas a integração HTTP, use `mvn "-Dtest=MatchUploadIntegrationTest" test`. O teste sobe o servidor em uma porta livre de loopback e cobre as consultas, os limites de multipart e os uploads concorrentes. Encerre a API iniciada manualmente com Ctrl+C.
+To perform only HTTP integration, use `mvn "-Dtest=MatchUploadIntegrationTest" test`. The test climbs the server into a loopback-free port and covers queries, multipart limits and concurrent uploads. Closes the API manually started with Ctrl+C.
 
-Na [imagem do aplicativo para Windows](../frontend/EMPACOTAMENTO-WINDOWS.md), o frontend inicia o JAR executável com o runtime incluído e restringe a API a `127.0.0.1:8080`. A imagem utiliza um canal de entrada padrão para vincular a duração do servidor ao processo do aplicativo. A execução manual do JAR ou via Maven usa o ciclo de vida habitual do Spring Boot.
+In [ Application image for Windows](../frontend/EMPACOTAMENTO-WINDOWS.md), the frontend starts the executable JAR with the runtime included and restricts API to `127.0.0.1:8080`. The image uses a standard input channel to link the server duration to the application process. Manual execution of JAR or via Maven uses the usual Spring Boot lifecycle.
 
-### Uso local e política CORS
+<a name="uso-local-e-política-cors"></a>
 
-Para desenvolvimento e apresentações locais, execute a API em loopback com `--server.address=127.0.0.1`, como no comando acima. Sem esse argumento, o Spring Boot escuta em todas as interfaces de rede. O JavaFX usa o cliente HTTP nativo e funciona sem configuração de CORS.
+### Local use and CORS policy
 
-Em um navegador, a política CORS controla o acesso de páginas de outra origem às rotas em `/api/v1/analytics/`. Por padrão, aceita `http://localhost:3000` e `http://127.0.0.1:3000` para ferramentas web de desenvolvimento, com `GET` para consultas e `POST` para upload multipart. O Spring responde ao preflight `OPTIONS` para esses métodos e aceita os cabeçalhos `Accept` e `Content-Type`, sem habilitar credenciais CORS.
+For local development and presentations, run API in loopback with `--server.address=127.0.0.1` as in the command above. Without this argument, Spring Boot listens to all network interfaces. JavaFX uses the native HTTP client and works without CORS configuration.
 
-Para usar outra origem no navegador, sobrescreva `taticanalytics.cors.allowed-origins` com uma lista separada por vírgulas. Use o esquema, o host e, quando não for padrão, a porta da página, sem caminho, barra final ou curingas; portas padrão explícitas (`:80` em `http` e `:443` em `https`) são normalizadas automaticamente para o formato enviado pelos navegadores. Um valor vazio desabilita permissões CORS para outras origens. A lista substitui os padrões e pode ser ajustada sem recompilar.
+In a browser, the CORS policy controls the access of pages from another source to routes in `/api/v1/analytics/`. By default, it accepts `http://localhost:3000` and `http://127.0.0.1:3000` for development web tools, with `GET` for queries and `POST` for multipart upload. Spring responds to the `OPTIONS` prelight for these methods and accepts the `Accept` and `Content-Type` headers without enabling CORS credentials.
+
+To use another source in the browser, overwrite `taticanalytics.cors.allowed-origins` with a comma-separated list. Use the schema, host and, when not default, the page port, no path, end bar or wildcards; explicit default ports (`:80` in `http` and `:443` in `https`) are automatically normalized to the format sent by browsers. An empty value disables CORS permissions to other sources. The list replaces the defaults and can be adjusted without recompiling.
 
 ```powershell
 mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=18081 --taticanalytics.cors.allowed-origins=http://localhost:5173,http://127.0.0.1:5173"
 ```
 
-Origens não listadas, métodos diferentes de `GET`/`POST` ou cabeçalhos fora de `Accept`/`Content-Type` no preflight recebem `403 Forbidden` sem `Access-Control-Allow-Origin`, antes mesmo do parsing multipart. Para origens permitidas, o filtro CORS em `/api/v1/analytics/*` preserva os cabeçalhos CORS também nas respostas `413` e `415` (sujeito ao encerramento antecipado de conexão pelo Tomcat em uploads muito acima de `max-swallow-size`).
+Unlisted origins, different methods of `GET` / `POST` or headers outside `Accept` / `Content-Type` in the prelight receive `403 Forbidden` without `Access-Control-Allow-Origin`, even before the multipart parsing. For permitted origins, the CORS filter in `/api/v1/analytics/*` preserves the CORS headers also in the `413` and `415` responses (subject to early closing of connection by Tomcat in uploads far above `max-swallow-size`).
 
-CORS atua sobre requisições com origem de navegador. O bind restringe quais interfaces recebem conexões, enquanto autenticação e autorização controlam quem pode usar a API. O endpoint de upload continua acessível sem autenticação a clientes HTTP que alcançam o backend, inclusive JavaFX e `curl`. Mantenha a API em loopback para uso local.
+CORS acts on browser-based requests. Bind restricts which interfaces receive connections, while authentication and authorization control who can use API. The upload endpoint remains accessible without authentication to HTTP customers that reach the backend, including JavaFX and `curl`. Keep API in loopback for local use.
 
-## Enviar e selecionar uma partida
+<a name="enviar-e-selecionar-uma-partida"></a>
 
-A API recebe o [JSON de rastreamento v1](../docs/README.md#tracking-json-v1-contract) no campo multipart `file`. O cliente pode trocar de partida sem reiniciar a API nem compartilhar um diretório com o produtor do arquivo. O servidor grava o arquivo multipart em disco temporário e o `JsonFrameParser` converte um quadro por vez em objetos de domínio. O `MatchStore` publica a partida após validar o documento inteiro e guarda os quadros para as consultas seguintes.
+## Upload and select a match
 
-O parser rejeita um segundo campo `frames` no objeto raiz, mesmo se os dois arrays forem válidos. Cada quadro é desserializado e validado antes de avançar para o próximo, e o diagnóstico registra o primeiro erro fatal detectado nessa ordem de leitura. Por exemplo, um timestamp ausente num quadro é reportado antes de uma propriedade inválida no quadro seguinte. A API mantém o mesmo `400 Bad Request` e registra o diagnóstico no servidor.
+API receives [JSON tracking v1](../docs/README.md#tracking-json-v1-contract) in the `file` multipart field. The client can switch from departure without restarting API or sharing a directory with the file producer. The server saves the multipart file to temporary disk and the `JsonFrameParser` converts one frame at a time to domain objects. `MatchStore` publishes the match after validating the entire document and saves the frames for the following queries.
 
-Em outro terminal PowerShell, ainda na pasta `java_core`, envie um arquivo no campo `file`. O exemplo usa uma partida sintética de dois frames.
+The parser rejects a second `frames` field in the root object, even if the two arrays are valid. Each frame is deserialized and validated before moving to the next one, and the diagnosis records the first fatal error detected in that reading order. For example, a timestamp missing in a frame is reported before an invalid property in the following table. API maintains the same `400 Bad Request` and records the diagnosis on the server.
+
+In another PowerShell terminal, still in the `java_core` folder, send a file in the `file` field. The example uses a synthetic two frame match.
 
 ```powershell
 $api = "http://127.0.0.1:18081/api/v1/analytics"
@@ -51,130 +55,134 @@ curl.exe "$api/player/81/heatmap?matchId=$matchId&rows=1&cols=1"
 curl.exe "$api/ball-in-play?matchId=$matchId"
 ```
 
-`POST /api/v1/analytics/matches` responde `201 Created` com um objeto `{"matchId":"<UUID>"}`. As seis consultas aceitam `matchId` como parâmetro opcional. Ao omitir o parâmetro, a consulta usa a amostra incluída no módulo. Na partida sintética, o jogador 81 percorre 1,5 m, mantém a posse por 0,5 s e `/ball-in-play` retorna `{"ballInPlaySeconds":0.5}`.
+`POST /api/v1/analytics/matches` answers `201 Created` with an object `{"matchId":"<UUID>"}`. The six queries accept `matchId` as an optional parameter. By omitting the parameter, the query uses the sample included in the module. In the synthetic match, the player 81 runs 1.5 m, retains possession for 0.5 s and `/ball-in-play` returns `{"ballInPlaySeconds":0.5}`.
 
-| HTTP | Quando ocorre |
+| HTTP | When it occurs |
 | --- | --- |
-| `400 Bad Request` | O arquivo contém JSON inválido ou falha na validação do parser (com resposta amigável ao cliente e diagnóstico sanitizado registrado em `WARN` no servidor), ou falta o campo multipart `file`. |
-| `404 Not Found` | O `matchId` é vazio, desconhecido ou corresponde a uma partida já removida. |
-| `413 Payload Too Large` | O arquivo ou a requisição excede o limite configurado. |
-| `415 Unsupported Media Type` | O tipo de conteúdo do envio difere de `multipart/form-data`. |
-| `500 Internal Server Error` | Ocorre falha interna de I/O ao ler o upload ou outro erro inesperado no servidor (registrado em `ERROR`). |
+| `400 Bad Request` | The file contains invalid JSON or parser validation fails (with client-friendly response and sanitized diagnosis registered in `WARN` on the server), or the multipart field `file` is missing. |
+| `404 Not Found` | `matchId` is empty, unknown or matches a game already removed. |
+| `413 Payload Too Large` | The file or request exceeds the set limit. |
+| `415 Unsupported Media Type` | The type of upload content differs from `multipart/form-data`. |
+| `500 Internal Server Error` | Internal I/O failure occurs when reading the upload or other unexpected error on the server (registered in `ERROR`). |
 
-O limite padrão é de **640 MiB por arquivo** e **641 MiB por requisição multipart**. Para ajustar esses limites, configure `spring.servlet.multipart.max-file-size` e `spring.servlet.multipart.max-request-size` (por exemplo, `640MB` e `641MB` nas propriedades do Spring Boot). Reserve espaço para os cabeçalhos e demais campos no limite da requisição. Com `spring.servlet.multipart.file-size-threshold=0B`, o servidor grava as partes em disco durante a recepção do multipart, antes de o `MatchStore` iniciar a leitura do JSON.
+The default limit is **640 MiB per file** and **641 MiB by multipart request**. To adjust these limits, configure `spring.servlet.multipart.max-file-size` and `spring.servlet.multipart.max-request-size` (e.g. `640MB` and `641MB` in Spring Boot properties). Reserve space for headers and other fields at the request limit. With `spring.servlet.multipart.file-size-threshold=0B`, the server saves disk parts during multipart reception before `MatchStore` starts reading JSON.
 
-O `MatchStore` processa um JSON por vez, mas o servidor pode receber vários uploads multipart ao mesmo tempo. Dimensione o diretório temporário (`spring.servlet.multipart.location`) para os arquivos em recepção e os que aguardam processamento. Seis uploads da partida sintética de 486,84 MiB ocupam cerca de 2,85 GiB só em arquivos. Reserve cerca de 3,1 GiB para esse cenário com folga, ou mais de 3,75 GiB para seis arquivos no limite de 640 MiB.
+`MatchStore` processes a JSON at a time, but the server can receive multiple multipart uploads at the same time. Size the temporary directory (`spring.servlet.multipart.location`) for the files on reception and those awaiting processing. Six uploads of the synthetic 486.84 MiB match about 2.85 GiB only in files. Book about 3.1 GiB for this free scenario, or more than 3.75 GiB for six files within the 640 MiB limit.
 
-A API mantém as quatro partidas enviadas mais recentemente por instância, além da amostra. Ao atingir a capacidade, o próximo upload válido remove a partida registrada há mais tempo. Durante a leitura de um novo arquivo, os quadros em construção coexistem com as partidas já publicadas. Consultas em andamento também podem manter uma referência a uma partida removida. Um upload rejeitado preserva as partidas já registradas. Os IDs de uploads duram até a remoção da partida ou a reinicialização da instância.
+API maintains the four games sent more recently by instance, in addition to the sample. Upon reaching capacity, the next valid upload removes the game registered longer. During the reading of a new file, the frames under construction coexist with the previously published matches. Ongoing queries can also maintain a reference to a deleted match. A rejected upload preserves the already registered matches. Upload IDs last until the match is removed or the instance is restarted.
 
-Para manter quatro partidas de 90 minutos com perfil semelhante ao do teste abaixo, configure pelo menos **1,5 GiB de heap** (`-Xmx1536m`). Use **2 GiB** (`-Xmx2g`) para ter folga durante novos uploads e consultas. Os limites multipart restringem bytes recebidos e o `MatchStore` limita a quantidade de partidas, sem um teto de heap para os objetos em construção ou mantidos por consultas. Arquivos com mais quadros ou entidades podem exigir mais heap. A opção `-XX:+ExitOnOutOfMemoryError` encerra a JVM se a memória se esgotar. Ao reiniciar, a API começa sem os uploads anteriores.
+To maintain four 90 minutes matches with a similar profile to the test below, set at least **1.5 GiB from heap** (`-Xmx1536m`). Use **2 GiB** (`-Xmx2g`) to take off during new uploads and queries. Multipart limits restrict incoming bytes and `MatchStore` limits the number of matches, without a heap ceiling for objects under construction or held by query. Files with more frames or entities may require more heap. The `-XX:+ExitOnOutOfMemoryError` option closes the JVM if memory runs out. When restarts, API starts without previous uploads.
 
-O cliente JavaFX aceita arquivos `.json` de até 640 MiB. Seu progresso conta os bytes do arquivo entregues ao cliente HTTP, e o prazo do upload, que inclui o envio e a resposta do servidor, é o prazo base de 60 s mais 1 s por MiB inteiro do arquivo.
+The JavaFX client accepts `.json` files up to 640 MiB. Your progress counts the bytes of the file delivered to the HTTP client, and the upload deadline, which includes the sending and response of the server, is the base time of 60 s plus 1 s by entire MiB file.
 
-### Estatísticas por jogador
+<a name="estatísticas-por-jogador"></a>
 
-`GET /api/v1/analytics/player/{id}/stats` retorna `totalDistance` em metros,
-`maxSpeed` em m/s e `maxSpeedKmh` em km/h.
+### Statistics per player
 
-A distância é aproximada. Antes de somar os passos, cada posição vira a média
-das posições até 0,1 s antes e depois dela (7 quadros a 30 fps). A janela não
-atravessa lacunas de `frame_id` nem paradas e encolhe nas bordas de cada trecho.
-Velocidade, posse e mapa de calor usam as posições observadas.
+`GET /api/v1/analytics/player/{id}/stats` returns `totalDistance` in meters, `maxSpeed` in m/s and `maxSpeedKmh` in km/h.
 
-A velocidade máxima sustentada é o
-maior valor de deslocamento em linha reta dividido pelo tempo entre os
-timestamps. Para cada quadro inicial, a primeira observação que alcança 0,5 s
-encerra a janela. A tolerância de 1 ms compensa o arredondamento dos timestamps
-do tracking. Todos os quadros da janela precisam ter IDs consecutivos, estar
-`IN_PLAY` e conter o mesmo jogador.
+The distance is approximate. Before adding the steps, each position turns the average of the positions to 0.1 s before and after it (7 frames to 30 fps). The window does not cross `frame_id` gaps or stops and shrinks at the edges of each stretch. Speed, possession and heat map use the observed positions.
 
-Quando não existe uma janela completa, os dois campos de velocidade vêm como
-`null` e a distância continua disponível. Uma janela completa com deslocamento
-zero pode resultar em velocidade `0`. O CSV deixa a célula `maxSpeed` vazia
-quando a medida é indisponível, e o console exibe `unavailable`.
+The maximum sustained speed is the highest straight-line offset value divided by the time between the timestamps. For each initial frame, the first observation that reaches 0.5 s closes the window. The 1 ms tolerance compensates for the rounding of the tracking timestamps. All frames in the window need to have consecutive IDs, be `IN_PLAY` and contain the same player.
 
-### Limites de upload e clientes HTTP/1.1 (Java 17)
+When there is no full window, the two speed fields come as `null` and the distance remains available. A full window with zero offset can result in `0` speed. CSV leaves the `maxSpeed` cell empty when the measurement is unavailable, and the console displays `unavailable`.
 
-Quando a requisição usa `Transfer-Encoding: chunked`, o tamanho total é desconhecido de início. O servidor só detecta o excesso durante a leitura, ao ultrapassar o limite do arquivo ou da requisição. Até esse ponto, o upload pode consumir banda e ocupar espaço temporário próximo ao limite.
+<a name="limites-de-upload-e-clientes-http11-java-17"></a>
 
-O servidor mantém os limites de multipart e o descarte limitado padrão do Tomcat (`max-swallow-size`) para não drenar corpos ilimitados após rejeitar um upload grande. Por isso, ao rejeitar um arquivo muito acima do limite em HTTP/1.1, o servidor pode encerrar a conexão logo após enviar `413 Payload Too Large`. Em testes locais em loopback, `curl.exe` e `http.client` (Python) leem `413` de forma consistente, mas o `java.net.http.HttpClient` do JDK 17 pode receber `IOException` (com ou sem `expectContinue(true)`) antes de ler o status `413`.
+### Upload limits and HTTP/1.1 clients (Java 17)
 
-Clientes HTTP — especialmente clientes Java 17 — devem:
+When the request uses `Transfer-Encoding: chunked`, the total size is unknown at first. The server only detects the excess during reading, when exceeding the limit of the file or request. To this point, upload can consume band and occupy temporary space near the limit.
 
-1. **Validar o tamanho do arquivo antes do envio**, rejeitando localmente arquivos acima do limite configurado no servidor com mensagem clara ao usuário.
-2. **Tratar `IOException` durante o upload** considerando que um encerramento antecipado da conexão pode representar rejeição por tamanho no servidor, evitando depender exclusivamente de receber o status `413` ou usar `expectContinue(true)` como contorno.
+The server maintains the multipart limits and the limited disposal standard of the Tomcat (`max-swallow-size`) to not drain unlimited bodies after rejecting a large upload. Therefore, by rejecting a file far above the limit in HTTP/1.1, the server can close the connection immediately after sending `413 Payload Too Large`. In local loopback, `curl.exe` and `http.client` (Python) consistently read `413`, but `java.net.http.HttpClient` of JDK 17 can receive `IOException` (with or without `expectContinue(true)`) before reading `413` status.
 
-### Partida de 90 minutos (TA-126)
+HTTP clients, especially Java 17 clients, should follow these steps.
 
-O teste local usou 162.000 quadros a 30 fps, 22 jogadores e uma bola por quadro. Onze trilhas da equipe 2 foram substituídas a cada minuto, exercitando IDs densos até 1001 no intervalo da TA-125. O validador do pipeline aprovou o arquivo v1 sem erros ou avisos. O JSON indentado ocupou 486,84 MiB (510.492.334 bytes).
+1. **Validate the file size before sending**, locally rejecting files above the limit set on the server with clear message to the user.
+2. **Treat `IOException` while uploading** considering that an early termination of the connection may represent server size rejection, avoiding relying solely on receiving `413` status or using `expectContinue(true)` as an outline.
 
-| Operação | Tempo anterior | Pico anterior | Tempo com leitura em fluxo | Pico com leitura em fluxo |
+<a name="partida-de-90-minutos-ta-126"></a>
+
+### 90-minute match (TA-126)
+
+The local test used 162,000 frames to 30 fps, 22 players and one ball per frame. Eleven tracks of the 2 team were replaced every minute, exercising dense IDs up to 1001 in the TA-125 range. The pipeline validator approved the v1 file without errors or warnings. The indent JSON occupied 486.84 MiB (510,492,334 bytes).
+
+| Operation | Previous time | Previous peak | Streaming read time | Streaming read peak |
 | --- | ---: | ---: | ---: | ---: |
-| Leitura, validação e registro | 9,34 s | 776 MiB | 8,28 s | 279 MiB |
-| Posse por jogador | 0,250 s | 207 MiB | 0,243 s | 208 MiB |
-| Distância do jogador 1 | 0,106 s | 195 MiB | 0,103 s | 195 MiB |
-| Mapa de calor do jogador 1 | 0,103 s | 195 MiB | 0,107 s | 195 MiB |
+| Reading, validation and registration | 9.34 s | 776 MiB | 8.28 s | 279 MiB |
+| Possession per player | 0.250 s | 207 MiB | 0.243 s | 208 MiB |
+| Distance of player 1 | 0.106 s | 195 MiB | 0.103 s | 195 MiB |
+| 1 Player Heat Map | 0.103 s | 195 MiB | 0.107 s | 195 MiB |
 
-Essas medições usaram `MatchStore.register` e `AnalyticsService` diretamente, sem transferência HTTP, com JDK 17.0.20.1 no Windows, G1, `-Xms128m -Xmx2g` e inferência de paradas desativada. Cada versão foi medida em uma JVM nova. O pico absoluto de heap foi amostrado com `Runtime.totalMemory() - Runtime.freeMemory()` em intervalos de 1 ms. Com a partida carregada, o heap usado após GC foi de cerca de 186 MiB nas duas versões. Posse e mapa de calor totalizaram 5.399,967 s e a distância foi de 1.619,99 m nas duas versões.
+These measurements used `MatchStore.register` and `AnalyticsService` directly, without HTTP transfer, with JDK 17.0.20.1 on Windows, G1, `-Xms128m -Xmx2g` and stoppage inference disabled. Each version was measured in a new JVM. The absolute peak of heap was sampled with `Runtime.totalMemory() - Runtime.freeMemory()` at 1 ms intervals. With the loaded start, the heap used after GC was about 186 MiB in both versions. Possession and the heatmap totaled 5,399.967 s and the distance was 1,619.99 m in both versions.
 
-Em loopback, com os limites multipart padrão e `-Xmx2g`, cinco uploads sequenciais desse arquivo retornaram `201` em 17,81 a 19,56 s cada, incluindo a transferência e o registro. O primeiro ID retornou `404` após o quinto upload. As quatro partidas restantes devolveram os mesmos resultados nas consultas HTTP, com 737 MiB de heap em uso após GC no processo do servidor.
+In loopback, with the default multipart limits and `-Xmx2g`, five sequential uploads of this file returned `201` in 17.81 to 19.56 s each, including the transfer and registration. The first ID returned `404` after the fifth upload. The remaining four matches returned the same results in the HTTP queries, with 737 MiB of heap in use after GC in the server process.
 
-- **Limite maior e leitura em fluxo.** Mantém o JSON v1 e o multipart existente. Evita manter os DTOs de todos os quadros simultaneamente e comporta a partida sintética com folga no limite de 640 MiB.
-- **Gzip.** O arquivo sintético caiu para 13,69 MiB com gzip nível 6. O ganho varia conforme os dados e se limita ao armazenamento e à transferência. Aceitar gzip na API também exigiria um limite de bytes após descompactar, além do limite multipart, e suporte ao formato no cliente. A API atual recebe JSON simples.
-- **JSON menos verboso.** Remover espaços e quebras de linha preserva o v1 e reduziu este arquivo para 203,34 MiB. O arquivo ainda excede o limite original de 20 MiB. Remover campos ou representar os quadros de outra forma exigiria revisar o contrato com o produtor e os consumidores.
+- **Larger limit and flow reading.** Keeps the JSON v1 and the existing multipart. Avoids maintaining the DTOs of all frames simultaneously and holds the synthetic departure with clearance at the 640 MiB limit.
+- **Gzip.** Synthetic file dropped to 13.69 MiB with Gzip level 6. Gain varies according to data and is limited to storage and transfer. Accepting gzip on API would also require a limit of bytes after decompressing, in addition to the multipart limit, and support for format in the client. The current API receives simple JSON.
+- **Compact JSON.** Removing spaces and line breaks preserves v1 and reduced this file to 203.34 MiB. The file still exceeds the original limit of 20 MiB. Removing fields or representing frames otherwise would require reviewing the contract with the producer and consumers.
 
-O limite em bytes controla o tamanho do upload. O heap necessário varia com a densidade de quadros e de entidades. Se a retenção dos quadros se tornar um problema em máquinas com menos memória ou em instâncias com mais partidas, a alternativa é armazenar os quadros em disco em blocos e calcular as consultas sob demanda, preservando o estado entre blocos para posse e distância.
+The limit in bytes controls the size of the upload. The required heap varies with the density of frames and entities. If the retention of the frames becomes a problem in machines with less memory or in instances with more departures, the alternative is to store the disk frames in blocks and calculate the queries on demand, preserving the state between blocks for possession and distance.
 
-### Confirmação de posse (TA-127)
+<a name="confirmação-de-posse-ta-127"></a>
 
-Para evitar que desvios e passes rasantes contem como troca de posse, `PossessionStrategy` exige que um jogador (ou time, na posse por time) acumule um tempo mínimo com a bola dentro do raio de controle (`MatchConstants.POSSESSION_CONFIRMATION_SECONDS`, padrão provisório de `0.3` s, a ser calibrado com o clipe real).
+### Possession confirmation (TA-127)
 
-- **Parâmetro configurável:** tanto `/possession/players` quanto `/possession/teams` aceitam o parâmetro opcional `confirmationSeconds` (número finito `>= 0`; valores negativos ou não finitos retornam `400 Bad Request`). Em Java, `AnalyticsService` oferece sobrecargas com `confirmationSeconds` e `MetricParams.forPossession(radiusMeters, confirmationSeconds)`. O valor `0` reproduz exatamente a troca imediata por quadro.
-- **Tempo durante a confirmação:** enquanto um candidato acumula tempo consecutivo (`frameId - previousFrameId == 1`, `Δt > 0`, `IN_PLAY`), o intervalo fica retido em buffer (nem o possuidor anterior nem o candidato não confirmado recebem esse tempo). Se o candidato atingir `confirmationSeconds`, a posse muda, o tempo retido é creditado ao novo possuidor e o evento é emitido na linha do tempo no quadro da confirmação. Se não atingir, o tempo pendente é descartado sem inventar posse.
-- **Posse por time:** a contagem usa o `teamId`, então um passe direto entre colegas do mesmo time não reinicia a contagem pendente nem interrompe uma posse confirmada do time.
-- **Bola ausente.** Em jogo, o candidato e a posse confirmada são preservados por até `MatchConstants.POSSESSION_MISSING_BALL_TOLERANCE_SECONDS` (0,2 s) desde a última detecção, inclusive no quadro em que a bola reaparece. Intervalos que começam ou terminam sem bola ficam fora dos totais e da confirmação. O primeiro quadro acima da tolerância limpa o estado. Definir a constante como `0` restaura a limpeza na primeira ausência. Com `confirmationSeconds = 0`, vale a limpeza imediata da lógica original.
-- **Bola solta.** Se a bola estiver visível e nenhum jogador estiver no raio, a posse e o candidato são limpos imediatamente. O intervalo válido até esse quadro é creditado ao possuidor confirmado se não havia candidato pendente.
-- **Jogo parado e descontinuidades.** Com a confirmação ativada, o estado é limpo e o intervalo é descartado quando o jogo sai de `IN_PLAY`, há lacuna de `frameId` ou o delta do timestamp é negativo ou não finito. Um timestamp repetido preserva a continuidade e acrescenta zero segundos. Com `confirmationSeconds = 0`, um jogador no raio pode assumir a posse imediatamente no primeiro quadro após uma lacuna.
-- **Observação por time.** Quem usa `PossessionStrategy.perTeam().addObserver(...)` recebe eventos com IDs de jogadores. Uma vez confirmado o time, a troca entre colegas é reportada imediatamente. A confirmação individual do recebedor é aplicada no modo por jogador.
-- **Efeito na amostra incluída (`tracking_sample.json`):** na amostra de 30 quadros (0,967 s totais), o jogador 1 fica no raio por 0,434 s (quadros 1–14, antes da bola solta no quadro 15) e o jogador 5 por 0,467 s (quadros 16–30). Com o padrão de `0.3` s, ambos confirmam (jogador 1 no quadro 10 / `0.333` s, perda no quadro 15 / `0.500` s, jogador 5 no quadro 25 / `0.833` s), mantendo os totais de `0.467` s para cada jogador e cada time; `?confirmationSeconds=0` reproduz a linha do tempo imediata (quadros 1, 15 e 16).
+To avoid counting deflections and low passes as changes in possession, `PossessionStrategy` requires a player (or team, in possession per team) to accumulate a minimum time with the ball within the control radius (`MatchConstants.POSSESSION_CONFIRMATION_SECONDS`, provisional standard of `0.3` s, to be calibrated with the real clip).
 
-### Inferência de paradas (TA-84)
+- **Configurable parameter:** both `/possession/players` and `/possession/teams` accept the optional parameter `confirmationSeconds` (finite number `>= 0`; negative or non-finite values return `400 Bad Request`). In Java, `AnalyticsService` offers overloads with `confirmationSeconds` and `MetricParams.forPossession(radiusMeters, confirmationSeconds)`. The value `0` reproduces exactly the immediate exchange per frame.
+- **Time during confirmation:** while a candidate accumulates consecutive time (`frameId - previousFrameId == 1`, `Δt > 0`, `IN_PLAY`), the interval is held in buffer (nor the previous owner nor the unconfirmed candidate gets that time). If the candidate reaches `confirmationSeconds`, the possession changes, the retained time is credited to the new owner and the event is issued in the timeline in the confirmation frame. If it does not reach, the pending time is discarded without inventing ownership.
+- **Possession per team:** count uses `teamId`, so a direct pass between colleagues on the same team does not restart the pending countdown or interrupt a confirmed team possession.
+- **Absent ball.** In play, the candidate and the confirmed possession are preserved by up to `MatchConstants.POSSESSION_MISSING_BALL_TOLERANCE_SECONDS` (0.2 s) since the last detection, including in the frame where the ball reappears. Breaks starting or ending without ball stay out of totals and confirmation. The first frame above tolerance clears the state. Set the constant as `0` restores cleaning in the first absence. With `confirmationSeconds = 0`, it is worth the immediate cleaning of the original logic.
+- **Loose Ball.** If the ball is visible and no player is in the radius, possession and candidate are cleaned immediately. The valid range until this frame is credited to the owner confirmed if there was no pending candidate.
+- **Game stopped and discontinuities.** With confirmation enabled, the state is clean and the interval is discarded when the game leaves `IN_PLAY`, there is a `frameId` gap or the timestamp delta is negative or not finite. A repeated timestamp preserves continuity and adds zero seconds. With `confirmationSeconds = 0`, a player in the radius can take possession immediately in the first frame after a gap.
+- **Note per time.** Those who use `PossessionStrategy.perTeam().addObserver(...)` receive events with Player IDs. Once the team has been confirmed, exchange between colleagues is reported immediately. Individual confirmation of the recipient is applied in player mode.
+- **Effect on the bundled sample (`tracking_sample.json`):** Over 30 frames (0.967 s total), player 1 stays within the possession radius for 0.434 s (frames 1–14, before losing the ball in frame 15), and player 5 does so for 0.467 s (frames 16–30). With the default `0.3` s confirmation window, both confirm possession (player 1 at frame 10 / `0.333` s, loss at frame 15 / `0.500` s, and player 5 at frame 25 / `0.833` s). Each player and each team retains `0.467` s in total. `?confirmationSeconds=0` reproduces the immediate timeline transitions at frames 1, 15, and 16.
 
-A inferência fica desligada por padrão. Para ativá-la na API, acrescente `--taticanalytics.game-status.inference-enabled=true` aos argumentos do Spring Boot. No console, use o mesmo nome como propriedade do JVM. Em código Java com acesso ao parser, use `new JsonFrameParser(true)`.
+<a name="inferência-de-paradas-ta-84"></a>
+
+### Stoppage inference (TA-84)
+
+The inference is disabled by default. To activate it in API, add `--taticanalytics.game-status.inference-enabled=true` to Spring Boot arguments. In the console, use the same name as JVM property. In Java code with parser access, use `new JsonFrameParser(true)`.
 
 ```powershell
 mvn compile exec:java "-Dexec.mainClass=com.taticanalytics.Main" "-Dtaticanalytics.game-status.inference-enabled=true"
 ```
 
-`ballInPlaySeconds` soma apenas intervalos positivos e finitos entre frames consecutivos em jogo. As transições de entrada e saída de uma parada também ficam fora da soma. A heurística pode marcar paradas falsas com uma detecção estática ou perder paradas com detecções intermitentes. O JSON v1 não recebe marcações de intervalo entre tempos (`HALF_TIME`) pela API. [Regras e limitações da inferência](../docs/README.md#game-status-inference-ta-84)
+`ballInPlaySeconds` adds only positive and finite intervals between consecutive frames in play. The input and output transitions of a stop are also out of the sum. Heuristics can mark false stops with static detection or lose stops with intermittent detections. JSON v1 does not receive interval markings between times (`HALF_TIME`) by API. [ Rules and limitations of inference](../docs/README.md#game-status-inference-ta-84)
 
-## Núcleo como biblioteca (TA-86)
+<a name="núcleo-como-biblioteca-ta-86"></a>
 
-`mvn package` gera, além da API, um JAR comum (`plain JAR`) só com o núcleo de análise.
+## Core as a library (TA-86)
 
-| Artefato em `target/` | Conteúdo |
+`mvn package` generates, in addition to API, a common JAR (`plain JAR`) with only the core of analysis.
+
+| `target/` artifact | Content |
 | --- | --- |
-| `java_core-1.0-SNAPSHOT.jar` | API executável do Spring Boot (`java -jar`), o artefato principal, como antes. |
-| `java_core-1.0-SNAPSHOT-core.jar` | Somente os `.class` de `model.*`, `AnalyticsService` (e suas classes internas), `service.event.*`, `service.strategy.*` e `util.MatchConstants`, além dos metadados padrão do Maven em `META-INF/`. |
+| `java_core-1.0-SNAPSHOT.jar` | API Executable Spring Boot (`java -jar`), the main artifact, as before. |
+| `java_core-1.0-SNAPSHOT-core.jar` | Only `.class` of `model.*`, `AnalyticsService` (and its internal classes), `service.event.*`, `service.strategy.*` and `util.MatchConstants`, in addition to the Maven standard metadata in `META-INF/`. |
 
-Ficam fora do JAR do núcleo `Application`, `Main`, o controller, a configuração web, o tratamento de exceções, `MatchStore`, a leitura e exportação de arquivos (`io.*`), `validation.*`, `util.LogSanitizer`, os recursos de aplicação (`application.properties`, `tracking_sample.json`) e o empacotamento do Spring Boot (`BOOT-INF/`, dependências aninhadas, `Start-Class` e `Main-Class`). Quem consome a biblioteca monta a própria lista de `FrameData`; as validações que o parser aplica na leitura não são executadas.
+They are outside the JAR core `Application`, `Main`, the controller, the web configuration, the treatment of exceptions, `MatchStore`, the reading and export of files (`io.*`), `validation.*`, `util.LogSanitizer`, the application resources (`application.properties`, `tracking_sample.json`) and the packaging of Spring Boot (`BOOT-INF/`, nested dependencies, `Start-Class` and `Main-Class`). Whoever consumes the library mounts the very list of `FrameData`; the validations that the parser applies in reading are not executed.
 
-A inferência de paradas fica fora do JAR do núcleo. Os frames começam em `IN_PLAY`, e as métricas respeitam a marcação explícita via `FrameData.setGameStatus` antes do congelamento.
+The stop inference is outside the JAR of the core. Frames start at `IN_PLAY`, and metrics respect explicit marking via `FrameData.setGameStatus` before freezing.
 
-### Decisão
+<a name="decisão"></a>
 
-Fazer o corte com uma execução extra do `maven-jar-plugin`, no mesmo módulo. O ganho prático hoje é pequeno, porque o frontend consome a API por HTTP. O ganho é acadêmico: o artefato demonstra que o motor de análise roda sem a API, e a verificação no CI prova a fronteira do JAR (classes incluídas, exclusão de API/Spring Boot/recursos e dependências externas via `jdeps`) além de executar o consumidor independente. O custo é um bloco no `pom.xml`, dois arquivos de exemplo/verificação fora de `src/`, um passo no CI e um JAR de cerca de 28 KB no `mvn package`. O `mvn test` não muda.
+### Decision
 
-A separação em módulos Maven foi descartada por enquanto, pois exigiria um POM pai e mudanças nos caminhos e no CI. Consequências de manter um módulo:
+The build attaches the artifact using an extra execution of `maven-jar-plugin` in the same module. Practical gain today is small, because the frontend consumes API by HTTP. Gain is academic: the artifact demonstrates that the analysis engine runs without API, and verification in CI proves the JAR border (classes included, API/Spring exclusion Boot/recursos and external dependencies via `jdeps`) in addition to running the independent consumer. Cost is one block in `pom.xml`, two exemplo/verifica files outside `src/`, one step in CI and a JAR of about 28 KB in `mvn package`. `mvn test` does not change.
 
-- O compilador não impõe a fronteira. Uma nova dependência do núcleo fora da lista de `includes` do `pom.xml` precisa ser adicionada ali (e a verificação `VerifyCoreJar.java` no CI falha se o bytecode do núcleo referenciar uma classe fora da fronteira).
-- Os dois JARs compartilham o mesmo POM, então as coordenadas Maven do núcleo trazem as dependências da API, a menos que o consumidor as exclua.
+The separation into Maven modules was discarded for the time being, as it would require a parent POM and changes in paths and CI. Consequences of maintaining a module:
 
-Revisar a decisão quando houver um segundo consumidor real da biblioteca.
+- The compiler does not impose the border. A new core dependency outside the `includes` list of the `pom.xml` needs to be added there (and the `VerifyCoreJar.java` check on the CI fails if the core bytecode references a class outside the border).
+- The two JARs share the same POM, so the Maven coordinates of the core bring the dependencies of the API, unless the consumer excludes them.
 
-### Gerar e testar
+Review the decision when there is a second real library consumer.
 
-Na pasta `java_core`:
+<a name="gerar-e-testar"></a>
+
+### Build and test
+
+Run the following command from `java_core`.
 
 ```powershell
 mvn clean package
@@ -182,13 +190,15 @@ java examples/core-consumer/VerifyCoreJar.java target/java_core-1.0-SNAPSHOT-cor
 java -cp target/java_core-1.0-SNAPSHOT-core.jar examples/core-consumer/CoreConsumer.java
 ```
 
-O [verificador de fronteira](examples/core-consumer/VerifyCoreJar.java) confere o inventário de entradas do JAR `core`, valida com `jdeps` que o bytecode depende apenas de `java.base`, classes do próprio núcleo e das anotações opcionais documentadas, e garante que o JAR principal mantém `Start-Class: com.taticanalytics.Application`, `JarLauncher`, recursos da API e classes do núcleo idênticas.
+The [ border checker](examples/core-consumer/VerifyCoreJar.java) provides the inventory of JAR `core` entries, validates with `jdeps` that bytecode depends only on `java.base`, core itself classes and documented optional annotations, and ensures that the main JAR maintains `Start-Class: com.taticanalytics.Application`, `JarLauncher`, API resources and identical core classes.
 
-O [exemplo consumidor](examples/core-consumer/CoreConsumer.java) chama o `AnalyticsService` com uma lista de `FrameData` montada em código e termina com `Core JAR consumer: OK`. Ele roda só com o JAR do núcleo no classpath, tanto via execução direta (`java -cp ... CoreConsumer.java`) quanto compilado com `javac -cp target/java_core-1.0-SNAPSHOT-core.jar ...`. O `javac` pode avisar `unknown enum constant Include.ALWAYS`, porque `TrackedEntitySummary` tem anotações do Jackson; adicione `jackson-annotations` ao classpath para remover o aviso. Para serializar esse record com os nomes `team_id` e `frame_count`, adicione `jackson-databind`. A anotação `@Service` é ignorada pela JVM sem Spring; em um consumidor com Spring, registre `AnalyticsService` explicitamente no próprio contexto.
+The [consumer example](examples/core-consumer/CoreConsumer.java) calls `AnalyticsService` with a list of `FrameData` objects constructed in code and prints `Core JAR consumer: OK`. It runs with only the core JAR on the classpath, either directly (`java -cp ... CoreConsumer.java`) or compiled (`javac -cp target/java_core-1.0-SNAPSHOT-core.jar ...`). Because `TrackedEntitySummary` uses Jackson annotations, `javac` may report `unknown enum constant Include.ALWAYS`. Add `jackson-annotations` to the classpath to suppress the warning and `jackson-databind` to serialize the record with the names `team_id` and `frame_count`. Without Spring, the JVM ignores `@Service`. In a Spring consumer, explicitly register `AnalyticsService` in the application context.
 
-### Consumir pelo Maven
+<a name="consumir-pelo-maven"></a>
 
-Instale os artefatos no repositório local com `mvn install` e declare o classificador `core` no projeto consumidor. O bloco `<exclusions>` remove as dependências transitivas da API (`spring-boot-starter-web`, Spring MVC, Tomcat), mas o Maven ainda lê o POM compartilhado de `java_core` e resolve o seu POM pai (`spring-boot-starter-parent:3.2.5`) durante a resolução de dependências.
+### Use from Maven
+
+Install the artifacts in the local repository with `mvn install` and declare the `core` classifier in the consumer project. The `<exclusions>` block removes the transitive dependencies of API (`spring-boot-starter-web`, Spring MVC, Tomcat), but Maven still reads the POM shared from `java_core` and resolves its POM parent (`spring-boot-starter-parent:3.2.5`) during dependency resolution.
 
 ```xml
 <dependency>
@@ -210,11 +220,13 @@ Instale os artefatos no repositório local com `mvn install` e declare o classif
 </dependency>
 ```
 
-### Contrato e compatibilidade
+<a name="contrato-e-compatibilidade"></a>
 
-O classificador `core` entrega as classes listadas na tabela acima, compiladas para Java 17, para quem monta os `FrameData` em código.
+### Contract and compatibility
 
-- **Exercitado pelo consumidor no CI:** `AnalyticsService` com o construtor sem argumentos, estatísticas de distância e velocidade, posse por jogador e por time com o raio padrão, registro e remoção de um `PossessionTimelineObserver`, mapa de calor de um jogador e listagem de entidades. As entradas são `FrameData` com `Player`, `Ball` e `Referee`.
-- **Incluído, mas não exercitado contra o JAR:** os demais membros públicos, como o construtor com estratégias próprias, as sobrecargas com raio e o uso direto de `service.strategy.*`. Os testes do módulo cobrem o código, mas não o consumo pelo classificador.
-- **Não suportado:** estender `Entity` fora do projeto ou acessar os campos `protected` dela. Leia os dados por `getId()`, `getX()` e `getY()`. `AnalyticsService.listEntities` reconhece apenas `Player`, `Ball` e `Referee`.
-- **Sem garantia:** a versão é `1.0-SNAPSHOT`, sem compatibilidade binária ou de fonte entre builds. Não há promessa sobre uso concorrente de instâncias compartilhadas nem sobre JDKs diferentes do 17. As validações de `io.*` e `validation.*` ficam fora, e o artefato não é publicado em repositório remoto.
+The `core` classifier delivers the classes listed in the table above, compiled for Java 17, for those who mount the `FrameData` in code.
+
+- **Consumer-Exercited CI:** `AnalyticsService` with the builder without arguments, statistics of distance and speed, possession per player and per team with the standard radius, registration and removal of a `PossessionTimelineObserver`, heat map of a player and entity listing. Entries are `FrameData` with `Player`, `Ball` and `Referee`.
+- **Included, but not exercised against JAR:** the other public members, such as the builder with their own strategies, lightning overloads and the direct use of `service.strategy.*`. The module tests cover the code, but not the consumption by the classifier.
+- **Not supported:** extend `Entity` out of the project or access its `protected` fields. Read the data by `getId()`, `getX()` and `getY()`. `AnalyticsService.listEntities` recognizes only `Player`, `Ball` and `Referee`.
+- **No guarantee:** the version is `1.0-SNAPSHOT`, without binary or source compatibility between builds. There is no promise about concurrent use of shared instances or JDKs other than 17. The validations of `io.*` and `validation.*` are out, and the artifact is not published in a remote repository.

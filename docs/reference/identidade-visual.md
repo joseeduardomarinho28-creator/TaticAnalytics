@@ -1,40 +1,50 @@
-# Identidade visual
+<a name="identidade-visual"></a>
 
-Decisões de design do aplicativo (TA-124). A implementação fica em [`application.css`](../../frontend/src/main/resources/css/application.css).
+# Visual identity
 
-## Tema e cores
+Application design decisions (TA-124). The implementation is in [`application.css`](../../frontend/src/main/resources/css/application.css).
 
-Tema escuro, com o estádio desfocado e escurecido ao fundo, painéis translúcidos e cabeçalhos claros com faixa vermelha.
+<a name="tema-e-cores"></a>
 
-| Uso | Cor |
+## Theme and colors
+
+Dark theme, with the stadium blurred and darkened at the bottom, translucent panels and light headers with red stripe.
+
+| Use | Color |
 | --- | --- |
-| Marca: superfícies e destaques, nunca texto pequeno | vermelho `#E30613` |
-| Tinta: texto sobre claro e fundo | `#111111` |
-| Papel: cabeçalhos claros e texto sobre escuro | `#F4F2ED` |
-| Cinza: texto secundário sobre claro | `#4a4a47` |
-| Time 1 | `#4C8DFF` |
-| Time 2 | `#F2A93B` |
+| Brand: surfaces and highlights, never small text | red `#E30613` |
+| Ink: text and backgrounds on light surfaces | `#111111` |
+| Paper: light headers and text on dark | `#F4F2ED` |
+| Grey: secondary text on light | `#4a4a47` |
+| Team 1 | `#4C8DFF` |
+| Team 2 | `#F2A93B` |
 
-A cor de um time aparece sempre com o nome do time.
+The color of a team always comes up with the team's name.
 
-## Tipografia
+<a name="tipografia"></a>
 
-Oswald nos títulos e números em destaque; Inter Tight no texto e nos controles.
+## Typography
+
+Oswald in the titles and highlighted numbers; Inter Tight in the text and controls.
 
 ## Logo
 
-Um mapa de calor de 3 × 3 células que forma a letra T.
+A heat map of 3 × 3 cells that forms the letter T.
 
-## Referências
+<a name="referências"></a>
 
-Descritas em texto; nenhuma imagem de terceiros faz parte do repositório.
+## References
 
-- SofaScore, para o mapa de calor.
-- Lista com detalhe: a escolha fica à esquerda e a análise à direita.
-- Comparação em barras, para a posse de bola.
-- Landing page com blocos claros e faixas vermelhas.
-- Hero com mãos segurando o aparelho.
+The references below are described in text. The repository contains no third-party images.
 
-## Mapa de calor
+- SofaScore, for the heat map.
+- List-detail layout, with the selection on the left and the analysis on the right.
+- Bar comparison for ball possession.
+- Landing page with light blocks and red stripes.
+- Hero with hands holding the device.
 
-O desenho mantém as células da grade devolvida pela API, sem suavização: cada célula colorida corresponde ao tempo que a legenda descreve.
+<a name="mapa-de-calor"></a>
+
+## Heatmap
+
+The drawing keeps the grid cells returned by the API without smoothing. Each colored cell corresponds to the time indicated in the legend.
