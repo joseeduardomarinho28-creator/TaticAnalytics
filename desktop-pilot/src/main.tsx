@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowLeft, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
-  SquaresFour, User, Users, Warning, ArrowClockwise } from '@phosphor-icons/react'
-import { createContext, useContext, useEffect, useState } from 'react'
+  SquaresFour, User, Users, Warning, ArrowClockwise, SoccerBall } from '@phosphor-icons/react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
+import { loadTeamPossession, loadPlayerPossession, possessionDuration, loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { copy } from './copy'
 import type { Language } from './copy'
@@ -162,15 +162,81 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
   </div>
 }
 
-function TopNav({ language, setLanguage, ranking, navigate }: {
-  language: Language; setLanguage: (language: Language) => void; ranking: boolean; navigate: (ranking: boolean) => void
+type View = 'match' | 'ranking' | 'profile'
+
+function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
+  teams?: boolean; players: Player[]; open: (id: number) => void
+  playerStatus?: Result<Player[]>['status']; retryPlayers?: () => void
+}) {
+  const { t } = useCopy()
+  const language = useContext(Locale)
+  const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  const { result, retry } = useQuery(teams ? loadTeamPossession : loadPlayerPossession)
+  const title = teams ? 'team-possession' : 'player-possession'
+  const rows = result.status === 'ready' ? result.value : []
+  const teamIds = [1, 2]
+  const firstShare = rows.find(row => row.id === 1)?.share ?? 0
+  const firstTenths = Math.round(firstShare * 1000)
+
+  function share(seconds: number, percentage: number, bounded = false) {
+    if (bounded && percentage === 0 && seconds > 0) return `< ${percent.format(0.1)}%`
+    if (bounded && percentage === 100 && rows.some(row => row.seconds > 0 && row.share < 1)) {
+      return `> ${percent.format(99.9)}%`
+    }
+    return `${percent.format(percentage)}%`
+  }
+
+  return <section className="possession-panel" aria-labelledby={title}>
+    <h2 id={title}>{teams ? t.teamPossession : t.playerPossession}</h2>
+    <p>{t.attributed}</p>
+    {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !rows.length ?
+      <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
+        <dl className="possession-scores">
+          {teamIds.map(id => {
+            const row = rows.find(entry => entry.id === id)
+            return <div key={id} className={`possession-team team-${id}`}>
+              <dt><i aria-hidden="true" />{t.team} {id}</dt>
+              <dd>{row ? share(row.seconds, (id === 1 ? firstTenths : 1000 - firstTenths) / 10, true) : t.unavailable}</dd>
+              {row && <dd className="possession-duration" aria-label={t.possessionTime}>
+                {possessionDuration(row.seconds, language, true)}
+              </dd>}
+            </div>
+          })}
+        </dl>
+        <div className="possession-bar" aria-hidden="true">
+          <span style={{ width: `${firstShare * 100}%` }} />
+        </div>
+      </> :
+      <>{playerStatus && playerStatus !== 'ready' && <StatePanel state={playerStatus} retry={retryPlayers} />}
+      <Table headings={[t.player, t.team, t.possessionTime, t.share].map(label =>
+        <th key={label} scope="col">{label}</th>
+      )}>
+        {rows.map(row => {
+          const player = players.find(entry => entry.id === row.id)
+          return <tr key={row.id}>
+            <th scope="row">{player ?
+              <Button onClick={() => open(row.id)} aria-label={`${t.open} · ${t.player} ${row.id}`}>
+                <User />{t.player} {row.id}
+              </Button> : `${t.player} ${row.id}`}</th>
+            <td>{player ? teamName(player, t) : t.unavailable}</td>
+            <td>{possessionDuration(row.seconds, language, false)}</td>
+            <td>{share(row.seconds, row.share * 100)}</td>
+          </tr>
+        })}
+      </Table></>}
+  </section>
+}
+
+function TopNav({ language, setLanguage, view, navigate }: {
+  language: Language; setLanguage: (language: Language) => void; view: View; navigate: (view: View) => void
 }) {
   const { t } = useCopy()
   return <header className="toolbar">
     <span className="brand"><i aria-hidden="true" />TaticAnalytics</span>
     <nav aria-label="TaticAnalytics">
-      <Button aria-current={!ranking ? 'page' : undefined} onClick={() => navigate(false)}><User />{t.profile}</Button>
-      <Button aria-current={ranking ? 'page' : undefined} onClick={() => navigate(true)}><ChartBar />{t.rank}</Button>
+      <Button aria-current={view === 'match' ? 'page' : undefined} onClick={() => navigate('match')}><SoccerBall />{t.match}</Button>
+      <Button aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('profile')}><User />{t.profile}</Button>
+      <Button aria-current={view === 'ranking' ? 'page' : undefined} onClick={() => navigate('ranking')}><ChartBar />{t.rank}</Button>
     </nav>
     <select aria-label={t.language} value={language} onChange={event => setLanguage(event.target.value as Language)}>
       <option value="pt-BR" lang="pt-BR">Português</option><option value="en" lang="en">English</option>
@@ -182,32 +248,47 @@ function Workspace({ language, setLanguage }: { language: Language; setLanguage:
   const { t } = useCopy()
   const { result, retry } = useQuery(loadPlayers)
   const [selected, select] = useState<number>()
-  const [ranking, navigate] = useState(false)
-  const viewTitle = ranking ? t.ranking : t.profile
+  const [view, setView] = useState<View>('match')
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focusHeading = useRef(false)
+  function navigate(next: View) {
+    if (next === view) return
+    focusHeading.current = true
+    setView(next)
+  }
+  useEffect(() => {
+    if (focusHeading.current) heading.current?.focus()
+    focusHeading.current = false
+  }, [view])
+  const viewTitle = { match: t.match, ranking: t.ranking, profile: t.profile }[view]
+  const open = (id: number) => { select(id); navigate('profile') }
   useEffect(() => {
     document.title = `TaticAnalytics · ${viewTitle}`
   }, [viewTitle])
   const players = result.status === 'ready' ? result.value : []
   const player = players.find(entry => entry.id === selected) ?? players[0]
   return <>
-    <TopNav {...{ language, setLanguage, ranking, navigate }} />
+    <TopNav {...{ language, setLanguage, view, navigate }} />
     <main>
       <div className="page-head">
         <div>
-          <h1>{ranking ? t.ranking : player ? `${t.player} ${player.id}` : t.profile}</h1>
-          <p>{!ranking && player ? `${teamName(player, t)} · ` : ''}{t.sample}</p>
+          <h1 ref={heading} tabIndex={-1}>{view !== 'profile' ? viewTitle : player ? `${t.player} ${player.id}` : t.profile}</h1>
+          <p>{view === 'profile' && player ? `${teamName(player, t)} · ` : ''}{t.sample}</p>
         </div>
-        {player && (ranking ?
-          <Button onClick={() => navigate(false)}><ArrowLeft />{t.profile}</Button> :
+        {view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
+          <Button onClick={() => navigate('profile')}><ArrowLeft />{t.profile}</Button> :
           <label className="picker"><User size={20} /><span className="sr-only">{t.player}</span>
             <select value={player.id} onChange={event => select(Number(event.target.value))}>
               {players.map(entry => <option value={entry.id} key={entry.id}>{t.player} {entry.id}</option>)}
             </select>
           </label>)}
       </div>
-      {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
-        <StatePanel state="empty" /> : ranking ?
-        <Ranking players={players} open={id => { select(id); navigate(false) }} /> :
+      {view === 'match' ? <div className="possession-layout">
+        <PossessionPanel teams players={players} open={open} />
+        <PossessionPanel players={players} open={open} playerStatus={result.status} retryPlayers={retry} />
+      </div> : result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
+        <StatePanel state="empty" /> : view === 'ranking' ?
+        <Ranking players={players} open={open} /> :
         <Profile key={player.id} player={player} />}
     </main>
   </>

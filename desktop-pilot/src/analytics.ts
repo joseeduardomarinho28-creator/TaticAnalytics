@@ -5,9 +5,9 @@ export type Stats = { totalDistance: number; maxSpeedKmh: number | null }
 export type Grid = { rows: number; cols: number; grid: number[][] }
 export type RankedPlayer = Player & Stats
 
-export async function query<T>(view: 'players' | 'stats' | 'heatmap', player?: number): Promise<T> {
+export async function query<T>(view: 'players' | 'stats' | 'heatmap' | 'possession/teams' | 'possession/players', player?: number): Promise<T> {
   if (isTauri()) return invoke<T>('analytics', { view, player })
-  const path = player === undefined ? 'players' : `player/${player}/${view}`
+  const path = player === undefined ? view : `player/${player}/${view}`
   const response = await fetch(`/api/v1/analytics/${path}`, { signal: AbortSignal.timeout(10000) })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return response.json() as Promise<T>
@@ -31,4 +31,43 @@ export function occupiedZones(data: Grid) {
     col: index % data.cols + 1,
     seconds,
   }] : []).sort((a, b) => b.seconds - a.seconds)
+}
+
+
+export function possessionRows(payload: unknown, teams = false) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Invalid possession data')
+  }
+  const entries = Object.entries(payload).map(([key, seconds]) => {
+    const id = Number(key)
+    if (String(id) !== key || !Number.isInteger(id) || id < -2147483648 || id > 2147483647 ||
+      typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds >= 2 ** 63) {
+      throw new Error('Invalid possession entry')
+    }
+    return { id, seconds }
+  })
+  const rows = teams ? entries.filter(row => row.id === 1 || row.id === 2) : entries
+  const total = rows.reduce((sum, row) => sum + row.seconds, 0)
+  if (total >= 2 ** 63) throw new Error('Invalid possession total')
+  if (!total) return []
+  return rows.sort((a, b) => teams ? a.id - b.id : b.seconds - a.seconds || a.id - b.id)
+    .map(row => ({ ...row, share: row.seconds / total }))
+}
+
+export function possessionDuration(seconds: number, language: string, precise: boolean) {
+  const whole = precise ? Math.floor(seconds) : Math.round(seconds)
+  const fraction = precise ? Math.round((seconds - whole) * 1000) : 0
+  const rounded = whole + (fraction === 1000 ? 1 : 0)
+  const decimal = language === 'pt-BR' ? ',' : '.'
+  if (seconds > 0 && !rounded && !fraction) return precise ? `< 00:00${decimal}001` : '<00:01'
+  const time = `${String(Math.floor(rounded / 60)).padStart(2, '0')}:${String(rounded % 60).padStart(2, '0')}`
+  return fraction % 1000 ? `${time}${decimal}${String(fraction).padStart(3, '0')}` : time
+}
+
+export async function loadTeamPossession() {
+  return possessionRows(await query('possession/teams'), true)
+}
+
+export async function loadPlayerPossession() {
+  return possessionRows(await query('possession/players'))
 }
