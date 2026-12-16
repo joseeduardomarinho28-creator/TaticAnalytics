@@ -1,6 +1,6 @@
-# Piloto desktop · TA-170
+# Piloto desktop · TA-170 e TA-171
 
-Uma tela de análise por jogador em React e TypeScript, aberta pelo Tauri no Windows. O Spring calcula as métricas e entrega a grade de permanência da partida incluída no JAR. O piloto mostra a distância, a velocidade máxima, a presença em quadros e o tempo por zona.
+Análise e ranking de jogadores em React e TypeScript, executados no Tauri. O Spring calcula as métricas da partida de exemplo incluída no JAR.
 
 [TA-170 no Linear](https://linear.app/taticanalytics/issue/TA-170/validar-tauri-com-react-e-spring-boot-na-tela-de-analise-do-jogador) · [Pesquisa TA-142](../docs/research/frontend-alternatives-ta142.md)
 
@@ -32,18 +32,15 @@ A última linha gera um executável de produção. Distribua-o com o `spring.jar
 
 ## Dados e apresentação
 
-- A partida vem do `tracking_sample.json` versionado do core, carregado pelo servidor por padrão. As consultas usam `GET /api/v1/analytics/players` e `GET /api/v1/analytics/player/{id}/stats` e `/heatmap`.
-- A cor representa quatro faixas proporcionais ao tempo máximo numa célula para o jogador atual. A tabela mostra os segundos de cada célula com ocupação. A grade mantém linhas e colunas do servidor e as marcações representam o campo de 105 × 68 m.
-- Para a análise no desktop, uma coluna curta mantém a seleção à vista ao lado das métricas e do campo. Abaixo de 730 px a seleção sobe para o topo. Abaixo de 450 px as métricas ocupam duas colunas. O ajuste ficou restrito a duas regras responsivas, sem alteração na API ou no componente React.
-- O tema usa o fundo de estádio, o logo, o vermelho e o papel existentes, com Oswald para títulos e métricas e Inter Tight nos controles. O campo é a visualização principal. As transições de dados mostram estados de carregamento, vazio e erro, com tentativa manual e sem animação.
+A partida vem do `tracking_sample.json` versionado do core. O frontend consulta `GET /api/v1/analytics/players`, `/player/{id}/stats` e `/player/{id}/heatmap`. Perfil e ranking estão disponíveis em português e inglês. Execute `npm.cmd test` no diretório do piloto para validar a ordenação e as coordenadas da tabela de zonas.
 
-[Identidade visual](../docs/reference/identidade-visual.md) · [Validação local](evidence/README.md)
+[Primeira fatia da TA-171](../docs/research/ta171-primeira-fatia.md) · [Capturas da TA-171](evidence/ta171.md) · [Validação da TA-170](evidence/README.md)
 
 ## Comparação com JavaFX
 
 | Aspecto | JavaFX medido na TA-142 | Piloto |
 | --- | --- | --- |
-| Fluxo | Aplicativo com navegação, importação, análise e idiomas | Uma tela, em português, com a partida de exemplo |
+| Fluxo | Aplicativo com navegação, importação, análise e idiomas | Perfil e ranking em português e inglês com a partida de exemplo |
 | Ajuste de janela | Layout, controles e estilos JavaFX | Breakpoints CSS com os mesmos componentes |
 | Spring local | Launcher empacotado inicia ou reaproveita servidor | Processo próprio e erro recuperável para porta ocupada |
 | Instalação | Imagem de aplicativo com Java e Spring, 112 MiB | Build exige Rust/MSVC. Execução exige Java e WebView2 |

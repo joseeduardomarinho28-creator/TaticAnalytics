@@ -65,6 +65,26 @@ jobs:
         working-directory: frontend
         run: mvn -B test
 
+  test-desktop-pilot:
+    name: npm test and build (desktop-pilot)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop-pilot
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop-pilot/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   test-cv-pipeline:
     name: python test (cv_pipeline)
     runs-on: ubuntu-latest

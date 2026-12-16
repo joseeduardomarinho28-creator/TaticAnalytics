@@ -1,139 +1,227 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
-import { useEffect, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { ArrowDown, ArrowLeft, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
+  SquaresFour, User, Users, Warning, ArrowClockwise } from '@phosphor-icons/react'
+import { createContext, useContext, useEffect, useState } from 'react'
+import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import logo from '../../frontend/src/main/resources/images/icon-128.png'
+import { loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
+import type { Grid, Player, RankedPlayer, Stats } from './analytics'
+import { copy } from './copy'
+import type { Language } from './copy'
+import '@fontsource/inter/latin-400.css'
+import '@fontsource/inter/latin-600.css'
 import './style.css'
 
-type Player = { id: number; type: string; team_id: number | null; frame_count: number }
-type Stats = { totalDistance: number; maxSpeedKmh: number | null }
-type Grid = { rows: number; cols: number; grid: number[][] }
-type Result<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; value: T }
-
-async function query<T>(view: 'players' | 'stats' | 'heatmap', player?: number): Promise<T> {
-  if (isTauri()) return invoke<T>('analytics', { view, player })
-  const path = player === undefined ? 'players' : `player/${player}/${view}`
-  const response = await fetch(`/api/v1/analytics/${path}`, { signal: AbortSignal.timeout(10000) })
-  if (!response.ok) throw new Error(`Spring respondeu com HTTP ${response.status}.`)
-  return response.json() as Promise<T>
+const Locale = createContext<Language>('pt-BR')
+function useCopy() {
+  const language = useContext(Locale)
+  return { t: copy[language], format: new Intl.NumberFormat(language, { maximumFractionDigits: 2 }) }
 }
 
-const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
-const heatColors = ['#55cdb9', '#e4df70', '#ffae63', '#ff6d61']
+type Result<T> = { status: 'loading' | 'error' } | { status: 'ready'; value: T }
+
+function useQuery<T>(load: () => Promise<T>) {
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<Result<T>>({ status: 'loading' })
+  useEffect(() => {
+    let active = true
+    load().then(
+      value => { if (active) setResult({ status: 'ready', value }) },
+      () => { if (active) setResult({ status: 'error' }) },
+    )
+    return () => { active = false }
+  }, [attempt, load])
+  return { result, retry: () => {
+    setResult({ status: 'loading' })
+    setAttempt(value => value + 1)
+  } }
+}
+
+function Button(props: ComponentProps<'button'>) {
+  return <button type="button" {...props} />
+}
+
+function StatePanel({ state, retry, message }: {
+  state: 'loading' | 'empty' | 'error'; retry?: () => void; message?: string
+}) {
+  const { t } = useCopy()
+  const Icon = { loading: Spinner, error: Warning, empty: SquaresFour }[state]
+  return <div className="state">
+    <p role={state === 'error' ? 'alert' : 'status'}>
+      <Icon size={state === 'error' ? 24 : 20} />{message ?? t[state]}
+    </p>
+    {state === 'error' && <Button onClick={retry}><ArrowClockwise />{t.retry}</Button>}
+  </div>
+}
+
+function StatCard({ label, value, icon }: { label: string; value: ReactNode; icon: ReactNode }) {
+  return <div><dt>{icon}{label}</dt><dd>{value}</dd></div>
+}
+
+function Table({ headings, children }: { headings: ReactNode[]; children: ReactNode }) {
+  return <table><thead><tr>{headings}</tr></thead><tbody>{children}</tbody></table>
+}
+
+const heatColors = ['#29422e', '#335949', '#54906f', '#d2b35b', '#f48368']
 
 function Heatmap({ data }: { data: Grid }) {
-  const cells = data.grid.flat()
-  const max = cells.reduce((highest, value) => Math.max(highest, value), 0)
-  if (!max) return <p role="status">Nenhuma permanência registrada no campo.</p>
+  const { t, format } = useCopy()
+  const [expanded, expand] = useState(false)
+  const zones = occupiedZones(data)
+  const max = zones[0]?.seconds ?? 0
+  return <div className="heat-layout">
+    <section aria-labelledby="heat-title">
+      <h2 id="heat-title">{t.heat}</h2><p>{t.pitch}</p>
+      <div className="pitch" aria-hidden="true" style={{ '--cols': data.cols, '--rows': data.rows } as CSSProperties}>
+        {data.grid.flat().map((value, index) => <span key={index} style={{
+          backgroundColor: value > 0 ? heatColors[Math.ceil(value / max * 4)] : undefined,
+        }} />)}
+        <div className="markings"><i /><b /></div>
+      </div>
+      {max > 0 && <ul className="legend" aria-hidden="true">{heatColors.map((color, index) =>
+        <li key={color}><i style={{ backgroundColor: color }} />
+          {index === 0 ? '0 s' : `>${format.format(max * (index - 1) / 4)}–${format.format(max * index / 4)} s`}
+        </li>)}</ul>}
+    </section>
+    <section className="zone-panel" aria-labelledby="zones-title">
+      <h2 id="zones-title">{t.zones}</h2>
+      {max === 0 ? <StatePanel state="empty" message={t.noZones} /> :
+        <Table headings={[<th key="cell" scope="col">{t.cell}</th>, <th key="time" scope="col">{t.time}</th>]}>
+          {(expanded ? zones : zones.slice(0, 4)).map(zone => <tr key={`${zone.row}-${zone.col}`}>
+            <td>{t.row} {zone.row} · {t.col} {zone.col}</td><td>{format.format(zone.seconds)} s</td>
+          </tr>)}
+        </Table>}
+      {zones.length > 4 && <Button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+        <GridFour />{expanded ? t.fewerZones : t.allZones}
+      </Button>}
+    </section>
+  </div>
+}
 
+function useDistance() {
+  const { format } = useCopy()
+  return (meters: number) => meters >= 1000 ? `${format.format(meters / 1000)} km` : `${format.format(meters)} m`
+}
+
+function Profile({ player }: { player: Player }) {
+  const { t, format } = useCopy()
+  const distance = useDistance()
+  const [load] = useState(() => () => Promise.all([query<Stats>('stats', player.id), query<Grid>('heatmap', player.id)]))
+  const { result, retry } = useQuery(load)
+  if (result.status !== 'ready') return <StatePanel state={result.status} retry={retry} />
+  const [stats, grid] = result.value
   return <>
-    <div className="pitch" aria-hidden="true" style={{ '--cols': data.cols, '--rows': data.rows } as CSSProperties}>
-      {cells.map((value, index) => <span key={index} style={{
-        backgroundColor: value > 0 ? heatColors[Math.ceil(value / max * heatColors.length) - 1] : undefined,
-      }} />)}
-      <div className="markings"><i /><b /><em /></div>
-    </div>
-    <div className="legend">
-      <span>Menor permanência</span>
-      <span className="swatches" aria-hidden="true">{heatColors.map(color => <i key={color} style={{ backgroundColor: color }} />)}</span>
-      <span>Máx. {number.format(max)} s</span>
-    </div>
-    <details>
-      <summary>Ver tempos por zona</summary>
-      <table>
-        <caption>Zonas ocupadas · linhas de cima para baixo, colunas da esquerda para a direita</caption>
-        <thead><tr><th scope="col">Linha</th><th scope="col">Coluna</th><th scope="col">Tempo (s)</th></tr></thead>
-        <tbody>{cells.map((value, index) => value > 0 && <tr key={index}>
-          <td>{Math.floor(index / data.cols) + 1}</td>
-          <td>{index % data.cols + 1}</td>
-          <td>{number.format(value)}</td>
-        </tr>)}</tbody>
-      </table>
-    </details>
+    <dl className="metrics">
+      <StatCard label={t.distance} value={distance(stats.totalDistance)} icon={<Path />} />
+      <StatCard label={t.speed} value={stats.maxSpeedKmh == null ? t.unavailable : `${format.format(stats.maxSpeedKmh)} km/h`} icon={<Gauge />} />
+      <StatCard label={t.frames} value={format.format(player.frame_count)} icon={<GridFour />} />
+      <StatCard label={t.peak} value={`${format.format(occupiedZones(grid)[0]?.seconds ?? 0)} s`} icon={<Clock />} />
+    </dl>
+    <Heatmap data={grid} />
   </>
 }
 
-function Failure({ message, retry }: { message: string; retry: () => void }) {
-  return <div><p role="alert">{message}</p><button onClick={retry}>Tentar novamente</button></div>
+function teamName(player: Player, t: ReturnType<typeof useCopy>['t']) {
+  return player.team_id == null ? t.noTeam : `${t.team} ${player.team_id}`
 }
 
-function PlayerAnalysis({ player }: { player: Player }) {
-  const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<Result<[Stats, Grid]>>({ status: 'loading' })
-  useEffect(() => {
-    let current = true
-    Promise.all([query<Stats>('stats', player.id), query<Grid>('heatmap', player.id)]).then(
-      value => { if (current) setResult({ status: 'ready', value }) },
-      error => { if (current) setResult({ status: 'error', message: String(error) }) },
-    )
-    return () => { current = false }
-  }, [player.id, attempt])
+async function loadRanking(players: Player[]) {
+  const entries: RankedPlayer[] = []
+  for (const player of players) {
+    entries.push({ ...player, ...await query<Stats>('stats', player.id) })
+  }
+  return entries
+}
 
-  return <section className="panel" aria-labelledby="player-title">
-    <div className="panel-head"><h2 id="player-title">Jogador {player.id}</h2>
-      <span>{player.team_id == null ? 'Sem time' : `Time ${player.team_id}`}</span></div>
-    <div className="panel-body">
-      {result.status === 'loading' && <p role="status">Carregando análise…</p>}
-      {result.status === 'error' && <Failure message={result.message} retry={() => {
-        setResult({ status: 'loading' })
-        setAttempt(attempt + 1)
-      }} />}
-      {result.status === 'ready' && <>
-        <dl className="metrics">
-          <div><dt>Distância total</dt><dd>{number.format(result.value[0].totalDistance)} <small>m</small></dd></div>
-          <div><dt>Velocidade máxima</dt><dd>{result.value[0].maxSpeedKmh == null ? <small>Indisponível</small> :
-            <>{number.format(result.value[0].maxSpeedKmh)} <small>km/h</small></>}</dd></div>
-          <div><dt>Quadros com presença</dt><dd>{number.format(player.frame_count)}</dd></div>
-        </dl>
-        <h3>Mapa de calor</h3>
-        <Heatmap data={result.value[1]} />
-      </>}
-    </div>
-  </section>
+function Ranking({ players, open }: { players: Player[]; open: (id: number) => void }) {
+  const { t, format } = useCopy()
+  const distance = useDistance()
+  const [sort, setSort] = useState<'distance' | 'speed'>('distance')
+  const [load] = useState(() => () => loadRanking(players))
+  const { result, retry } = useQuery<RankedPlayer[]>(load)
+  if (result.status !== 'ready') return <StatePanel state={result.status} retry={retry} />
+  const labels = [t.position, t.player, t.team]
+  return <div className="ranking" role="region" aria-label={t.ranking} tabIndex={0}>
+    <Table headings={[
+      ...labels.map(label => <th key={label} scope="col">{label}</th>),
+      <th key="distance" scope="col" aria-sort={sort === 'distance' ? 'descending' : undefined}>
+        <Button onClick={() => setSort('distance')} aria-label={t.sortDistance}>{t.distance}{sort === 'distance' && <ArrowDown />}</Button>
+      </th>,
+      <th key="speed" scope="col" aria-sort={sort === 'speed' ? 'descending' : undefined}>
+        <Button onClick={() => setSort('speed')} aria-label={t.sortSpeed}>{t.speed}{sort === 'speed' && <ArrowDown />}</Button>
+      </th>,
+      <th key="profile" scope="col"><span className="sr-only">{t.profile}</span></th>,
+    ]}>
+      {rankPlayers(result.value, sort).map((player, index) => <tr key={player.id}>
+        <td>{String(index + 1).padStart(2, '0')}</td><th scope="row">{t.player} {player.id}</th>
+        <td><span className="team"><Users />{teamName(player, t)}</span></td>
+        <td>{distance(player.totalDistance)}</td>
+        <td>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
+        <td><Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button></td>
+      </tr>)}
+    </Table>
+  </div>
+}
+
+function TopNav({ language, setLanguage, ranking, navigate }: {
+  language: Language; setLanguage: (language: Language) => void; ranking: boolean; navigate: (ranking: boolean) => void
+}) {
+  const { t } = useCopy()
+  return <header className="toolbar">
+    <span className="brand"><i aria-hidden="true" />TaticAnalytics</span>
+    <nav aria-label="TaticAnalytics">
+      <Button aria-current={!ranking ? 'page' : undefined} onClick={() => navigate(false)}><User />{t.profile}</Button>
+      <Button aria-current={ranking ? 'page' : undefined} onClick={() => navigate(true)}><ChartBar />{t.rank}</Button>
+    </nav>
+    <select aria-label={t.language} value={language} onChange={event => setLanguage(event.target.value as Language)}>
+      <option value="pt-BR" lang="pt-BR">Português</option><option value="en" lang="en">English</option>
+    </select>
+  </header>
+}
+
+function Workspace({ language, setLanguage }: { language: Language; setLanguage: (language: Language) => void }) {
+  const { t } = useCopy()
+  const { result, retry } = useQuery(loadPlayers)
+  const [selected, select] = useState<number>()
+  const [ranking, navigate] = useState(false)
+  const viewTitle = ranking ? t.ranking : t.profile
+  useEffect(() => {
+    document.title = `TaticAnalytics · ${viewTitle}`
+  }, [viewTitle])
+  const players = result.status === 'ready' ? result.value : []
+  const player = players.find(entry => entry.id === selected) ?? players[0]
+  return <>
+    <TopNav {...{ language, setLanguage, ranking, navigate }} />
+    <main>
+      <div className="page-head">
+        <div>
+          <h1>{ranking ? t.ranking : player ? `${t.player} ${player.id}` : t.profile}</h1>
+          <p>{!ranking && player ? `${teamName(player, t)} · ` : ''}{t.sample}</p>
+        </div>
+        {player && (ranking ?
+          <Button onClick={() => navigate(false)}><ArrowLeft />{t.profile}</Button> :
+          <label className="picker"><User size={20} /><span className="sr-only">{t.player}</span>
+            <select value={player.id} onChange={event => select(Number(event.target.value))}>
+              {players.map(entry => <option value={entry.id} key={entry.id}>{t.player} {entry.id}</option>)}
+            </select>
+          </label>)}
+      </div>
+      {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
+        <StatePanel state="empty" /> : ranking ?
+        <Ranking players={players} open={id => { select(id); navigate(false) }} /> :
+        <Profile key={player.id} player={player} />}
+    </main>
+  </>
 }
 
 function App() {
-  const [attempt, setAttempt] = useState(0)
-  const [players, setPlayers] = useState<Result<Player[]>>({ status: 'loading' })
-  const [selected, select] = useState<number>()
+  const [language, setLanguage] = useState<Language>(() => localStorage.getItem('language') === 'en' ? 'en' : 'pt-BR')
   useEffect(() => {
-    let current = true
-    query<Player[]>('players').then(
-      entities => {
-        if (!current) return
-        const value = entities.filter(entity => entity.type.toLowerCase() === 'player')
-        select(value[0]?.id)
-        setPlayers({ status: 'ready', value })
-      },
-      error => { if (current) setPlayers({ status: 'error', message: String(error) }) },
-    )
-    return () => { current = false }
-  }, [attempt])
-
-  const player = players.status === 'ready' ? players.value.find(entry => entry.id === selected) : undefined
-  return <>
-    <header className="brand"><img src={logo} alt="" /><span>TaticAnalytics</span></header>
-    <main>
-      <div className="intro"><h1>Análise do jogador</h1><p>Partida de exemplo</p></div>
-      {players.status === 'loading' && <p role="status">Conectando ao Spring e carregando jogadores…</p>}
-      {players.status === 'error' && <Failure message={players.message} retry={() => {
-        setPlayers({ status: 'loading' })
-        setAttempt(attempt + 1)
-      }} />}
-      {players.status === 'ready' && (player ? <div className="workspace">
-        <section className="selection">
-          <label htmlFor="player">Jogador</label>
-          <select id="player" value={selected} onChange={event => select(Number(event.target.value))}>
-            {players.value.map(entry => <option key={entry.id} value={entry.id}>
-              Jogador {entry.id}{entry.team_id == null ? '' : ` · Time ${entry.team_id}`}
-            </option>)}
-          </select>
-          <p>{players.value.length} jogadores rastreados</p>
-        </section>
-        <PlayerAnalysis key={player.id} player={player} />
-      </div> : <p role="status">Nenhum jogador encontrado nesta partida.</p>)}
-    </main>
-  </>
+    localStorage.setItem('language', language)
+    document.documentElement.lang = language
+  }, [language])
+  return <Locale.Provider value={language}><IconContext.Provider value={{ size: 16, weight: 'light', 'aria-hidden': true }}>
+    <Workspace language={language} setLanguage={setLanguage} />
+  </IconContext.Provider></Locale.Provider>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
