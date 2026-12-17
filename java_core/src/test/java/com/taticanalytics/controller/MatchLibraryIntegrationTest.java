@@ -65,6 +65,28 @@ class MatchLibraryIntegrationTest {
     int port;
 
     @Test
+    void returnsVideoTimingFromTrackingContract() {
+        String tracking = """
+                {"frames":[
+                  {"frame_id":51,"timestamp":2.04,"entities":[]},
+                  {"frame_id":100,"timestamp":4,"entities":[]}
+                ],"match_info":{"frame_rate":25}}
+                """;
+        var saved = upload(LIBRARY, tracking, METADATA);
+        assertEquals(HttpStatus.CREATED, saved.getStatusCode());
+        String id = saved.getBody().path("entry").path("id").asText();
+        try {
+            var response = http.postForEntity(LIBRARY + "/" + id + "/open", null, JsonNode.class);
+            assertEquals(HttpStatus.CREATED, response.getStatusCode());
+            assertEquals(25.0, response.getBody().path("fps").asDouble());
+            assertEquals(51, response.getBody().path("firstFrame").asInt());
+            assertEquals(100, response.getBody().path("lastFrame").asInt());
+        } finally {
+            http.delete(LIBRARY + "/" + id);
+        }
+    }
+
+    @Test
     void persistsDeduplicatesEditsOpensAfterEvictionAndDeletes() throws Exception {
         assertEquals(HttpStatus.CREATED, upload(BASE + "/matches", TRACKING, null).getStatusCode());
         assertEquals(0, list().size());

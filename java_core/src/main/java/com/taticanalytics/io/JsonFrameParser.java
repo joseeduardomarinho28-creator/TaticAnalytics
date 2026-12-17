@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.DoubleConsumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -113,6 +114,10 @@ public class JsonFrameParser {
     /** Parses a complete uploaded tracking document through the same validation as the sample. */
     public List<FrameData> parseUpload(InputStream inputStream) throws IOException {
         return parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true);
+    }
+
+    public List<FrameData> parseUpload(InputStream inputStream, DoubleConsumer frameRate) throws IOException {
+        return parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true, true, frameRate);
     }
 
     /** Applies upload validation while retaining at most one mapped frame. */
@@ -223,8 +228,14 @@ public class JsonFrameParser {
 
     private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
                                              boolean requireEndOfInput, boolean retainFrames) throws IOException {
+        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, retainFrames, null);
+    }
+
+    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
+                                             boolean requireEndOfInput, boolean retainFrames,
+                                             DoubleConsumer frameRate) throws IOException {
         try (JsonParser json = objectMapper.createParser(inputStream)) {
-            return readFrames(json, requireEndOfInput, retainFrames);
+            return readFrames(json, requireEndOfInput, retainFrames, frameRate);
         } catch (JsonProcessingException e) {
             throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
         } catch (CharConversionException | CharacterCodingException e) {
@@ -237,10 +248,11 @@ public class JsonFrameParser {
     }
 
     private List<FrameData> readFrames(JsonParser json, boolean requireEndOfInput) throws IOException {
-        return readFrames(json, requireEndOfInput, true);
+        return readFrames(json, requireEndOfInput, true, null);
     }
 
-    private List<FrameData> readFrames(JsonParser json, boolean requireEndOfInput, boolean retainFrames)
+    private List<FrameData> readFrames(JsonParser json, boolean requireEndOfInput, boolean retainFrames,
+                                       DoubleConsumer frameRate)
             throws IOException {
         JsonToken root = json.nextToken();
         if (root == null) {
@@ -258,7 +270,20 @@ public class JsonFrameParser {
             String field = json.currentName();
             JsonToken value = json.nextToken();
             switch (field) {
-                case "match_info" -> json.skipChildren();
+                case "match_info" -> {
+                    if (frameRate != null && value == JsonToken.START_OBJECT) {
+                        while (json.nextToken() == JsonToken.FIELD_NAME) {
+                            String name = json.currentName();
+                            JsonToken token = json.nextToken();
+                            if ("frame_rate".equals(name) && token != null && token.isNumeric()) {
+                                frameRate.accept(json.getDoubleValue());
+                            }
+                            json.skipChildren();
+                        }
+                    } else {
+                        json.skipChildren();
+                    }
+                }
                 case "frames" -> {
                     if (frames != null) {
                         throw new InvalidTrackingDataException("duplicate \"frames\" field");
