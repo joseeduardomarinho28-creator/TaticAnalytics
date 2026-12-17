@@ -19,7 +19,14 @@ npm.cmd run tauri -- dev
 
 A instância Spring é iniciada pela primeira consulta da interface. A janela aguarda a mensagem de prontidão do Tomcat antes de chamar os endpoints. A porta TCP 18780 precisa estar livre. Se estiver ocupada, libere a porta sob sua responsabilidade e acione **Tentar novamente**. O executável usa um Job Object do Windows com encerramento ao fechar o último handle. Fechar a janela encerra o Java que o piloto iniciou.
 
-O modo de desenvolvimento usa Vite em 14730. Para testar o renderer no navegador, execute `npm.cmd run dev` e inicie separadamente `java -jar src-tauri/resources/spring.jar --server.address=127.0.0.1 --server.port=18780`. Encerre esse Java no terminal ao terminar. No navegador, Vite encaminha apenas o prefixo de API. A janela Tauri consulta os cinco endpoints pelo cliente Rust.
+O modo de desenvolvimento usa Vite em 14730. Para testar no navegador, execute `npm.cmd run dev` e inicie separadamente o Spring com a origem do Vite autorizada. Use um diretório temporário para testar importação e exclusão.
+
+```powershell
+$env:TATICANALYTICS_LIBRARY_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) ("ta179-" + [guid]::NewGuid())
+java -jar src-tauri/resources/spring.jar --server.address=127.0.0.1 --server.port=18780 --taticanalytics.cors.allowed-origins=http://127.0.0.1:14730
+```
+
+Encerre esse Java ao terminar. Para testar pela janela do Tauri, defina a mesma variável antes de rodar `npm.cmd run tauri -- dev` e deixe a porta 18780 livre para o processo iniciado pelo app. O Vite encaminha apenas `/api/v1/analytics`. O Spring permite `PUT` e `DELETE` por CORS somente na rota de item da biblioteca. O app usa o loopback já autorizado pela CSP.
 
 O envio multipart usa o WebView para obter progresso e cancelamento sem ler o arquivo em memória no React. O comando `prepare_upload` inicia ou verifica o Spring local antes do envio. A CSP permite somente o destino loopback adicional `http://127.0.0.1:18780`. O launcher configura CORS no processo Spring que ele inicia para as origens explícitas do WebView Windows e do Vite. O seletor HTML e o arraste usam objetos File fornecidos pelo WebView, sem permissões de leitura de caminhos nem plugins Tauri.
 
@@ -34,7 +41,9 @@ A última linha gera um executável de produção. Distribua-o com o `spring.jar
 
 ## Dados e apresentação
 
-A janela começa com o `tracking_sample.json` versionado do core. **Importar partida** envia um JSON de até 640 MiB para `POST /api/v1/analytics/matches`. Após confirmação do Spring, todas as telas passam a usar o novo `matchId` nas consultas. Em caso de erro ou cancelamento, a seleção anterior continua ativa. O cancelamento interrompe a espera do cliente. Se o Spring já recebeu o arquivo, ele ainda pode registrar a partida.
+A janela abre na **Biblioteca**. A partida de exemplo continua disponível em **Ver partida de exemplo**, usando o `tracking_sample.json` versionado do core. **Importar partida** salva um JSON de até 640 MiB em `POST /api/v1/analytics/library`, com mandante e visitante obrigatórios e competição opcional. Se o arquivo já existe, o app oferece abrir a partida salva. O cancelamento interrompe a espera do cliente. Se o Spring já recebeu o arquivo, ele ainda pode salvar a partida.
+
+O app reabre uma entrada da biblioteca quando a API perde seu `matchId` após uma reinicialização ou a remoção da memória. O título usa os nomes cadastrados. A API não associa os IDs do rastreamento a mandante e visitante, então os indicadores de equipe continuam usando “Time 1” e “Time 2”. Como a API não expõe a data da importação, a ordenação usa a data gravada localmente pelo app para novas importações. Entradas sem data aparecem ao fim em ambas as ordens.
 
 O frontend consulta `GET /api/v1/analytics/players`, `/player/{id}/stats` e `/player/{id}/heatmap`. A análise consulta também `/ball-in-play`, `/possession/teams` e `/possession/players`. Aplicar um valor entre 0 e 50 m (limites exclusivos) atualiza as duas consultas de posse. Deixar o campo vazio usa o raio padrão de 2 m, que também é usado pelo cartão de posse no perfil. As telas estão disponíveis em português e inglês. Execute `npm.cmd test` no diretório do piloto.
 

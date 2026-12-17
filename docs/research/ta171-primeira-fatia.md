@@ -30,6 +30,6 @@ Opening a profile focuses the player search. Users can filter by ID or localized
 
 ## Remaining work
 
-- Complete the match library, folder selection, and match metadata when storage and query support are available (TA-179).
+- The Tauri match library and editable metadata are implemented in TA-179. Folder selection and server-provided import dates remain follow-up work.
 - Integrate video association, playback, and synchronized controls when the video workflow is available (TA-180).
 - Validate packaging and installation on clean Windows machines (TA-172). Animation is tracked in TA-185.

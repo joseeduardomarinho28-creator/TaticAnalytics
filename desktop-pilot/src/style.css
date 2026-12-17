@@ -111,6 +111,32 @@ main { margin: 0 auto; width: 92%; padding: 14px 0 40px; }
 .primary:hover { background: #bc2633; }
 button:disabled { opacity: .55; cursor: default; }
 .import-panel { max-width: 640px; overflow-wrap: anywhere; }
+.library-panel { max-width: 1000px; }
+.library-tools { display: flex; flex-wrap: wrap; gap: var(--space); margin-bottom: 16px; }
+.library-tools .player-search { flex: 1 1 260px; }
+.library-tools select { max-width: 100%; }
+.library-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.library-list li + li { border-top: 1px solid var(--line); }
+.library-list li { padding: 12px 16px; overflow-wrap: anywhere; }
+.library-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.library-row p { font-size: .85rem; }
+.library-actions { display: flex; flex-wrap: wrap; gap: var(--space); }
+.library-row .library-actions { flex-shrink: 0; }
+.import-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; max-width: 1120px; }
+.metadata-panel { border-right: 1px solid var(--line); padding-right: 24px; min-width: 0; }
+.metadata-panel h2 { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.metadata-fields { display: grid; gap: 16px; border: 0; margin: 16px 0; padding: 0; min-width: 0; }
+.metadata-fields label { display: grid; gap: 6px; }
+.metadata-fields input { width: 100%; min-width: 0; }
+.library-panel dialog { width: min(440px, calc(100% - 32px)); max-height: calc(100% - 32px); color: var(--paper); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; overflow-wrap: anywhere; }
+.library-panel dialog::backdrop { background: #0009; }
+.library-panel dialog .library-actions { margin-top: 20px; justify-content: flex-end; }
+@media (max-width: 660px) {
+  .library-row { align-items: flex-start; flex-direction: column; }
+  .library-tools select { flex: 1 1 145px; min-width: 0; }
+  .import-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .metadata-panel { border-right: 0; padding-right: 0; }
+}
 .import-panel h2 { border-bottom: 1px solid var(--line); padding: 12px 0; }
 .import-panel .import-label { color: inherit; margin: 20px 0 8px; font-weight: 600; }
 .drop-area {

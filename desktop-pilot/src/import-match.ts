@@ -1,4 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { apiBase } from './library.ts'
+import type { Metadata, SaveResult } from './library.ts'
 
 // Same inclusive per-file limit as Spring and TrackingFileValidator.
 export const MAX_FILE_BYTES = 640 * 1024 * 1024
@@ -19,19 +21,22 @@ export class UploadError extends Error {
   }
 }
 
-export function confirmedMatch(status: number, body: unknown): string {
-  const data = body as { matchId?: unknown; message?: unknown } | null
-  if (status === 201 && typeof data?.matchId === 'string' && data.matchId.trim()) return data.matchId
+export function confirmedSave(status: number, body: unknown): SaveResult {
+  const data = body as (Partial<SaveResult> & { message?: unknown }) | null
+  if ((status === 201 && data?.created === true || status === 200 && data?.created === false)
+    && typeof data.entry?.id === 'string' && data.entry.id.trim()
+    && typeof data.entry.metadata?.homeTeam === 'string' && typeof data.entry.metadata.awayTeam === 'string') {
+    return { entry: data.entry, created: data.created }
+  }
   const detail = [400, 413, 415].includes(status) && typeof data?.message === 'string'
     ? data.message.slice(0, 500) : undefined
   throw new UploadError(status, detail)
 }
 
-export async function uploadMatch(file: File, signal: AbortSignal, progress: (value: number) => void) {
-  const native = isTauri()
-  if (native) await invoke('prepare_upload')
+export async function uploadMatch(file: File, metadata: Metadata, signal: AbortSignal, progress: (value: number) => void) {
+  if (isTauri()) await invoke('prepare_upload')
   signal.throwIfAborted()
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<SaveResult>((resolve, reject) => {
     const request = new XMLHttpRequest()
     const cancel = () => request.abort()
     request.upload.onprogress = event => {
@@ -40,7 +45,7 @@ export async function uploadMatch(file: File, signal: AbortSignal, progress: (va
     request.upload.onload = () => progress(1)
     request.onload = () => {
       try {
-        resolve(confirmedMatch(request.status, request.response))
+        resolve(confirmedSave(request.status, request.response))
       } catch (error) {
         reject(error)
       }
@@ -48,12 +53,12 @@ export async function uploadMatch(file: File, signal: AbortSignal, progress: (va
     request.onerror = request.ontimeout = () => reject(new UploadError(0))
     request.onabort = () => reject(signal.reason)
     request.onloadend = () => signal.removeEventListener('abort', cancel)
-    const base = native ? 'http://127.0.0.1:18780' : ''
-    request.open('POST', `${base}/api/v1/analytics/matches`)
+    request.open('POST', `${apiBase()}/library`)
     request.responseType = 'json'
     request.timeout = 300000
     const body = new FormData()
     body.append('file', file)
+    body.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }))
     signal.addEventListener('abort', cancel, { once: true })
     request.send(body)
   })
