@@ -114,6 +114,8 @@ button:disabled { opacity: .55; cursor: default; }
 .library-panel { max-width: 1000px; }
 .library-tools { display: flex; flex-wrap: wrap; gap: var(--space); margin-bottom: 16px; }
 .library-tools .player-search { flex: 1 1 260px; }
+.library-tools .player-search input { width: 100%; min-width: 0; }
+.library-tools .player-search input::placeholder { color: var(--muted); }
 .library-tools select { max-width: 100%; }
 .library-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .library-list li + li { border-top: 1px solid var(--line); }

@@ -41,7 +41,7 @@ A última linha gera um executável de produção. Distribua-o com o `spring.jar
 
 ## Dados e apresentação
 
-A janela abre na **Biblioteca**. A partida de exemplo continua disponível em **Ver partida de exemplo**, usando o `tracking_sample.json` versionado do core. **Importar partida** salva um JSON de até 640 MiB em `POST /api/v1/analytics/library`, com mandante e visitante obrigatórios e competição opcional. Se o arquivo já existe, o app oferece abrir a partida salva. O cancelamento interrompe a espera do cliente. Se o Spring já recebeu o arquivo, ele ainda pode salvar a partida.
+A janela abre na **Biblioteca**. A opção **Abrir partida de exemplo** usa o `tracking_sample.json` versionado do core. **Importar partida** salva um JSON de até 640 MiB em `POST /api/v1/analytics/library`, com mandante e visitante obrigatórios e competição opcional. Se o arquivo já existe, o app oferece abrir a partida salva. O cancelamento interrompe a espera do cliente. Se o Spring já recebeu o arquivo, ele ainda pode salvar a partida.
 
 O app reabre uma entrada da biblioteca quando a API perde seu `matchId` após uma reinicialização ou a remoção da memória. O título usa os nomes cadastrados. A API não associa os IDs do rastreamento a mandante e visitante, então os indicadores de equipe continuam usando “Time 1” e “Time 2”. Como a API não expõe a data da importação, a ordenação usa a data gravada localmente pelo app para novas importações. Entradas sem data aparecem ao fim em ambas as ordens.
 
