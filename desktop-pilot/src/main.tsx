@@ -3,7 +3,8 @@ import { ArrowDown, ArrowLeft, FileText, UploadSimple, ChartBar, Clock, Gauge, G
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { loadTeamPossession, loadPlayerPossession, possessionDuration, loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
+import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessionRadius,
+  possessionDuration, loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
 import { copy } from './copy'
@@ -119,6 +120,7 @@ function Profile({ player }: { player: Player }) {
       <StatCard label={t.frames} value={format.format(player.frame_count)} icon={<GridFour />} />
       <StatCard label={t.peak} value={`${format.format(occupiedZones(grid)[0]?.seconds ?? 0)} s`} icon={<Clock />} />
     </dl>
+    <BallTime playerId={player.id} />
     <Heatmap data={grid} />
   </>
 }
@@ -168,15 +170,57 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
 
 type View = 'match' | 'ranking' | 'profile' | 'import'
 
-function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
-  teams?: boolean; players: Player[]; open: (id: number) => void
+function BallTime({ playerId }: { playerId?: number }) {
+  const { t } = useCopy()
+  const language = useContext(Locale)
+  const matchId = useContext(ActiveMatch)?.id
+  const [load] = useState(() => async () => playerId === undefined
+    ? loadBallInPlay(matchId)
+    : (await loadPlayerPossession(matchId)).find(row => row.id === playerId)?.seconds)
+  const { result, retry } = useQuery(load)
+  const label = playerId === undefined ? t.ballInPlay : t.timeOnBall
+  return result.status === 'ready' ? <dl className="metrics">
+    <StatCard label={label} icon={<Clock />} value={result.value === undefined
+      ? t.unavailable : possessionDuration(result.value, language)} />
+  </dl> : <StatePanel state={result.status} retry={retry} message={`${label} · ${t[result.status]}`} />
+}
+
+function PossessionRadius({ radius, apply }: { radius?: number; apply: (radius?: number) => void }) {
+  const { t } = useCopy()
+  const language = useContext(Locale)
+  const [draft, setDraft] = useState(() => radius === undefined ? ''
+    : new Intl.NumberFormat(language, { maximumSignificantDigits: 17 }).format(radius))
+  const [invalid, setInvalid] = useState(false)
+  return <form className="radius-form" onSubmit={event => {
+    event.preventDefault()
+    try {
+      apply(parsePossessionRadius(draft))
+      setInvalid(false)
+    } catch {
+      setInvalid(true)
+    }
+  }}>
+    <label htmlFor="possession-radius">{t.radius}</label>
+    <div className="radius-actions">
+      <input id="possession-radius" type="text" inputMode="decimal" value={draft}
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? 'radius-help radius-error' : 'radius-help'}
+        onChange={event => setDraft(event.target.value)} />
+      <Button type="submit">{t.apply}</Button>
+    </div>
+    <p id="radius-help">{t.radiusHelp}</p>
+    {invalid && <p id="radius-error" role="alert">{t.radiusInvalid}</p>}
+  </form>
+}
+
+function PossessionPanel({ teams, players, open, playerStatus, retryPlayers, radius }: {
+  teams?: boolean; players: Player[]; open: (id: number) => void; radius?: number
   playerStatus?: Result<Player[]>['status']; retryPlayers?: () => void
 }) {
   const { t } = useCopy()
   const language = useContext(Locale)
   const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const matchId = useContext(ActiveMatch)?.id
-  const [load] = useState(() => () => (teams ? loadTeamPossession : loadPlayerPossession)(matchId))
+  const [load] = useState(() => () => (teams ? loadTeamPossession : loadPlayerPossession)(matchId, radius))
   const { result, retry } = useQuery(load)
   const title = teams ? 'team-possession' : 'player-possession'
   const rows = result.status === 'ready' ? result.value : []
@@ -193,7 +237,11 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
   }
 
   return <section className="possession-panel" aria-labelledby={title}>
-    <h2 id={title}>{teams ? t.teamPossession : t.playerPossession}</h2>
+    <div className="possession-heading">
+      <h2 id={title}>{teams ? t.teamPossession : t.playerPossession}</h2>
+      <Button onClick={retry} disabled={result.status === 'loading'}><ArrowClockwise />{t.refresh}</Button>
+    </div>
+    <p>{radius === undefined ? t.defaultRadius : `${t.radius} · ${String(radius).replace('.', language === 'pt-BR' ? ',' : '.')} m`}</p>
     <p>{t.attributed}</p>
     {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !rows.length ?
       <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
@@ -212,6 +260,7 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
         <div className="possession-bar" aria-hidden="true">
           <span style={{ width: `${firstShare * 100}%` }} />
         </div>
+        <p>{t.totalAttributed} · {possessionDuration(rows.reduce((total, row) => total + row.seconds, 0), language)}</p>
       </> :
       <>{playerStatus && playerStatus !== 'ready' && <StatePanel state={playerStatus} retry={retryPlayers} />}
       <Table headings={[t.player, t.team, t.possessionTime, t.share].map(label =>
@@ -251,8 +300,9 @@ function TopNav({ language, setLanguage, view, navigate, busy }: {
   </header>
 }
 
-function Workspace({ language, setLanguage, activate }: {
+function Workspace({ language, setLanguage, activate, showSample }: {
   language: Language; setLanguage: (language: Language) => void; activate: (match: { id: string; name: string }) => void
+  showSample: () => void
 }) {
   const { t } = useCopy()
   const match = useContext(ActiveMatch)
@@ -262,6 +312,7 @@ function Workspace({ language, setLanguage, activate }: {
   const previous = useRef<View>('match')
   const [selected, select] = useState<number>()
   const [view, setView] = useState<View>('match')
+  const [possession, setPossession] = useState<{ radius?: number; revision: number }>({ revision: 0 })
   const heading = useRef<HTMLHeadingElement>(null)
   const focusHeading = useRef(false)
   function navigate(next: View) {
@@ -297,10 +348,18 @@ function Workspace({ language, setLanguage, activate }: {
             </select>
           </label>)}
       </div>
-      {view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <div className="possession-layout">
-        <PossessionPanel teams players={players} open={open} />
-        <PossessionPanel players={players} open={open} playerStatus={result.status} retryPlayers={retry} />
-      </div> : result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
+      {match && view !== 'import' && <div className="sample-action">
+        <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
+      </div>}
+      {view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>
+        <BallTime />
+        <PossessionRadius radius={possession.radius} apply={radius =>
+          setPossession(previous => ({ radius, revision: previous.revision + 1 }))} />
+        <div className="possession-layout" key={possession.revision}>
+          <PossessionPanel teams players={players} open={open} radius={possession.radius} />
+          <PossessionPanel players={players} open={open} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
+        </div>
+      </> : result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
         <StatePanel state="empty" /> : view === 'ranking' ?
         <Ranking players={players} open={open} /> :
         <Profile key={player.id} player={player} />}
@@ -421,6 +480,17 @@ function ImportPanel({ activate, setBusy }: {
 
 function App() {
   const [match, activate] = useState<{ id: string; name: string }>()
+  const sampleHeading = useRef(false)
+  function showSample() {
+    sampleHeading.current = true
+    activate(undefined)
+  }
+  useEffect(() => {
+    if (!match && sampleHeading.current) {
+      document.querySelector<HTMLHeadingElement>('.page-title')?.focus()
+      sampleHeading.current = false
+    }
+  }, [match])
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('language') === 'en' ? 'en' : 'pt-BR')
   useEffect(() => {
     localStorage.setItem('language', language)
@@ -428,7 +498,7 @@ function App() {
   }, [language])
   return <Locale.Provider value={language}><IconContext.Provider value={{ size: 16, weight: 'light', 'aria-hidden': true }}>
     <ActiveMatch.Provider value={match}>
-      <Workspace key={match?.id} {...{language, setLanguage, activate}} />
+      <Workspace key={match?.id} {...{language, setLanguage, activate, showSample}} />
     </ActiveMatch.Provider>
   </IconContext.Provider></Locale.Provider>
 }

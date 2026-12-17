@@ -36,7 +36,7 @@ A última linha gera um executável de produção. Distribua-o com o `spring.jar
 
 A janela começa com o `tracking_sample.json` versionado do core. **Importar partida** envia um JSON de até 640 MiB para `POST /api/v1/analytics/matches`. Após confirmação do Spring, todas as telas passam a usar o novo `matchId` nas consultas. Em caso de erro ou cancelamento, a seleção anterior continua ativa. O cancelamento interrompe a espera do cliente. Se o Spring já recebeu o arquivo, ele ainda pode registrar a partida.
 
-O frontend consulta `GET /api/v1/analytics/players`, `/player/{id}/stats` e `/player/{id}/heatmap`. A análise também consulta `/possession/teams` e `/possession/players` usando o raio padrão do Spring. As telas estão disponíveis em português e inglês. Execute `npm.cmd test` no diretório do piloto.
+O frontend consulta `GET /api/v1/analytics/players`, `/player/{id}/stats` e `/player/{id}/heatmap`. A análise consulta também `/ball-in-play`, `/possession/teams` e `/possession/players`. Aplicar um valor entre 0 e 50 m (limites exclusivos) atualiza as duas consultas de posse. Deixar o campo vazio usa o raio padrão de 2 m, que também é usado pelo cartão de posse no perfil. As telas estão disponíveis em português e inglês. Execute `npm.cmd test` no diretório do piloto.
 
 [Primeira fatia da TA-171](../docs/research/ta171-primeira-fatia.md) · [Capturas da TA-171](evidence/ta171.md) · [Validação da TA-170](evidence/README.md)
 
