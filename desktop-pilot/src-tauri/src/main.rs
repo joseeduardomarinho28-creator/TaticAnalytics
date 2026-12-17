@@ -164,10 +164,11 @@ async fn analytics(
     app: tauri::AppHandle,
     player: Option<i32>,
     match_id: Option<String>,
+    radius: Option<f64>,
     view: String,
 ) -> Result<Value, String> {
     let path = match (view.as_str(), player) {
-        ("players", None) => "players".to_owned(),
+        ("players" | "ball-in-play", None) => view,
         ("possession/teams" | "possession/players", None) => view,
         ("stats" | "heatmap", Some(id)) => format!("player/{id}/{view}"),
         _ => return Err("Consulta inválida".into()),
@@ -178,6 +179,9 @@ async fn analytics(
         let mut request = backend.client.get(format!("{API}/{path}"));
         if let Some(id) = match_id {
             request = request.query(&[("matchId", id)]);
+        }
+        if let Some(radius) = radius {
+            request = request.query(&[("radius", radius)]);
         }
         request
             .send()

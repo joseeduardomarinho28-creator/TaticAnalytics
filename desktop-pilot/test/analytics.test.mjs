@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { loadPlayerPossession, loadTeamPossession, possessionDuration, possessionRows, loadPlayers, occupiedZones, query, rankPlayers } from '../src/analytics.ts'
+import { loadPlayerPossession, loadTeamPossession, loadBallInPlay, parsePossessionRadius,
+  possessionDuration, possessionRows, loadPlayers, occupiedZones, query, rankPlayers } from '../src/analytics.ts'
 import { copy } from '../src/copy.ts'
 
 const player = (id, totalDistance, maxSpeedKmh) => ({
@@ -87,4 +88,36 @@ test('browser uses the two Spring possession routes and rejects malformed data',
   ])
   fetch.mock.mockImplementationOnce(async () => Response.json({ 1: null }))
   await assert.rejects(loadTeamPossession(), /Invalid possession entry/)
+})
+
+test('possession radius accepts the JavaFX decimal syntax and exclusive bounds', () => {
+  assert.equal(parsePossessionRadius('   '), undefined)
+  for (const [input, radius] of [[' 2,75 ', 2.75], ['2.75', 2.75], [',5', 0.5], ['2.', 2], ['49.999', 49.999]]) {
+    assert.equal(parsePossessionRadius(input), radius)
+  }
+  for (const input of ['0', '50', '-1', 'Infinity', 'NaN', '1e1', '0x2', '1,2.3', '+2']) {
+    assert.throws(() => parsePossessionRadius(input), /Invalid possession radius/)
+  }
+})
+
+test('both possession queries carry the active match and applied radius', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ 1: 2 }))
+  await loadTeamPossession('game/1', 2.75)
+  await loadPlayerPossession('game/1', 2.75)
+  await loadPlayerPossession('game/1', parsePossessionRadius(''))
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
+    '/api/v1/analytics/possession/teams?matchId=game%2F1&radius=2.75',
+    '/api/v1/analytics/possession/players?matchId=game%2F1&radius=2.75',
+    '/api/v1/analytics/possession/players?matchId=game%2F1',
+  ])
+})
+
+test('ball-in-play time belongs to the active match and accepts a genuine zero', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ballInPlaySeconds: 0 }))
+  assert.equal(await loadBallInPlay('match-1'), 0)
+  assert.equal(fetch.mock.calls[0].arguments[0], '/api/v1/analytics/ball-in-play?matchId=match-1')
+  for (const payload of [null, {}, { ballInPlaySeconds: -1 }, { ballInPlaySeconds: '0' }]) {
+    fetch.mock.mockImplementationOnce(async () => Response.json(payload))
+    await assert.rejects(loadBallInPlay(), /Invalid ball-in-play time/)
+  }
 })
