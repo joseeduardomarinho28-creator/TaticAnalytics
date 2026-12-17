@@ -114,6 +114,21 @@ class WebConfigTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"PUT", "DELETE"})
+    void allowsLibraryItemPreflightForExplicitOrigins(String method) throws Exception {
+        String item = "/api/v1/analytics/library/0f25ca79-2a36-471f-b6cd-96ea7be2b597";
+        mvc.perform(options(item).header(ORIGIN, LOCAL_ORIGIN)
+                        .header(ACCESS_CONTROL_REQUEST_METHOD, method)
+                        .header(ACCESS_CONTROL_REQUEST_HEADERS, "Content-Type"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_METHODS, "PUT,DELETE"))
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, LOCAL_ORIGIN));
+        mvc.perform(options(item).header(ORIGIN, "https://example.test")
+                        .header(ACCESS_CONTROL_REQUEST_METHOD, method))
+                .andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"PUT", "DELETE", "OPTIONS", "HEAD"})
     void rejectsPreflightForOtherMethods(String method) throws Exception {
         mvc.perform(uploadPreflight(LOCAL_ORIGIN, method))

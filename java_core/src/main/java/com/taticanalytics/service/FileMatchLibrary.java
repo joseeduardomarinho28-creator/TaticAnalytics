@@ -1,0 +1,208 @@
+package com.taticanalytics.service;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.taticanalytics.io.JsonFrameParser;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static java.nio.file.StandardOpenOption.CREATE;
+import static java.nio.file.StandardOpenOption.WRITE;
+
+@Service
+public class FileMatchLibrary implements MatchLibrary {
+    private static final String TRACKING = "tracking.json";
+    private static final String METADATA = "metadata.json";
+    private static final Pattern ID = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
+    // File locks coordinate processes. The monitor prevents overlapping locks within this JVM.
+    private static final Object JVM_LOCK = new Object();
+
+    private final Path root;
+    private final JsonFrameParser parser;
+    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    public FileMatchLibrary(@Value("${taticanalytics.library.directory:${user.home}/.taticanalytics/library}") Path root,
+                            JsonFrameParser parser) {
+        this.root = root.toAbsolutePath().normalize();
+        this.parser = parser;
+    }
+
+    private record StoredEntry(Metadata metadata, String sha256, long size) {
+        Entry toEntry(String id) {
+            return new Entry(id, metadata);
+        }
+    }
+
+    @Override
+    public SaveResult save(InputStream tracking, Metadata metadata) throws IOException {
+        return locked(() -> {
+            Path staged = Files.createTempDirectory(root, ".save-");
+            try {
+                Path file = staged.resolve(TRACKING);
+                MessageDigest digest = sha256();
+                long size = Files.copy(new DigestInputStream(tracking, digest), file);
+                String hash = HexFormat.of().formatHex(digest.digest());
+                try (InputStream saved = Files.newInputStream(file)) {
+                    parser.validateUpload(saved);
+                }
+                for (Entry entry : readEntries()) {
+                    Path existing = root.resolve(entry.id());
+                    Optional<StoredEntry> stored = readEntry(existing);
+                    if (stored.isPresent() && stored.get().sha256().equals(hash)
+                            && Files.mismatch(file, existing.resolve(TRACKING)) == -1) {
+                        return new SaveResult(entry, false);
+                    }
+                }
+                String id = UUID.randomUUID().toString();
+                StoredEntry stored = new StoredEntry(metadata, hash, size);
+                mapper.writeValue(staged.resolve(METADATA).toFile(), stored);
+                Files.move(staged, root.resolve(id), ATOMIC_MOVE);
+                return new SaveResult(stored.toEntry(id), true);
+            } finally {
+                removeFiles(staged);
+            }
+        });
+    }
+
+    @Override
+    public List<Entry> list() throws IOException {
+        return locked(this::readEntries);
+    }
+
+    @Override
+    public Optional<Entry> edit(String id, Metadata metadata) throws IOException {
+        return locked(() -> {
+            Optional<StoredEntry> current = find(id);
+            if (current.isEmpty()) {
+                return Optional.empty();
+            }
+            Path folder = root.resolve(id);
+            Path staged = Files.createTempFile(folder, ".metadata-", ".tmp");
+            StoredEntry updated = new StoredEntry(metadata, current.get().sha256(), current.get().size());
+            try {
+                mapper.writeValue(staged.toFile(), updated);
+                Files.move(staged, folder.resolve(METADATA), ATOMIC_MOVE, REPLACE_EXISTING);
+                return Optional.of(updated.toEntry(id));
+            } finally {
+                Files.deleteIfExists(staged);
+            }
+        });
+    }
+
+    @Override
+    public boolean delete(String id) throws IOException {
+        return locked(() -> {
+            if (!ID.matcher(id).matches() || !Files.isDirectory(root.resolve(id), NOFOLLOW_LINKS)) {
+                return false;
+            }
+            Path removed = root.resolve(".delete-" + UUID.randomUUID());
+            Files.move(root.resolve(id), removed, ATOMIC_MOVE);
+            removeFiles(removed);
+            return true;
+        });
+    }
+
+    @Override
+    public <T> Optional<T> readTracking(String id, TrackingReader<T> reader) throws IOException {
+        return locked(() -> {
+            if (find(id).isEmpty()) {
+                return Optional.empty();
+            }
+            try (InputStream input = Files.newInputStream(root.resolve(id).resolve(TRACKING), NOFOLLOW_LINKS)) {
+                return Optional.of(reader.read(input));
+            }
+        });
+    }
+
+    private Optional<StoredEntry> find(String id) {
+        return ID.matcher(id).matches() ? readEntry(root.resolve(id)) : Optional.empty();
+    }
+
+    private List<Entry> readEntries() throws IOException {
+        List<Entry> entries = new ArrayList<>();
+        try (var folders = Files.newDirectoryStream(root, path -> ID.matcher(path.getFileName().toString()).matches())) {
+            for (Path folder : folders) {
+                readEntry(folder).ifPresent(stored -> entries.add(stored.toEntry(folder.getFileName().toString())));
+            }
+        }
+        entries.sort(Comparator.comparing(Entry::id));
+        return entries;
+    }
+
+    private Optional<StoredEntry> readEntry(Path folder) {
+        Path tracking = folder.resolve(TRACKING);
+        Path metadata = folder.resolve(METADATA);
+        if (!Files.isDirectory(folder, NOFOLLOW_LINKS) || !Files.isRegularFile(tracking, NOFOLLOW_LINKS)
+                || !Files.isRegularFile(metadata, NOFOLLOW_LINKS)) {
+            return Optional.empty();
+        }
+        try (InputStream input = Files.newInputStream(metadata, NOFOLLOW_LINKS)) {
+            if (Files.size(metadata) > 8192) {
+                return Optional.empty();
+            }
+            StoredEntry stored = mapper.readValue(input, StoredEntry.class);
+            if (stored == null || stored.metadata() == null || stored.sha256() == null
+                    || !SHA256.matcher(stored.sha256()).matches() || stored.size() <= 0
+                    || stored.size() != Files.size(tracking)) {
+                return Optional.empty();
+            }
+            return Optional.of(stored);
+        } catch (IOException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private static void removeFiles(Path folder) throws IOException {
+        if (Files.isDirectory(folder, NOFOLLOW_LINKS)) {
+            try (var files = Files.newDirectoryStream(folder)) {
+                for (Path file : files) {
+                    Files.delete(file);
+                }
+            }
+            Files.delete(folder);
+        }
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    private <T> T locked(IoAction<T> action) throws IOException {
+        synchronized (JVM_LOCK) {
+            Files.createDirectories(root);
+            try (var channel = FileChannel.open(root.resolve(".lock"), CREATE, WRITE, NOFOLLOW_LINKS);
+                 var lock = channel.lock()) {
+                return action.run();
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface IoAction<T> {
+        T run() throws IOException;
+    }
+}

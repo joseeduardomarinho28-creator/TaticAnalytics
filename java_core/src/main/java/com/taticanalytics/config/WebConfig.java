@@ -31,13 +31,16 @@ public class WebConfig {
     public FilterRegistrationBean<CorsFilter> analyticsCorsFilter() {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(allowedOrigins);
-        // Spring handles OPTIONS preflight using the requested GET or POST method.
+        // Spring handles OPTIONS preflight using the method requested by the browser.
         config.setAllowedMethods(List.of("GET", "POST"));
         config.setAllowedHeaders(List.of(HttpHeaders.ACCEPT, HttpHeaders.CONTENT_TYPE));
         config.setAllowCredentials(false);
         config.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        CorsConfiguration libraryConfig = new CorsConfiguration(config);
+        libraryConfig.setAllowedMethods(List.of("PUT", "DELETE"));
+        source.registerCorsConfiguration("/api/v1/analytics/library/*", libraryConfig);
         source.registerCorsConfiguration("/api/v1/analytics/**", config);
 
         FilterRegistrationBean<CorsFilter> registration = new FilterRegistrationBean<>(new CorsFilter(source));

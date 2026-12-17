@@ -708,6 +708,26 @@ For `400` upload rejections, the API preserves the friendly client message while
 
 ---
 
+### Local match library (TA-179)
+
+The library persists a copy of each saved tracking JSON v1 file, with editable metadata in a separate file. The default directory is `<user home>/.taticanalytics/library`. Set `taticanalytics.library.directory` to use another directory. Saving to the library is explicit. Existing `POST /matches` uploads, including JavaFX uploads, still register matches only in memory.
+
+All paths below are relative to `/api/v1/analytics`.
+
+| Method | Path | Request | Successful response |
+| --- | --- | --- | --- |
+| `POST` | `/library` | Multipart `file` with the tracking JSON and `metadata` with Content-Type `application/json` | `201 Created` with `{"entry": {"id": "<UUID>", "metadata": {...}}, "created": true}`. Byte-for-byte duplicates return `200 OK` with the existing entry and `"created": false`. |
+| `GET` | `/library` | None | `200 OK` with an array of entries. |
+| `PUT` | `/library/{id}` | JSON metadata replacing the previous values | `200 OK` with the updated entry. |
+| `DELETE` | `/library/{id}` | None | `204 No Content` after deleting the stored copy. |
+| `POST` | `/library/{id}/open` | None | `201 Created` with `{"matchId": "<UUID>"}` for the analytics endpoints. |
+
+Metadata requires `homeTeam` and `awayTeam`. Omit `competition` or supply `null` to clear it. Each supplied field must contain 1 to 120 UTF-16 code units after trimming surrounding whitespace. Invalid metadata or tracking data returns `400` on save, and multipart size limits are shared with `POST /matches`. Missing entries return `404`. Entries with missing files, invalid metadata or a tracking file size that differs from its saved size are skipped in the list. If an entry's stored tracking JSON fails validation on open, the API returns `409`.
+
+Each successful open registers a fresh `matchId` in the same four-match memory store used by uploads. If an analytics request returns `404` after eviction or a restart, open the library entry again. Deletion removes the persistent entry, and IDs already registered in memory follow the usual retention rules.
+
+The existing origin allowlist applies to library routes. CORS permits `PUT` and `DELETE` on library item paths, along with the existing `GET` and `POST` policy on the collection and open paths. Run the server on loopback for local use.
+
 ## Input Data
 
 Both Java entry points load the [bundled sample](../java_core/src/main/resources/tracking_sample.json) from the classpath (TA-70), using the resource name `tracking_sample.json`. The [copy at the repository root](../tracking_sample.json) is available for tools that read files directly. To load an external file in Java, use `JsonFrameParser.loadFromFile(Path filePath)`.
