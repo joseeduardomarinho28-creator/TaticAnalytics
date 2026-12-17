@@ -1,0 +1,368 @@
+"""Publish finished CV pipeline runs to a local inbox folder (TA-181).
+
+Each published run lives in its own subfolder under the inbox directory
+(default ``~/.taticanalytics/inbox``, configurable via ``TATIC_INBOX_DIR`` or
+``--inbox-dir``) and contains:
+
+- ``tracking.json``: verbatim copy of the contract-v1 tracking JSON.
+- ``match.json``: small versioned descriptor written **last and atomically**;
+  its presence is the completion signal for consumers.
+
+Videos are never copied. Paths inside the run folder are stored relatively
+(POSIX separators) so a published folder (for example from Kaggle) can be
+moved or dropped into the local inbox intact; external videos are referenced
+by their local path alongside a fast head+tail fingerprint.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+INBOX_FORMAT_VERSION = 1
+DEFAULT_INBOX_ENV_VAR = "TATIC_INBOX_DIR"
+TRACKING_FILENAME = "tracking.json"
+DESCRIPTOR_FILENAME = "match.json"
+FINGERPRINT_ALGORITHM = "head_tail_64k_v1"
+FINGERPRINT_CHUNK_BYTES = 65_536
+_INVALID_RUN_ID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_STEM_SANITIZE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class InboxPublishError(RuntimeError):
+    """Raised when a pipeline run cannot be safely published to the inbox."""
+
+
+@dataclass(frozen=True, slots=True)
+class SourceVideoDescriptor:
+    path: str
+    file_name: str
+    file_size_bytes: int | None
+    fingerprint_sha256: str | None
+    fingerprint_algorithm: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "file_name": self.file_name,
+            "file_size_bytes": self.file_size_bytes,
+            "fingerprint_sha256": self.fingerprint_sha256,
+            "fingerprint_algorithm": self.fingerprint_algorithm,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PublishResult:
+    run_id: str
+    inbox_dir: Path
+    run_dir: Path
+    tracking_path: Path
+    descriptor_path: Path
+    tracking_sha256: str
+    descriptor: dict[str, Any]
+
+    def format(self) -> str:
+        lines = [
+            "TaticAnalytics — inbox publish complete",
+            f"Run ID: {self.run_id}",
+            f"Run folder: {self.run_dir}",
+            f"Tracking: {self.tracking_path} (sha256={self.tracking_sha256[:12]}...)",
+            f"Descriptor: {self.descriptor_path}",
+        ]
+        if self.descriptor.get("annotated_video_path"):
+            lines.append(f"Annotated video: {self.descriptor['annotated_video_path']}")
+        return "\n".join(lines)
+
+
+def default_inbox_dir() -> Path:
+    """Return the configured inbox directory, defaulting to ``~/.taticanalytics/inbox``."""
+    env_value = os.environ.get(DEFAULT_INBOX_ENV_VAR, "").strip()
+    if env_value:
+        return Path(env_value).expanduser()
+    return Path.home() / ".taticanalytics" / "inbox"
+
+
+def resolve_inbox_dir(inbox_dir: str | Path | None = None) -> Path:
+    """Resolve an explicit inbox directory or fall back to ``default_inbox_dir()``."""
+    if inbox_dir is not None:
+        return Path(inbox_dir).expanduser()
+    return default_inbox_dir()
+
+
+def compute_sha256(path: Path) -> str:
+    """Return the lowercase hex SHA-256 digest of a file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def compute_video_fingerprint(
+    path: Path, *, chunk_bytes: int = FINGERPRINT_CHUNK_BYTES
+) -> tuple[int, str]:
+    """Compute ``(file_size_bytes, fingerprint_sha256)`` without reading huge videos in full.
+
+    Algorithm ``head_tail_64k_v1``:
+    - If ``file_size <= 2 * chunk_bytes``: SHA-256 of the entire file.
+    - Otherwise: SHA-256 of the first ``chunk_bytes`` concatenated with the last ``chunk_bytes``.
+    """
+    file_size = path.stat().st_size
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        if file_size <= 2 * chunk_bytes:
+            digest.update(handle.read())
+        else:
+            digest.update(handle.read(chunk_bytes))
+            handle.seek(file_size - chunk_bytes)
+            digest.update(handle.read(chunk_bytes))
+    return file_size, digest.hexdigest()
+
+
+def is_run_complete(run_dir: str | Path) -> bool:
+    """Return ``True`` only when ``run_dir`` has both ``match.json`` and its tracking file."""
+    folder = Path(run_dir)
+    descriptor_path = folder / DESCRIPTOR_FILENAME
+    if not descriptor_path.is_file():
+        return False
+    try:
+        payload = json.loads(descriptor_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    tracking_name = payload.get("tracking_file")
+    if not isinstance(tracking_name, str) or not tracking_name:
+        return False
+    return (folder / tracking_name).is_file()
+
+
+def _validate_run_id(run_id: str) -> str:
+    cleaned = run_id.strip()
+    if not cleaned:
+        raise InboxPublishError("run_id must be a non-empty string")
+    if cleaned in {".", ".."} or ".." in cleaned:
+        raise InboxPublishError(f"Invalid run_id (path traversal not allowed): {run_id!r}")
+    if _INVALID_RUN_ID_CHARS.search(cleaned):
+        raise InboxPublishError(f"Invalid run_id (unsupported path characters): {run_id!r}")
+    if cleaned.endswith(".") or cleaned.endswith(" "):
+        raise InboxPublishError(f"Invalid run_id (trailing dot or space): {run_id!r}")
+    return cleaned
+
+
+def _generate_run_id(source_video: str | Path, now_utc: dt.datetime) -> str:
+    stamp = now_utc.strftime("%Y%m%dT%H%M%SZ")
+    raw_stem = Path(source_video).stem
+    safe_stem = _STEM_SANITIZE.sub("-", raw_stem).strip("-._")[:40]
+    suffix = secrets.token_hex(4)
+    if safe_stem:
+        return f"{stamp}-{safe_stem}-{suffix}"
+    return f"{stamp}-{suffix}"
+
+
+def _normalize_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _validate_home_team_id(home_team_id: int | None) -> int | None:
+    if home_team_id is None:
+        return None
+    if isinstance(home_team_id, bool) or home_team_id not in (1, 2):
+        raise InboxPublishError(f"home_team_id must be 1, 2, or None; got {home_team_id!r}")
+    return home_team_id
+
+
+def _format_video_reference(video_path: str | Path, run_dir: Path) -> str:
+    """Return a relative POSIX path when inside ``run_dir``, else a local path string."""
+    candidate = Path(video_path).expanduser()
+    resolved_run_dir = run_dir.resolve()
+    if candidate.exists():
+        resolved_video = candidate.resolve()
+        try:
+            return resolved_video.relative_to(resolved_run_dir).as_posix()
+        except ValueError:
+            return str(resolved_video)
+    if not candidate.is_absolute():
+        return candidate.as_posix()
+    return str(candidate)
+
+
+def _describe_source_video(source_video: str | Path, run_dir: Path) -> SourceVideoDescriptor:
+    raw = str(source_video).strip()
+    if not raw:
+        raise InboxPublishError("source_video must be a non-empty path")
+    candidate = Path(source_video).expanduser()
+    reference = _format_video_reference(candidate, run_dir)
+    file_name = candidate.name or raw
+    if candidate.is_file():
+        file_size, fingerprint = compute_video_fingerprint(candidate)
+        return SourceVideoDescriptor(
+            path=reference,
+            file_name=file_name,
+            file_size_bytes=file_size,
+            fingerprint_sha256=fingerprint,
+            fingerprint_algorithm=FINGERPRINT_ALGORITHM,
+        )
+    return SourceVideoDescriptor(
+        path=reference,
+        file_name=file_name,
+        file_size_bytes=None,
+        fingerprint_sha256=None,
+        fingerprint_algorithm=None,
+    )
+
+
+def _atomic_copy_file(src: Path, dst: Path) -> str:
+    """Copy ``src`` to ``dst`` atomically inside ``dst.parent`` and return its SHA-256."""
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=dst.parent)
+    tmp_path = Path(tmp_name)
+    digest = hashlib.sha256()
+    try:
+        with os.fdopen(fd, "wb") as out_handle, src.open("rb") as in_handle:
+            for chunk in iter(lambda: in_handle.read(1024 * 1024), b""):
+                out_handle.write(chunk)
+                digest.update(chunk)
+            out_handle.flush()
+            os.fsync(out_handle.fileno())
+        os.replace(tmp_path, dst)
+        return digest.hexdigest()
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_write_json(dst: Path, payload: dict[str, Any]) -> None:
+    """Write ``payload`` as UTF-8 JSON without BOM atomically via temp file + ``os.replace``."""
+    serialized = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=dst.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _verify_tracking_json_readable(tracking_path: Path) -> None:
+    if not tracking_path.is_file():
+        raise InboxPublishError(f"Tracking JSON not found: {tracking_path}")
+    try:
+        payload = json.loads(tracking_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as error:
+        raise InboxPublishError(
+            f"Tracking JSON is not readable valid JSON: {tracking_path} ({error})"
+        ) from error
+    if not isinstance(payload, dict) or "match_info" not in payload or "frames" not in payload:
+        raise InboxPublishError(
+            f"Tracking JSON does not look like a contract-v1 document: {tracking_path}"
+        )
+
+
+def publish_run(
+    *,
+    tracking_path: str | Path,
+    source_video: str | Path,
+    inbox_dir: str | Path | None = None,
+    run_id: str | None = None,
+    annotated_video: str | Path | None = None,
+    home_team: str | None = None,
+    away_team: str | None = None,
+    competition: str | None = None,
+    home_team_id: int | None = None,
+    now_utc: dt.datetime | None = None,
+) -> PublishResult:
+    """Publish a finished pipeline run into a new subfolder of the local inbox.
+
+    Never overwrites an existing run folder. Writes ``match.json`` last and
+    atomically so consumers never observe a half-published run as complete.
+    """
+    src_tracking = Path(tracking_path).expanduser()
+    _verify_tracking_json_readable(src_tracking)
+    validated_home_team_id = _validate_home_team_id(home_team_id)
+
+    timestamp = (now_utc or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
+    created_at = timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    resolved_inbox = resolve_inbox_dir(inbox_dir)
+    resolved_inbox.mkdir(parents=True, exist_ok=True)
+
+    if run_id is not None:
+        effective_run_id = _validate_run_id(run_id)
+        run_dir = resolved_inbox / effective_run_id
+        try:
+            run_dir.mkdir(exist_ok=False)
+        except FileExistsError as error:
+            raise InboxPublishError(
+                f"Run folder already exists and will not be overwritten: {run_dir}"
+            ) from error
+    else:
+        for _ in range(16):
+            effective_run_id = _generate_run_id(source_video, timestamp)
+            run_dir = resolved_inbox / effective_run_id
+            try:
+                run_dir.mkdir(exist_ok=False)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise InboxPublishError(
+                f"Could not allocate a unique run folder in {resolved_inbox}"
+            )
+
+    dst_tracking = run_dir / TRACKING_FILENAME
+    dst_descriptor = run_dir / DESCRIPTOR_FILENAME
+
+    try:
+        tracking_sha256 = _atomic_copy_file(src_tracking, dst_tracking)
+        source_descriptor = _describe_source_video(source_video, run_dir)
+        annotated_ref: str | None = None
+        if annotated_video is not None and str(annotated_video).strip():
+            annotated_ref = _format_video_reference(annotated_video, run_dir)
+
+        descriptor: dict[str, Any] = {
+            "format_version": INBOX_FORMAT_VERSION,
+            "run_id": effective_run_id,
+            "created_at": created_at,
+            "tracking_file": TRACKING_FILENAME,
+            "tracking_sha256": tracking_sha256,
+            "source_video": source_descriptor.to_dict(),
+            "annotated_video_path": annotated_ref,
+            "home_team": _normalize_optional_text(home_team),
+            "away_team": _normalize_optional_text(away_team),
+            "competition": _normalize_optional_text(competition),
+            "home_team_id": validated_home_team_id,
+        }
+        _atomic_write_json(dst_descriptor, descriptor)
+    except BaseException:
+        # Ensure match.json is never left behind on a failed publish.
+        dst_descriptor.unlink(missing_ok=True)
+        # If nothing meaningful was placed yet, remove the empty run directory.
+        if run_dir.exists() and not any(run_dir.iterdir()):
+            shutil.rmtree(run_dir, ignore_errors=True)
+        raise
+
+    return PublishResult(
+        run_id=effective_run_id,
+        inbox_dir=resolved_inbox,
+        run_dir=run_dir,
+        tracking_path=dst_tracking,
+        descriptor_path=dst_descriptor,
+        tracking_sha256=tracking_sha256,
+        descriptor=descriptor,
+    )

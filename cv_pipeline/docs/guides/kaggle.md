@@ -315,3 +315,30 @@ curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/player/1/heatmap?matchId=$
 ```
 
 Check if the distances traveled are plausible for the 41.6 s of the clip, whether the total team possession fits in this interval and whether the heatmap contains filled cells.
+
+## 5. Publish a Kaggle run for the local inbox (TA-181)
+
+To prepare a Kaggle output folder that can be downloaded and dropped directly into your local `~/.taticanalytics/inbox/` directory, run `scripts/publish_run.py` in a final notebook cell (or pass `--publish-inbox --inbox-dir /kaggle/working/inbox` to `scripts/run_pipeline.py`).
+
+```python
+inbox_dir = WORK / "inbox"
+for name in runs:
+    output_dir = WORK / f"ta63-{name}"
+    cmd = [
+        sys.executable,
+        "scripts/publish_run.py",
+        "--tracking",
+        str(output_dir / "tracking.json"),
+        "--video",
+        str(video),
+        "--inbox-dir",
+        str(inbox_dir),
+        "--run-id",
+        f"kaggle-ta63-{name}",
+    ]
+    # If you also rendered annotated.mp4 and will place it inside the downloaded run folder,
+    # pass "--annotated-video", "annotated.mp4" so match.json stores a relative path.
+    subprocess.run(cmd, cwd=pipeline_dir, check=True)
+```
+
+Download the generated `<run_id>` folder (containing `tracking.json` and `match.json`, plus `annotated.mp4` if referenced relatively) from Kaggle **Output** and copy it into `~/.taticanalytics/inbox/` (on Windows: `%USERPROFILE%\.taticanalytics\inbox\`). See [Local inbox format v1](../../../docs/reference/inbox-format-v1.md) for the descriptor schema.

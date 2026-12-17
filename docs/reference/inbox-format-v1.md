@@ -1,0 +1,103 @@
+# Local Inbox Format v1 (TA-181)
+
+The CV pipeline publishes finished runs into a local inbox directory so the desktop application can review and import them without manual file hunting. The [Tracking JSON v1 contract](tracking-json-v1.md) is **unchanged**.
+
+## Directory layout
+
+- **Default inbox path:** `<user home>/.taticanalytics/inbox`
+- **Overrides:** `TATIC_INBOX_DIR` environment variable or `--inbox-dir <path>` on the CLI.
+- **One subfolder per run:** `<inbox>/<run_id>/`. A publish never overwrites an existing run folder.
+
+Each completed run folder contains:
+
+| File | Purpose |
+| --- | --- |
+| `tracking.json` | Verbatim copy of the contract-v1 tracking JSON produced by the pipeline. |
+| `match.json` | Small versioned UTF-8 (without BOM) descriptor written **last and atomically**. |
+
+## Completion signal and atomic publishing
+
+`match.json` is written **last** via a temporary file in the same directory (`flush` + `fsync` + atomic `os.replace`).
+
+- Consumers must treat a run folder as **complete** only when `match.json` exists, parses as valid JSON, and its referenced `tracking_file` is present.
+- A run folder without `match.json` is **incomplete** (still publishing or failed mid-way) and must be ignored.
+- Consumers never delete or modify pipeline files in the inbox.
+
+## `match.json` schema (format version 1)
+
+| Field | JSON type | Required | Description |
+| --- | --- | --- | --- |
+| `format_version` | Integer | Yes | Always `1` for this specification. |
+| `run_id` | String | Yes | Unique run identifier matching the run subfolder name. |
+| `created_at` | String | Yes | UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`). |
+| `tracking_file` | String | Yes | Relative filename of the tracking document inside the run folder (`"tracking.json"`). |
+| `tracking_sha256` | String | Yes | Lowercase 64-character hex SHA-256 of `tracking.json`. Used to avoid importing identical tracking content twice. |
+| `source_video` | Object | Yes | Reference and fast identity fingerprint of the original source video (never copied). |
+| `source_video.path` | String | Yes | Local path to the source video (relative POSIX path if inside the run folder, otherwise local path string). |
+| `source_video.file_name` | String | Yes | Basename of the source video file. |
+| `source_video.file_size_bytes` | Integer or `null` | Yes | Exact byte size of the source video when accessible at publish time; `null` otherwise. |
+| `source_video.fingerprint_sha256` | String or `null` | Yes | Fast content fingerprint of the source video (`null` when the file is not accessible at publish time). |
+| `source_video.fingerprint_algorithm` | String or `null` | Yes | `"head_tail_64k_v1"` when `fingerprint_sha256` is present, `null` otherwise. |
+| `annotated_video_path` | String or `null` | Yes | Optional reference to an annotated video (relative POSIX path if inside the run folder, otherwise local path string; `null` when absent). Videos are never copied. |
+| `home_team` | String or `null` | Yes | Optional home team name. |
+| `away_team` | String or `null` | Yes | Optional away team name. |
+| `competition` | String or `null` | Yes | Optional competition name. |
+| `home_team_id` | Integer (`1` or `2`) or `null` | Yes | Optional tracking `team_id` corresponding to the home team. |
+
+## Source video fingerprint (`head_tail_64k_v1`)
+
+To recognise reprocessed runs of the same source video without hashing multi-gigabyte video files in full:
+
+1. Read `file_size_bytes`.
+2. If `file_size_bytes <= 131072` (128 KiB): compute `SHA-256` of the entire file.
+3. Otherwise: compute `SHA-256` of the first `65536` bytes concatenated with the last `65536` bytes.
+
+Two runs refer to the same source video when `file_size_bytes` and `fingerprint_sha256` both match (with `path` / `file_name` as fallback when the fingerprint is `null`).
+
+## Example `match.json`
+
+```json
+{
+  "format_version": 1,
+  "run_id": "20261217T153000Z-teste_partida-a1b2c3d4",
+  "created_at": "2026-12-17T15:30:00Z",
+  "tracking_file": "tracking.json",
+  "tracking_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "source_video": {
+    "path": "C:\\Users\\josee\\Vídeos Análise\\teste_partida.mp4",
+    "file_name": "teste_partida.mp4",
+    "file_size_bytes": 148293012,
+    "fingerprint_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "fingerprint_algorithm": "head_tail_64k_v1"
+  },
+  "annotated_video_path": "annotated.mp4",
+  "home_team": "São Paulo FC",
+  "away_team": "Atlético-MG",
+  "competition": "Campeonato Brasileiro",
+  "home_team_id": 1
+}
+```
+
+## Publishing commands
+
+Publish directly at the end of an end-to-end pipeline run:
+
+```bash
+python scripts/run_pipeline.py \
+  --video "/path/to/match.mp4" \
+  --calibration "/path/to/camera_calibration.json" \
+  --output "output/match/tracking.json" \
+  --publish-inbox
+```
+
+Or publish after running `src/annotate_video.py`:
+
+```bash
+python scripts/publish_run.py \
+  --tracking "output/match/tracking.json" \
+  --video "/path/to/match.mp4" \
+  --annotated-video "output/match/annotated.mp4" \
+  --home-team "Home FC" \
+  --away-team "Away FC" \
+  --home-team-id 1
+```
