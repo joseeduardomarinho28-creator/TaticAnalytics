@@ -1,10 +1,11 @@
 import { ArrowDown, ArrowLeft, FileText, UploadSimple, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
-  SquaresFour, User, Users, Warning, ArrowClockwise, SoccerBall } from '@phosphor-icons/react'
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+  SquaresFour, User, Users, Warning, ArrowClockwise, SoccerBall, MagnifyingGlass } from '@phosphor-icons/react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessionRadius,
-  possessionDuration, loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
+  possessionDuration, loadPlayers, occupiedZones, query, rankPlayers, distancePosition,
+  filterPlayers, loadProfileRanking } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
 import { copy } from './copy'
@@ -24,17 +25,18 @@ type Result<T> = { status: 'loading' | 'error' } | { status: 'ready'; value: T }
 
 function useQuery<T>(load: () => Promise<T>) {
   const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<Result<T>>({ status: 'loading' })
+  const [response, setResponse] = useState<{ load: typeof load; result: Result<T> }>()
+  const result: Result<T> = response?.load === load ? response.result : { status: 'loading' }
   useEffect(() => {
     let active = true
     load().then(
-      value => { if (active) setResult({ status: 'ready', value }) },
-      () => { if (active) setResult({ status: 'error' }) },
+      value => { if (active) setResponse({ load, result: { status: 'ready', value } }) },
+      () => { if (active) setResponse({ load, result: { status: 'error' } }) },
     )
     return () => { active = false }
   }, [attempt, load])
   return { result, retry: () => {
-    setResult({ status: 'loading' })
+    setResponse(undefined)
     setAttempt(value => value + 1)
   } }
 }
@@ -105,23 +107,66 @@ function useDistance() {
   return (meters: number) => meters >= 1000 ? `${format.format(meters / 1000)} km` : `${format.format(meters)} m`
 }
 
-function Profile({ player }: { player: Player }) {
+function Profile({ player, players }: { player: Player; players: Player[] }) {
+  const matchId = useContext(ActiveMatch)?.id
+  const language = useContext(Locale)
+  const { t } = useCopy()
+  const [load] = useState(() => () => loadPlayerPossession(matchId, undefined, true))
+  const possession = useQuery(load)
+  const seconds = possession.result.status === 'ready'
+    ? possession.result.value.find(row => row.id === player.id)?.seconds : undefined
+  return <ProfileDetail player={player} metrics={<>
+      <StatCard label={t.timeOnBall} icon={<SoccerBall />} value={possession.result.status !== 'ready'
+        ? <span className="metric-state" role="status">{t[possession.result.status]}</span>
+        : seconds === undefined ? t.unavailable : possessionDuration(seconds, language)} />
+      <ProfilePosition player={player} players={players} />
+    </>} summary={<aside aria-label={t.possessionOverview} className="profile-possession">
+      <PossessionPanel teams players={players} compact />
+      <PossessionContent players={players} compact selectedId={player.id} {...possession} />
+    </aside>} />
+}
+
+function ProfilePosition({ player, players }: { player: Player; players: Player[] }) {
+  const { t, format } = useCopy()
+  const matchId = useContext(ActiveMatch)?.id
+  const [load] = useState(() => () => loadProfileRanking(players, matchId))
+  const { result, retry } = useQuery(load)
+  if (result.status !== 'ready') return <StatCard label={t.distancePosition} icon={<ChartBar />}
+    value={<div className="metric-state"><StatePanel state={result.status} retry={retry} /></div>} />
+  const { entries, failed } = result.value
+  const { position, total } = distancePosition([...entries.values()], entries.get(player.id)?.totalDistance)
+  return <StatCard label={t.distancePosition} icon={<ChartBar />} value={<>
+    {position === undefined ? t.unavailable : t.rankOf(position, format.format(total))}
+    {failed && <div className="metric-state">
+      <p>{t.partialRanking}</p><Button onClick={retry}><ArrowClockwise />{t.retry}</Button>
+    </div>}
+  </>} />
+}
+
+function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: ReactNode; summary: ReactNode }) {
   const { t, format } = useCopy()
   const distance = useDistance()
   const matchId = useContext(ActiveMatch)?.id
-  const [load] = useState(() => () => Promise.all([query<Stats>('stats', player.id, matchId), query<Grid>('heatmap', player.id, matchId)]))
+  const load = useCallback(() => Promise.all([
+    query<Stats>('stats', player.id, matchId), query<Grid>('heatmap', player.id, matchId),
+  ]), [player.id, matchId])
   const { result, retry } = useQuery(load)
-  if (result.status !== 'ready') return <StatePanel state={result.status} retry={retry} />
-  const [stats, grid] = result.value
+  const [stats, grid] = result.status === 'ready' ? result.value : []
   return <>
-    <dl className="metrics">
-      <StatCard label={t.distance} value={distance(stats.totalDistance)} icon={<Path />} />
-      <StatCard label={t.speed} value={stats.maxSpeedKmh == null ? t.unavailable : `${format.format(stats.maxSpeedKmh)} km/h`} icon={<Gauge />} />
-      <StatCard label={t.frames} value={format.format(player.frame_count)} icon={<GridFour />} />
-      <StatCard label={t.peak} value={`${format.format(occupiedZones(grid)[0]?.seconds ?? 0)} s`} icon={<Clock />} />
-      <BallTime playerId={player.id} />
+    <dl className="metrics profile-metrics">
+      {stats && grid && <>
+        <StatCard label={t.distance} value={distance(stats.totalDistance)} icon={<Path />} />
+        <StatCard label={t.speed} value={stats.maxSpeedKmh == null ? t.unavailable : `${format.format(stats.maxSpeedKmh)} km/h`} icon={<Gauge />} />
+        <StatCard label={t.frames} value={format.format(player.frame_count)} icon={<GridFour />} />
+        <StatCard label={t.peak} value={`${format.format(occupiedZones(grid)[0]?.seconds ?? 0)} s`} icon={<Clock />} />
+      </>}
+      {metrics}
     </dl>
-    <Heatmap data={grid} />
+    <div className="profile-layout">
+      <div>{result.status === 'ready' ? <Heatmap key={player.id} data={result.value[1]} />
+        : <StatePanel state={result.status} retry={retry} />}</div>
+      {summary}
+    </div>
   </>
 }
 
@@ -170,17 +215,14 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
 
 type View = 'match' | 'ranking' | 'profile' | 'import'
 
-function BallTime({ playerId }: { playerId?: number }) {
+function BallTime() {
   const { t } = useCopy()
   const language = useContext(Locale)
   const matchId = useContext(ActiveMatch)?.id
-  const [load] = useState(() => async () => playerId === undefined
-    ? loadBallInPlay(matchId)
-    : (await loadPlayerPossession(matchId)).find(row => row.id === playerId)?.seconds)
+  const [load] = useState(() => () => loadBallInPlay(matchId))
   const { result, retry } = useQuery(load)
-  const label = playerId === undefined ? t.ballInPlay : t.timeOnBall
-  return <StatCard label={label} icon={<Clock />} value={result.status === 'ready'
-    ? result.value === undefined ? t.unavailable : possessionDuration(result.value, language)
+  return <StatCard label={t.ballInPlay} icon={<Clock />} value={result.status === 'ready'
+    ? possessionDuration(result.value, language)
     : <div className="metric-state">
       <p role={result.status === 'error' ? 'alert' : 'status'}>{t[result.status]}</p>
       {result.status === 'error' && <Button onClick={retry}><ArrowClockwise />{t.retry}</Button>}
@@ -214,21 +256,40 @@ function PossessionRadius({ radius, apply }: { radius?: number; apply: (radius?:
   </form>
 }
 
-function PossessionPanel({ teams, players, open, playerStatus, retryPlayers, radius }: {
-  teams?: boolean; players: Player[]; open: (id: number) => void; radius?: number
+type PossessionProps = {
+  teams?: boolean; players: Player[]; open?: (id: number) => void; radius?: number
   playerStatus?: Result<Player[]>['status']; retryPlayers?: () => void
-}) {
+  compact?: boolean; selectedId?: number
+}
+
+function PossessionPanel(props: PossessionProps) {
+  const { teams, radius } = props
+  const matchId = useContext(ActiveMatch)?.id
+  const [load] = useState(() => () => (teams ? loadTeamPossession : loadPlayerPossession)(matchId, radius))
+  return <PossessionContent {...props} {...useQuery(load)} />
+}
+
+function PossessionContent({ teams, players, open, playerStatus, retryPlayers, radius, compact, selectedId,
+  result, retry }: PossessionProps & { result: Result<Awaited<ReturnType<typeof loadPlayerPossession>>>; retry: () => void }) {
   const { t } = useCopy()
   const language = useContext(Locale)
   const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-  const matchId = useContext(ActiveMatch)?.id
-  const [load] = useState(() => () => (teams ? loadTeamPossession : loadPlayerPossession)(matchId, radius))
-  const { result, retry } = useQuery(load)
   const title = teams ? 'team-possession' : 'player-possession'
   const rows = result.status === 'ready' ? result.value : []
   const teamIds = [1, 2]
   const firstShare = rows.find(row => row.id === 1)?.share ?? 0
   const firstTenths = Math.round(firstShare * 1000)
+  const tableRegion = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const region = tableRegion.current
+    const selected = region?.querySelector('tr[aria-current]')
+    if (!region || !selected) return
+    const item = selected.getBoundingClientRect()
+    const viewport = region.getBoundingClientRect()
+    if (item.bottom > viewport.bottom || item.top < viewport.top) {
+      region.scrollTop += item.top - viewport.top
+    }
+  }, [result, selectedId])
 
   function share(seconds: number, percentage: number, bounded = false) {
     if (bounded && percentage === 0 && seconds > 0) return `< ${percent.format(0.1)}%`
@@ -238,13 +299,13 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers, rad
     return `${percent.format(percentage)}%`
   }
 
-  return <section className="possession-panel" aria-labelledby={title}>
+  return <section className={compact ? 'possession-panel compact-possession' : 'possession-panel'} aria-labelledby={title}>
     <div className="possession-heading">
       <h2 id={title}>{teams ? t.teamPossession : t.playerPossession}</h2>
-      <Button onClick={retry} disabled={result.status === 'loading'}><ArrowClockwise />{t.refresh}</Button>
+      {!compact && <Button onClick={retry} disabled={result.status === 'loading'}><ArrowClockwise />{t.refresh}</Button>}
     </div>
     <p>{radius === undefined ? t.defaultRadius : `${t.radius} · ${String(radius).replace('.', language === 'pt-BR' ? ',' : '.')} m`}</p>
-    <p>{t.attributed}</p>
+    {!compact && <p>{t.attributed}</p>}
     {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !rows.length ?
       <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
         <dl className="possession-scores">
@@ -265,13 +326,16 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers, rad
         <p>{t.totalAttributed} · {possessionDuration(rows.reduce((total, row) => total + row.seconds, 0), language)}</p>
       </> :
       <>{playerStatus && playerStatus !== 'ready' && <StatePanel state={playerStatus} retry={retryPlayers} />}
+      <div ref={tableRegion} className={compact ? 'compact-possession-table' : undefined}
+        tabIndex={compact ? 0 : undefined} role={compact ? 'region' : undefined}
+        aria-label={compact ? t.playerPossession : undefined}>
       <Table headings={[t.player, t.team, t.possessionTime, t.share].map(label =>
         <th key={label} scope="col">{label}</th>
       )}>
         {rows.map(row => {
           const player = players.find(entry => entry.id === row.id)
-          return <tr key={row.id}>
-            <th scope="row">{player ?
+          return <tr key={row.id} aria-current={row.id === selectedId ? 'true' : undefined}>
+            <th scope="row">{player && open ?
               <Button onClick={() => open(row.id)} aria-label={`${t.open} · ${t.player} ${row.id}`}>
                 <User />{t.player} {row.id}
               </Button> : `${t.player} ${row.id}`}</th>
@@ -280,7 +344,7 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers, rad
             <td>{share(row.seconds, row.share * 100)}</td>
           </tr>
         })}
-      </Table></>}
+      </Table></div></>}
   </section>
 }
 
@@ -302,6 +366,37 @@ function TopNav({ language, setLanguage, view, navigate, busy }: {
   </header>
 }
 
+function PlayerPicker({ players, player, select, inputRef }: {
+  players: Player[]; player: Player; select: (id: number) => void
+  inputRef: React.Ref<HTMLInputElement>
+}) {
+  const { t } = useCopy()
+  const [search, setSearch] = useState('')
+  const matches = filterPlayers(players, search, t.player)
+  const selectedMatches = matches.some(entry => entry.id === player.id)
+  function choose(id: number) {
+    select(id)
+    setSearch('')
+  }
+  return <div className="player-picker">
+    <label className="player-search"><MagnifyingGlass /><span className="sr-only">{t.searchPlayers}</span>
+      <input ref={inputRef} type="search" value={search} placeholder={t.searchPlayers} aria-controls="profile-player"
+        onChange={event => setSearch(event.target.value)} onKeyDown={event => {
+          if (event.key === 'Escape') setSearch('')
+          if (event.key === 'Enter' && matches.length === 1) choose(matches[0].id)
+        }} />
+    </label>
+    <select id="profile-player" aria-label={t.player} value={selectedMatches ? player.id : ''} disabled={!matches.length}
+      onChange={event => choose(Number(event.target.value))}>
+      {!selectedMatches && <option value="" disabled>{t.choosePlayer}</option>}
+      {matches.map(entry => <option value={entry.id} key={entry.id}>{t.player} {entry.id}</option>)}
+    </select>
+    {search && <span role="status" className={matches.length ? 'sr-only' : 'picker-status'}>
+      {matches.length ? t.matchingPlayers(matches.length) : t.noMatchingPlayers}
+    </span>}
+  </div>
+}
+
 function Workspace({ language, setLanguage, activate, showSample }: {
   language: Language; setLanguage: (language: Language) => void; activate: (match: { id: string; name: string }) => void
   showSample: () => void
@@ -316,6 +411,7 @@ function Workspace({ language, setLanguage, activate, showSample }: {
   const [view, setView] = useState<View>('match')
   const [possession, setPossession] = useState<{ radius?: number; revision: number }>({ revision: 0 })
   const heading = useRef<HTMLHeadingElement>(null)
+  const playerSearch = useRef<HTMLInputElement>(null)
   const focusHeading = useRef(false)
   function navigate(next: View) {
     if (next === view || busy) return
@@ -324,7 +420,7 @@ function Workspace({ language, setLanguage, activate, showSample }: {
     setView(next)
   }
   useEffect(() => {
-    if (focusHeading.current || match) heading.current?.focus()
+    if (focusHeading.current || match) (view === 'profile' ? playerSearch.current ?? heading.current : heading.current)?.focus()
     focusHeading.current = false
   }, [view, match])
   const viewTitle = { match: t.match, ranking: t.ranking, profile: t.profile, import: t.importTitle }[view]
@@ -344,11 +440,7 @@ function Workspace({ language, setLanguage, activate, showSample }: {
         </div>
         {view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
           <Button onClick={() => navigate('profile')}><ArrowLeft />{t.profile}</Button> :
-          <label className="picker"><User size={20} /><span className="sr-only">{t.player}</span>
-            <select value={player.id} onChange={event => select(Number(event.target.value))}>
-              {players.map(entry => <option value={entry.id} key={entry.id}>{t.player} {entry.id}</option>)}
-            </select>
-          </label>)}
+          <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} />)}
       </div>
       {match && view !== 'import' && <div className="sample-action">
         <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
@@ -366,7 +458,7 @@ function Workspace({ language, setLanguage, activate, showSample }: {
       </> : result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
         <StatePanel state="empty" /> : view === 'ranking' ?
         <Ranking players={players} open={open} /> :
-        <Profile key={player.id} player={player} />}
+        <Profile player={player} players={players} />}
     </main>
   </>
 }

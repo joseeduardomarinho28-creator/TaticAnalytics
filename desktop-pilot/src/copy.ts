@@ -1,3 +1,6 @@
+const englishOrdinals = new Intl.PluralRules('en', { type: 'ordinal' })
+const ordinalSuffix = { one: 'st', two: 'nd', few: 'rd', other: 'th', zero: 'th', many: 'th' }
+
 export const copy = {
   'pt-BR': {
     importTitle: 'Importar partida', importHelp: 'Arquivo de rastreamento .json de até 640 MiB.',
@@ -13,6 +16,12 @@ export const copy = {
     cancelled: 'Envio cancelado. O servidor ainda pode registrar a partida.',
     match: 'Análise da partida', teamPossession: 'Posse por time', playerPossession: 'Posse por jogador',
     ballInPlay: 'Tempo de bola em jogo', timeOnBall: 'Tempo com a bola',
+    possessionOverview: 'Resumo de posse', distancePosition: 'Posição por distância',
+    rankOf: (position: number, total: string) => `${position}º de ${total}`,
+    partialRanking: 'Ranking parcial. Algumas distâncias estão indisponíveis.',
+    searchPlayers: 'Buscar jogador', choosePlayer: 'Selecionar jogador',
+    matchingPlayers: (count: number) => `Jogadores encontrados: ${count}`,
+    noMatchingPlayers: 'Nenhum jogador corresponde à busca.',
     radius: 'Raio de posse (m)', defaultRadius: 'Raio padrão · 2 m', apply: 'Aplicar', refresh: 'Atualizar',
     radiusHelp: 'Deixe em branco para usar o padrão de 2 m.',
     radiusInvalid: 'Informe um número maior que 0 e menor que 50. Use vírgula ou ponto para decimais.',
@@ -45,6 +54,12 @@ export const copy = {
     cancelled: 'Upload cancelled. The server may still register the match.',
     match: 'Match analysis', teamPossession: 'Possession by team', playerPossession: 'Possession by player',
     ballInPlay: 'Ball-in-play time', timeOnBall: 'Time on the ball',
+    possessionOverview: 'Possession overview', distancePosition: 'Distance rank',
+    rankOf: (position: number, total: string) => `${position}${ordinalSuffix[englishOrdinals.select(position)]} of ${total}`,
+    partialRanking: 'Partial ranking. Some distances are unavailable.',
+    searchPlayers: 'Search players', choosePlayer: 'Select player',
+    matchingPlayers: (count: number) => `Matching players: ${count}`,
+    noMatchingPlayers: 'No players match your search.',
     radius: 'Possession radius (m)', defaultRadius: 'Default radius · 2 m', apply: 'Apply', refresh: 'Refresh',
     radiusHelp: 'Leave blank to use the 2 m default.',
     radiusInvalid: 'Enter a number greater than 0 and less than 50. Use a comma or point for decimals.',
