@@ -31,6 +31,8 @@ Unlisted origins, different methods of `GET` / `POST` or headers outside `Accept
 
 CORS acts on browser-based requests. Bind restricts which interfaces receive connections, while authentication and authorization control who can use API. The upload endpoint remains accessible without authentication to HTTP customers that reach the backend, including JavaFX and `curl`. Keep API in loopback for local use.
 
+The [local match library](../docs/README.md#local-match-library-ta-179) uses the same origin allowlist and permits CORS `PUT` and `DELETE` for library items.
+
 <a name="enviar-e-selecionar-uma-partida"></a>
 
 ## Upload and select a match

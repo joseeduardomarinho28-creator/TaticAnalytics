@@ -115,6 +115,11 @@ public class JsonFrameParser {
         return parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true);
     }
 
+    /** Applies upload validation while retaining at most one mapped frame. */
+    public void validateUpload(InputStream inputStream) throws IOException {
+        parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true, false);
+    }
+
     // PURPOSE:
     // Convenience method used by the console app and the controller layer. It reads the bundled
     // `tracking_sample.json` from the classpath so callers don't need to manage file paths.
@@ -213,8 +218,13 @@ public class JsonFrameParser {
 
     private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
                                              boolean requireEndOfInput) throws IOException {
+        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, true);
+    }
+
+    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
+                                             boolean requireEndOfInput, boolean retainFrames) throws IOException {
         try (JsonParser json = objectMapper.createParser(inputStream)) {
-            return readFrames(json, requireEndOfInput);
+            return readFrames(json, requireEndOfInput, retainFrames);
         } catch (JsonProcessingException e) {
             throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
         } catch (CharConversionException | CharacterCodingException e) {
@@ -227,6 +237,11 @@ public class JsonFrameParser {
     }
 
     private List<FrameData> readFrames(JsonParser json, boolean requireEndOfInput) throws IOException {
+        return readFrames(json, requireEndOfInput, true);
+    }
+
+    private List<FrameData> readFrames(JsonParser json, boolean requireEndOfInput, boolean retainFrames)
+            throws IOException {
         JsonToken root = json.nextToken();
         if (root == null) {
             throw MismatchedInputException.from(json, TrackingFileDTO.class, "No content to map");
@@ -256,7 +271,7 @@ public class JsonFrameParser {
                         error.prependPath(TrackingFileDTO.class, "frames");
                         throw error;
                     }
-                    frames = readFrameArray(json);
+                    frames = readFrameArray(json, retainFrames);
                 }
                 default -> throw UnrecognizedPropertyException.from(
                         json, TrackingFileDTO.class, field, List.of("match_info", "frames"));
@@ -469,9 +484,10 @@ public class JsonFrameParser {
         return detail.isEmpty() || detail.equals(sourceToken) ? "" : ": " + detail;
     }
 
-    private List<FrameData> readFrameArray(JsonParser json) throws IOException {
+    private List<FrameData> readFrameArray(JsonParser json, boolean retainFrames) throws IOException {
         List<FrameData> frames = new ArrayList<>();
         Set<FrameData> framesWithAdjustedBall = new HashSet<>();
+        int frameCount = 0;
 
         CoordinateSanitizer sanitizer = new CoordinateSanitizer();
         FrameIntegrityChecker checker = new FrameIntegrityChecker();
@@ -483,11 +499,16 @@ public class JsonFrameParser {
                 try {
                     dto = frameReader.readValue(json);
                 } catch (JsonMappingException e) {
-                    e.prependPath(List.class, frames.size());
+                    e.prependPath(List.class, frameCount);
                     e.prependPath(TrackingFileDTO.class, "frames");
                     throw e;
                 }
-                frames.add(mapFrame(dto, frames.size() + 1, sanitizer, checker, unknownTypes, framesWithAdjustedBall));
+                FrameData frame = mapFrame(dto, ++frameCount, sanitizer, checker, unknownTypes, framesWithAdjustedBall);
+                if (retainFrames) {
+                    frames.add(frame);
+                } else {
+                    framesWithAdjustedBall.clear();
+                }
             }
         } finally {
             unknownTypes.logSummaryIfSuppressed();
@@ -495,7 +516,7 @@ public class JsonFrameParser {
 
         sanitizer.logSummary();
         checker.logSummary();
-        if (gameStatusInferenceEnabled) {
+        if (retainFrames && gameStatusInferenceEnabled) {
             GameStatusClassifier.classify(frames, framesWithAdjustedBall);
         }
         return frames;
