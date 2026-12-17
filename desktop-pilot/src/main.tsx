@@ -6,7 +6,7 @@ import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessionRadius,
   possessionDuration, loadPlayers, occupiedZones, query, rankPlayers, distancePosition,
-  filterPlayers, loadProfileRanking } from './analytics'
+  filterPlayers, loadProfileRanking, teamPossessionSides } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
 import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, LibraryError, listEntries,
@@ -285,11 +285,11 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
   const { t } = useCopy()
   const teamName = useTeamLabel()
   const language = useContext(Locale)
+  const homeTeamId = useContext(ActiveMatch)?.entry.metadata.homeTeamId
   const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const title = teams ? 'team-possession' : 'player-possession'
   const rows = result.status === 'ready' ? result.value : []
-  const firstShare = rows.find(row => row.id === 1)?.share ?? 0
-  const firstTenths = Math.round(firstShare * 1000)
+  const sides = teams ? teamPossessionSides(rows, homeTeamId) : []
   const tableRegion = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const region = tableRegion.current
@@ -323,19 +323,17 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
     {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !rows.length ?
       <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
         <dl className="possession-scores">
-          {trackingTeamIds.map(id => {
-            const row = rows.find(entry => entry.id === id)
-            return <div key={id} className={`possession-team team-${id}`}>
+          {sides.map(({ id, row, percentage }) =>
+            <div key={id} className={`possession-team team-${id}`}>
               <dt><i aria-hidden="true" />{teamName(id)}</dt>
-              <dd>{row ? share(row.seconds, (id === 1 ? firstTenths : 1000 - firstTenths) / 10, true) : t.unavailable}</dd>
+              <dd>{row ? share(row.seconds, percentage, true) : t.unavailable}</dd>
               {row && <dd className="possession-duration" aria-label={t.possessionTime}>
                 {possessionDuration(row.seconds, language)}
               </dd>}
-            </div>
-          })}
+            </div>)}
         </dl>
         <div className="possession-bar" aria-hidden="true">
-          <span style={{ width: `${firstShare * 100}%` }} />
+          {sides.map(({ id, row }) => <span key={id} className={`team-${id}`} style={{ width: `${(row?.share ?? 0) * 100}%` }} />)}
         </div>
         <p>{t.totalAttributed} · {possessionDuration(rows.reduce((total, row) => total + row.seconds, 0), language)}</p>
       </> :

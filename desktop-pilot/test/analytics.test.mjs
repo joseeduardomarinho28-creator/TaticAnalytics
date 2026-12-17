@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadPlayerPossession, loadTeamPossession, loadBallInPlay, parsePossessionRadius,
   possessionDuration, possessionRows, loadPlayers, occupiedZones, query, rankPlayers,
-  distancePosition, filterPlayers, loadProfileRanking } from '../src/analytics.ts'
+  distancePosition, filterPlayers, loadProfileRanking, teamPossessionSides } from '../src/analytics.ts'
 import { copy } from '../src/copy.ts'
 
 const player = (id, totalDistance, maxSpeedKmh) => ({
@@ -104,6 +104,17 @@ test('possession uses attributed seconds, ignores other teams for comparison and
   for (const map of [null, [], { 1: null }, { 2: -1 }, { invalid: 2 }]) {
     assert.throws(() => possessionRows(map))
   }
+})
+
+test('possession places the home team first and keeps team values and segment shares attached to their IDs', () => {
+  const rows = possessionRows({ 1: 2, 2: 6 }, true)
+  const sides = teamPossessionSides(rows, 2)
+  assert.deepEqual(sides.map(({ id, row, percentage }) => [id, row.seconds, row.share, percentage]),
+    [[2, 6, 0.75, 75], [1, 2, 0.25, 25]])
+  for (const homeTeamId of [1, null, undefined]) {
+    assert.deepEqual(teamPossessionSides(rows, homeTeamId).map(side => side.id), [1, 2])
+  }
+  assert.deepEqual(teamPossessionSides(possessionRows({ 1: 5 }, true), 2).map(side => side.row?.share ?? 0), [0, 1])
 })
 
 test('possession durations share one localized format with a tenth-second bound', () => {

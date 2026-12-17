@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { apiBase, LibraryError, MatchSession } from './library.ts'
+import type { TrackingTeamId } from './library.ts'
 
 export type Player = { id: number; type: string; team_id: number | null; frame_count: number }
 export type Stats = { totalDistance: number; maxSpeedKmh: number | null }
@@ -91,6 +92,15 @@ export function possessionRows(payload: unknown, teams = false, includeZeroTotal
   if (!total && !includeZeroTotal) return []
   return rows.sort((a, b) => teams ? a.id - b.id : b.seconds - a.seconds || a.id - b.id)
     .map(row => ({ ...row, share: total ? row.seconds / total : 0 }))
+}
+
+export function teamPossessionSides(rows: ReturnType<typeof possessionRows>, homeTeamId?: TrackingTeamId | null) {
+  const team1 = rows.find(row => row.id === 1)
+  const team2 = rows.find(row => row.id === 2)
+  const team1Tenths = Math.round((team1?.share ?? 0) * 1000)
+  const first = { id: 1, row: team1, percentage: team1Tenths / 10 }
+  const second = { id: 2, row: team2, percentage: (1000 - team1Tenths) / 10 }
+  return homeTeamId === 2 ? [second, first] : [first, second]
 }
 
 export function possessionDuration(seconds: number, language: string) {
