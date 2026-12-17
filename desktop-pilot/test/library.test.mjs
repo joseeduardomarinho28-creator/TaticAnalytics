@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cleanMetadata, deleteEntry, editEntry, LibraryError, MatchSession, validMetadata, visibleEntries } from '../src/library.ts'
+import { cleanMetadata, deleteEntry, editEntry, forgetDeletedMatch, LibraryError, MatchSession,
+  validMetadata, visibleEntries } from '../src/library.ts'
 import { query } from '../src/analytics.ts'
 
 const metadata = { homeTeam: 'Atlético da Serra', awayTeam: 'União do Vale', competition: 'Copa Horizonte' }
@@ -14,12 +15,33 @@ test('trims metadata and enforces the backend field limits', () => {
 })
 
 test('searches teams and competition, then sorts dated entries ahead of unknown dates', () => {
-  const entries = ['unknown', 'older', 'newer'].map(id => ({ id, metadata }))
-  const date = id => ({ older: 1, newer: 2 })[id] ?? 0
-  const list = (search, competition, oldest) => visibleEntries(entries, search, competition, oldest, date).map(entry => entry.id)
-  assert.deepEqual(list('atletico horizonte', 'Copa Horizonte', false), ['newer', 'older', 'unknown'])
-  assert.deepEqual(list('uniao', '', true), ['older', 'newer', 'unknown'])
+  const entries = [
+    { id: 'unknown', metadata, savedAt: null },
+    { id: 'older', metadata, savedAt: '2026-12-12T10:00:00Z' },
+    { id: 'newer', metadata, savedAt: '2026-12-12T11:00:00.123456Z' },
+    { id: 'missing', metadata },
+  ]
+  const list = (search, competition, oldest) => visibleEntries(entries, search, competition, oldest).map(entry => entry.id)
+  assert.deepEqual(list('atletico horizonte', 'Copa Horizonte', false), ['newer', 'older', 'unknown', 'missing'])
+  assert.deepEqual(list('uniao', '', true), ['older', 'newer', 'unknown', 'missing'])
   assert.deepEqual(list('atletico', 'Outra competição', true), [])
+})
+
+test('deleting the active entry drops its registration and returns to the library', () => {
+  const session = new MatchSession('registration', async () => 'replacement')
+  const selection = { entry: { id: 'active', metadata }, session, registration: 'registration' }
+  assert.equal(forgetDeletedMatch(selection, 'active'), undefined)
+  assert.equal(forgetDeletedMatch(selection, 'another'), selection)
+  assert.equal(forgetDeletedMatch('sample', 'active'), 'sample')
+})
+
+test('never retries analytics with a deleted library entry after the reopen fails', async context => {
+  const load = context.mock.fn(async () => { throw new LibraryError(404) })
+  const reopen = context.mock.fn(async () => { throw new LibraryError(404) })
+  const session = new MatchSession('evicted', reopen)
+  await assert.rejects(session.run(load), { status: 404 })
+  assert.equal(reopen.mock.callCount(), 1)
+  assert.equal(load.mock.callCount(), 1)
 })
 
 test('mutates only the addressed library entry', async context => {

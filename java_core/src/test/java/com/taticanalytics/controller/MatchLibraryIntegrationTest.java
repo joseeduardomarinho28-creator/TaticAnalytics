@@ -1,6 +1,8 @@
 package com.taticanalytics.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.taticanalytics.io.JsonFrameParser;
 import com.taticanalytics.service.FileMatchLibrary;
 import com.taticanalytics.service.MatchLibrary.Metadata;
@@ -16,6 +18,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.util.LinkedMultiValueMap;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,6 +27,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -74,6 +78,8 @@ class MatchLibraryIntegrationTest {
 
         var pool = Executors.newFixedThreadPool(2);
         String id;
+        Instant savedAt;
+        Instant beforeSave = Instant.now();
         try {
             var results = pool.invokeAll(List.<Callable<ResponseEntity<JsonNode>>>of(
                     () -> upload(LIBRARY, TRACKING, METADATA),
@@ -85,6 +91,10 @@ class MatchLibraryIntegrationTest {
             assertNotEquals(first.getBody().path("created"), second.getBody().path("created"));
             id = first.getBody().path("entry").path("id").asText();
             assertEquals(id, second.getBody().path("entry").path("id").asText());
+            savedAt = Instant.parse(first.getBody().path("entry").path("savedAt").asText());
+            assertFalse(savedAt.isBefore(beforeSave));
+            assertFalse(savedAt.isAfter(Instant.now()));
+            assertEquals(first.getBody().path("entry").path("savedAt"), second.getBody().path("entry").path("savedAt"));
         } finally {
             pool.shutdownNow();
         }
@@ -99,15 +109,18 @@ class MatchLibraryIntegrationTest {
         Files.createDirectory(directory.resolve(".save-interrupted"));
 
         assertEquals(1, list().size());
+        assertEquals(savedAt, Instant.parse(list().get(0).path("savedAt").asText()));
         assertEquals("Home", list().get(0).path("metadata").path("homeTeam").asText());
         String url = LIBRARY + "/" + id;
         assertEquals(HttpStatus.BAD_REQUEST, edit(url, "{\"homeTeam\":\"A\",\"awayTeam\":\"B\",\"competition\":\" \"}")
                 .getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, edit(url, "{\"homeTeam\":\"" + "x".repeat(121) + "\",\"awayTeam\":\"B\"}")
                 .getStatusCode());
-        assertEquals(HttpStatus.OK, edit(url, "{\"homeTeam\":\"New\",\"awayTeam\":\"Visitor\",\"competition\":\"Cup\"}")
-                .getStatusCode());
+        var updated = edit(url, "{\"homeTeam\":\"New\",\"awayTeam\":\"Visitor\",\"competition\":\"Cup\"}");
+        assertEquals(HttpStatus.OK, updated.getStatusCode());
+        assertEquals(savedAt, Instant.parse(updated.getBody().path("savedAt").asText()));
         var reopenedStorage = new FileMatchLibrary(directory, parser);
+        assertEquals(savedAt, reopenedStorage.list().get(0).savedAt());
         assertEquals("Cup", reopenedStorage.list().get(0).metadata().competition());
         assertEquals(HttpStatus.OK, edit(url, METADATA).getStatusCode());
         assertNull(reopenedStorage.list().get(0).metadata().competition());
@@ -134,6 +147,22 @@ class MatchLibraryIntegrationTest {
         assertEquals(HttpStatus.NOT_FOUND, http.postForEntity(url + "/open", null, JsonNode.class).getStatusCode());
         assertEquals(HttpStatus.OK, players(reopenedMatch));
         assertEquals(0, list().size());
+    }
+
+    @Test
+    void keepsLegacyEntriesWithoutASaveDate(@TempDir Path root) throws IOException {
+        var storage = new FileMatchLibrary(root, parser);
+        var metadata = new Metadata("Home", "Away", null);
+        var entry = storage.save(new ByteArrayInputStream(TRACKING.getBytes(StandardCharsets.UTF_8)), metadata).entry();
+        Path metadataFile = root.resolve(entry.id()).resolve("metadata.json");
+        var mapper = new ObjectMapper();
+        var legacy = (ObjectNode) mapper.readTree(metadataFile.toFile());
+        legacy.remove("savedAt");
+        mapper.writeValue(metadataFile.toFile(), legacy);
+
+        assertNull(storage.list().get(0).savedAt());
+        assertNull(storage.edit(entry.id(), metadata).orElseThrow().savedAt());
+        assertTrue(storage.readTracking(entry.id(), input -> input.readAllBytes()).isPresent());
     }
 
     @Test

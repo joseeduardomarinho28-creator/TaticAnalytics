@@ -9,9 +9,9 @@ import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessi
   filterPlayers, loadProfileRanking } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
-import { cleanMetadata, dateKey, deleteEntry, editEntry, LibraryError, listEntries,
+import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, LibraryError, listEntries,
   MatchSession, matchTitle, openEntry, validMetadata, visibleEntries } from './library.ts'
-import type { Entry, Metadata } from './library.ts'
+import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from './library.ts'
 import { libraryCopy } from './library-copy'
 import { copy } from './copy'
 import type { Language } from './copy'
@@ -19,9 +19,8 @@ import '@fontsource/inter/latin-400.css'
 import '@fontsource/inter/latin-600.css'
 import './style.css'
 
-type Active = { entry: Entry; session: MatchSession; registration: string }
-type Activate = (match: Active) => void
-const ActiveMatch = createContext<Active | undefined>(undefined)
+type Activate = (match: SavedMatch) => void
+const ActiveMatch = createContext<SavedMatch | undefined>(undefined)
 const Locale = createContext<Language>('pt-BR')
 function useCopy() {
   const language = useContext(Locale)
@@ -406,10 +405,11 @@ function PlayerPicker({ players, player, select, inputRef }: {
   </div>
 }
 
-function Workspace({ language, setLanguage, activate, showSample, updateEntry, sample }: {
+function Workspace({ language, setLanguage, activate, showSample, updateEntry, removeActiveEntry, sample }: {
   language: Language; setLanguage: (language: Language) => void; activate: Activate
   showSample: () => void
   updateEntry: (entry: Entry) => void
+  removeActiveEntry: (id: string) => void
   sample: boolean
 }) {
   const { t } = useCopy()
@@ -461,7 +461,8 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, s
       {match && view !== 'import' && view !== 'library' && <div className="sample-action">
         <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
       </div>}
-      {view === 'library' ? <LibraryPanel {...{ activate, setBusy, updateEntry }} /> :
+      {view === 'library' ? <LibraryPanel {...{ activate, setBusy, updateEntry }}
+        focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} /> :
         view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>
         <div className="possession-summary">
           <dl><BallTime /></dl>
@@ -507,8 +508,10 @@ async function activateEntry(entry: Entry, activate: Activate, signal?: AbortSig
   activate({ entry, registration, session: new MatchSession(registration, () => openEntry(entry.id)) })
 }
 
-function LibraryPanel({ activate, setBusy, updateEntry }: {
+function LibraryPanel({ activate, setBusy, updateEntry, focusHeading, onDelete }: {
   activate: Activate; setBusy: (busy: boolean) => void; updateEntry: (entry: Entry) => void
+  focusHeading: () => void
+  onDelete: (id: string) => void
 }) {
   const { t, language } = useCopy()
   const { result, retry } = useQuery(listEntries)
@@ -522,12 +525,11 @@ function LibraryPanel({ activate, setBusy, updateEntry }: {
   const [saving, setSaving] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const dateFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium' })
-  const date = (id: string) => Number(localStorage.getItem(dateKey(id)))
   const entries = result.status === 'ready' ? result.value : []
   const competitions = [...new Set(entries.flatMap(({ metadata }) => metadata.competition ? [metadata.competition] : []))]
     .sort((a, b) => a.localeCompare(b, language))
   const filter = competitions.includes(competition) ? competition : ''
-  const visible = visibleEntries(entries, search, filter, oldest, date)
+  const visible = visibleEntries(entries, search, filter, oldest)
 
   useEffect(() => {
     if (change) dialog.current?.showModal()
@@ -561,13 +563,12 @@ function LibraryPanel({ activate, setBusy, updateEntry }: {
     setIssue(undefined)
     try {
       if (change.mode === 'edit') updateEntry(await editEntry(id, cleanMetadata(metadata)))
-      else {
-        await deleteEntry(id)
-        localStorage.removeItem(dateKey(id))
-      }
+      else await deleteEntry(id)
       dialog.current?.close()
+      focusHeading()
       setCompetition('')
       retry()
+      if (change.mode === 'remove') onDelete(id)
     } catch (error) {
       setIssue({ id, text: libraryIssue(error) })
     } finally {
@@ -595,21 +596,24 @@ function LibraryPanel({ activate, setBusy, updateEntry }: {
           <StatePanel state="empty" message={t.noResults} />
           <Button onClick={() => { setSearch(''); setCompetition('') }}>{t.clear}</Button>
         </> : <ul className="library-list">
-          {visible.map(entry => <li key={entry.id}>
-            <div className="library-row">
-              <div><strong>{matchTitle(entry.metadata)}</strong>
-                <p>{entry.metadata.competition ?? t.noCompetition} · {date(entry.id) ? dateFormat.format(date(entry.id)) : t.noDate}</p>
+          {visible.map(entry => {
+            const added = dateAdded(entry)
+            return <li key={entry.id}>
+              <div className="library-row">
+                <div><strong>{matchTitle(entry.metadata)}</strong>
+                  <p>{entry.metadata.competition ?? t.noCompetition} · {added === undefined ? t.noDate : t.addedOn(dateFormat.format(added))}</p>
+                </div>
+                <div className="library-actions">
+                  <Button disabled={Boolean(opening)} onClick={() => open(entry)}><ChartBar />{opening === entry.id ? t.opening : t.open}</Button>
+                  <Button disabled={Boolean(opening)} aria-label={`${t.edit} · ${matchTitle(entry.metadata)}`}
+                    title={t.edit} onClick={() => prompt(entry, 'edit')}><PencilSimple /></Button>
+                  <Button disabled={Boolean(opening)} aria-label={`${t.remove} · ${matchTitle(entry.metadata)}`}
+                    title={t.remove} onClick={() => prompt(entry, 'remove')}><Trash /></Button>
+                </div>
               </div>
-              <div className="library-actions">
-                <Button disabled={Boolean(opening)} onClick={() => open(entry)}><ChartBar />{opening === entry.id ? t.opening : t.open}</Button>
-                <Button disabled={Boolean(opening)} aria-label={`${t.edit} · ${matchTitle(entry.metadata)}`}
-                  title={t.edit} onClick={() => prompt(entry, 'edit')}><PencilSimple /></Button>
-                <Button disabled={Boolean(opening)} aria-label={`${t.remove} · ${matchTitle(entry.metadata)}`}
-                  title={t.remove} onClick={() => prompt(entry, 'remove')}><Trash /></Button>
-              </div>
-            </div>
-            {!change && issue?.id === entry.id && <p className="import-notice" role="alert">{t[issue.text]}</p>}
-          </li>)}
+              {!change && issue?.id === entry.id && <p className="import-notice" role="alert">{t[issue.text]}</p>}
+            </li>
+          })}
         </ul>}
       </>}
     <dialog ref={dialog} aria-labelledby="library-dialog-title" onClose={() => setChange(undefined)}
@@ -671,7 +675,6 @@ function ImportPanel({ activate, setBusy }: {
         if (!operation.signal.aborted) setProgress(value)
       })
       operation.signal.throwIfAborted()
-      if (!openSaved && result.created) localStorage.setItem(dateKey(result.entry.id), String(Date.now()))
       setSaved(result)
       if (result.created || openSaved) {
         setProgress(1)
@@ -760,18 +763,24 @@ function ImportPanel({ activate, setBusy }: {
 }
 
 function App() {
-  const [match, activate] = useState<Active>()
-  const [sample, setSample] = useState(false)
-  const sampleHeading = useRef(false)
+  const [selection, setSelection] = useState<MatchSelection>()
+  const match = typeof selection === 'object' ? selection : undefined
+  const sample = selection === 'sample'
+  const focusAfterReset = useRef(false)
   function showSample() {
-    sampleHeading.current = true
-    setSample(true)
-    activate(undefined)
+    focusAfterReset.current = true
+    setSelection('sample')
+  }
+  function removeActiveEntry(id: string) {
+    const remaining = forgetDeletedMatch(selection, id)
+    if (remaining === selection) return
+    focusAfterReset.current = true
+    setSelection(remaining)
   }
   useEffect(() => {
-    if (!match && sampleHeading.current) {
+    if (!match && focusAfterReset.current) {
       document.querySelector<HTMLHeadingElement>('.page-title')?.focus()
-      sampleHeading.current = false
+      focusAfterReset.current = false
     }
   }, [match])
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('language') === 'en' ? 'en' : 'pt-BR')
@@ -782,8 +791,9 @@ function App() {
   return <Locale.Provider value={language}><IconContext.Provider value={{ size: 16, weight: 'light', 'aria-hidden': true }}>
     <ActiveMatch.Provider value={match}>
       <Workspace key={match?.registration ?? (sample ? 'sample' : 'library')}
-        {...{language, setLanguage, activate, showSample, sample}} updateEntry={entry =>
-          activate(current => current?.entry.id === entry.id ? { ...current, entry } : current)} />
+        {...{language, setLanguage, showSample, removeActiveEntry, sample}} activate={setSelection}
+        updateEntry={entry => setSelection(current =>
+          typeof current === 'object' && current.entry.id === entry.id ? { ...current, entry } : current)} />
     </ActiveMatch.Provider>
   </IconContext.Provider></Locale.Provider>
 }

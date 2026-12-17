@@ -2,6 +2,8 @@ package com.taticanalytics.service;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.taticanalytics.io.JsonFrameParser;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -15,6 +17,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -40,7 +43,10 @@ public class FileMatchLibrary implements MatchLibrary {
 
     private final Path root;
     private final JsonFrameParser parser;
-    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private final ObjectMapper mapper = new ObjectMapper()
+            .registerModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     public FileMatchLibrary(@Value("${taticanalytics.library.directory:${user.home}/.taticanalytics/library}") Path root,
                             JsonFrameParser parser) {
@@ -48,9 +54,9 @@ public class FileMatchLibrary implements MatchLibrary {
         this.parser = parser;
     }
 
-    private record StoredEntry(Metadata metadata, String sha256, long size) {
+    private record StoredEntry(Metadata metadata, String sha256, long size, Instant savedAt) {
         Entry toEntry(String id) {
-            return new Entry(id, metadata);
+            return new Entry(id, metadata, savedAt);
         }
     }
 
@@ -75,7 +81,7 @@ public class FileMatchLibrary implements MatchLibrary {
                     }
                 }
                 String id = UUID.randomUUID().toString();
-                StoredEntry stored = new StoredEntry(metadata, hash, size);
+                StoredEntry stored = new StoredEntry(metadata, hash, size, Instant.now());
                 mapper.writeValue(staged.resolve(METADATA).toFile(), stored);
                 Files.move(staged, root.resolve(id), ATOMIC_MOVE);
                 return new SaveResult(stored.toEntry(id), true);
@@ -99,7 +105,8 @@ public class FileMatchLibrary implements MatchLibrary {
             }
             Path folder = root.resolve(id);
             Path staged = Files.createTempFile(folder, ".metadata-", ".tmp");
-            StoredEntry updated = new StoredEntry(metadata, current.get().sha256(), current.get().size());
+            StoredEntry updated = new StoredEntry(metadata, current.get().sha256(), current.get().size(),
+                    current.get().savedAt());
             try {
                 mapper.writeValue(staged.toFile(), updated);
                 Files.move(staged, folder.resolve(METADATA), ATOMIC_MOVE, REPLACE_EXISTING);

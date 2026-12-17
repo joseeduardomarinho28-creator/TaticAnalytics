@@ -1,7 +1,10 @@
 package com.taticanalytics.service;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,7 +27,7 @@ public interface MatchLibrary {
         }
     }
 
-    record Entry(String id, Metadata metadata) {}
+    record Entry(String id, Metadata metadata, @JsonFormat(shape = JsonFormat.Shape.STRING) Instant savedAt) {}
     record SaveResult(Entry entry, boolean created) {}
 
     SaveResult save(InputStream tracking, Metadata metadata) throws IOException;

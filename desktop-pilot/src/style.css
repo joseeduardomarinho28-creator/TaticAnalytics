@@ -111,7 +111,6 @@ main { margin: 0 auto; width: 92%; padding: 14px 0 40px; }
 .primary:hover { background: #bc2633; }
 button:disabled { opacity: .55; cursor: default; }
 .import-panel { max-width: 640px; overflow-wrap: anywhere; }
-.library-panel { max-width: 1000px; }
 .library-tools { display: flex; flex-wrap: wrap; gap: var(--space); margin-bottom: 16px; }
 .library-tools .player-search { flex: 1 1 260px; }
 .library-tools .player-search input { width: 100%; min-width: 0; }

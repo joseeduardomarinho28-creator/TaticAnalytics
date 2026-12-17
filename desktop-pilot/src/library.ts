@@ -1,8 +1,14 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 export type Metadata = { homeTeam: string; awayTeam: string; competition?: string | null }
-export type Entry = { id: string; metadata: Metadata }
+export type Entry = { id: string; metadata: Metadata; savedAt?: string | null }
 export type SaveResult = { entry: Entry; created: boolean }
+export type ActiveMatch = { entry: Entry; session: MatchSession; registration: string }
+export type MatchSelection = ActiveMatch | 'sample' | undefined
+
+export function forgetDeletedMatch(selection: MatchSelection, id: string): MatchSelection {
+  return typeof selection === 'object' && selection.entry.id === id ? undefined : selection
+}
 
 export const apiBase = () => (isTauri() ? 'http://127.0.0.1:18780' : '') + '/api/v1/analytics'
 
@@ -77,19 +83,23 @@ export function validMetadata(metadata: Metadata) {
   return Boolean(homeTeam && awayTeam && [homeTeam, awayTeam, competition ?? ''].every(value => value.length <= 120))
 }
 
-export const dateKey = (id: string) => `library.importedAt.${id}`
+export function dateAdded(entry: Entry) {
+  const timestamp = Date.parse(entry.savedAt ?? '')
+  return Number.isFinite(timestamp) ? timestamp : undefined
+}
 const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
-export function visibleEntries(entries: Entry[], search: string, competition: string, oldest: boolean,
-  date: (id: string) => number) {
+export function visibleEntries(entries: Entry[], search: string, competition: string, oldest: boolean) {
   const terms = normalize(search).trim().split(/\s+/)
   return entries.filter(({ metadata }) => {
     const names = normalize([metadata.homeTeam, metadata.awayTeam, metadata.competition].join(' '))
     return (!competition || metadata.competition === competition) && terms.every(term => names.includes(term))
   }).sort((a, b) => {
-    const first = date(a.id)
-    const second = date(b.id)
-    if (!first || !second) return Number(Boolean(second)) - Number(Boolean(first))
+    const first = dateAdded(a)
+    const second = dateAdded(b)
+    if (first === undefined || second === undefined) {
+      return Number(first === undefined) - Number(second === undefined)
+    }
     return oldest ? first - second : second - first
   })
 }
