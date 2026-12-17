@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use reqwest::blocking::Client;
+mod inbox;
 mod video;
 use serde_json::Value;
 use std::{
@@ -214,6 +215,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             analytics,
+            inbox::inbox_choose,
+            inbox::inbox_list,
+            inbox::inbox_import,
             prepare_upload,
             video::video_info,
             video::choose_video,

@@ -1,10 +1,11 @@
 import { ArrowDown, ArrowLeft, FileText, UploadSimple, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
   SquaresFour, User, Users, Warning, ArrowClockwise, SoccerBall, MagnifyingGlass, Books,
-  PencilSimple, Trash } from '@phosphor-icons/react'
+  PencilSimple, Trash, FolderSimple } from '@phosphor-icons/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { InboxPanel, inboxCopy } from './inbox'
 import { MatchVideo } from './video'
 import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessionRadius,
   possessionDuration, loadPlayers, occupiedZones, query, rankPlayers, distancePosition,
@@ -225,7 +226,7 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
   </div>
 }
 
-type View = 'match' | 'ranking' | 'profile' | 'import' | 'library'
+type View = 'match' | 'ranking' | 'profile' | 'import' | 'library' | 'inbox'
 
 function BallTime() {
   const { t } = useCopy()
@@ -370,6 +371,8 @@ function TopNav({ language, setLanguage, view, navigate, busy }: {
     <span className="brand"><i aria-hidden="true" />TaticAnalytics</span>
     <nav aria-label="TaticAnalytics">
       <Button disabled={busy} aria-current={view === 'library' ? 'page' : undefined} onClick={() => navigate('library')}><Books />{t.library}</Button>
+      {isTauri() && <Button disabled={busy} aria-current={view === 'inbox' ? 'page' : undefined}
+        onClick={() => navigate('inbox')}><FolderSimple />{inboxCopy[language].tab}</Button>}
       <Button disabled={busy} aria-current={view === 'match' ? 'page' : undefined} onClick={() => navigate('match')}><SoccerBall />{t.match}</Button>
       <Button disabled={busy} aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('profile')}><User />{t.profile}</Button>
       <Button disabled={busy} aria-current={view === 'ranking' ? 'page' : undefined} onClick={() => navigate('ranking')}><ChartBar />{t.rank}</Button>
@@ -447,7 +450,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
   }, [view, registration])
   const name = match ? matchTitle(match.entry.metadata) : t.sample
   const viewTitle = { match: match ? name : t.match, ranking: t.ranking, profile: t.profile,
-    import: t.importTitle, library: t.matches }[view]
+    import: t.importTitle, library: t.matches, inbox: inboxCopy[language].title }[view]
   const open = (id: number) => { select(id); navigate('profile') }
   useEffect(() => {
     document.title = `TaticAnalytics · ${view === 'profile' ? `${viewTitle} · ${name}` : viewTitle}`
@@ -464,16 +467,19 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
             <p>{teamName(player.team_id)}</p> : view === 'ranking' || view === 'match' && !match ? <p>{name}</p> :
               view === 'match' && match?.entry.metadata.competition ? <p>{match.entry.metadata.competition}</p> : null}
         </div>
-        {view === 'library' ? <Button disabled={busy} onClick={() => match ? showSample() : navigate('match')}><SoccerBall />{t.showSample}</Button> :
+        {view === 'inbox' ? <Button onClick={() => navigate('import')} disabled={busy}>
+          <FileText />{inboxCopy[language].manual}</Button> : view === 'library' ? <Button disabled={busy} onClick={() => match ? showSample() : navigate('match')}><SoccerBall />{t.showSample}</Button> :
           view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
           <Button onClick={() => navigate('profile')}><ArrowLeft />{t.profile}</Button> :
           <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} />)}
       </div>
-      {match && view !== 'import' && view !== 'library' && <div className="sample-action">
+      {match && view !== 'import' && view !== 'library' && view !== 'inbox' && <div className="sample-action">
         <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
         {view === 'ranking' && <Button onClick={configureTeams}><PencilSimple />{t.setTeams}</Button>}
       </div>}
-      {view === 'library' ? <LibraryPanel {...{ activate, setBusy }} editing={Boolean(editing)}
+      {view === 'inbox' ? <InboxPanel language={language} setBusy={setBusy} replaced={removeActiveEntry}
+        fields={(value, change, disabled) => <MetadataFields {...{ value, change, disabled }} />} />
+        : view === 'library' ? <LibraryPanel {...{ activate, setBusy }} editing={Boolean(editing)}
         onEdit={(entry, refresh) => setEditing({ entry, refresh })}
         focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} /> :
         view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>

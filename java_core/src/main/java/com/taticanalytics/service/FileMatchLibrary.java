@@ -54,14 +54,24 @@ public class FileMatchLibrary implements MatchLibrary {
         this.parser = parser;
     }
 
-    private record StoredEntry(Metadata metadata, String sha256, long size, Instant savedAt) {
+    private record StoredEntry(Metadata metadata, String sha256, long size, Instant savedAt, SourceVideo sourceVideo,
+                               UUID revision, List<String> supersededHashes) {
+        StoredEntry {
+            supersededHashes = supersededHashes == null ? List.of() : List.copyOf(supersededHashes);
+        }
+
+        Path tracking(Path folder) {
+            return folder.resolve(revision == null ? TRACKING : revision + ".json");
+        }
+
         Entry toEntry(String id) {
-            return new Entry(id, metadata, savedAt);
+            return new Entry(id, metadata, savedAt, sha256, sourceVideo, supersededHashes);
         }
     }
 
     @Override
-    public SaveResult save(InputStream tracking, Metadata metadata) throws IOException {
+    public SaveResult save(InputStream tracking, Metadata metadata, SourceVideo sourceVideo, String expectedHash,
+                           String replaceId, String replaceHash) throws IOException {
         return locked(() -> {
             Path staged = Files.createTempDirectory(root, ".save-");
             try {
@@ -69,19 +79,52 @@ public class FileMatchLibrary implements MatchLibrary {
                 MessageDigest digest = sha256();
                 long size = Files.copy(new DigestInputStream(tracking, digest), file);
                 String hash = HexFormat.of().formatHex(digest.digest());
+                if (expectedHash != null && !expectedHash.equals(hash)) {
+                    throw new IllegalArgumentException("Tracking checksum changed");
+                }
                 try (InputStream saved = Files.newInputStream(file)) {
                     parser.validateUpload(saved);
                 }
                 for (Entry entry : readEntries()) {
                     Path existing = root.resolve(entry.id());
                     Optional<StoredEntry> stored = readEntry(existing);
-                    if (stored.isPresent() && stored.get().sha256().equals(hash)
-                            && Files.mismatch(file, existing.resolve(TRACKING)) == -1) {
+                    if (stored.isPresent() && (stored.get().supersededHashes().contains(hash)
+                            || (stored.get().sha256().equals(hash)
+                            && Files.mismatch(file, stored.get().tracking(existing)) == -1))) {
                         return new SaveResult(entry, false);
                     }
                 }
+                if (replaceId != null) {
+                    StoredEntry current = find(replaceId)
+                            .filter(entry -> entry.sha256().equals(replaceHash))
+                            .orElseThrow(() -> new IllegalArgumentException("Replacement entry changed"));
+                    Path folder = root.resolve(replaceId);
+                    List<String> history = new ArrayList<>(current.supersededHashes());
+                    history.add(current.sha256());
+                    StoredEntry updated = new StoredEntry(current.metadata(), hash, size, current.savedAt(),
+                            sourceVideo, UUID.randomUUID(), history);
+                    Path revision = updated.tracking(folder);
+                    Files.move(file, revision, ATOMIC_MOVE);
+                    boolean published = false;
+                    try {
+                        mapper.writeValue(staged.resolve(METADATA).toFile(), updated);
+                        Files.move(staged.resolve(METADATA), folder.resolve(METADATA), ATOMIC_MOVE, REPLACE_EXISTING);
+                        published = true;
+                    } finally {
+                        if (!published) {
+                            Files.deleteIfExists(revision);
+                        }
+                    }
+                    // Once the pointer changes, failure to clean an old revision cannot undo the save.
+                    try {
+                        Files.deleteIfExists(current.tracking(folder));
+                    } catch (IOException ignored) {
+                        // Deleting the library entry also removes any superseded revision.
+                    }
+                    return new SaveResult(updated.toEntry(replaceId), false, true);
+                }
                 String id = UUID.randomUUID().toString();
-                StoredEntry stored = new StoredEntry(metadata, hash, size, Instant.now());
+                StoredEntry stored = new StoredEntry(metadata, hash, size, Instant.now(), sourceVideo, null, List.of());
                 mapper.writeValue(staged.resolve(METADATA).toFile(), stored);
                 Files.move(staged, root.resolve(id), ATOMIC_MOVE);
                 return new SaveResult(stored.toEntry(id), true);
@@ -106,7 +149,7 @@ public class FileMatchLibrary implements MatchLibrary {
             Path folder = root.resolve(id);
             Path staged = Files.createTempFile(folder, ".metadata-", ".tmp");
             StoredEntry updated = new StoredEntry(metadata, current.get().sha256(), current.get().size(),
-                    current.get().savedAt());
+                    current.get().savedAt(), current.get().sourceVideo(), current.get().revision(), current.get().supersededHashes());
             try {
                 mapper.writeValue(staged.toFile(), updated);
                 Files.move(staged, folder.resolve(METADATA), ATOMIC_MOVE, REPLACE_EXISTING);
@@ -133,10 +176,11 @@ public class FileMatchLibrary implements MatchLibrary {
     @Override
     public <T> Optional<T> readTracking(String id, TrackingReader<T> reader) throws IOException {
         return locked(() -> {
-            if (find(id).isEmpty()) {
+            Optional<StoredEntry> current = find(id);
+            if (current.isEmpty()) {
                 return Optional.empty();
             }
-            try (InputStream input = Files.newInputStream(root.resolve(id).resolve(TRACKING), NOFOLLOW_LINKS)) {
+            try (InputStream input = Files.newInputStream(current.get().tracking(root.resolve(id)), NOFOLLOW_LINKS)) {
                 return Optional.of(reader.read(input));
             }
         });
@@ -162,20 +206,20 @@ public class FileMatchLibrary implements MatchLibrary {
     }
 
     private Optional<StoredEntry> readEntry(Path folder) {
-        Path tracking = folder.resolve(TRACKING);
         Path metadata = folder.resolve(METADATA);
-        if (!isPlainDirectory(folder) || !Files.isRegularFile(tracking, NOFOLLOW_LINKS)
+        if (!isPlainDirectory(folder)
                 || !Files.isRegularFile(metadata, NOFOLLOW_LINKS)) {
             return Optional.empty();
         }
         try (InputStream input = Files.newInputStream(metadata, NOFOLLOW_LINKS)) {
-            if (Files.size(metadata) > 8192) {
+            if (Files.size(metadata) > 1024 * 1024) {
                 return Optional.empty();
             }
             StoredEntry stored = mapper.readValue(input, StoredEntry.class);
             if (stored == null || stored.metadata() == null || stored.sha256() == null
                     || !SHA256.matcher(stored.sha256()).matches() || stored.size() <= 0
-                    || stored.size() != Files.size(tracking)) {
+                    || !Files.isRegularFile(stored.tracking(folder), NOFOLLOW_LINKS)
+                    || stored.size() != Files.size(stored.tracking(folder))) {
                 return Optional.empty();
             }
             return Optional.of(stored);

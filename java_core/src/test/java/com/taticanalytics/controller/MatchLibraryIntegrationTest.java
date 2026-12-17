@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.taticanalytics.io.JsonFrameParser;
 import com.taticanalytics.service.FileMatchLibrary;
 import com.taticanalytics.service.MatchLibrary.Metadata;
+import com.taticanalytics.service.MatchLibrary.SourceVideo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -184,6 +185,35 @@ class MatchLibraryIntegrationTest {
         assertEquals(HttpStatus.NOT_FOUND, http.postForEntity(url + "/open", null, JsonNode.class).getStatusCode());
         assertEquals(HttpStatus.OK, players(reopenedMatch));
         assertEquals(0, list().size());
+    }
+
+    @Test
+    void repeatedExportsAreDeduplicatedAndReplacementKeepsMetadata(@TempDir Path root) throws IOException {
+        FileMatchLibrary library = new FileMatchLibrary(root, parser);
+        Metadata original = new Metadata("Home", "Away", "League", 2);
+        Metadata edited = new Metadata("Export home", "Export away", null);
+        SourceVideo source = new SourceVideo("match.mp4", 123L, null);
+        byte[] initial = TRACKING.getBytes(StandardCharsets.UTF_8);
+        byte[] latest = (TRACKING + "\n").getBytes(StandardCharsets.UTF_8);
+
+        var first = library.save(new ByteArrayInputStream(initial), original, source, null, null, null);
+        var duplicate = library.save(new ByteArrayInputStream(initial), edited, source, null, null, null);
+        assertTrue(first.created());
+        assertFalse(duplicate.created());
+        assertEquals(first.entry(), duplicate.entry());
+        assertThrows(IllegalArgumentException.class, () ->
+                library.save(new ByteArrayInputStream(latest), edited, source, "bad hash", null, null));
+
+        var replaced = library.save(new ByteArrayInputStream(latest), edited, source, null,
+                first.entry().id(), first.entry().trackingSha256());
+        assertTrue(replaced.replaced());
+        assertEquals(first.entry().id(), replaced.entry().id());
+        assertEquals(original, replaced.entry().metadata());
+        assertArrayEquals(latest, library.readTracking(first.entry().id(), java.io.InputStream::readAllBytes)
+                .orElseThrow());
+        assertFalse(library.save(new ByteArrayInputStream(initial), edited).created());
+        assertFalse(library.save(new ByteArrayInputStream(latest), edited).created());
+        assertEquals(List.of(replaced.entry()), library.list());
     }
 
     @Test

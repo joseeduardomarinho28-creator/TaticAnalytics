@@ -31,5 +31,5 @@ Opening a profile focuses the player search. Users can filter by ID or localized
 ## Remaining work
 
 - The Tauri match library, dates added and editable metadata are implemented in TA-179. Folder selection remains follow-up work.
-- TA-180 adds local video links and segment-aligned playback. Processing (TA-137), pipeline folder monitoring (TA-181), and player rings (TA-182) remain separate work.
+- TA-180 adds local video links and segment-aligned playback. TA-181 adds publishing and reviewed import from the local pipeline inbox. Processing (TA-137) and player rings (TA-182) remain separate work.
 - Validate packaging and installation on clean Windows machines (TA-172). Animation is tracked in TA-185.
