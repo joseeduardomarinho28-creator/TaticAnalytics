@@ -11,6 +11,10 @@ import argparse
 import json
 import math
 import os
+import shutil
+import subprocess
+import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -286,6 +290,40 @@ def annotate_frame(
     return image
 
 
+def publish_video(staged: Path, output: Path) -> None:
+    """Publish the H.264 MP4 if available, or keep the completed OpenCV export."""
+    if output.suffix.lower() not in {".mp4", ".m4v"}:
+        staged.replace(output)
+        return
+
+    ffmpeg = shutil.which("ffmpeg")
+    encoded = staged.parent / "h264.mp4"
+    reason = "FFmpeg was not found on PATH"
+    if ffmpeg is not None:
+        try:
+            result = subprocess.run(
+                [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                 "-i", str(staged), "-map", "0:v:0", "-an", "-c:v", "libx264",
+                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(encoded)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                errors="replace", check=False,
+            )
+            if result.returncode == 0 and encoded.is_file() and encoded.stat().st_size:
+                encoded.replace(output)
+                return
+            diagnostics = result.stderr.strip().splitlines()
+            reason = diagnostics[0] if diagnostics else f"FFmpeg exited with status {result.returncode}"
+        except OSError as error:
+            reason = str(error)
+
+    print(
+        f"Warning: {reason}. Saved MPEG-4 Part 2 (mp4v), which WebView2 may not play. "
+        "Use an FFmpeg build with libx264 for H.264 playback.",
+        file=sys.stderr,
+    )
+    staged.replace(output)
+
+
 def render(
     video_path: Path,
     frames: Mapping[int, Sequence[Mapping]],
@@ -307,37 +345,40 @@ def render(
         raise ValueError(f"The possession timeline has no frame {missing}")
     output.parent.mkdir(parents=True, exist_ok=True)
     trail_length = round(TRAIL_SECONDS * frame_rate)
-    writer = None
-    written = 0
-    try:
-        with open_frames(video_path) as video:
-            for index, image in video:
-                if index < first:
-                    continue
-                if index > last:
-                    break
-                height, width = image.shape[:2]
-                if (width, height) != (calibration.lens.width, calibration.lens.height):
-                    raise ValueError("The video resolution differs from the calibration")
-                if writer is None:
-                    writer = cv2.VideoWriter(
-                        str(output), cv2.VideoWriter_fourcc(*"mp4v"), frame_rate, (width, height)
-                    )
-                    if not writer.isOpened():
-                        raise RuntimeError(f"OpenCV could not create {output}")
-                annotate_frame(image, index, frames, possession, calibration, trail_length)
-                writer.write(image)
-                if index in stills:
-                    still = _still_path(output, index)
-                    if not cv2.imwrite(str(still), image):
-                        raise RuntimeError(f"OpenCV could not write {still}")
-                written += 1
-    finally:
-        if writer is not None:
-            writer.release()
-    if written != last - first + 1:
-        raise RuntimeError(f"The video ended early: {written} of {last - first + 1} frames")
-    return written
+    with tempfile.TemporaryDirectory(prefix=".annotated-", dir=output.parent) as directory:
+        staged = Path(directory) / f"opencv{output.suffix}"
+        writer = None
+        written = 0
+        try:
+            with open_frames(video_path) as video:
+                for index, image in video:
+                    if index < first:
+                        continue
+                    if index > last:
+                        break
+                    height, width = image.shape[:2]
+                    if (width, height) != (calibration.lens.width, calibration.lens.height):
+                        raise ValueError("The video resolution differs from the calibration")
+                    if writer is None:
+                        writer = cv2.VideoWriter(
+                            str(staged), cv2.VideoWriter_fourcc(*"mp4v"), frame_rate, (width, height)
+                        )
+                        if not writer.isOpened():
+                            raise RuntimeError(f"OpenCV could not create {output}")
+                    annotate_frame(image, index, frames, possession, calibration, trail_length)
+                    writer.write(image)
+                    if index in stills:
+                        still = _still_path(output, index)
+                        if not cv2.imwrite(str(still), image):
+                            raise RuntimeError(f"OpenCV could not write {still}")
+                    written += 1
+        finally:
+            if writer is not None:
+                writer.release()
+        if written != last - first + 1:
+            raise RuntimeError(f"The video ended early: {written} of {last - first + 1} frames")
+        publish_video(staged, output)
+        return written
 
 
 def build_parser() -> argparse.ArgumentParser:
