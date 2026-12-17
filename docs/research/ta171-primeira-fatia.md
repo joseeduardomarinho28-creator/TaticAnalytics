@@ -8,10 +8,13 @@ A [validação local e as capturas](../../desktop-pilot/evidence/ta171.md) usam 
 
 A análise da partida de exemplo abre com posse por time e por jogador. Os percentuais usam a posse atribuída pelo Spring sem arredondamento prévio e os dois painéis exibem os tempos com uma casa decimal. A tela oferece acesso ao ranking e aos perfis dos jogadores. Consulte as [capturas da análise](../../desktop-pilot/evidence/ta171.md).
 
+## Terceira fatia
+
+O Tauri envia o JSON de rastreamento ao Spring, com limite inclusivo de 640 MiB, progresso, cancelamento e mensagens de validação. A análise da partida, o ranking e os perfis usam o identificador devolvido pelo servidor. Falhas preservam a partida ativa. Consulte a [evidência da importação](../../desktop-pilot/evidence/ta171.md).
+
 ## O que falta na TA-171
 
-- Levar a importação de JSON existente no Spring ao frontend Tauri e fazer as consultas usarem o ID da partida importada.
 - Migrar as demais visualizações de equipe e bola em jogo. A posse usa o raio padrão do Spring; o ajuste de raio do JavaFX fica pendente.
-- Completar a biblioteca, a seleção de pasta e os metadados de partidas quando houver suporte de armazenamento e consulta.
-- Integrar mídia local, reprodução e controles sincronizados quando o fluxo de vídeo estiver disponível.
+- Completar a biblioteca, a seleção de pasta e os metadados de partidas (TA-179) quando houver suporte de armazenamento e consulta.
+- Integrar a associação de vídeo (TA-180), reprodução e controles sincronizados quando o fluxo de vídeo estiver disponível.
 - Validar a paridade dos demais fluxos JavaFX, o empacotamento e a instalação em máquinas Windows limpas. A animação está na TA-185.

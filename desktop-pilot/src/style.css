@@ -79,6 +79,16 @@ nav { display: flex; flex-wrap: wrap; gap: var(--space); }
 main { margin: 0 auto; width: 92%; padding: 14px 0 40px; }
 .page-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: 10px; }
 .picker { display: flex; align-items: center; gap: var(--space); }
+.primary { background: #a8202b; border-color: #c33740; }
+.primary:hover { background: #bc2633; }
+button:disabled { opacity: .55; cursor: default; }
+.import-panel { max-width: 640px; overflow-wrap: anywhere; }
+.import-panel h2 { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.import-panel .import-label { color: inherit; margin: 20px 0 8px; font-weight: 600; }
+.import-panel > button:last-child { margin-top: 16px; }
+.import-panel .import-notice { display: flex; gap: var(--space); margin-top: 16px; color: #f2cf91; }
+.upload-progress { margin-top: 16px; }
+.upload-progress progress { width: 100%; accent-color: var(--accent); }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0 0 9px; }
 .metrics > div { border-top: 1px solid var(--line); padding-top: 7px; }
 dt { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
