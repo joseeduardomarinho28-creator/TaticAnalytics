@@ -119,8 +119,8 @@ function Profile({ player }: { player: Player }) {
       <StatCard label={t.speed} value={stats.maxSpeedKmh == null ? t.unavailable : `${format.format(stats.maxSpeedKmh)} km/h`} icon={<Gauge />} />
       <StatCard label={t.frames} value={format.format(player.frame_count)} icon={<GridFour />} />
       <StatCard label={t.peak} value={`${format.format(occupiedZones(grid)[0]?.seconds ?? 0)} s`} icon={<Clock />} />
+      <BallTime playerId={player.id} />
     </dl>
-    <BallTime playerId={player.id} />
     <Heatmap data={grid} />
   </>
 }
@@ -179,10 +179,12 @@ function BallTime({ playerId }: { playerId?: number }) {
     : (await loadPlayerPossession(matchId)).find(row => row.id === playerId)?.seconds)
   const { result, retry } = useQuery(load)
   const label = playerId === undefined ? t.ballInPlay : t.timeOnBall
-  return result.status === 'ready' ? <dl className="metrics">
-    <StatCard label={label} icon={<Clock />} value={result.value === undefined
-      ? t.unavailable : possessionDuration(result.value, language)} />
-  </dl> : <StatePanel state={result.status} retry={retry} message={`${label} · ${t[result.status]}`} />
+  return <StatCard label={label} icon={<Clock />} value={result.status === 'ready'
+    ? result.value === undefined ? t.unavailable : possessionDuration(result.value, language)
+    : <div className="metric-state">
+      <p role={result.status === 'error' ? 'alert' : 'status'}>{t[result.status]}</p>
+      {result.status === 'error' && <Button onClick={retry}><ArrowClockwise />{t.retry}</Button>}
+    </div>} />
 }
 
 function PossessionRadius({ radius, apply }: { radius?: number; apply: (radius?: number) => void }) {
@@ -200,8 +202,8 @@ function PossessionRadius({ radius, apply }: { radius?: number; apply: (radius?:
       setInvalid(true)
     }
   }}>
-    <label htmlFor="possession-radius">{t.radius}</label>
     <div className="radius-actions">
+      <label htmlFor="possession-radius">{t.radius}</label>
       <input id="possession-radius" type="text" inputMode="decimal" value={draft}
         aria-invalid={invalid || undefined} aria-describedby={invalid ? 'radius-help radius-error' : 'radius-help'}
         onChange={event => setDraft(event.target.value)} />
@@ -352,9 +354,11 @@ function Workspace({ language, setLanguage, activate, showSample }: {
         <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
       </div>}
       {view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>
-        <BallTime />
-        <PossessionRadius radius={possession.radius} apply={radius =>
-          setPossession(previous => ({ radius, revision: previous.revision + 1 }))} />
+        <div className="possession-summary">
+          <dl><BallTime /></dl>
+          <PossessionRadius radius={possession.radius} apply={radius =>
+            setPossession(previous => ({ radius, revision: previous.revision + 1 }))} />
+        </div>
         <div className="possession-layout" key={possession.revision}>
           <PossessionPanel teams players={players} open={open} radius={possession.radius} />
           <PossessionPanel players={players} open={open} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />

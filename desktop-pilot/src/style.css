@@ -100,8 +100,10 @@ button:disabled { opacity: .55; cursor: default; }
 .import-panel .import-notice { display: flex; gap: var(--space); margin-top: 16px; color: #f2cf91; }
 .upload-progress { margin-top: 16px; }
 .upload-progress progress { width: 100%; accent-color: var(--accent); }
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0 0 9px; }
+.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0 0 9px; }
 .metrics > div { border-top: 1px solid var(--line); padding-top: 7px; }
+.metric-state { font: 12px/1.4 Inter, sans-serif; }
+.metric-state button { margin-top: 6px; }
 dt { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 dd { font-size: 30px; line-height: 1.33; margin-top: 4px; }
 .heat-layout { display: grid; grid-template-columns: minmax(0, 1.63fr) minmax(0, 1fr); align-items: start; gap: 16px; }
@@ -167,7 +169,7 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
   gap: 16px;
   align-items: start;
 }
-.possession-panel {
+.possession-panel, .possession-summary {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -176,11 +178,18 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .possession-panel > p { margin-bottom: 16px; }
 .possession-heading, .radius-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .possession-heading { justify-content: space-between; }
-.radius-form { margin-block: 16px; }
+.possession-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.possession-summary dl { margin: 0; }
+.radius-form p { margin: 4px 0 0; font-size: 12px; }
 .sample-action { margin-bottom: 12px; }
-.radius-actions { margin-block: 6px; }
 .radius-actions input {
-  width: 8rem;
+  width: 6rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel);
@@ -208,10 +217,11 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 }
 .possession-bar span { display: block; height: 100%; background: #a9d6ff; }
 @media (max-width: 820px) {
-  .possession-layout { grid-template-columns: minmax(0, 1fr); }
+  .possession-layout, .possession-summary { grid-template-columns: minmax(0, 1fr); }
+  .radius-form { border-top: 1px solid var(--line); padding-top: 12px; }
 }
 @media (max-width: 480px) {
-  .possession-panel { padding: 12px; }
+  .possession-panel, .possession-summary { padding: 12px; }
   .page-head { flex-wrap: wrap; }
   .possession-panel td { overflow-wrap: anywhere; }
 }
