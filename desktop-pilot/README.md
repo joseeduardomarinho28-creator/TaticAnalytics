@@ -39,6 +39,20 @@ npm.cmd run tauri -- build --no-bundle
 
 A última linha gera um executável de produção. Distribua-o com o `spring.jar` ao lado e o Java/WebView2 disponíveis. O piloto tem empacotamento de instalador desativado.
 
+## Vídeos da partida
+
+Na importação pelo Tauri, salve o JSON para habilitar a associação opcional dos vídeos Original e Anotado antes de abrir a análise. Na análise, use os seletores para associar, substituir ou remover o arquivo de cada variante pelo diálogo do Windows. O seletor aceita arquivos em unidades locais, inclusive removíveis. O vínculo conserva o caminho original. Se o arquivo mudar de lugar, localize a nova cópia pelo seletor.
+
+O player preserva a posição relativa ao trecho e o estado de reprodução ao alternar variantes. Com o controle de posição em foco, as setas avançam ou voltam cinco segundos. Escape sai da tela cheia. O primeiro quadro do original começa em `(primeiro frame_id − 1) / frame_rate` por padrão. O anotado assume que o trecho começa no segundo zero. A duração estimada é `(último frame_id − primeiro frame_id + 1) / frame_rate`, incluindo lacunas de rastreamento. Ajuste e salve **Início do trecho neste vídeo** individualmente para cada variante se os arquivos tiverem cortes diferentes. O JSON não identifica o ponto de corte de um arquivo escolhido, a posição no relógio da partida ou desvios de velocidade de um vídeo editado. Sem FPS válido, o início padrão é zero e a duração do trecho fica indisponível.
+
+O exportador OpenCV produz MP4 com MPEG-4 Part 2 (`mp4v`). O WebView2 usa a pilha Chromium, cuja lista de codecs não inclui esse formato. Converta uma vez para H.264 antes de selecionar o arquivo. Use este exemplo para gerar um segundo arquivo a partir do export anotado. [Codecs do Chromium](https://www.chromium.org/audio-video/)
+
+```powershell
+ffmpeg -i anotado.mp4 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart anotado-h264.mp4
+```
+
+O Tauri mantém os vínculos em `video-links` no diretório local de dados do aplicativo ou na raiz indicada por `TATICANALYTICS_LIBRARY_DIRECTORY`. A CSP autoriza mídia apenas em `http://match-video.localhost`, protocolo interno do WebView2. Rust registra o caminho após a escolha nativa e resolve os pedidos por ID e variante, com leitura de até 1 MiB por resposta. O diálogo é chamado em Rust, sem permissões de diálogo ou de sistema de arquivos para JavaScript. A API Java entrega apenas os dados de rastreamento e os metadados de tempo.
+
 ## Dados e apresentação
 
 A janela abre na **Biblioteca**. A opção **Abrir partida de exemplo** usa o `tracking_sample.json` versionado do core. **Importar partida** salva um JSON de até 640 MiB em `POST /api/v1/analytics/library`, com mandante e visitante obrigatórios e competição opcional. Se o arquivo já existe, o app oferece abrir a partida salva. O cancelamento interrompe a espera do cliente. Se o Spring já recebeu o arquivo, ele ainda pode salvar a partida.

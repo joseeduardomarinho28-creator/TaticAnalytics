@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use reqwest::blocking::Client;
+mod video;
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader},
@@ -195,6 +196,14 @@ async fn analytics(
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(video::VideoLock::default())
+        .register_asynchronous_uri_scheme_protocol("match-video", |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(video::serve(&app, request));
+            });
+        })
         .manage(Backend {
             spring: Mutex::new(None),
             client: Client::builder()
@@ -203,7 +212,16 @@ fn main() {
                 .build()
                 .expect("create loopback client"),
         })
-        .invoke_handler(tauri::generate_handler![analytics, prepare_upload])
+        .invoke_handler(tauri::generate_handler![
+            analytics,
+            prepare_upload,
+            video::video_info,
+            video::choose_video,
+            video::remove_video,
+            video::video_offset,
+            video::forget_videos,
+            video::video_fullscreen
+        ])
         .run(tauri::generate_context!())
         .expect("run TaticAnalytics");
 }

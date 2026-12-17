@@ -4,6 +4,8 @@ import { ArrowDown, ArrowLeft, FileText, UploadSimple, ChartBar, Clock, Gauge, G
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { MatchVideo } from './video'
 import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessionRadius,
   possessionDuration, loadPlayers, occupiedZones, query, rankPlayers, distancePosition,
   filterPlayers, loadProfileRanking, teamPossessionSides } from './analytics'
@@ -475,6 +477,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
         onEdit={(entry, refresh) => setEditing({ entry, refresh })}
         focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} /> :
         view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>
+        {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing} />}
         <div className="possession-summary">
           <dl><BallTime /></dl>
           <PossessionRadius radius={possession.radius} apply={radius =>
@@ -568,9 +571,10 @@ function libraryIssue(error: unknown) {
 }
 
 async function activateEntry(entry: Entry, activate: Activate, signal?: AbortSignal) {
-  const registration = await openEntry(entry.id, signal)
+  const { matchId: registration, timing } = await openEntry(entry.id, signal)
   signal?.throwIfAborted()
-  activate({ entry, registration, session: new MatchSession(registration, () => openEntry(entry.id)) })
+  activate({ entry, registration, timing,
+    session: new MatchSession(registration, async () => (await openEntry(entry.id)).matchId) })
 }
 
 function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDelete }: {
@@ -623,6 +627,7 @@ function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDele
     setIssue(undefined)
     try {
       await deleteEntry(id)
+      if (isTauri()) void invoke('forget_videos', { id }).catch(console.error)
       dialog.current?.close()
       focusHeading()
       setCompetition('')
@@ -696,7 +701,7 @@ type ImportNotice = NonNullable<ReturnType<typeof fileIssue>> | 'oneFile' | 'inv
 function ImportPanel({ activate, setBusy }: {
   activate: Activate; setBusy: (busy: boolean) => void
 }) {
-  const { t } = useCopy()
+  const { t, language } = useCopy()
   const input = useRef<HTMLInputElement>(null)
   const choose = useRef<HTMLButtonElement>(null)
   const dragDepth = useRef(0)
@@ -708,9 +713,10 @@ function ImportPanel({ activate, setBusy }: {
   const [notice, setNotice] = useState<{ text: ImportNotice | ReturnType<typeof libraryIssue>; detail?: string }>()
   const [metadata, setMetadata] = useState<Metadata>({ homeTeam: '', awayTeam: '' })
   const [saved, setSaved] = useState<{ entry: Entry; created: boolean }>()
+  const [videoBusy, setVideoBusy] = useState(false)
 
   function select(files: FileList | null) {
-    if (pending.current || !files?.length) return
+    if (pending.current || videoBusy || !files?.length) return
     const candidate = files[0]
     const issue = files.length !== 1 ? 'oneFile' : fileIssue(candidate)
     setFile(issue ? undefined : candidate)
@@ -719,7 +725,7 @@ function ImportPanel({ activate, setBusy }: {
   }
 
   async function submit(openSaved = false) {
-    if (!file || !validMetadata(metadata) || pending.current) return
+    if (!file || !validMetadata(metadata) || pending.current || videoBusy) return
     const operation = new AbortController()
     pending.current = operation
     setSending(true)
@@ -732,7 +738,7 @@ function ImportPanel({ activate, setBusy }: {
       })
       operation.signal.throwIfAborted()
       setSaved(result)
-      if (result.created || openSaved) {
+      if ((result.created && !isTauri()) || openSaved) {
         setProgress(1)
         await activateEntry(result.entry, activate, operation.signal)
       }
@@ -792,9 +798,9 @@ function ImportPanel({ activate, setBusy }: {
         select(event.dataTransfer.files)
       }}>
       <p id="drop-hint">{dragging && !sending ? t.dropNow : t.dropHint}</p>
-      <input hidden ref={input} id="tracking-file" type="file" accept=".json" disabled={sending}
+      <input hidden ref={input} id="tracking-file" type="file" accept=".json" disabled={sending || videoBusy}
         onChange={event => { select(event.currentTarget.files); event.currentTarget.value = '' }} />
-      <button type="button" ref={choose} disabled={sending} onClick={() => input.current?.click()}
+      <button type="button" ref={choose} disabled={sending || videoBusy} onClick={() => input.current?.click()}
         aria-labelledby="choose-json tracking-label"
         aria-describedby={notice ? 'drop-hint tracking-selection tracking-notice' : 'drop-hint tracking-selection'}>
         <FileText /><span id="choose-json">{t.chooseJson}</span>
@@ -810,8 +816,10 @@ function ImportPanel({ activate, setBusy }: {
         : `${t.uploadProgress} ${Math.floor(progress * 100)}%`}</p>
     </div>}
     {saved && !saved.created && <p role="status">{t.duplicate}</p>}
+    {saved && isTauri() && <MatchVideo key={saved.entry.id} id={saved.entry.id} language={language}
+      importing onBusy={value => { setVideoBusy(value); setBusy(value) }} />}
     {sending ? <Button onClick={cancel}>{t.cancelUpload}</Button>
-      : <button className="primary" type="submit" disabled={!file || !validMetadata(metadata)}>
+      : <button className="primary" type="submit" disabled={videoBusy || !file || !validMetadata(metadata)}>
         <UploadSimple />{saved ? saved.created ? t.open : t.openExisting : t.sendMatch}
       </button>}
     </section>
