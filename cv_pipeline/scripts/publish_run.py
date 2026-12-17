@@ -46,11 +46,28 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional explicit run folder name (must not already exist in the inbox)",
     )
-    parser.add_argument(
+    annotated_group = parser.add_mutually_exclusive_group()
+    annotated_group.add_argument(
         "--annotated-video",
         type=Path,
         default=None,
-        help="Optional path to an annotated video (stored as reference, never copied)",
+        help="Optional local path to an annotated video (resolved against CWD, never copied)",
+    )
+    annotated_group.add_argument(
+        "--annotated-video-relative",
+        default=None,
+        help=(
+            "Optional explicit run-relative POSIX path to an annotated video placed inside "
+            "the run folder (e.g. annotated.mp4 for Kaggle bundles)"
+        ),
+    )
+    parser.add_argument(
+        "--portable",
+        action="store_true",
+        help=(
+            "Omit the host-specific absolute source_video.path (writes null while keeping "
+            "file_name, file_size_bytes, and fingerprint_sha256 for relinking)"
+        ),
     )
     parser.add_argument("--home-team", default=None, help="Optional home team name")
     parser.add_argument("--away-team", default=None, help="Optional away team name")
@@ -75,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
             inbox_dir=args.inbox_dir,
             run_id=args.run_id,
             annotated_video=args.annotated_video,
+            annotated_video_relative=args.annotated_video_relative,
+            portable=args.portable,
             home_team=args.home_team,
             away_team=args.away_team,
             competition=args.competition,

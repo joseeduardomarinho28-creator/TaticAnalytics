@@ -138,11 +138,25 @@ def add_pipeline_arguments(
         default=None,
         help="Optional run folder name when publishing to the inbox",
     )
-    parser.add_argument(
+    annotated_group = parser.add_mutually_exclusive_group()
+    annotated_group.add_argument(
         "--annotated-video",
         type=Path,
         default=None,
-        help="Optional annotated video path to reference in match.json when publishing",
+        help="Optional local annotated video path to reference in match.json when publishing",
+    )
+    annotated_group.add_argument(
+        "--annotated-video-relative",
+        default=None,
+        help=(
+            "Optional explicit run-relative path for an annotated video inside the run folder "
+            "(e.g. annotated.mp4)"
+        ),
+    )
+    parser.add_argument(
+        "--portable",
+        action="store_true",
+        help="Omit host-specific source_video.path when publishing (for Kaggle/remote runs)",
     )
     parser.add_argument("--home-team", default=None, help="Optional home team name for match.json")
     parser.add_argument("--away-team", default=None, help="Optional away team name for match.json")
@@ -253,6 +267,8 @@ def run_from_args(
                 inbox_dir=args.inbox_dir,
                 run_id=args.run_id,
                 annotated_video=args.annotated_video,
+                annotated_video_relative=args.annotated_video_relative,
+                portable=args.portable,
                 home_team=args.home_team,
                 away_team=args.away_team,
                 competition=args.competition,

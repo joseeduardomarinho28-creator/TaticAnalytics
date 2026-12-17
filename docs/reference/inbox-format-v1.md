@@ -15,13 +15,14 @@ Each completed run folder contains:
 | `tracking.json` | Verbatim copy of the contract-v1 tracking JSON produced by the pipeline. |
 | `match.json` | Small versioned UTF-8 (without BOM) descriptor written **last and atomically**. |
 
-## Completion signal and atomic publishing
+## Completion signal, hash verification, and atomic publishing
 
 `match.json` is written **last** via a temporary file in the same directory (`flush` + `fsync` + atomic `os.replace`).
 
-- Consumers must treat a run folder as **complete** only when `match.json` exists, parses as valid JSON, and its referenced `tracking_file` is present.
+- Consumers must treat a run folder as **complete** only when `match.json` exists, parses as valid JSON, its referenced `tracking_file` is present inside the run folder, **and** the actual SHA-256 of `tracking_file` matches the declared `tracking_sha256`. Staged or downloaded runs whose `tracking.json` is truncated or modified must not be recognised as complete.
 - A run folder without `match.json` is **incomplete** (still publishing or failed mid-way) and must be ignored.
 - Consumers never delete or modify pipeline files in the inbox.
+- **Power-loss durability note:** `flush` + `fsync` on the temporary file followed by `os.replace` guarantees atomicity against process crashes, while full power-loss durability of the new directory entry itself depends on the operating system and filesystem metadata journaling.
 
 ## `match.json` schema (format version 1)
 
@@ -33,26 +34,28 @@ Each completed run folder contains:
 | `tracking_file` | String | Yes | Relative filename of the tracking document inside the run folder (`"tracking.json"`). |
 | `tracking_sha256` | String | Yes | Lowercase 64-character hex SHA-256 of `tracking.json`. Used to avoid importing identical tracking content twice. |
 | `source_video` | Object | Yes | Reference and fast identity fingerprint of the original source video (never copied). |
-| `source_video.path` | String | Yes | Local path to the source video (relative POSIX path if inside the run folder, otherwise local path string). |
+| `source_video.path` | String or `null` | Yes | Local path to the source video (relative POSIX path if inside the run folder, resolved local path on the same machine, or `null` for portable/Kaggle runs). |
 | `source_video.file_name` | String | Yes | Basename of the source video file. |
 | `source_video.file_size_bytes` | Integer or `null` | Yes | Exact byte size of the source video when accessible at publish time; `null` otherwise. |
-| `source_video.fingerprint_sha256` | String or `null` | Yes | Fast content fingerprint of the source video (`null` when the file is not accessible at publish time). |
+| `source_video.fingerprint_sha256` | String or `null` | Yes | Fast sampled candidate fingerprint of the source video (`null` when the file is not accessible at publish time). |
 | `source_video.fingerprint_algorithm` | String or `null` | Yes | `"head_tail_64k_v1"` when `fingerprint_sha256` is present, `null` otherwise. |
-| `annotated_video_path` | String or `null` | Yes | Optional reference to an annotated video (relative POSIX path if inside the run folder, otherwise local path string; `null` when absent). Videos are never copied. |
+| `annotated_video_path` | String or `null` | Yes | Optional reference to an annotated video (explicit run-relative POSIX path via `--annotated-video-relative` if inside the run folder, otherwise resolved local path; `null` when absent). Videos are never copied. |
 | `home_team` | String or `null` | Yes | Optional home team name. |
 | `away_team` | String or `null` | Yes | Optional away team name. |
 | `competition` | String or `null` | Yes | Optional competition name. |
 | `home_team_id` | Integer (`1` or `2`) or `null` | Yes | Optional tracking `team_id` corresponding to the home team. |
 
-## Source video fingerprint (`head_tail_64k_v1`)
+## Source video candidate matching (`head_tail_64k_v1`) and relinking
 
-To recognise reprocessed runs of the same source video without hashing multi-gigabyte video files in full:
+To suggest when a run is a reprocessing of an already-known source video without hashing multi-gigabyte video files in full:
 
 1. Read `file_size_bytes`.
 2. If `file_size_bytes <= 131072` (128 KiB): compute `SHA-256` of the entire file.
 3. Otherwise: compute `SHA-256` of the first `65536` bytes concatenated with the last `65536` bytes.
 
-Two runs refer to the same source video when `file_size_bytes` and `fingerprint_sha256` both match (with `path` / `file_name` as fallback when the fingerprint is `null`).
+**Candidate match, not proof of identity:** a matching `(file_size_bytes, fingerprint_sha256)` pair — and even more so a `path` or `file_name` fallback — is only a **candidate match**, because bytes in the middle of a large file are not hashed. Consumers must never silently suppress an import or merge/replace runs based on a sampled fingerprint or basename alone; they must require full verification or explicit user confirmation before replacing an existing match. (Duplicate `tracking.json` suppression uses the full `tracking_sha256`.)
+
+**Foreign absolute paths and relinking:** runs produced on another machine or OS (for example, Linux `/kaggle/input/...` paths opened on Windows) should be published with `--portable` so `source_video.path` is `null` while `file_name`, `file_size_bytes`, and `fingerprint_sha256` are preserved. If a consumer encounters a `null` path or a foreign/missing absolute path, it must treat the video as unlinked and offer manual relinking rather than failing the import. Run-relative media paths are declared explicitly via `--annotated-video-relative` and resolved relative to the run folder.
 
 ## Example `match.json`
 

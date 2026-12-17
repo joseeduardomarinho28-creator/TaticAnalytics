@@ -6,12 +6,13 @@ Each published run lives in its own subfolder under the inbox directory
 
 - ``tracking.json``: verbatim copy of the contract-v1 tracking JSON.
 - ``match.json``: small versioned descriptor written **last and atomically**;
-  its presence is the completion signal for consumers.
+  its presence (with a matching ``tracking_sha256``) is the completion signal
+  for consumers.
 
-Videos are never copied. Paths inside the run folder are stored relatively
-(POSIX separators) so a published folder (for example from Kaggle) can be
-moved or dropped into the local inbox intact; external videos are referenced
-by their local path alongside a fast head+tail fingerprint.
+Videos are never copied. External local videos are referenced by their resolved
+local path alongside a fast head+tail candidate fingerprint. Portable/Kaggle
+bundles can omit host-specific source paths (``portable=True``) and declare
+explicit run-relative annotated video paths (``annotated_video_relative``).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import secrets
 import shutil
 import tempfile
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 INBOX_FORMAT_VERSION = 1
@@ -36,6 +37,17 @@ FINGERPRINT_ALGORITHM = "head_tail_64k_v1"
 FINGERPRINT_CHUNK_BYTES = 65_536
 _INVALID_RUN_ID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _STEM_SANITIZE = re.compile(r"[^A-Za-z0-9._-]+")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
 
 
 class InboxPublishError(RuntimeError):
@@ -44,7 +56,7 @@ class InboxPublishError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class SourceVideoDescriptor:
-    path: str
+    path: str | None
     file_name: str
     file_size_bytes: int | None
     fingerprint_sha256: str | None
@@ -112,7 +124,7 @@ def compute_video_fingerprint(
 ) -> tuple[int, str]:
     """Compute ``(file_size_bytes, fingerprint_sha256)`` without reading huge videos in full.
 
-    Algorithm ``head_tail_64k_v1``:
+    Algorithm ``head_tail_64k_v1`` (candidate match only, not proof of identity):
     - If ``file_size <= 2 * chunk_bytes``: SHA-256 of the entire file.
     - Otherwise: SHA-256 of the first ``chunk_bytes`` concatenated with the last ``chunk_bytes``.
     """
@@ -128,8 +140,28 @@ def compute_video_fingerprint(
     return file_size, digest.hexdigest()
 
 
+def _validate_run_relative_path(raw_path: str | Path, *, label: str) -> str:
+    """Validate and normalize an explicit run-relative POSIX path."""
+    text = str(raw_path).strip().replace("\\", "/")
+    if not text:
+        raise InboxPublishError(f"{label} must be a non-empty relative path")
+    if text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+        raise InboxPublishError(f"{label} must be relative to the run folder, got: {raw_path!r}")
+    posix = PurePosixPath(text)
+    if any(part in {"..", ""} for part in posix.parts):
+        raise InboxPublishError(f"{label} must not contain '..' segments: {raw_path!r}")
+    normalized = posix.as_posix()
+    if normalized in {".", ""}:
+        raise InboxPublishError(f"{label} must point to a file inside the run folder: {raw_path!r}")
+    return normalized
+
+
 def is_run_complete(run_dir: str | Path) -> bool:
-    """Return ``True`` only when ``run_dir`` has both ``match.json`` and its tracking file."""
+    """Return ``True`` only when ``run_dir`` has a valid ``match.json`` and matching tracking hash.
+
+    Staged or downloaded runs are verified against ``tracking_sha256`` before
+    being recognised as complete.
+    """
     folder = Path(run_dir)
     descriptor_path = folder / DESCRIPTOR_FILENAME
     if not descriptor_path.is_file():
@@ -141,9 +173,22 @@ def is_run_complete(run_dir: str | Path) -> bool:
     if not isinstance(payload, dict):
         return False
     tracking_name = payload.get("tracking_file")
-    if not isinstance(tracking_name, str) or not tracking_name:
+    declared_sha256 = payload.get("tracking_sha256")
+    if not isinstance(tracking_name, str) or not isinstance(declared_sha256, str):
         return False
-    return (folder / tracking_name).is_file()
+    if not _SHA256_HEX.match(declared_sha256):
+        return False
+    try:
+        safe_tracking_name = _validate_run_relative_path(tracking_name, label="tracking_file")
+    except InboxPublishError:
+        return False
+    tracking_path = folder / safe_tracking_name
+    if not tracking_path.is_file():
+        return False
+    try:
+        return compute_sha256(tracking_path) == declared_sha256
+    except OSError:
+        return False
 
 
 def _validate_run_id(run_id: str) -> str:
@@ -156,6 +201,9 @@ def _validate_run_id(run_id: str) -> str:
         raise InboxPublishError(f"Invalid run_id (unsupported path characters): {run_id!r}")
     if cleaned.endswith(".") or cleaned.endswith(" "):
         raise InboxPublishError(f"Invalid run_id (trailing dot or space): {run_id!r}")
+    stem = cleaned.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        raise InboxPublishError(f"Invalid run_id (Windows reserved device name): {run_id!r}")
     return cleaned
 
 
@@ -184,27 +232,27 @@ def _validate_home_team_id(home_team_id: int | None) -> int | None:
     return home_team_id
 
 
-def _format_video_reference(video_path: str | Path, run_dir: Path) -> str:
-    """Return a relative POSIX path when inside ``run_dir``, else a local path string."""
-    candidate = Path(video_path).expanduser()
+def _format_local_video_reference(video_path: str | Path, run_dir: Path) -> str:
+    """Resolve a local video path; return run-relative POSIX if inside ``run_dir``."""
+    candidate = Path(video_path).expanduser().resolve()
     resolved_run_dir = run_dir.resolve()
-    if candidate.exists():
-        resolved_video = candidate.resolve()
-        try:
-            return resolved_video.relative_to(resolved_run_dir).as_posix()
-        except ValueError:
-            return str(resolved_video)
-    if not candidate.is_absolute():
-        return candidate.as_posix()
-    return str(candidate)
+    try:
+        return candidate.relative_to(resolved_run_dir).as_posix()
+    except ValueError:
+        return str(candidate)
 
 
-def _describe_source_video(source_video: str | Path, run_dir: Path) -> SourceVideoDescriptor:
+def _describe_source_video(
+    source_video: str | Path,
+    run_dir: Path,
+    *,
+    portable: bool = False,
+) -> SourceVideoDescriptor:
     raw = str(source_video).strip()
     if not raw:
         raise InboxPublishError("source_video must be a non-empty path")
     candidate = Path(source_video).expanduser()
-    reference = _format_video_reference(candidate, run_dir)
+    reference: str | None = None if portable else _format_local_video_reference(candidate, run_dir)
     file_name = candidate.name or raw
     if candidate.is_file():
         file_size, fingerprint = compute_video_fingerprint(candidate)
@@ -281,6 +329,8 @@ def publish_run(
     inbox_dir: str | Path | None = None,
     run_id: str | None = None,
     annotated_video: str | Path | None = None,
+    annotated_video_relative: str | Path | None = None,
+    portable: bool = False,
     home_team: str | None = None,
     away_team: str | None = None,
     competition: str | None = None,
@@ -289,12 +339,24 @@ def publish_run(
 ) -> PublishResult:
     """Publish a finished pipeline run into a new subfolder of the local inbox.
 
-    Never overwrites an existing run folder. Writes ``match.json`` last and
-    atomically so consumers never observe a half-published run as complete.
+    Never overwrites an existing run folder. Copies ``tracking.json`` first,
+    validates the copied bytes, and writes ``match.json`` last and atomically
+    so consumers never observe a half-published or corrupted run as complete.
     """
+    if annotated_video is not None and annotated_video_relative is not None:
+        raise InboxPublishError(
+            "Pass either annotated_video or annotated_video_relative, not both"
+        )
     src_tracking = Path(tracking_path).expanduser()
-    _verify_tracking_json_readable(src_tracking)
+    if not src_tracking.is_file():
+        raise InboxPublishError(f"Tracking JSON not found: {src_tracking}")
     validated_home_team_id = _validate_home_team_id(home_team_id)
+
+    annotated_rel_normalized: str | None = None
+    if annotated_video_relative is not None:
+        annotated_rel_normalized = _validate_run_relative_path(
+            annotated_video_relative, label="annotated_video_relative"
+        )
 
     timestamp = (now_utc or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
     created_at = timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -330,10 +392,13 @@ def publish_run(
 
     try:
         tracking_sha256 = _atomic_copy_file(src_tracking, dst_tracking)
-        source_descriptor = _describe_source_video(source_video, run_dir)
-        annotated_ref: str | None = None
-        if annotated_video is not None and str(annotated_video).strip():
-            annotated_ref = _format_video_reference(annotated_video, run_dir)
+        # Validate the copied bytes (not the source) to eliminate TOCTOU races.
+        _verify_tracking_json_readable(dst_tracking)
+
+        source_descriptor = _describe_source_video(source_video, run_dir, portable=portable)
+        annotated_ref: str | None = annotated_rel_normalized
+        if annotated_ref is None and annotated_video is not None and str(annotated_video).strip():
+            annotated_ref = _format_local_video_reference(annotated_video, run_dir)
 
         descriptor: dict[str, Any] = {
             "format_version": INBOX_FORMAT_VERSION,
@@ -352,7 +417,12 @@ def publish_run(
     except BaseException:
         # Ensure match.json is never left behind on a failed publish.
         dst_descriptor.unlink(missing_ok=True)
-        # If nothing meaningful was placed yet, remove the empty run directory.
+        # If tracking validation failed on the copied file, remove the invalid copy too.
+        if dst_tracking.exists():
+            try:
+                _verify_tracking_json_readable(dst_tracking)
+            except InboxPublishError:
+                dst_tracking.unlink(missing_ok=True)
         if run_dir.exists() and not any(run_dir.iterdir()):
             shutil.rmtree(run_dir, ignore_errors=True)
         raise
