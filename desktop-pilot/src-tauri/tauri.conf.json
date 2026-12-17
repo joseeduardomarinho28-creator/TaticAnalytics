@@ -9,8 +9,8 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "TaticAnalytics", "width": 1120, "height": 820, "minWidth": 360, "minHeight": 480 }],
-    "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+    "windows": [{ "title": "TaticAnalytics", "width": 1120, "height": 820, "minWidth": 360, "minHeight": 480, "dragDropEnabled": false }],
+    "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:18780; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
   },
   "bundle": {
     "active": false,

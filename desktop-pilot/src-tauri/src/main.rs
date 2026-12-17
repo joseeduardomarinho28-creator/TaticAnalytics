@@ -76,6 +76,7 @@ fn start_spring(jar: &Path) -> Result<Spring, String> {
             "--server.address=127.0.0.1",
             "--server.port=18780",
             "--spring.output.ansi.enabled=never",
+            "--taticanalytics.cors.allowed-origins=http://tauri.localhost,http://127.0.0.1:14730",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,10 +130,40 @@ struct Backend {
     client: Client,
 }
 
+fn ensure_spring(app: &tauri::AppHandle, backend: &Backend) -> Result<(), String> {
+    let mut spring = backend.spring.lock().map_err(|error| error.to_string())?;
+    if let Some(process) = spring.as_mut() {
+        if process
+            .child
+            .try_wait()
+            .map_err(|error| error.to_string())?
+            .is_some()
+        {
+            *spring = None;
+        }
+    }
+    if spring.is_none() {
+        let jar = app
+            .path()
+            .resolve("spring.jar", BaseDirectory::Resource)
+            .map_err(|error| error.to_string())?;
+        *spring = Some(start_spring(&jar)?);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn prepare_upload(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ensure_spring(&app, &app.state::<Backend>()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 async fn analytics(
     app: tauri::AppHandle,
-    player: Option<u32>,
+    player: Option<i32>,
+    match_id: Option<String>,
     view: String,
 ) -> Result<Value, String> {
     let path = match (view.as_str(), player) {
@@ -143,27 +174,12 @@ async fn analytics(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let backend = app.state::<Backend>();
-        let mut spring = backend.spring.lock().map_err(|error| error.to_string())?;
-        if let Some(process) = spring.as_mut() {
-            if process
-                .child
-                .try_wait()
-                .map_err(|error| error.to_string())?
-                .is_some()
-            {
-                *spring = None;
-            }
+        ensure_spring(&app, &backend)?;
+        let mut request = backend.client.get(format!("{API}/{path}"));
+        if let Some(id) = match_id {
+            request = request.query(&[("matchId", id)]);
         }
-        if spring.is_none() {
-            let jar = app
-                .path()
-                .resolve("spring.jar", BaseDirectory::Resource)
-                .map_err(|error| error.to_string())?;
-            *spring = Some(start_spring(&jar)?);
-        }
-        backend
-            .client
-            .get(format!("{API}/{path}"))
+        request
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
             .and_then(reqwest::blocking::Response::json)
@@ -183,7 +199,7 @@ fn main() {
                 .build()
                 .expect("create loopback client"),
         })
-        .invoke_handler(tauri::generate_handler![analytics])
+        .invoke_handler(tauri::generate_handler![analytics, prepare_upload])
         .run(tauri::generate_context!())
         .expect("run TaticAnalytics");
 }

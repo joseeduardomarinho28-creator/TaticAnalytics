@@ -1,16 +1,18 @@
-import { ArrowDown, ArrowLeft, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
+import { ArrowDown, ArrowLeft, FileText, UploadSimple, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
   SquaresFour, User, Users, Warning, ArrowClockwise, SoccerBall } from '@phosphor-icons/react'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadTeamPossession, loadPlayerPossession, possessionDuration, loadPlayers, occupiedZones, query, rankPlayers } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
+import { fileIssue, UploadError, uploadMatch } from './import-match'
 import { copy } from './copy'
 import type { Language } from './copy'
 import '@fontsource/inter/latin-400.css'
 import '@fontsource/inter/latin-600.css'
 import './style.css'
 
+const ActiveMatch = createContext<{ id: string; name: string } | undefined>(undefined)
 const Locale = createContext<Language>('pt-BR')
 function useCopy() {
   const language = useContext(Locale)
@@ -105,7 +107,8 @@ function useDistance() {
 function Profile({ player }: { player: Player }) {
   const { t, format } = useCopy()
   const distance = useDistance()
-  const [load] = useState(() => () => Promise.all([query<Stats>('stats', player.id), query<Grid>('heatmap', player.id)]))
+  const matchId = useContext(ActiveMatch)?.id
+  const [load] = useState(() => () => Promise.all([query<Stats>('stats', player.id, matchId), query<Grid>('heatmap', player.id, matchId)]))
   const { result, retry } = useQuery(load)
   if (result.status !== 'ready') return <StatePanel state={result.status} retry={retry} />
   const [stats, grid] = result.value
@@ -124,10 +127,10 @@ function teamName(player: Player, t: ReturnType<typeof useCopy>['t']) {
   return player.team_id == null ? t.noTeam : `${t.team} ${player.team_id}`
 }
 
-async function loadRanking(players: Player[]) {
+async function loadRanking(players: Player[], matchId?: string) {
   const entries: RankedPlayer[] = []
   for (const player of players) {
-    entries.push({ ...player, ...await query<Stats>('stats', player.id) })
+    entries.push({ ...player, ...await query<Stats>('stats', player.id, matchId) })
   }
   return entries
 }
@@ -136,7 +139,8 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
   const { t, format } = useCopy()
   const distance = useDistance()
   const [sort, setSort] = useState<'distance' | 'speed'>('distance')
-  const [load] = useState(() => () => loadRanking(players))
+  const matchId = useContext(ActiveMatch)?.id
+  const [load] = useState(() => () => loadRanking(players, matchId))
   const { result, retry } = useQuery<RankedPlayer[]>(load)
   if (result.status !== 'ready') return <StatePanel state={result.status} retry={retry} />
   const labels = [t.position, t.player, t.team]
@@ -162,7 +166,7 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
   </div>
 }
 
-type View = 'match' | 'ranking' | 'profile'
+type View = 'match' | 'ranking' | 'profile' | 'import'
 
 function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
   teams?: boolean; players: Player[]; open: (id: number) => void
@@ -171,7 +175,9 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
   const { t } = useCopy()
   const language = useContext(Locale)
   const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-  const { result, retry } = useQuery(teams ? loadTeamPossession : loadPlayerPossession)
+  const matchId = useContext(ActiveMatch)?.id
+  const [load] = useState(() => () => (teams ? loadTeamPossession : loadPlayerPossession)(matchId))
+  const { result, retry } = useQuery(load)
   const title = teams ? 'team-possession' : 'player-possession'
   const rows = result.status === 'ready' ? result.value : []
   const teamIds = [1, 2]
@@ -227,16 +233,17 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
   </section>
 }
 
-function TopNav({ language, setLanguage, view, navigate }: {
-  language: Language; setLanguage: (language: Language) => void; view: View; navigate: (view: View) => void
+function TopNav({ language, setLanguage, view, navigate, busy }: {
+  language: Language; setLanguage: (language: Language) => void; view: View; navigate: (view: View) => void; busy: boolean
 }) {
   const { t } = useCopy()
   return <header className="toolbar">
     <span className="brand"><i aria-hidden="true" />TaticAnalytics</span>
     <nav aria-label="TaticAnalytics">
-      <Button aria-current={view === 'match' ? 'page' : undefined} onClick={() => navigate('match')}><SoccerBall />{t.match}</Button>
-      <Button aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('profile')}><User />{t.profile}</Button>
-      <Button aria-current={view === 'ranking' ? 'page' : undefined} onClick={() => navigate('ranking')}><ChartBar />{t.rank}</Button>
+      <Button disabled={busy} aria-current={view === 'match' ? 'page' : undefined} onClick={() => navigate('match')}><SoccerBall />{t.match}</Button>
+      <Button disabled={busy} aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('profile')}><User />{t.profile}</Button>
+      <Button disabled={busy} aria-current={view === 'ranking' ? 'page' : undefined} onClick={() => navigate('ranking')}><ChartBar />{t.rank}</Button>
+      <Button className="primary" disabled={busy} aria-current={view === 'import' ? 'page' : undefined} onClick={() => navigate('import')}><UploadSimple />{t.importTitle}</Button>
     </nav>
     <select aria-label={t.language} value={language} onChange={event => setLanguage(event.target.value as Language)}>
       <option value="pt-BR" lang="pt-BR">Português</option><option value="en" lang="en">English</option>
@@ -244,23 +251,30 @@ function TopNav({ language, setLanguage, view, navigate }: {
   </header>
 }
 
-function Workspace({ language, setLanguage }: { language: Language; setLanguage: (language: Language) => void }) {
+function Workspace({ language, setLanguage, activate }: {
+  language: Language; setLanguage: (language: Language) => void; activate: (match: { id: string; name: string }) => void
+}) {
   const { t } = useCopy()
-  const { result, retry } = useQuery(loadPlayers)
+  const match = useContext(ActiveMatch)
+  const [load] = useState(() => () => loadPlayers(match?.id))
+  const { result, retry } = useQuery(load)
+  const [busy, setBusy] = useState(false)
+  const previous = useRef<View>('match')
   const [selected, select] = useState<number>()
   const [view, setView] = useState<View>('match')
   const heading = useRef<HTMLHeadingElement>(null)
   const focusHeading = useRef(false)
   function navigate(next: View) {
-    if (next === view) return
+    if (next === view || busy) return
+    if (next === 'import') previous.current = view
     focusHeading.current = true
     setView(next)
   }
   useEffect(() => {
-    if (focusHeading.current) heading.current?.focus()
+    if (focusHeading.current || match) heading.current?.focus()
     focusHeading.current = false
-  }, [view])
-  const viewTitle = { match: t.match, ranking: t.ranking, profile: t.profile }[view]
+  }, [view, match])
+  const viewTitle = { match: t.match, ranking: t.ranking, profile: t.profile, import: t.importTitle }[view]
   const open = (id: number) => { select(id); navigate('profile') }
   useEffect(() => {
     document.title = `TaticAnalytics · ${viewTitle}`
@@ -268,14 +282,14 @@ function Workspace({ language, setLanguage }: { language: Language; setLanguage:
   const players = result.status === 'ready' ? result.value : []
   const player = players.find(entry => entry.id === selected) ?? players[0]
   return <>
-    <TopNav {...{ language, setLanguage, view, navigate }} />
+    <TopNav {...{ language, setLanguage, view, navigate, busy }} />
     <main>
       <div className="page-head">
         <div>
-          <h1 ref={heading} tabIndex={-1}>{view !== 'profile' ? viewTitle : player ? `${t.player} ${player.id}` : t.profile}</h1>
-          <p>{view === 'profile' && player ? `${teamName(player, t)} · ` : ''}{t.sample}</p>
+          <h1 className="page-title" ref={heading} tabIndex={-1}>{view !== 'profile' ? viewTitle : player ? `${t.player} ${player.id}` : t.profile}</h1>
+          {view === 'import' ? <p>{t.importHelp}</p> : <p>{view === 'profile' && player ? `${teamName(player, t)} · ` : ''}{match?.name ?? t.sample}</p>}
         </div>
-        {view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
+        {view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
           <Button onClick={() => navigate('profile')}><ArrowLeft />{t.profile}</Button> :
           <label className="picker"><User size={20} /><span className="sr-only">{t.player}</span>
             <select value={player.id} onChange={event => select(Number(event.target.value))}>
@@ -283,7 +297,7 @@ function Workspace({ language, setLanguage }: { language: Language; setLanguage:
             </select>
           </label>)}
       </div>
-      {view === 'match' ? <div className="possession-layout">
+      {view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <div className="possession-layout">
         <PossessionPanel teams players={players} open={open} />
         <PossessionPanel players={players} open={open} playerStatus={result.status} retryPlayers={retry} />
       </div> : result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
@@ -294,15 +308,133 @@ function Workspace({ language, setLanguage }: { language: Language; setLanguage:
   </>
 }
 
+type ImportNotice = NonNullable<ReturnType<typeof fileIssue>> | 'oneFile' | 'invalidFile'
+  | 'invalidFormat' | 'uploadFailed' | 'cancelled'
+
+function ImportPanel({ activate, setBusy }: {
+  activate: (match: { id: string; name: string }) => void; setBusy: (busy: boolean) => void
+}) {
+  const { t } = useCopy()
+  const input = useRef<HTMLInputElement>(null)
+  const choose = useRef<HTMLButtonElement>(null)
+  const dragDepth = useRef(0)
+  const pending = useRef<AbortController | null>(null)
+  const [file, setFile] = useState<File>()
+  const [sending, setSending] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [progress, setProgress] = useState<number>()
+  const [notice, setNotice] = useState<{ text: ImportNotice; detail?: string }>()
+
+  function select(files: FileList | null) {
+    if (pending.current || !files?.length) return
+    const candidate = files[0]
+    const issue = files.length !== 1 ? 'oneFile' : fileIssue(candidate)
+    setFile(issue ? undefined : candidate)
+    setNotice(issue ? { text: issue } : undefined)
+  }
+
+  async function submit() {
+    if (!file || pending.current) return
+    const operation = new AbortController()
+    pending.current = operation
+    setSending(true)
+    setBusy(true)
+    setNotice(undefined)
+    setProgress(undefined)
+    try {
+      const id = await uploadMatch(file, operation.signal, value => {
+        if (!operation.signal.aborted) setProgress(value)
+      })
+      if (!operation.signal.aborted) activate({ id, name: file.name })
+    } catch (error) {
+      if (!operation.signal.aborted) {
+        const response = error instanceof UploadError ? error : undefined
+        const text = response?.status === 400 ? 'invalidFile' : response?.status === 413 ? 'tooLarge'
+          : response?.status === 415 ? 'invalidFormat' : 'uploadFailed'
+        setNotice({ text, detail: response?.detail })
+      }
+    } finally {
+      if (pending.current === operation) {
+        pending.current = null
+        setSending(false)
+        setBusy(false)
+      }
+    }
+  }
+
+  function cancel() {
+    pending.current?.abort()
+    pending.current = null
+    setSending(false)
+    setBusy(false)
+    setNotice({ text: 'cancelled' })
+    requestAnimationFrame(() => choose.current?.focus())
+  }
+
+  return <section className="import-panel" aria-labelledby="local-files">
+    <h2 id="local-files">{t.localFiles}</h2>
+    <p className="import-label" id="tracking-label">{t.trackingFile}</p>
+    <div className={dragging && !sending ? 'drop-area drop-active' : 'drop-area'}
+      onDragEnter={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        dragDepth.current++
+        setDragging(true)
+      }}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = sending ? 'none' : 'copy'
+      }}
+      onDragLeave={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (!dragDepth.current) setDragging(false)
+      }}
+      onDrop={event => {
+        event.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        select(event.dataTransfer.files)
+      }}>
+      <p id="drop-hint">{dragging && !sending ? t.dropNow : t.dropHint}</p>
+      <input hidden ref={input} id="tracking-file" type="file" accept=".json" disabled={sending}
+        onChange={event => { select(event.currentTarget.files); event.currentTarget.value = '' }} />
+      <button type="button" ref={choose} disabled={sending} onClick={() => input.current?.click()}
+        aria-labelledby="choose-json tracking-label"
+        aria-describedby={notice ? 'drop-hint tracking-selection tracking-notice' : 'drop-hint tracking-selection'}>
+        <FileText /><span id="choose-json">{t.chooseJson}</span>
+      </button>
+      <p id="tracking-selection" role="status"><FileText /> {file?.name ?? t.noFile}</p>
+    </div>
+    {notice && <p className="import-notice" id="tracking-notice" role={notice.text === 'cancelled' ? 'status' : 'alert'}>
+      <Warning /> <span>{t[notice.text]} {notice.detail && <span lang="pt-BR">{notice.detail}</span>}</span>
+    </p>}
+    {sending && <div className="upload-progress">
+      <progress aria-label={t.uploadProgress} max={1} value={progress} />
+      <p role="status">{progress === 1 ? t.waiting : progress === undefined ? t.preparing
+        : `${t.uploadProgress} ${Math.floor(progress * 100)}%`}</p>
+    </div>}
+    {sending ? <Button onClick={cancel}>{t.cancelUpload}</Button>
+      : <Button className="primary" disabled={!file} onClick={submit}><UploadSimple />{t.sendMatch}</Button>}
+  </section>
+}
+
 function App() {
+  const [match, activate] = useState<{ id: string; name: string }>()
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('language') === 'en' ? 'en' : 'pt-BR')
   useEffect(() => {
     localStorage.setItem('language', language)
     document.documentElement.lang = language
   }, [language])
   return <Locale.Provider value={language}><IconContext.Provider value={{ size: 16, weight: 'light', 'aria-hidden': true }}>
-    <Workspace language={language} setLanguage={setLanguage} />
+    <ActiveMatch.Provider value={match}>
+      <Workspace key={match?.id} {...{language, setLanguage, activate}} />
+    </ActiveMatch.Provider>
   </IconContext.Provider></Locale.Provider>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
+
+// Prevent a drop outside the picker from navigating the WebView to a local file.
+window.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() })
+window.addEventListener('drop', event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() })

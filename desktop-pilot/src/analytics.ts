@@ -5,16 +5,17 @@ export type Stats = { totalDistance: number; maxSpeedKmh: number | null }
 export type Grid = { rows: number; cols: number; grid: number[][] }
 export type RankedPlayer = Player & Stats
 
-export async function query<T>(view: 'players' | 'stats' | 'heatmap' | 'possession/teams' | 'possession/players', player?: number): Promise<T> {
-  if (isTauri()) return invoke<T>('analytics', { view, player })
+export async function query<T>(view: 'players' | 'stats' | 'heatmap' | 'possession/teams' | 'possession/players', player?: number, matchId?: string): Promise<T> {
+  if (isTauri()) return invoke<T>('analytics', { view, player, matchId })
   const path = player === undefined ? view : `player/${player}/${view}`
-  const response = await fetch(`/api/v1/analytics/${path}`, { signal: AbortSignal.timeout(10000) })
+  const params = matchId ? `?${new URLSearchParams({ matchId })}` : ''
+  const response = await fetch(`/api/v1/analytics/${path}${params}`, { signal: AbortSignal.timeout(10000) })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return response.json() as Promise<T>
 }
 
-export async function loadPlayers() {
-  return (await query<Player[]>('players')).filter(player => player.type.toLowerCase() === 'player')
+export async function loadPlayers(matchId?: string) {
+  return (await query<Player[]>('players', undefined, matchId)).filter(player => player.type.toLowerCase() === 'player')
 }
 
 export function rankPlayers(players: RankedPlayer[], sort: 'distance' | 'speed') {
@@ -66,10 +67,10 @@ export function possessionDuration(seconds: number, language: string) {
   return `${time}${decimal}${tenths % 10}`
 }
 
-export async function loadTeamPossession() {
-  return possessionRows(await query('possession/teams'), true)
+export async function loadTeamPossession(matchId?: string) {
+  return possessionRows(await query('possession/teams', undefined, matchId), true)
 }
 
-export async function loadPlayerPossession() {
-  return possessionRows(await query('possession/players'))
+export async function loadPlayerPossession(matchId?: string) {
+  return possessionRows(await query('possession/players', undefined, matchId))
 }
