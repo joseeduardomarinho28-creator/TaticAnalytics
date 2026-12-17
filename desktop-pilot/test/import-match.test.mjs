@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { confirmedMatch, fileIssue, MAX_FILE_BYTES, UploadError, uploadMatch } from '../src/import-match.ts'
+import { confirmedSave, fileIssue, MAX_FILE_BYTES, UploadError, uploadMatch } from '../src/import-match.ts'
 import { query } from '../src/analytics.ts'
 
 test('accepts the inclusive Spring limit and rejects one byte over', () => {
@@ -10,13 +10,17 @@ test('accepts the inclusive Spring limit and rejects one byte over', () => {
   assert.equal(fileIssue({ name: 'tracking.txt', size: 1 }), 'extension')
 })
 
-test('only a confirmed registration can replace the active match', () => {
-  assert.equal(confirmedMatch(201, { matchId: 'new-match' }), 'new-match')
-  for (const [status, body] of [[201, null], [201, { matchId: ' ' }], [200, { matchId: 'new' }]]) {
-    assert.throws(() => confirmedMatch(status, body), UploadError)
+const metadata = { homeTeam: 'Home', awayTeam: 'Away', competition: 'Cup', homeTeamId: 2 }
+
+test('distinguishes a new save from an existing entry', () => {
+  const entry = { id: 'saved-match', metadata }
+  assert.deepEqual(confirmedSave(201, { created: true, entry }), { created: true, entry })
+  assert.deepEqual(confirmedSave(200, { created: false, entry }), { created: false, entry })
+  for (const [status, body] of [[201, null], [201, { created: false, entry }], [200, { created: true, entry }]]) {
+    assert.throws(() => confirmedSave(status, body), UploadError)
   }
   for (const status of [400, 413, 415]) {
-    assert.throws(() => confirmedMatch(status, { message: 'Server detail' }),
+    assert.throws(() => confirmedSave(status, { message: 'Server detail' }),
       { status, detail: 'Server detail' })
   }
 })
@@ -51,11 +55,14 @@ test('uploads the selected file as multipart, publishes progress and aborts on c
   const file = new File(['{}'], 'tracking.json')
   const controller = new AbortController()
   const progress = []
-  const upload = uploadMatch(file, controller.signal, value => progress.push(value))
+  const upload = uploadMatch(file, metadata, controller.signal, value => progress.push(value))
   const [request] = requests
   assert.equal(request.method, 'POST')
-  assert.equal(request.path, '/api/v1/analytics/matches')
+  assert.equal(request.path, '/api/v1/analytics/library')
   assert.equal(request.body.get('file'), file)
+  const part = request.body.get('metadata')
+  assert.equal(part.type, 'application/json')
+  assert.deepEqual(JSON.parse(await part.text()), metadata)
   request.upload.onprogress({ lengthComputable: true, loaded: 1, total: 2 })
   request.upload.onload()
   assert.deepEqual(progress, [0.5, 1])

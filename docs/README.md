@@ -716,13 +716,17 @@ All paths below are relative to `/api/v1/analytics`.
 
 | Method | Path | Request | Successful response |
 | --- | --- | --- | --- |
-| `POST` | `/library` | Multipart `file` with the tracking JSON and `metadata` with Content-Type `application/json` | `201 Created` with `{"entry": {"id": "<UUID>", "metadata": {...}}, "created": true}`. Byte-for-byte duplicates return `200 OK` with the existing entry and `"created": false`. |
+| `POST` | `/library` | Multipart `file` with the tracking JSON and `metadata` with Content-Type `application/json` | `201 Created` with `{"entry": {"id": "<UUID>", "metadata": {...}, "savedAt": "2026-12-17T12:00:00Z"}, "created": true}`. Byte-for-byte duplicates return `200 OK` with the existing entry and `"created": false`. |
 | `GET` | `/library` | None | `200 OK` with an array of entries. |
-| `PUT` | `/library/{id}` | JSON metadata replacing the previous values | `200 OK` with the updated entry. |
+| `PUT` | `/library/{id}` | JSON metadata replacing the previous values | `200 OK` with the updated entry and its original `savedAt`. |
 | `DELETE` | `/library/{id}` | None | `204 No Content` after deleting the stored copy. |
 | `POST` | `/library/{id}/open` | None | `201 Created` with `{"matchId": "<UUID>"}` for the analytics endpoints. |
 
 Metadata requires `homeTeam` and `awayTeam`. Omit `competition` or supply `null` to clear it. Each supplied field must contain 1 to 120 UTF-16 code units after trimming surrounding whitespace. Invalid metadata or tracking data returns `400` on save, and multipart size limits are shared with `POST /matches`. Missing entries return `404`. Entries with missing files, invalid metadata or a tracking file size that differs from its saved size are skipped in the list. If an entry's stored tracking JSON fails validation on open, the API returns `409`.
+
+The optional metadata field `homeTeamId` is the tracking `team_id` of the home team. It accepts the integer `1` or `2` from the v1 tracking contract. The other ID is the away team. Omit the field or send `null` when the assignment is unknown or to clear it during an edit. Existing entries without the field return `null`. Editing saves the assignment alongside the names and competition. Duplicate uploads return the existing assignment.
+
+`savedAt` is a server-generated ISO 8601 UTC timestamp for when the tracking file was first added to the library. It appears on entries returned by save, list and edit. Edits and duplicate imports preserve the original timestamp. Entries created before this field was added return `null`.
 
 Each successful open registers a fresh `matchId` in the same four-match memory store used by uploads. If an analytics request returns `404` after eviction or a restart, open the library entry again. Deletion removes the persistent entry, and IDs already registered in memory follow the usual retention rules.
 

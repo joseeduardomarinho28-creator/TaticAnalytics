@@ -1,22 +1,28 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { apiBase, LibraryError, MatchSession } from './library.ts'
+import type { TrackingTeamId } from './library.ts'
 
 export type Player = { id: number; type: string; team_id: number | null; frame_count: number }
 export type Stats = { totalDistance: number; maxSpeedKmh: number | null }
 export type Grid = { rows: number; cols: number; grid: number[][] }
 export type RankedPlayer = Player & Stats
 
-export async function query<T>(view: 'players' | 'stats' | 'heatmap' | 'ball-in-play' | 'possession/teams' | 'possession/players', player?: number, matchId?: string, radius?: number): Promise<T> {
-  if (isTauri()) return invoke<T>('analytics', { view, player, matchId, radius })
+export async function query<T>(view: 'players' | 'stats' | 'heatmap' | 'ball-in-play' | 'possession/teams' | 'possession/players', player?: number, match?: string | MatchSession, radius?: number): Promise<T> {
+  if (isTauri() && !(match instanceof MatchSession)) return invoke<T>('analytics', { view, player, matchId: match, radius })
+  if (isTauri()) await invoke('prepare_upload')
   const path = player === undefined ? view : `player/${player}/${view}`
-  const params = new URLSearchParams()
-  if (matchId) params.set('matchId', matchId)
-  if (radius !== undefined) params.set('radius', String(radius))
-  const response = await fetch(`/api/v1/analytics/${path}${params.size ? `?${params}` : ''}`, { signal: AbortSignal.timeout(10000) })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return response.json() as Promise<T>
+  async function load(matchId?: string): Promise<T> {
+    const params = new URLSearchParams()
+    if (matchId) params.set('matchId', matchId)
+    if (radius !== undefined) params.set('radius', String(radius))
+    const response = await fetch(`${apiBase()}/${path}${params.size ? `?${params}` : ''}`, { signal: AbortSignal.timeout(10000) })
+    if (!response.ok) throw new LibraryError(response.status)
+    return response.json()
+  }
+  return match instanceof MatchSession ? match.run(load) : load(match)
 }
 
-export async function loadPlayers(matchId?: string) {
+export async function loadPlayers(matchId?: string | MatchSession) {
   return (await query<Player[]>('players', undefined, matchId)).filter(player => player.type.toLowerCase() === 'player')
 }
 
@@ -42,7 +48,7 @@ export function filterPlayers(players: Player[], input: string, playerLabel: str
   return players.filter(player => `${playerLabel} ${player.id}`.toLowerCase().includes(search))
 }
 
-export async function loadProfileRanking(players: Player[], matchId?: string) {
+export async function loadProfileRanking(players: Player[], matchId?: string | MatchSession) {
   const entries = new Map<number, Stats>()
   let failed = false
   for (const { id, frame_count } of players) {
@@ -88,6 +94,15 @@ export function possessionRows(payload: unknown, teams = false, includeZeroTotal
     .map(row => ({ ...row, share: total ? row.seconds / total : 0 }))
 }
 
+export function teamPossessionSides(rows: ReturnType<typeof possessionRows>, homeTeamId?: TrackingTeamId | null) {
+  const team1 = rows.find(row => row.id === 1)
+  const team2 = rows.find(row => row.id === 2)
+  const team1Tenths = Math.round((team1?.share ?? 0) * 1000)
+  const first = { id: 1, row: team1, percentage: team1Tenths / 10 }
+  const second = { id: 2, row: team2, percentage: (1000 - team1Tenths) / 10 }
+  return homeTeamId === 2 ? [second, first] : [first, second]
+}
+
 export function possessionDuration(seconds: number, language: string) {
   const decimal = language === 'pt-BR' ? ',' : '.'
   if (seconds > 0 && seconds < 0.1) return `<00:00${decimal}1`
@@ -110,7 +125,7 @@ export function parsePossessionRadius(input: string): number | undefined {
   throw new Error('Invalid possession radius')
 }
 
-export async function loadBallInPlay(matchId?: string) {
+export async function loadBallInPlay(matchId?: string | MatchSession) {
   const payload = await query<{ ballInPlaySeconds?: unknown } | null>('ball-in-play', undefined, matchId)
   const seconds = payload?.ballInPlaySeconds
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds >= 2 ** 63) {
@@ -119,10 +134,10 @@ export async function loadBallInPlay(matchId?: string) {
   return seconds
 }
 
-export async function loadTeamPossession(matchId?: string, radius?: number) {
+export async function loadTeamPossession(matchId?: string | MatchSession, radius?: number) {
   return possessionRows(await query('possession/teams', undefined, matchId, radius), true)
 }
 
-export async function loadPlayerPossession(matchId?: string, radius?: number, includeZeroTotal = false) {
+export async function loadPlayerPossession(matchId?: string | MatchSession, radius?: number, includeZeroTotal = false) {
   return possessionRows(await query('possession/players', undefined, matchId, radius), false, includeZeroTotal)
 }
