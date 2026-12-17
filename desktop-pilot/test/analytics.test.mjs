@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { loadPlayers, occupiedZones, query, rankPlayers } from '../src/analytics.ts'
+import { loadPlayerPossession, loadTeamPossession, possessionDuration, possessionRows, loadPlayers, occupiedZones, query, rankPlayers } from '../src/analytics.ts'
 import { copy } from '../src/copy.ts'
 
 const player = (id, totalDistance, maxSpeedKmh) => ({
@@ -47,4 +47,44 @@ test('failed queries propagate HTTP and transport errors', async t => {
   const offline = new TypeError('fetch failed')
   fetch.mock.mockImplementationOnce(async () => { throw offline })
   await assert.rejects(query('heatmap', 5), offline)
+})
+
+test('possession uses attributed seconds, ignores other teams for comparison and preserves missing IDs', () => {
+  assert.deepEqual(possessionRows({ 4: 40, 2: 2, 1: 6 }, true), [
+    { id: 1, seconds: 6, share: 0.75 }, { id: 2, seconds: 2, share: 0.25 },
+  ])
+  assert.deepEqual(possessionRows({ 2: 5 }, true), [{ id: 2, seconds: 5, share: 1 }])
+  assert.deepEqual(possessionRows({ 9: 7, 8: 7, 4: 1 }).map(row => row.id), [8, 9, 4])
+  for (const map of [{}, { 1: 0 }, { 4: 6 }]) assert.deepEqual(possessionRows(map, true), [])
+  for (const map of [null, [], { 1: null }, { 2: -1 }, { invalid: 2 }]) {
+    assert.throws(() => possessionRows(map))
+  }
+})
+
+test('possession durations share one localized format with a tenth-second bound', () => {
+  assert.equal(possessionDuration(0.467, 'pt-BR'), '00:00,5')
+  assert.equal(possessionDuration(0.467, 'en'), '00:00.5')
+  assert.equal(possessionDuration(0, 'en'), '00:00.0')
+  assert.equal(possessionDuration(0.0001, 'en'), '<00:00.1')
+  assert.equal(possessionDuration(0.099, 'pt-BR'), '<00:00,1')
+  assert.equal(possessionDuration(0.1, 'pt-BR'), '00:00,1')
+  assert.equal(possessionDuration(59.96, 'en'), '01:00.0')
+  assert.equal(possessionDuration(3599.94, 'en'), '59:59.9')
+  assert.equal(possessionDuration(3599.96, 'en'), '01:00:00.0')
+  assert.equal(possessionDuration(3662.125, 'pt-BR'), '01:01:02,1')
+
+  const rows = possessionRows({ 1: 0.46, 2: 0.54 }, true)
+  assert.deepEqual(rows.map(row => possessionDuration(row.seconds, 'en')), ['00:00.5', '00:00.5'])
+  assert.deepEqual(rows.map(row => row.share), [0.46, 0.54])
+})
+
+test('browser uses the two Spring possession routes and rejects malformed data', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ 1: 2 }))
+  await loadTeamPossession()
+  await loadPlayerPossession()
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
+    '/api/v1/analytics/possession/teams', '/api/v1/analytics/possession/players',
+  ])
+  fetch.mock.mockImplementationOnce(async () => Response.json({ 1: null }))
+  await assert.rejects(loadTeamPossession(), /Invalid possession entry/)
 })

@@ -1,5 +1,8 @@
 export const copy = {
   'pt-BR': {
+    match: 'Análise da partida', teamPossession: 'Posse por time', playerPossession: 'Posse por jogador',
+    attributed: 'Percentuais sobre o tempo de posse atribuído.',
+    noPossession: 'Nenhuma posse atribuída disponível.', possessionTime: 'Tempo de posse', share: 'Participação',
     profile: 'Análise do jogador', ranking: 'Ranking de jogadores', rank: 'Ranking', sample: 'Partida de exemplo',
     player: 'Jogador', team: 'Time', noTeam: 'Sem time', distance: 'Distância', speed: 'Velocidade máxima',
     frames: 'Quadros com presença', peak: 'Pico por célula', heat: 'Mapa de calor',
@@ -12,6 +15,9 @@ export const copy = {
     sortSpeed: 'Ordenar por velocidade máxima',
   },
   en: {
+    match: 'Match analysis', teamPossession: 'Possession by team', playerPossession: 'Possession by player',
+    attributed: 'Percentages are based on attributed possession time.',
+    noPossession: 'No attributed possession available.', possessionTime: 'Possession time', share: 'Share',
     profile: 'Player analysis', ranking: 'Player ranking', rank: 'Ranking', sample: 'Sample match',
     player: 'Player', team: 'Team', noTeam: 'No team', distance: 'Distance', speed: 'Top speed',
     frames: 'Frames present', peak: 'Peak per cell', heat: 'Heatmap',

@@ -137,6 +137,7 @@ async fn analytics(
 ) -> Result<Value, String> {
     let path = match (view.as_str(), player) {
         ("players", None) => "players".to_owned(),
+        ("possession/teams" | "possession/players", None) => view,
         ("stats" | "heatmap", Some(id)) => format!("player/{id}/{view}"),
         _ => return Err("Consulta inválida".into()),
     };
