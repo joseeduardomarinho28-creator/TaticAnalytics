@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadPlayerPossession, loadTeamPossession, loadBallInPlay, parsePossessionRadius,
-  possessionDuration, possessionRows, loadPlayers, occupiedZones, query, rankPlayers } from '../src/analytics.ts'
+  possessionDuration, possessionRows, loadPlayers, occupiedZones, query, rankPlayers,
+  distancePosition, filterPlayers, loadProfileRanking } from '../src/analytics.ts'
 import { copy } from '../src/copy.ts'
 
 const player = (id, totalDistance, maxSpeedKmh) => ({
@@ -22,6 +23,49 @@ test('zone table uses one-based rectangular coordinates and orders by time', () 
     { row: 2, col: 3, seconds: 0.1 },
   ])
   assert.deepEqual(occupiedZones({ rows: 1, cols: 1, grid: [[0]] }), [])
+})
+
+test('profile uses competition ranking among measured distances only', () => {
+  const players = [100, 100, 70, 0, NaN].map((distance, id) => player(id, distance, null))
+  assert.deepEqual(distancePosition(players, 100), { position: 1, total: 3 })
+  assert.deepEqual(distancePosition(players, 70), { position: 3, total: 3 })
+  assert.deepEqual(distancePosition(players, 0), { position: undefined, total: 3 })
+  assert.deepEqual(distancePosition(players, undefined), { position: undefined, total: 3 })
+})
+
+test('player search accepts IDs and localized labels without changing the source list', () => {
+  const players = [player(2, 0, null), player(12, 0, null), player(3, 0, null)]
+  assert.deepEqual(filterPlayers(players, ' 2 ', 'Jogador').map(p => p.id), [2, 12])
+  assert.deepEqual(filterPlayers(players, ' JoGaDoR 12 ', 'Jogador').map(p => p.id), [12])
+  assert.deepEqual(filterPlayers(players, 'player 3', 'Player').map(p => p.id), [3])
+  assert.deepEqual(filterPlayers(players, '99', 'Player'), [])
+  assert.deepEqual(filterPlayers(players, '', 'Player'), players)
+})
+
+test('profile ranking scopes requests to the match, skips single-frame players and keeps partial results', async t => {
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url)
+    return url.includes('/2/') ? new Response(null, { status: 500 })
+      : Response.json({ totalDistance: 100, maxSpeedKmh: null })
+  })
+  const players = [player(2, 0, null), player(12, 0, null), { ...player(3, 0, null), frame_count: 1 }]
+  const result = await loadProfileRanking(players, 'imported')
+  assert.deepEqual(requests, [
+    '/api/v1/analytics/player/2/stats?matchId=imported',
+    '/api/v1/analytics/player/12/stats?matchId=imported',
+  ])
+  assert.deepEqual([...result.entries.keys()], [12])
+  assert.equal(result.failed, true)
+  await assert.rejects(loadProfileRanking(players.slice(0, 1), 'imported'))
+})
+
+test('profile possession preserves a reported zero and omits unreported players', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, '/api/v1/analytics/possession/players?matchId=imported')
+    return Response.json({ 2: 0 })
+  })
+  assert.deepEqual(await loadPlayerPossession('imported', undefined, true), [{ id: 2, seconds: 0, share: 0 }])
 })
 
 test('Portuguese and English define the same copy keys', () => {

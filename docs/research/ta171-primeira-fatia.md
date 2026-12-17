@@ -1,26 +1,35 @@
-# TA-171 · Primeira fatia no desktop Tauri
+# TA-171 · Tauri desktop pilot
 
-O piloto abre a análise de um jogador da partida de exemplo versionada no core. A navegação alterna entre perfil e ranking. O ranking usa a distância por padrão, permite ordenar pela velocidade máxima e oferece acesso ao perfil de cada jogador. A escolha de idioma (Português ou English) é salva localmente. O mapa mostra a grade devolvida pelo Spring. A tabela adjacente lista as zonas mais ocupadas e oferece acesso ao restante.
+## First slice
 
-A [validação local e as capturas](../../desktop-pilot/evidence/ta171.md) usam o mesmo JAR e a mesma partida do piloto. Execute `npm.cmd test` e `npm.cmd run build` em `desktop-pilot`. Para iniciar a API e a janela, siga o [guia do piloto](../../desktop-pilot/README.md).
+The pilot opens a player analysis from the sample match included in Core. The distance ranking also supports sorting by top speed and links to each player's profile. The selected language (Português or English) is stored locally. The heatmap displays the Spring grid, and the adjacent table lists the most occupied zones with an option to show all zones.
 
-## Segunda fatia
+Run `npm test` and `npm run build` from `desktop-pilot`. See the [pilot guide](../../desktop-pilot/README.md) and [verification evidence](../../desktop-pilot/evidence/ta171.md).
 
-A análise da partida de exemplo abre com posse por time e por jogador. Os percentuais usam a posse atribuída pelo Spring sem arredondamento prévio e os dois painéis exibem os tempos com uma casa decimal. A tela oferece acesso ao ranking e aos perfis dos jogadores. Consulte as [capturas da análise](../../desktop-pilot/evidence/ta171.md).
+## Second slice
 
-## Terceira fatia
+Match analysis shows team and player possession and links to the ranking and player profiles. Shares use the unrounded attributed possession times from Spring. Both panels display durations to one decimal place.
 
-O Tauri envia o JSON de rastreamento ao Spring, com limite inclusivo de 640 MiB, progresso, cancelamento e mensagens de validação. A análise da partida, o ranking e os perfis usam o identificador devolvido pelo servidor. Falhas preservam a partida ativa. Consulte a [evidência da importação](../../desktop-pilot/evidence/ta171.md).
+## Third slice
 
-## Quarta fatia
+Tauri uploads tracking JSON to Spring with an inclusive 640 MiB limit, progress, cancellation, and validation feedback. Match analysis, ranking, and profiles use the returned match ID. A failed upload preserves the active match.
 
-A análise exibe tempo de bola em jogo, total de posse atribuído aos dois times e atualização dos painéis. Aplicar um raio, inclusive com Enter no campo, consulta as posses por time e por jogador da partida ativa. O campo vazio deixa o Spring usar 2 m. O campo aceita vírgula ou ponto e exige um valor entre 0 e 50 m, com limites exclusivos.
+## Fourth slice
 
-O perfil mostra o tempo com a bola usando a posse por jogador com raio padrão, assim como no JavaFX. Após importar, o usuário pode voltar à partida de exemplo a partir da análise, do perfil ou do ranking.
+Match analysis displays ball-in-play time and the total possession attributed to both teams. Applying a radius, including by pressing Enter, requests both possession panels for the active match. A blank field uses the Spring default of 2 m. The field accepts decimal commas and points and requires a value strictly between 0 and 50 m.
 
-## O que falta na TA-171
+The player profile displays time on the ball at the default radius. Users can return to the sample match from an imported match's analysis, ranking, or profile.
 
-- Trazer ao perfil o resumo compacto de posse e o cartão de posição no ranking. Revisar os detalhes de navegação da tela inicial e do perfil, incluindo foco no seletor de jogador e busca na lista.
-- Completar a biblioteca, a seleção de pasta e os metadados de partidas (TA-179) quando houver suporte de armazenamento e consulta.
-- Integrar a associação de vídeo (TA-180), reprodução e controles sincronizados quando o fluxo de vídeo estiver disponível.
-- Validar o empacotamento e a instalação em máquinas Windows limpas (TA-172). A animação está na TA-185.
+## Fifth slice
+
+The player profile includes a compact team and player possession summary at the default radius for the active match. Player shares are calculated from attributed player possession. The distance position uses JavaFX competition ranking, with shared positions for equal distances and only positive measurements from players with at least two appearances. A partial result is labeled and can be retried.
+
+Opening a profile focuses the player search. Users can filter by ID or localized player label, choose a result with the native selector, or press Enter when one result remains. Filtering preserves the active profile until a result is chosen.
+
+[Wide profile in Portuguese](../../desktop-pilot/evidence/ta171-profile-parity-1440.png) · [420 px profile in English](../../desktop-pilot/evidence/ta171-profile-parity-420.png) · [Windows Tauri profile](../../desktop-pilot/evidence/ta171-profile-parity-tauri.png)
+
+## Remaining work
+
+- Complete the match library, folder selection, and match metadata when storage and query support are available (TA-179).
+- Integrate video association, playback, and synchronized controls when the video workflow is available (TA-180).
+- Validate packaging and installation on clean Windows machines (TA-172). Animation is tracked in TA-185.

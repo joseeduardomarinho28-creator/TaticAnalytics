@@ -28,6 +28,37 @@ export function rankPlayers(players: RankedPlayer[], sort: 'distance' | 'speed')
   })
 }
 
+export function distancePosition(players: Stats[], distance: number | undefined) {
+  const measured = players.filter(player => Number.isFinite(player.totalDistance) && player.totalDistance > 0)
+  return {
+    position: distance === undefined || !Number.isFinite(distance) || distance <= 0
+      ? undefined : measured.filter(player => player.totalDistance > distance).length + 1,
+    total: measured.length,
+  }
+}
+
+export function filterPlayers(players: Player[], input: string, playerLabel: string) {
+  const search = input.trim().toLowerCase()
+  return players.filter(player => `${playerLabel} ${player.id}`.toLowerCase().includes(search))
+}
+
+export async function loadProfileRanking(players: Player[], matchId?: string) {
+  const entries = new Map<number, Stats>()
+  let failed = false
+  for (const { id, frame_count } of players) {
+    if (frame_count < 2) continue
+    try {
+      const stats = await query<Stats>('stats', id, matchId)
+      if (!Number.isFinite(stats.totalDistance) || stats.totalDistance < 0) throw new Error('Invalid distance')
+      entries.set(id, stats)
+    } catch {
+      failed = true
+    }
+  }
+  if (!entries.size && failed) throw new Error('Ranking unavailable')
+  return { entries, failed }
+}
+
 export function occupiedZones(data: Grid) {
   return data.grid.flat().flatMap((seconds, index) => seconds > 0 ? [{
     row: Math.floor(index / data.cols) + 1,
@@ -37,7 +68,7 @@ export function occupiedZones(data: Grid) {
 }
 
 
-export function possessionRows(payload: unknown, teams = false) {
+export function possessionRows(payload: unknown, teams = false, includeZeroTotal = false) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('Invalid possession data')
   }
@@ -52,9 +83,9 @@ export function possessionRows(payload: unknown, teams = false) {
   const rows = teams ? entries.filter(row => row.id === 1 || row.id === 2) : entries
   const total = rows.reduce((sum, row) => sum + row.seconds, 0)
   if (total >= 2 ** 63) throw new Error('Invalid possession total')
-  if (!total) return []
+  if (!total && !includeZeroTotal) return []
   return rows.sort((a, b) => teams ? a.id - b.id : b.seconds - a.seconds || a.id - b.id)
-    .map(row => ({ ...row, share: row.seconds / total }))
+    .map(row => ({ ...row, share: total ? row.seconds / total : 0 }))
 }
 
 export function possessionDuration(seconds: number, language: string) {
@@ -92,6 +123,6 @@ export async function loadTeamPossession(matchId?: string, radius?: number) {
   return possessionRows(await query('possession/teams', undefined, matchId, radius), true)
 }
 
-export async function loadPlayerPossession(matchId?: string, radius?: number) {
-  return possessionRows(await query('possession/players', undefined, matchId, radius))
+export async function loadPlayerPossession(matchId?: string, radius?: number, includeZeroTotal = false) {
+  return possessionRows(await query('possession/players', undefined, matchId, radius), false, includeZeroTotal)
 }
