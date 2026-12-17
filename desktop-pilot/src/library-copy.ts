@@ -14,6 +14,10 @@ export const libraryCopy = {
     metadata: 'Metadados da partida', noCompetition: 'Sem competição', noDate: 'Data de adição não registrada',
     addedOn: (date: string) => `Adicionada em ${date}`,
     opening: 'Abrindo partida…',
+    homeTrackingTeam: 'Qual equipe do arquivo é o mandante?',
+    unsure: 'Não sei',
+    mappingHint: 'Você pode ajustar a correspondência das equipes na análise da partida.',
+    setTeams: 'Definir equipes',
   },
   en: {
     library: 'Library', matches: 'Matches', homeTeam: 'Home team', awayTeam: 'Away team',
@@ -30,5 +34,9 @@ export const libraryCopy = {
     metadata: 'Match metadata', noCompetition: 'No competition', noDate: 'Date added not recorded',
     addedOn: (date: string) => `Added on ${date}`,
     opening: 'Opening match…',
+    homeTrackingTeam: 'Which team in the file is the home team?',
+    unsure: 'Not sure',
+    mappingHint: 'You can adjust the team assignment from the match analysis.',
+    setTeams: 'Set teams',
   },
 }

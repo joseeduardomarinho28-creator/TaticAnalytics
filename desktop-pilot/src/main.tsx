@@ -10,7 +10,7 @@ import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessi
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
 import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, LibraryError, listEntries,
-  MatchSession, matchTitle, openEntry, validMetadata, visibleEntries } from './library.ts'
+  MatchSession, matchTitle, openEntry, teamLabel, trackingTeamIds, validMetadata, visibleEntries } from './library.ts'
 import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from './library.ts'
 import { libraryCopy } from './library-copy'
 import { copy } from './copy'
@@ -114,7 +114,7 @@ function useDistance() {
   return (meters: number) => meters >= 1000 ? `${format.format(meters / 1000)} km` : `${format.format(meters)} m`
 }
 
-function Profile({ player, players }: { player: Player; players: Player[] }) {
+function Profile({ player, players, configureTeams }: { player: Player; players: Player[]; configureTeams?: () => void }) {
   const matchId = useContext(ActiveMatch)?.session
   const language = useContext(Locale)
   const { t } = useCopy()
@@ -128,7 +128,7 @@ function Profile({ player, players }: { player: Player; players: Player[] }) {
         : seconds === undefined ? t.unavailable : possessionDuration(seconds, language)} />
       <ProfilePosition player={player} players={players} />
     </>} summary={<aside aria-label={t.possessionOverview} className="profile-possession">
-      <PossessionPanel teams players={players} compact />
+      <PossessionPanel teams players={players} configureTeams={configureTeams} compact />
       <PossessionContent players={players} compact selectedId={player.id} {...possession} />
     </aside>} />
 }
@@ -177,8 +177,10 @@ function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: 
   </>
 }
 
-function teamName(player: Player, t: ReturnType<typeof useCopy>['t']) {
-  return player.team_id == null ? t.noTeam : `${t.team} ${player.team_id}`
+function useTeamLabel() {
+  const { t } = useCopy()
+  const metadata = useContext(ActiveMatch)?.entry.metadata
+  return (id: number | null) => teamLabel(id, metadata, t)
 }
 
 async function loadRanking(players: Player[], matchId?: MatchSession) {
@@ -191,6 +193,7 @@ async function loadRanking(players: Player[], matchId?: MatchSession) {
 
 function Ranking({ players, open }: { players: Player[]; open: (id: number) => void }) {
   const { t, format } = useCopy()
+  const teamName = useTeamLabel()
   const distance = useDistance()
   const [sort, setSort] = useState<'distance' | 'speed'>('distance')
   const matchId = useContext(ActiveMatch)?.session
@@ -211,7 +214,7 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
     ]}>
       {rankPlayers(result.value, sort).map((player, index) => <tr key={player.id}>
         <td>{String(index + 1).padStart(2, '0')}</td><th scope="row">{t.player} {player.id}</th>
-        <td><span className="team"><Users />{teamName(player, t)}</span></td>
+        <td><span className="team"><Users />{teamName(player.team_id)}</span></td>
         <td>{distance(player.totalDistance)}</td>
         <td>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
         <td><Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button></td>
@@ -267,6 +270,7 @@ type PossessionProps = {
   teams?: boolean; players: Player[]; open?: (id: number) => void; radius?: number
   playerStatus?: Result<Player[]>['status']; retryPlayers?: () => void
   compact?: boolean; selectedId?: number
+  configureTeams?: () => void
 }
 
 function PossessionPanel(props: PossessionProps) {
@@ -276,14 +280,14 @@ function PossessionPanel(props: PossessionProps) {
   return <PossessionContent {...props} {...useQuery(load)} />
 }
 
-function PossessionContent({ teams, players, open, playerStatus, retryPlayers, radius, compact, selectedId,
+function PossessionContent({ teams, players, open, playerStatus, retryPlayers, radius, compact, selectedId, configureTeams,
   result, retry }: PossessionProps & { result: Result<Awaited<ReturnType<typeof loadPlayerPossession>>>; retry: () => void }) {
   const { t } = useCopy()
+  const teamName = useTeamLabel()
   const language = useContext(Locale)
   const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const title = teams ? 'team-possession' : 'player-possession'
   const rows = result.status === 'ready' ? result.value : []
-  const teamIds = [1, 2]
   const firstShare = rows.find(row => row.id === 1)?.share ?? 0
   const firstTenths = Math.round(firstShare * 1000)
   const tableRegion = useRef<HTMLDivElement>(null)
@@ -309,17 +313,20 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
   return <section className={compact ? 'possession-panel compact-possession' : 'possession-panel'} aria-labelledby={title}>
     <div className="possession-heading">
       <h2 id={title}>{teams ? t.teamPossession : t.playerPossession}</h2>
-      {!compact && <Button onClick={retry} disabled={result.status === 'loading'}><ArrowClockwise />{t.refresh}</Button>}
+      {(configureTeams || !compact) && <div className="radius-actions">
+        {configureTeams && <Button onClick={configureTeams}><PencilSimple />{t.setTeams}</Button>}
+        {!compact && <Button onClick={retry} disabled={result.status === 'loading'}><ArrowClockwise />{t.refresh}</Button>}
+      </div>}
     </div>
     <p>{radius === undefined ? t.defaultRadius : `${t.radius} · ${String(radius).replace('.', language === 'pt-BR' ? ',' : '.')} m`}</p>
     {!compact && <p>{t.attributed}</p>}
     {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !rows.length ?
       <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
         <dl className="possession-scores">
-          {teamIds.map(id => {
+          {trackingTeamIds.map(id => {
             const row = rows.find(entry => entry.id === id)
             return <div key={id} className={`possession-team team-${id}`}>
-              <dt><i aria-hidden="true" />{t.team} {id}</dt>
+              <dt><i aria-hidden="true" />{teamName(id)}</dt>
               <dd>{row ? share(row.seconds, (id === 1 ? firstTenths : 1000 - firstTenths) / 10, true) : t.unavailable}</dd>
               {row && <dd className="possession-duration" aria-label={t.possessionTime}>
                 {possessionDuration(row.seconds, language)}
@@ -346,7 +353,7 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
               <Button onClick={() => open(row.id)} aria-label={`${t.open} · ${t.player} ${row.id}`}>
                 <User />{t.player} {row.id}
               </Button> : `${t.player} ${row.id}`}</th>
-            <td>{player ? teamName(player, t) : t.unavailable}</td>
+            <td>{player ? teamName(player.team_id) : t.unavailable}</td>
             <td>{possessionDuration(row.seconds, language)}</td>
             <td>{share(row.seconds, row.share * 100)}</td>
           </tr>
@@ -414,9 +421,13 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
 }) {
   const { t } = useCopy()
   const match = useContext(ActiveMatch)
+  const registration = match?.registration
+  const teamName = useTeamLabel()
   const [load] = useState(() => () => loadPlayers(match?.session))
   const { result, retry } = useQuery(load)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<{ entry: Entry; refresh?: () => void }>()
+  const configureTeams = match ? () => setEditing({ entry: match.entry }) : undefined
   const previous = useRef<View>('match')
   const [selected, select] = useState<number>()
   const [view, setView] = useState<View>(match || sample ? 'match' : 'library')
@@ -431,9 +442,9 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
     setView(next)
   }
   useEffect(() => {
-    if (focusHeading.current || match) (view === 'profile' ? playerSearch.current ?? heading.current : heading.current)?.focus()
+    if (focusHeading.current || registration) (view === 'profile' ? playerSearch.current ?? heading.current : heading.current)?.focus()
     focusHeading.current = false
-  }, [view, match])
+  }, [view, registration])
   const name = match ? matchTitle(match.entry.metadata) : t.sample
   const viewTitle = { match: match ? name : t.match, ranking: t.ranking, profile: t.profile,
     import: t.importTitle, library: t.matches }[view]
@@ -450,7 +461,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
         <div>
           <h1 className="page-title" ref={heading} tabIndex={-1}>{view !== 'profile' ? viewTitle : player ? `${t.player} ${player.id} · ${name}` : `${t.profile} · ${name}`}</h1>
           {view === 'import' ? <p>{t.importHelp}</p> : view === 'profile' && player ?
-            <p>{teamName(player, t)}</p> : view === 'ranking' || view === 'match' && !match ? <p>{name}</p> :
+            <p>{teamName(player.team_id)}</p> : view === 'ranking' || view === 'match' && !match ? <p>{name}</p> :
               view === 'match' && match?.entry.metadata.competition ? <p>{match.entry.metadata.competition}</p> : null}
         </div>
         {view === 'library' ? <Button disabled={busy} onClick={() => match ? showSample() : navigate('match')}><SoccerBall />{t.showSample}</Button> :
@@ -460,8 +471,10 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
       </div>
       {match && view !== 'import' && view !== 'library' && <div className="sample-action">
         <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
+        {view === 'ranking' && <Button onClick={configureTeams}><PencilSimple />{t.setTeams}</Button>}
       </div>}
-      {view === 'library' ? <LibraryPanel {...{ activate, setBusy, updateEntry }}
+      {view === 'library' ? <LibraryPanel {...{ activate, setBusy }} editing={Boolean(editing)}
+        onEdit={(entry, refresh) => setEditing({ entry, refresh })}
         focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} /> :
         view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>
         <div className="possession-summary">
@@ -470,19 +483,26 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
             setPossession(previous => ({ radius, revision: previous.revision + 1 }))} />
         </div>
         <div className="possession-layout" key={possession.revision}>
-          <PossessionPanel teams players={players} open={open} radius={possession.radius} />
+          <PossessionPanel teams players={players} open={open} radius={possession.radius} configureTeams={configureTeams} />
           <PossessionPanel players={players} open={open} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
         </div>
       </> : result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
         <StatePanel state="empty" /> : view === 'ranking' ?
         <Ranking players={players} open={open} /> :
-        <Profile player={player} players={players} />}
+        <Profile player={player} players={players} configureTeams={configureTeams} />}
+      {editing && <EditMetadataDialog entry={editing.entry} close={() => setEditing(undefined)} onSaved={entry => {
+        updateEntry(entry)
+        if (editing.refresh) {
+          heading.current?.focus()
+          editing.refresh()
+        }
+      }} />}
     </main>
   </>
 }
 
-function MetadataFields({ value, change, disabled }: {
-  value: Metadata; change: (metadata: Metadata) => void; disabled: boolean
+function MetadataFields({ value, change, disabled, showMappingHint }: {
+  value: Metadata; change: (metadata: Metadata) => void; disabled: boolean; showMappingHint?: boolean
 }) {
   const { t } = useCopy()
   return <fieldset className="metadata-fields" disabled={disabled}>
@@ -491,7 +511,54 @@ function MetadataFields({ value, change, disabled }: {
       <input required={field !== 'competition'} maxLength={120} value={value[field] ?? ''}
         onChange={event => change({ ...value, [field]: event.target.value })} />
     </label>)}
+    <label>{t.homeTrackingTeam}
+      <select value={value.homeTeamId ?? ''} onChange={event => {
+        const selected = event.target.value
+        change({ ...value, homeTeamId: trackingTeamIds.find(id => String(id) === selected) ?? null })
+      }}>
+        <option value="">{t.unsure}</option>
+        {trackingTeamIds.map(id => <option key={id} value={id}>{t.team} {id}</option>)}
+      </select>
+    </label>
+    {showMappingHint && <p>{t.mappingHint}</p>}
   </fieldset>
+}
+
+function EditMetadataDialog({ entry, close, onSaved }: { entry: Entry; close: () => void; onSaved: (entry: Entry) => void }) {
+  const { t } = useCopy()
+  const [metadata, setMetadata] = useState(entry.metadata)
+  const [saving, setSaving] = useState(false)
+  const [issue, setIssue] = useState<ReturnType<typeof libraryIssue>>()
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { dialog.current?.showModal() }, [])
+
+  async function save() {
+    if (saving || !validMetadata(metadata)) return
+    setSaving(true)
+    setIssue(undefined)
+    try {
+      const updated = await editEntry(entry.id, cleanMetadata(metadata))
+      dialog.current?.close()
+      onSaved(updated)
+    } catch (error) {
+      setIssue(libraryIssue(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <dialog className="library-dialog" ref={dialog} aria-labelledby="edit-metadata-title" onClose={close}
+    onCancel={event => { if (saving) event.preventDefault() }}>
+    <form onSubmit={event => { event.preventDefault(); void save() }}>
+      <h2 id="edit-metadata-title">{t.edit}</h2>
+      <MetadataFields value={metadata} change={setMetadata} disabled={saving} />
+      {issue && <p className="import-notice" role="alert">{t[issue]}</p>}
+      <div className="library-actions">
+        <Button disabled={saving} onClick={() => dialog.current?.close()}>{t.cancel}</Button>
+        <button className="primary" type="submit" disabled={saving || !validMetadata(metadata)}>{t.save}</button>
+      </div>
+    </form>
+  </dialog>
 }
 
 function libraryIssue(error: unknown) {
@@ -508,8 +575,9 @@ async function activateEntry(entry: Entry, activate: Activate, signal?: AbortSig
   activate({ entry, registration, session: new MatchSession(registration, () => openEntry(entry.id)) })
 }
 
-function LibraryPanel({ activate, setBusy, updateEntry, focusHeading, onDelete }: {
-  activate: Activate; setBusy: (busy: boolean) => void; updateEntry: (entry: Entry) => void
+function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDelete }: {
+  activate: Activate; setBusy: (busy: boolean) => void; onEdit: (entry: Entry, refresh: () => void) => void
+  editing: boolean
   focusHeading: () => void
   onDelete: (id: string) => void
 }) {
@@ -520,8 +588,7 @@ function LibraryPanel({ activate, setBusy, updateEntry, focusHeading, onDelete }
   const [oldest, setOldest] = useState(false)
   const [opening, setOpening] = useState<string>()
   const [issue, setIssue] = useState<{ id: string; text: ReturnType<typeof libraryIssue> }>()
-  const [change, setChange] = useState<{ entry: Entry; mode: 'edit' | 'remove' }>()
-  const [metadata, setMetadata] = useState<Metadata>({ homeTeam: '', awayTeam: '' })
+  const [removing, setRemoving] = useState<Entry>()
   const [saving, setSaving] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const dateFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium' })
@@ -530,10 +597,11 @@ function LibraryPanel({ activate, setBusy, updateEntry, focusHeading, onDelete }
     .sort((a, b) => a.localeCompare(b, language))
   const filter = competitions.includes(competition) ? competition : ''
   const visible = visibleEntries(entries, search, filter, oldest)
+  const actionsDisabled = editing || Boolean(opening)
 
   useEffect(() => {
-    if (change) dialog.current?.showModal()
-  }, [change])
+    if (removing) dialog.current?.showModal()
+  }, [removing])
 
   async function open(entry: Entry) {
     setOpening(entry.id)
@@ -549,26 +617,19 @@ function LibraryPanel({ activate, setBusy, updateEntry, focusHeading, onDelete }
     }
   }
 
-  function prompt(entry: Entry, mode: 'edit' | 'remove') {
-    setMetadata(entry.metadata)
-    setIssue(undefined)
-    setChange({ entry, mode })
-  }
-
-  async function save() {
-    if (!change || saving || change.mode === 'edit' && !validMetadata(metadata)) return
-    const { id } = change.entry
+  async function remove() {
+    if (!removing || saving) return
+    const { id } = removing
     setSaving(true)
     setBusy(true)
     setIssue(undefined)
     try {
-      if (change.mode === 'edit') updateEntry(await editEntry(id, cleanMetadata(metadata)))
-      else await deleteEntry(id)
+      await deleteEntry(id)
       dialog.current?.close()
       focusHeading()
       setCompetition('')
       retry()
-      if (change.mode === 'remove') onDelete(id)
+      onDelete(id)
     } catch (error) {
       setIssue({ id, text: libraryIssue(error) })
     } finally {
@@ -604,30 +665,27 @@ function LibraryPanel({ activate, setBusy, updateEntry, focusHeading, onDelete }
                   <p>{entry.metadata.competition ?? t.noCompetition} · {added === undefined ? t.noDate : t.addedOn(dateFormat.format(added))}</p>
                 </div>
                 <div className="library-actions">
-                  <Button disabled={Boolean(opening)} onClick={() => open(entry)}><ChartBar />{opening === entry.id ? t.opening : t.open}</Button>
-                  <Button disabled={Boolean(opening)} aria-label={`${t.edit} · ${matchTitle(entry.metadata)}`}
-                    title={t.edit} onClick={() => prompt(entry, 'edit')}><PencilSimple /></Button>
-                  <Button disabled={Boolean(opening)} aria-label={`${t.remove} · ${matchTitle(entry.metadata)}`}
-                    title={t.remove} onClick={() => prompt(entry, 'remove')}><Trash /></Button>
+                  <Button disabled={actionsDisabled} onClick={() => open(entry)}><ChartBar />{opening === entry.id ? t.opening : t.open}</Button>
+                  <Button disabled={actionsDisabled} aria-label={`${t.edit} · ${matchTitle(entry.metadata)}`}
+                    title={t.edit} onClick={() => onEdit(entry, retry)}><PencilSimple /></Button>
+                  <Button disabled={actionsDisabled} aria-label={`${t.remove} · ${matchTitle(entry.metadata)}`}
+                    title={t.remove} onClick={() => { setIssue(undefined); setRemoving(entry) }}><Trash /></Button>
                 </div>
               </div>
-              {!change && issue?.id === entry.id && <p className="import-notice" role="alert">{t[issue.text]}</p>}
+              {!removing && issue?.id === entry.id && <p className="import-notice" role="alert">{t[issue.text]}</p>}
             </li>
           })}
         </ul>}
       </>}
-    <dialog ref={dialog} aria-labelledby="library-dialog-title" onClose={() => setChange(undefined)}
+    <dialog className="library-dialog" ref={dialog} aria-labelledby="library-dialog-title" onClose={() => setRemoving(undefined)}
       onCancel={event => { if (saving) event.preventDefault() }}>
-      {change && <form onSubmit={event => { event.preventDefault(); void save() }}>
-        <h2 id="library-dialog-title">{change.mode === 'edit' ? t.edit : t.remove}</h2>
-        {change.mode === 'edit' ? <MetadataFields value={metadata} change={setMetadata} disabled={saving} /> :
-          <><p>{matchTitle(change.entry.metadata)}</p><p>{t.removePrompt}</p></>}
+      {removing && <form onSubmit={event => { event.preventDefault(); void remove() }}>
+        <h2 id="library-dialog-title">{t.remove}</h2>
+        <p>{matchTitle(removing.metadata)}</p><p>{t.removePrompt}</p>
         {issue && <p className="import-notice" role="alert">{t[issue.text]}</p>}
         <div className="library-actions">
           <Button autoFocus disabled={saving} onClick={() => dialog.current?.close()}>{t.cancel}</Button>
-          <button className="primary" type="submit" disabled={saving || change.mode === 'edit' && !validMetadata(metadata)}>
-            {change.mode === 'edit' ? t.save : t.remove}
-          </button>
+          <button className="primary" type="submit" disabled={saving}>{t.remove}</button>
         </div>
       </form>}
     </dialog>
@@ -708,7 +766,7 @@ function ImportPanel({ activate, setBusy }: {
   return <form className="import-layout" onSubmit={event => { event.preventDefault(); void submit(Boolean(saved)) }}>
     <section className="metadata-panel" aria-labelledby="metadata-title">
       <h2 id="metadata-title">{t.metadata}</h2>
-      <MetadataFields value={metadata} change={setMetadata} disabled={sending || Boolean(saved)} />
+      <MetadataFields value={metadata} change={setMetadata} disabled={sending || Boolean(saved)} showMappingHint />
     </section>
     <section className="import-panel" aria-labelledby="local-files">
     <h2 id="local-files">{t.localFiles}</h2>

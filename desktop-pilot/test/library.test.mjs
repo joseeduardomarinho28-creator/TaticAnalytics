@@ -1,17 +1,29 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cleanMetadata, deleteEntry, editEntry, forgetDeletedMatch, LibraryError, MatchSession,
-  validMetadata, visibleEntries } from '../src/library.ts'
+  teamLabel, validMetadata, visibleEntries } from '../src/library.ts'
 import { query } from '../src/analytics.ts'
 
 const metadata = { homeTeam: 'Atlético da Serra', awayTeam: 'União do Vale', competition: 'Copa Horizonte' }
 
 test('trims metadata and enforces the backend field limits', () => {
   assert.deepEqual(cleanMetadata({ homeTeam: ' Home ', awayTeam: ' Away ', competition: ' ' }),
-    { homeTeam: 'Home', awayTeam: 'Away', competition: null })
+    { homeTeam: 'Home', awayTeam: 'Away', competition: null, homeTeamId: null })
+  assert.equal(cleanMetadata({ ...metadata, homeTeamId: 2 }).homeTeamId, 2)
   assert.equal(validMetadata(metadata), true)
   assert.equal(validMetadata({ ...metadata, homeTeam: ' ' }), false)
   assert.equal(validMetadata({ ...metadata, competition: 'a'.repeat(121) }), false)
+})
+
+test('labels both tracking teams according to the saved assignment and keeps the unknown fallback', () => {
+  const labels = { team: 'Time', noTeam: 'Sem time' }
+  assert.equal(teamLabel(1, metadata, labels), 'Time 1')
+  assert.equal(teamLabel(2, { ...metadata, homeTeamId: null }, labels), 'Time 2')
+  assert.equal(teamLabel(1, { ...metadata, homeTeamId: 1 }, labels), metadata.homeTeam)
+  assert.equal(teamLabel(2, { ...metadata, homeTeamId: 1 }, labels), metadata.awayTeam)
+  assert.equal(teamLabel(1, { ...metadata, homeTeamId: 2 }, labels), metadata.awayTeam)
+  assert.equal(teamLabel(2, { ...metadata, homeTeamId: 2 }, labels), metadata.homeTeam)
+  assert.equal(teamLabel(null, { ...metadata, homeTeamId: 2 }, labels), 'Sem time')
 })
 
 test('searches teams and competition, then sorts dated entries ahead of unknown dates', () => {

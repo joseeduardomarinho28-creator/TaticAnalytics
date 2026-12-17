@@ -1,6 +1,10 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
-export type Metadata = { homeTeam: string; awayTeam: string; competition?: string | null }
+export const trackingTeamIds = [1, 2] as const
+export type TrackingTeamId = typeof trackingTeamIds[number]
+export type Metadata = {
+  homeTeam: string; awayTeam: string; competition?: string | null; homeTeamId?: TrackingTeamId | null
+}
 export type Entry = { id: string; metadata: Metadata; savedAt?: string | null }
 export type SaveResult = { entry: Entry; created: boolean }
 export type ActiveMatch = { entry: Entry; session: MatchSession; registration: string }
@@ -75,8 +79,9 @@ export class MatchSession {
 
 export const matchTitle = ({ homeTeam, awayTeam }: Metadata) => `${homeTeam} × ${awayTeam}`
 
-export function cleanMetadata({ homeTeam, awayTeam, competition }: Metadata): Metadata {
-  return { homeTeam: homeTeam.trim(), awayTeam: awayTeam.trim(), competition: competition?.trim() || null }
+export function cleanMetadata({ homeTeam, awayTeam, competition, homeTeamId }: Metadata): Metadata {
+  return { homeTeam: homeTeam.trim(), awayTeam: awayTeam.trim(), competition: competition?.trim() || null,
+    homeTeamId: homeTeamId ?? null }
 }
 export function validMetadata(metadata: Metadata) {
   const { homeTeam, awayTeam, competition } = cleanMetadata(metadata)
@@ -86,6 +91,14 @@ export function validMetadata(metadata: Metadata) {
 export function dateAdded(entry: Entry) {
   const timestamp = Date.parse(entry.savedAt ?? '')
   return Number.isFinite(timestamp) ? timestamp : undefined
+}
+
+export function teamLabel(id: number | null, metadata: Metadata | undefined, labels: { team: string; noTeam: string }) {
+  if (id === null) return labels.noTeam
+  if ((id === 1 || id === 2) && (metadata?.homeTeamId === 1 || metadata?.homeTeamId === 2)) {
+    return id === metadata.homeTeamId ? metadata.homeTeam : metadata.awayTeam
+  }
+  return `${labels.team} ${id}`
 }
 const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 

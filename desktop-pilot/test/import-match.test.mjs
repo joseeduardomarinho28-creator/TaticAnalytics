@@ -10,7 +10,7 @@ test('accepts the inclusive Spring limit and rejects one byte over', () => {
   assert.equal(fileIssue({ name: 'tracking.txt', size: 1 }), 'extension')
 })
 
-const metadata = { homeTeam: 'Home', awayTeam: 'Away', competition: 'Cup' }
+const metadata = { homeTeam: 'Home', awayTeam: 'Away', competition: 'Cup', homeTeamId: 2 }
 
 test('distinguishes a new save from an existing entry', () => {
   const entry = { id: 'saved-match', metadata }

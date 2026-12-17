@@ -45,6 +45,7 @@ class MatchLibraryIntegrationTest {
     private static final String LIBRARY = BASE + "/library";
     private static final String TRACKING = "{\"frames\":[]}";
     private static final String METADATA = "{\"homeTeam\":\" Home \",\"awayTeam\":\"Away\"}";
+    private static final String MAPPED_METADATA = "{\"homeTeam\":\" Home \",\"awayTeam\":\"Away\",\"homeTeamId\":2}";
 
     @TempDir
     static Path directory;
@@ -72,6 +73,8 @@ class MatchLibraryIntegrationTest {
         assertEquals(HttpStatus.BAD_REQUEST, upload(LIBRARY, "{\"frames\":[{\"frame_id\":1}]}", METADATA).getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, upload(LIBRARY, TRACKING, "{\"homeTeam\":\"A\"}").getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, upload(LIBRARY, TRACKING,
+                "{\"homeTeam\":\"A\",\"awayTeam\":\"B\",\"homeTeamId\":3}").getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, upload(LIBRARY, TRACKING,
                 "{\"homeTeam\":\" \",\"awayTeam\":\"B\"}").getStatusCode());
         assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, upload(LIBRARY, TRACKING + " ".repeat(65536), METADATA).getStatusCode());
         assertEquals(0, list().size());
@@ -82,8 +85,8 @@ class MatchLibraryIntegrationTest {
         Instant beforeSave = Instant.now();
         try {
             var results = pool.invokeAll(List.<Callable<ResponseEntity<JsonNode>>>of(
-                    () -> upload(LIBRARY, TRACKING, METADATA),
-                    () -> upload(LIBRARY, TRACKING, METADATA)));
+                    () -> upload(LIBRARY, TRACKING, MAPPED_METADATA),
+                    () -> upload(LIBRARY, TRACKING, MAPPED_METADATA)));
             ResponseEntity<JsonNode> first = results.get(0).get();
             ResponseEntity<JsonNode> second = results.get(1).get();
             assertEquals(List.of(200, 201), List.of(first.getStatusCode().value(),
@@ -91,6 +94,8 @@ class MatchLibraryIntegrationTest {
             assertNotEquals(first.getBody().path("created"), second.getBody().path("created"));
             id = first.getBody().path("entry").path("id").asText();
             assertEquals(id, second.getBody().path("entry").path("id").asText());
+            assertEquals(2, first.getBody().path("entry").path("metadata").path("homeTeamId").asInt());
+            assertEquals(2, second.getBody().path("entry").path("metadata").path("homeTeamId").asInt());
             savedAt = Instant.parse(first.getBody().path("entry").path("savedAt").asText());
             assertFalse(savedAt.isBefore(beforeSave));
             assertFalse(savedAt.isAfter(Instant.now()));
@@ -101,6 +106,9 @@ class MatchLibraryIntegrationTest {
 
         Path stored = directory.resolve(id).resolve("tracking.json");
         assertEquals(TRACKING, Files.readString(stored));
+        var duplicate = upload(LIBRARY, TRACKING, MAPPED_METADATA.replace("\"homeTeamId\":2", "\"homeTeamId\":1"));
+        assertEquals(HttpStatus.OK, duplicate.getStatusCode());
+        assertEquals(2, duplicate.getBody().path("entry").path("metadata").path("homeTeamId").asInt());
         Path partial = Files.createDirectory(directory.resolve(UUID.randomUUID().toString()));
         Files.writeString(partial.resolve("tracking.json"), TRACKING);
         Path corrupt = Files.createDirectory(directory.resolve(UUID.randomUUID().toString()));
@@ -112,18 +120,25 @@ class MatchLibraryIntegrationTest {
         assertEquals(savedAt, Instant.parse(list().get(0).path("savedAt").asText()));
         assertEquals("Home", list().get(0).path("metadata").path("homeTeam").asText());
         String url = LIBRARY + "/" + id;
+        for (String invalidId : List.of("0", "3", "1.5", "\"1\"")) {
+            assertEquals(HttpStatus.BAD_REQUEST, edit(url, "{\"homeTeam\":\"A\",\"awayTeam\":\"B\",\"homeTeamId\":"
+                    + invalidId + "}").getStatusCode());
+        }
+        assertEquals(2, list().get(0).path("metadata").path("homeTeamId").asInt());
         assertEquals(HttpStatus.BAD_REQUEST, edit(url, "{\"homeTeam\":\"A\",\"awayTeam\":\"B\",\"competition\":\" \"}")
                 .getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, edit(url, "{\"homeTeam\":\"" + "x".repeat(121) + "\",\"awayTeam\":\"B\"}")
                 .getStatusCode());
-        var updated = edit(url, "{\"homeTeam\":\"New\",\"awayTeam\":\"Visitor\",\"competition\":\"Cup\"}");
+        var updated = edit(url, "{\"homeTeam\":\"New\",\"awayTeam\":\"Visitor\",\"competition\":\"Cup\",\"homeTeamId\":1}");
         assertEquals(HttpStatus.OK, updated.getStatusCode());
         assertEquals(savedAt, Instant.parse(updated.getBody().path("savedAt").asText()));
         var reopenedStorage = new FileMatchLibrary(directory, parser);
         assertEquals(savedAt, reopenedStorage.list().get(0).savedAt());
         assertEquals("Cup", reopenedStorage.list().get(0).metadata().competition());
+        assertEquals(1, reopenedStorage.list().get(0).metadata().homeTeamId());
         assertEquals(HttpStatus.OK, edit(url, METADATA).getStatusCode());
         assertNull(reopenedStorage.list().get(0).metadata().competition());
+        assertNull(reopenedStorage.list().get(0).metadata().homeTeamId());
         assertEquals(TRACKING, Files.readString(stored));
 
         String firstMatch = open(url);
@@ -158,9 +173,11 @@ class MatchLibraryIntegrationTest {
         var mapper = new ObjectMapper();
         var legacy = (ObjectNode) mapper.readTree(metadataFile.toFile());
         legacy.remove("savedAt");
+        ((ObjectNode) legacy.path("metadata")).remove("homeTeamId");
         mapper.writeValue(metadataFile.toFile(), legacy);
 
         assertNull(storage.list().get(0).savedAt());
+        assertNull(storage.list().get(0).metadata().homeTeamId());
         assertNull(storage.edit(entry.id(), metadata).orElseThrow().savedAt());
         assertTrue(storage.readTracking(entry.id(), input -> input.readAllBytes()).isPresent());
     }
