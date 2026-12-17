@@ -200,7 +200,10 @@ class RenderTest(unittest.TestCase):
         if ffmpeg is None:
             self.skipTest("Optional FFmpeg binary unavailable")
         encoders = subprocess.run(
-            [ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, check=True,
+            [ffmpeg, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            check=True,
         )
         if " libx264 " not in encoders.stdout:
             self.skipTest("Optional libx264 encoder unavailable")

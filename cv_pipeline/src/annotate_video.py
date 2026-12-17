@@ -302,17 +302,41 @@ def publish_video(staged: Path, output: Path) -> None:
     if ffmpeg is not None:
         try:
             result = subprocess.run(
-                [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                 "-i", str(staged), "-map", "0:v:0", "-an", "-c:v", "libx264",
-                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(encoded)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                errors="replace", check=False,
+                [
+                    ffmpeg,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-i",
+                    str(staged),
+                    "-map",
+                    "0:v:0",
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "+faststart",
+                    "-f",
+                    "mp4",
+                    str(encoded),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                check=False,
             )
             if result.returncode == 0 and encoded.is_file() and encoded.stat().st_size:
                 encoded.replace(output)
                 return
             diagnostics = result.stderr.strip().splitlines()
-            reason = diagnostics[0] if diagnostics else f"FFmpeg exited with status {result.returncode}"
+            reason = (
+                diagnostics[0] if diagnostics else f"FFmpeg exited with status {result.returncode}"
+            )
         except OSError as error:
             reason = str(error)
 
@@ -361,7 +385,10 @@ def render(
                         raise ValueError("The video resolution differs from the calibration")
                     if writer is None:
                         writer = cv2.VideoWriter(
-                            str(staged), cv2.VideoWriter_fourcc(*"mp4v"), frame_rate, (width, height)
+                            str(staged),
+                            cv2.VideoWriter_fourcc(*"mp4v"),
+                            frame_rate,
+                            (width, height),
                         )
                         if not writer.isOpened():
                             raise RuntimeError(f"OpenCV could not create {output}")
