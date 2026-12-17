@@ -3,17 +3,24 @@ package com.taticanalytics.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.taticanalytics.io.JsonFrameParser;
 import com.taticanalytics.service.FileMatchLibrary;
+import com.taticanalytics.service.MatchLibrary.Metadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.*;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.util.LinkedMultiValueMap;
 
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,8 +28,10 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1", "spring.servlet.multipart.max-file-size=64KB"
@@ -46,6 +55,9 @@ class MatchLibraryIntegrationTest {
 
     @Autowired
     JsonFrameParser parser;
+
+    @LocalServerPort
+    int port;
 
     @Test
     void persistsDeduplicatesEditsOpensAfterEvictionAndDeletes() throws Exception {
@@ -122,6 +134,97 @@ class MatchLibraryIntegrationTest {
         assertEquals(HttpStatus.NOT_FOUND, http.postForEntity(url + "/open", null, JsonNode.class).getStatusCode());
         assertEquals(HttpStatus.OK, players(reopenedMatch));
         assertEquals(0, list().size());
+    }
+
+    @Test
+    void treatsMissingAndBlankIdsAsNotFound(@TempDir Path root) throws IOException {
+        var library = new FileMatchLibrary(root, parser);
+        for (String id : new String[] {null, "", " \t"}) {
+            assertFalse(library.delete(id));
+            assertTrue(library.edit(id, new Metadata("Home", "Away", null)).isEmpty());
+            assertTrue(library.readTracking(id, input -> fail("Unexpected tracking read")).isEmpty());
+        }
+    }
+
+    @Test
+    void deletesUnexpectedNestedFiles(@TempDir Path root) throws IOException {
+        var library = new FileMatchLibrary(root, parser);
+        String id = UUID.randomUUID().toString();
+        Path entry = root.resolve(id);
+        Path nested = Files.createDirectories(entry.resolve("extras").resolve("nested"));
+        Files.writeString(nested.resolve("extra.txt"), "unexpected");
+        assertTrue(library.delete(id));
+        try (Stream<Path> remaining = Files.list(root)) {
+            assertEquals(List.of(".lock"), remaining.map(path -> path.getFileName().toString()).toList());
+        }
+    }
+
+    @Test
+    void deletesLinksWithoutDeletingTheirTargets(@TempDir Path root, @TempDir Path outside) throws Exception {
+        var library = new FileMatchLibrary(root, parser);
+        String id = UUID.randomUUID().toString();
+        Path entry = Files.createDirectory(root.resolve(id));
+        Path target = Files.writeString(outside.resolve("keep.txt"), "outside");
+        Path link = entry.resolve("link");
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J",
+                    link.toString(), outside.toString()).redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertEquals(0, process.waitFor(), output);
+        } else {
+            try {
+                Files.createSymbolicLink(link, outside);
+            } catch (IOException | UnsupportedOperationException ex) {
+                assumeTrue(false, "Cannot create symbolic link: " + ex.getMessage());
+            }
+        }
+        assertTrue(library.delete(id));
+        assertFalse(Files.exists(entry));
+        assertEquals("outside", Files.readString(target));
+    }
+
+    @Test
+    void rejectsActualRequestsFromDisallowedOriginWithoutChangingLibraryOrEvictingMatches() throws Exception {
+        var saved = upload(LIBRARY, TRACKING, METADATA);
+        assertEquals(HttpStatus.CREATED, saved.getStatusCode());
+        String id = saved.getBody().path("entry").path("id").asText();
+        String item = LIBRARY + "/" + id;
+        try {
+            JsonNode before = list();
+            byte[] trackingBefore = Files.readAllBytes(directory.resolve(id).resolve("tracking.json"));
+            byte[] metadataBefore = Files.readAllBytes(directory.resolve(id).resolve("metadata.json"));
+            List<String> matchIds = Stream.generate(() -> open(item)).limit(4).toList();
+            HttpClient client = HttpClient.newHttpClient();
+            String multipart = "--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"match.json\"\r\n"
+                    + "Content-Type: application/json\r\n\r\n" + TRACKING + " \r\n"
+                    + "--test\r\nContent-Disposition: form-data; name=\"metadata\"\r\n"
+                    + "Content-Type: application/json\r\n\r\n" + METADATA + "\r\n--test--\r\n";
+            List<HttpRequest> attempts = List.of(
+                    crossOriginRequest(LIBRARY).header("Content-Type", "multipart/form-data; boundary=test")
+                            .POST(HttpRequest.BodyPublishers.ofString(multipart)).build(),
+                    crossOriginRequest(item).header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString("{\"homeTeam\":\"Changed\",\"awayTeam\":\"Away\"}"))
+                            .build(),
+                    crossOriginRequest(item).DELETE().build(),
+                    crossOriginRequest(item + "/open").POST(HttpRequest.BodyPublishers.noBody()).build());
+            for (HttpRequest request : attempts) {
+                var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+                assertEquals(403, response.statusCode(), request::toString);
+                assertTrue(response.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
+            }
+            assertEquals(before, list());
+            assertArrayEquals(trackingBefore, Files.readAllBytes(directory.resolve(id).resolve("tracking.json")));
+            assertArrayEquals(metadataBefore, Files.readAllBytes(directory.resolve(id).resolve("metadata.json")));
+            matchIds.forEach(matchId -> assertEquals(HttpStatus.OK, players(matchId)));
+        } finally {
+            assertEquals(HttpStatus.NO_CONTENT, http.exchange(item, HttpMethod.DELETE,
+                    HttpEntity.EMPTY, Void.class).getStatusCode());
+        }
+    }
+
+    private HttpRequest.Builder crossOriginRequest(String path) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Origin", "https://example.test");
     }
 
     private JsonNode list() {

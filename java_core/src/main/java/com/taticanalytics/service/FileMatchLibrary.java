@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -112,7 +113,7 @@ public class FileMatchLibrary implements MatchLibrary {
     @Override
     public boolean delete(String id) throws IOException {
         return locked(() -> {
-            if (!ID.matcher(id).matches() || !Files.isDirectory(root.resolve(id), NOFOLLOW_LINKS)) {
+            if (!isValidId(id) || !isPlainDirectory(root.resolve(id))) {
                 return false;
             }
             Path removed = root.resolve(".delete-" + UUID.randomUUID());
@@ -135,7 +136,11 @@ public class FileMatchLibrary implements MatchLibrary {
     }
 
     private Optional<StoredEntry> find(String id) {
-        return ID.matcher(id).matches() ? readEntry(root.resolve(id)) : Optional.empty();
+        return isValidId(id) ? readEntry(root.resolve(id)) : Optional.empty();
+    }
+
+    private static boolean isValidId(String id) {
+        return id != null && ID.matcher(id).matches();
     }
 
     private List<Entry> readEntries() throws IOException {
@@ -152,7 +157,7 @@ public class FileMatchLibrary implements MatchLibrary {
     private Optional<StoredEntry> readEntry(Path folder) {
         Path tracking = folder.resolve(TRACKING);
         Path metadata = folder.resolve(METADATA);
-        if (!Files.isDirectory(folder, NOFOLLOW_LINKS) || !Files.isRegularFile(tracking, NOFOLLOW_LINKS)
+        if (!isPlainDirectory(folder) || !Files.isRegularFile(tracking, NOFOLLOW_LINKS)
                 || !Files.isRegularFile(metadata, NOFOLLOW_LINKS)) {
             return Optional.empty();
         }
@@ -173,13 +178,23 @@ public class FileMatchLibrary implements MatchLibrary {
     }
 
     private static void removeFiles(Path folder) throws IOException {
-        if (Files.isDirectory(folder, NOFOLLOW_LINKS)) {
+        if (isPlainDirectory(folder)) {
             try (var files = Files.newDirectoryStream(folder)) {
                 for (Path file : files) {
-                    Files.delete(file);
+                    removeFiles(file);
                 }
             }
-            Files.delete(folder);
+        }
+        Files.deleteIfExists(folder);
+    }
+
+    private static boolean isPlainDirectory(Path path) {
+        try {
+            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
+            // Windows junctions can report as both directories and reparse points.
+            return attributes.isDirectory() && !attributes.isOther();
+        } catch (IOException ex) {
+            return false;
         }
     }
 
