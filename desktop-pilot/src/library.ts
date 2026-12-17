@@ -5,7 +5,9 @@ export type TrackingTeamId = typeof trackingTeamIds[number]
 export type Metadata = {
   homeTeam: string; awayTeam: string; competition?: string | null; homeTeamId?: TrackingTeamId | null
 }
-export type Entry = { id: string; metadata: Metadata; savedAt?: string | null }
+export type SourceVideo = { fileName: string; fileSizeBytes: number | null; fingerprintSha256: string | null }
+export type Entry = { id: string; metadata: Metadata; savedAt?: string | null
+  trackingSha256?: string; supersededHashes?: string[]; sourceVideo?: SourceVideo | null }
 export type SaveResult = { entry: Entry; created: boolean }
 export type TrackingTiming = { fps: number | null; firstFrame: number | null; lastFrame: number | null }
 export type ActiveMatch = { entry: Entry; session: MatchSession; registration: string; timing: TrackingTiming }

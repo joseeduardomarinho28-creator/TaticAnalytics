@@ -53,6 +53,15 @@ ffmpeg -i anotado.mp4 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststar
 
 O Tauri mantém os vínculos em `video-links` no diretório local de dados do aplicativo ou na raiz indicada por `TATICANALYTICS_LIBRARY_DIRECTORY`. A CSP autoriza mídia apenas em `http://match-video.localhost`, protocolo interno do WebView2. Rust registra o caminho após a escolha nativa e resolve os pedidos por ID e variante, com leitura de até 1 MiB por resposta. O diálogo é chamado em Rust, sem permissões de diálogo ou de sistema de arquivos para JavaScript. A API Java entrega apenas os dados de rastreamento e os metadados de tempo.
 
+## Pasta local
+
+**Pasta local** lista as exportações do pipeline em `~/.taticanalytics/inbox`. Use **Trocar pasta** para guardar outro diretório pelo seletor do Windows e **Atualizar** para verificar novas exportações. A variável `TATIC_INBOX_DIR` define o diretório inicial quando nenhuma pasta foi escolhida. Se a pasta estiver indisponível, reconecte-a ou use a importação manual.
+
+Uma pasta sem `match.json` aparece como **Pendente**. Depois de conferir o SHA-256 do rastreamento, **Revisar importação** permite confirmar os metadados antes de salvar. O mesmo rastreamento aparece como **Já importado** enquanto sua entrada estiver na biblioteca, inclusive após substituição. Uma impressão digital amostrada ou um nome de arquivo em comum sugere um reprocessamento. Escolha manter as duas partidas ou substituir o rastreamento de uma entrada, preservando os metadados cadastrados.
+
+Confirme cada caminho de vídeo que deseja vincular. Para caminhos indisponíveis ou estrangeiros, use **Localizar** depois de salvar. A biblioteca guarda uma cópia do rastreamento e referências aos vídeos. Os arquivos da pasta do pipeline ficam intactos. [Formato da pasta local](../docs/reference/inbox-format-v1.md)
+
+
 ## Dados e apresentação
 
 A janela abre na **Biblioteca**. A opção **Abrir partida de exemplo** usa o `tracking_sample.json` versionado do core. **Importar partida** salva um JSON de até 640 MiB em `POST /api/v1/analytics/library`, com mandante e visitante obrigatórios e competição opcional. Se o arquivo já existe, o app oferece abrir a partida salva. O cancelamento interrompe a espera do cliente. Se o Spring já recebeu o arquivo, ele ainda pode salvar a partida.

@@ -382,3 +382,63 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
   .page-head { flex-wrap: wrap; }
   .possession-panel td { overflow-wrap: anywhere; }
 }
+.inbox-folder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 20px 0 32px;
+}
+.inbox-folder p, .inbox-run, .inbox-video { overflow-wrap: anywhere; }
+.inbox-folder strong, .inbox-unavailable strong, .inbox-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.inbox-ready, .inbox-imported { color: #a6d5ad; }
+.inbox-pending { color: #ffd08a; }
+.inbox-detected { color: var(--focus); }
+.inbox-invalid { color: #ff9c9c; }
+.inbox-exports {
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 16px;
+  min-height: 220px;
+}
+.inbox-exports h2 { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.inbox-runs { margin: 0; padding: 0; list-style: none; }
+.inbox-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(105px, .65fr) minmax(0, 1.6fr) 190px;
+  gap: 12px;
+  align-items: start;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.inbox-run > button { justify-self: end; }
+.inbox-run p { margin: 0; }
+.inbox-run small, .inbox-video small { display: block; margin-top: 4px; color: var(--muted); }
+.inbox-status svg { flex-shrink: 0; }
+.inbox-unavailable { padding-top: 20px; }
+.inbox-choice { display: grid; gap: 8px; min-inline-size: 0; margin: 16px 0; padding: 0; border: 0; }
+.inbox-choice legend { padding: 0; margin-bottom: 8px; }
+.inbox-choice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.inbox-choice label:has(:checked) { border-color: var(--focus); }
+.inbox-choice input { flex: none; accent-color: var(--accent); }
+.inbox-choice small { display: block; color: var(--muted); }
+.inbox-replace-label { display: block; margin-top: 4px; }
+.inbox-video { margin-top: 12px; }
+.inbox-video > button { margin-left: 8px; }
+@media (max-width: 720px) {
+  .inbox-run { grid-template-columns: minmax(0, 1fr) auto; }
+  .inbox-run > div, .inbox-run > button { grid-column: 1 / -1; justify-self: start; }
+}

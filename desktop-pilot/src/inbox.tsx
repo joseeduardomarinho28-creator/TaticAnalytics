@@ -1,0 +1,274 @@
+import { invoke } from '@tauri-apps/api/core'
+import { ArrowClockwise, CheckCircle, Clock, FileText, FolderSimple, Plugs, Warning } from '@phosphor-icons/react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { cleanMetadata, dateAdded, listEntries, matchTitle, validMetadata } from './library'
+import type { Entry, Metadata, SourceVideo } from './library'
+import type { Language } from './copy'
+import { libraryCopy } from './library-copy'
+
+export const inboxCopy = {
+  'pt-BR': {
+    tab: 'Pasta local', title: 'Pasta de saída', manual: 'Importar manualmente', connected: 'Pasta conectada',
+    disconnected: 'Pasta desconectada', change: 'Trocar pasta', reconnect: 'Reconectar pasta', refresh: 'Atualizar',
+    exports: 'Exportações', unavailable: 'A pasta local está indisponível.',
+    reconnectHelp: 'Reconecte a pasta ou faça a importação manual.', empty: 'Nenhuma exportação nesta pasta.',
+    detected: 'Detectado', pending: 'Pendente', ready: 'Pronto', invalid: 'Inválido', imported: 'Já importado',
+    detectedInfo: 'Verificando exportação', pendingInfo: 'Aguardando match.json', readyInfo: 'Rastreamento verificado',
+    invalidInfo: 'Descritor ou rastreamento inválido', importedInfo: 'Rastreamento já salvo na biblioteca',
+    review: 'Revisar importação', cancel: 'Cancelar', submit: 'Importar partida', done: 'Partida salva na biblioteca.',
+    failed: 'Não foi possível concluir a operação. Atualize a pasta e tente novamente.',
+    candidate: 'Esta exportação pode ser um reprocessamento. Compare com as partidas abaixo.',
+    keep: 'Manter as duas', replace: 'Substituir, mantendo os nomes',
+    original: 'Vídeo original', annotated: 'Vídeo anotado', unlinked: 'Sem vínculo', link: 'Vincular',
+    locate: 'Localizar', locateLater: 'Após salvar, use Localizar para escolher o arquivo.',
+    linkFailed: 'Um vídeo não pôde ser vinculado. Use Localizar para escolher o arquivo.',
+    doneReview: 'Fechar', loading: 'Carregando exportações…',
+  },
+  en: {
+    tab: 'Local folder', title: 'Output folder', manual: 'Import manually', connected: 'Folder connected',
+    disconnected: 'Folder disconnected', change: 'Change folder', reconnect: 'Reconnect folder', refresh: 'Refresh',
+    exports: 'Exports', unavailable: 'The local folder is unavailable.',
+    reconnectHelp: 'Reconnect the folder or import manually.', empty: 'No exports in this folder.',
+    detected: 'Detected', pending: 'Pending', ready: 'Ready', invalid: 'Invalid', imported: 'Already imported',
+    detectedInfo: 'Checking export', pendingInfo: 'Waiting for match.json', readyInfo: 'Tracking verified',
+    invalidInfo: 'Invalid descriptor or tracking data', importedInfo: 'Tracking already saved in the library',
+    review: 'Review import', cancel: 'Cancel', submit: 'Import match', done: 'Match saved to the library.',
+    failed: 'The operation could not be completed. Refresh the folder and try again.',
+    candidate: 'This export may be a reprocessing. Compare it with the matches below.',
+    keep: 'Keep both', replace: 'Replace and keep names',
+    original: 'Original video', annotated: 'Annotated video', unlinked: 'Unlinked', link: 'Link',
+    locate: 'Locate', locateLater: 'After saving, use Locate to choose the file.',
+    linkFailed: 'A video could not be linked. Use Locate to choose the file.',
+    doneReview: 'Close', loading: 'Loading exports…',
+  },
+}
+
+type UnreadyRun = { id: string; state: 'detected' | 'pending' | 'invalid' }
+type ReadyRun = { id: string; state: 'ready'; hash: string; createdAt: string; metadata: Metadata;
+  sourceVideo: SourceVideo; original: string | null; annotated: string | null }
+type Inbox = { path: string; connected: boolean; runs: (UnreadyRun | ReadyRun)[] }
+const verbatimPrefix = '\\\\?\\'
+const variants = ['original', 'annotated'] as const
+type Variant = typeof variants[number]
+type Saved = { id: string; linkFailed: boolean; replaced: boolean }
+
+export function InboxPanel({ language, fields, setBusy, replaced }: {
+  language: Language
+  fields: (metadata: Metadata, change: (metadata: Metadata) => void, disabled: boolean) => ReactNode
+  setBusy: (busy: boolean) => void
+  replaced: (id: string) => void
+}) {
+  const t = inboxCopy[language]
+  const libraryLabels = libraryCopy[language]
+  const runDateFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' })
+  const addedDateFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium' })
+  const [inbox, setInbox] = useState<Inbox>()
+  const [entries, setEntries] = useState<Entry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [review, setReview] = useState<ReadyRun>()
+  const [metadata, setMetadata] = useState<Metadata>({ homeTeam: '', awayTeam: '' })
+  const [replacement, setReplacement] = useState('')
+  const [links, setLinks] = useState<Partial<Record<Variant, string>>>({})
+  const [linked, setLinked] = useState<Partial<Record<Variant, boolean>>>({})
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState<Saved>()
+  const [reviewError, setReviewError] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const exportsHeading = useRef<HTMLHeadingElement>(null)
+  const restoreFocus = useRef<HTMLElement | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const revision = useRef(0)
+
+  async function refresh() {
+    const generation = ++revision.current
+    setLoading(true)
+    setFailed(false)
+    try {
+      const first = await invoke<Inbox>('inbox_list', { verify: false })
+      if (generation !== revision.current) return
+      setInbox(first)
+      if (!first.connected) return
+      const [verified, library] = await Promise.all([invoke<Inbox>('inbox_list', { verify: true }), listEntries()])
+      if (generation !== revision.current) return
+      setEntries(library)
+      setInbox(verified)
+    } catch {
+      if (generation === revision.current) setFailed(true)
+    } finally {
+      if (generation === revision.current) setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void refresh()
+    return () => { revision.current++ }
+  }, [])
+
+  useEffect(() => {
+    if (review) {
+      dialog.current?.showModal()
+    } else {
+      restoreFocus.current?.focus()
+      restoreFocus.current = null
+    }
+  }, [review])
+
+  async function changeFolder() {
+    setLoading(true)
+    try {
+      if (await invoke<boolean>('inbox_choose')) await refresh()
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const candidates = review ? entries.filter(entry => {
+    const prior = entry.sourceVideo
+    const next = review.sourceVideo
+    return prior && ((next.fileName && prior.fileName?.toLowerCase() === next.fileName.toLowerCase())
+      || (prior.fingerprintSha256 && prior.fingerprintSha256 === next.fingerprintSha256
+        && prior.fileSizeBytes === next.fileSizeBytes))
+  }) : []
+  const target = candidates.find(entry => entry.id === replacement)
+
+  function closeReview() {
+    restoreFocus.current = !saved && trigger.current?.isConnected ? trigger.current : exportsHeading.current
+    dialog.current?.close()
+    setReview(undefined)
+    setBusy(false)
+    if (saved?.replaced) replaced(saved.id)
+    if (saved) void refresh()
+  }
+
+  async function save() {
+    if (!review || saving || (!target && !validMetadata(metadata)) || (candidates.length && !replacement)) return
+    setSaving(true)
+    setReviewError(false)
+    try {
+      const result = await invoke<Saved>('inbox_import', {
+        id: review.id, reviewed: review, metadata: cleanMetadata(target?.metadata ?? metadata),
+        replacement: target ? { id: target.id, hash: target.trackingSha256 } : null, links,
+      })
+      setSaved(result)
+      const info = await invoke<Partial<Record<Variant, { available: boolean }>>>('video_info', { id: result.id })
+      setLinked({ original: info.original?.available, annotated: info.annotated?.available })
+    } catch {
+      setReviewError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function locate(variant: Variant) {
+    if (!saved) return
+    setSaving(true)
+    setReviewError(false)
+    try {
+      if (await invoke<boolean>('choose_video', { id: saved.id, variant })) {
+        setLinked(value => ({ ...value, [variant]: true }))
+      }
+    } catch {
+      setReviewError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <>
+    <div className="inbox-folder">
+      <div role="status" className={inbox?.connected ? 'inbox-ready' : 'inbox-pending'}>
+        {inbox && <><strong>{inbox.connected ? <CheckCircle aria-hidden="true" /> : <Warning aria-hidden="true" />}
+          {inbox.connected ? t.connected : t.disconnected}</strong><p>{inbox.path}</p></>}
+      </div>
+      <div className="library-actions">
+        <button onClick={changeFolder} disabled={loading}>{inbox?.connected ? <FolderSimple aria-hidden="true" /> : <Plugs aria-hidden="true" />}
+          {inbox?.connected ? t.change : t.reconnect}</button>
+        <button onClick={refresh} disabled={loading}><ArrowClockwise aria-hidden="true" />{t.refresh}</button>
+      </div>
+    </div>
+    <section className="inbox-exports" aria-labelledby="exports-title" aria-busy={loading}>
+      <h2 id="exports-title" tabIndex={-1} ref={exportsHeading}>{t.exports}</h2>
+      {failed && <p role="alert">{t.failed}</p>}
+      {loading && !inbox && <p role="status">{t.loading}</p>}
+      {inbox && !inbox.connected && <div className="inbox-unavailable">
+        <strong><Warning aria-hidden="true" />{t.unavailable}</strong><p>{t.reconnectHelp}</p>
+      </div>}
+      {inbox?.connected && !inbox.runs.length && <p>{t.empty}</p>}
+      {inbox?.connected && !!inbox.runs.length && <ul className="inbox-runs">{inbox.runs.map(run => {
+        const state = run.state === 'ready' && entries.some(entry => (entry.trackingSha256 === run.hash || entry.supersededHashes?.includes(run.hash))) ? 'imported' : run.state
+        const StatusIcon = state === 'ready' || state === 'imported' ? CheckCircle
+          : state === 'invalid' ? Warning : state === 'pending' ? Clock : FileText
+        const createdAt = run.state === 'ready' ? Date.parse(run.createdAt) : NaN
+        return <li key={run.id} className="inbox-run">
+          <strong>{run.id}</strong>
+          <span className={`inbox-status inbox-${state}`}><StatusIcon aria-hidden="true" />{t[state]}</span>
+          <div><p>{t[`${state}Info`]}</p>{Number.isFinite(createdAt) && <small>{runDateFormat.format(createdAt)}</small>}</div>
+          {run.state === 'ready' && state === 'ready' && <button disabled={loading || failed} onClick={event => {
+            trigger.current = event.currentTarget
+            setMetadata(run.metadata)
+            setReplacement('')
+            setLinks({})
+            setLinked({})
+            setReviewError(false)
+            setSaved(undefined)
+            setReview(run)
+            setBusy(true)
+          }}><FileText aria-hidden="true" />{t.review}</button>}
+        </li>
+      })}</ul>}
+    </section>
+    {review && <dialog ref={dialog} className="library-dialog" aria-labelledby="inbox-review-title" onCancel={event => {
+      event.preventDefault()
+      if (!saving) closeReview()
+    }}>
+      <h2 id="inbox-review-title">{saved ? t.done : t.review}</h2>
+      {reviewError && <p role="alert">{t.failed}</p>}
+      {saved ? <>
+        {saved.linkFailed && <p role="status">{t.linkFailed}</p>}
+        {variants.map(variant => !linked[variant] && <div className="inbox-video" key={variant}>
+          <span>{t[variant]} · {t.unlinked}</span>
+          <button disabled={saving} onClick={() => locate(variant)} aria-label={`${t.locate} ${t[variant]}`}>{t.locate}</button>
+        </div>)}
+        <div className="library-actions"><button onClick={closeReview} disabled={saving}>{t.doneReview}</button></div>
+      </> : <form onSubmit={event => { event.preventDefault(); void save() }}>
+        {candidates.length > 0 && <fieldset className="inbox-choice" disabled={saving}>
+          <legend>{t.candidate}</legend>
+          {candidates.map(entry => {
+            const added = dateAdded(entry)
+            return <label key={entry.id}>
+              <input type="radio" name="inbox-reprocessing" value={entry.id} checked={replacement === entry.id}
+                onChange={() => setReplacement(entry.id)} required />
+              <span><strong>{matchTitle(entry.metadata)}</strong>
+                <small>{entry.metadata.competition ?? libraryLabels.noCompetition}</small>
+                <small>{added === undefined ? libraryLabels.noDate : libraryLabels.addedOn(addedDateFormat.format(added))}</small>
+                <span className="inbox-replace-label">{t.replace}</span>
+              </span>
+            </label>
+          })}
+          <label>
+            <input type="radio" name="inbox-reprocessing" value="keep" checked={replacement === 'keep'}
+              onChange={() => setReplacement('keep')} />
+            {t.keep}
+          </label>
+        </fieldset>}
+        {fields(target?.metadata ?? metadata, setMetadata, saving || !!target)}
+        {variants.map(variant => <div key={variant} className="inbox-video">
+          {review[variant] ? <label>
+            <input type="checkbox" disabled={saving} checked={!!links[variant]} onChange={event =>
+              setLinks(value => ({ ...value, [variant]: event.target.checked ? review[variant]! : undefined }))} />
+            {t.link} · {t[variant]}<small>{review[variant].startsWith(verbatimPrefix) ? review[variant].slice(verbatimPrefix.length) : review[variant]}</small>
+          </label> : <span>{t[variant]} · {t.unlinked}<small>{t.locateLater}</small></span>}
+        </div>)}
+        <div className="library-actions">
+          <button type="button" onClick={closeReview} disabled={saving}>{t.cancel}</button>
+          <button className="primary" disabled={saving || (!target && !validMetadata(metadata))
+            || (candidates.length > 0 && !replacement)}>{t.submit}</button>
+        </div>
+      </form>}
+    </dialog>}
+  </>
+}

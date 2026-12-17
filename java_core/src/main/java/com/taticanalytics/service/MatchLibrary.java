@@ -50,10 +50,22 @@ public interface MatchLibrary {
         }
     }
 
-    record Entry(String id, Metadata metadata, @JsonFormat(shape = JsonFormat.Shape.STRING) Instant savedAt) {}
-    record SaveResult(Entry entry, boolean created) {}
+    record Entry(String id, Metadata metadata, @JsonFormat(shape = JsonFormat.Shape.STRING) Instant savedAt, String trackingSha256,
+                 SourceVideo sourceVideo, List<String> supersededHashes) {}
+    record SaveResult(Entry entry, boolean created, boolean replaced) {
+        public SaveResult(Entry entry, boolean created) {
+            this(entry, created, false);
+        }
+    }
 
-    SaveResult save(InputStream tracking, Metadata metadata) throws IOException;
+    record SourceVideo(String fileName, Long fileSizeBytes, String fingerprintSha256) {}
+
+    default SaveResult save(InputStream tracking, Metadata metadata) throws IOException {
+        return save(tracking, metadata, null, null, null, null);
+    }
+
+    SaveResult save(InputStream tracking, Metadata metadata, SourceVideo sourceVideo, String expectedHash,
+                    String replaceId, String replaceHash) throws IOException;
     List<Entry> list() throws IOException;
     Optional<Entry> edit(String id, Metadata metadata) throws IOException;
     boolean delete(String id) throws IOException;

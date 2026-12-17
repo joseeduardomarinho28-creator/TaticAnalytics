@@ -65,7 +65,7 @@ fn update(app: &AppHandle, id: &str, key: &str, value: Value) -> Result<(), Stri
     Ok(())
 }
 
-fn media_type(path: &Path) -> Option<&'static str> {
+pub(crate) fn media_type(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "mp4" | "m4v" => Some("video/mp4"),
         "webm" => Some("video/webm"),
@@ -75,7 +75,7 @@ fn media_type(path: &Path) -> Option<&'static str> {
     }
 }
 
-fn require_local_drive(path: &Path) -> std::io::Result<()> {
+pub(crate) fn require_local_drive(path: &Path) -> std::io::Result<()> {
     if let Some(Component::Prefix(prefix)) = path.components().next() {
         if let Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) = prefix.kind() {
             let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
@@ -95,7 +95,7 @@ fn require_local_drive(path: &Path) -> std::io::Result<()> {
     ))
 }
 
-fn open_video(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_video(path: &Path) -> std::io::Result<File> {
     require_local_drive(path)?;
     if path.canonicalize()? != path || !path.metadata()?.is_file() {
         return Err(std::io::Error::new(
@@ -125,6 +125,24 @@ fn open_video(path: &Path) -> std::io::Result<File> {
         ));
     }
     Ok(file)
+}
+
+pub(crate) fn link_confirmed(
+    app: &AppHandle,
+    id: &str,
+    variant: &str,
+    path: &Path,
+) -> Result<(), String> {
+    if !VARIANTS.contains(&variant) || media_type(path).is_none() {
+        return Err("Invalid video link".into());
+    }
+    open_video(path).map_err(|e| e.to_string())?;
+    update(
+        app,
+        id,
+        variant,
+        json!(path.to_str().ok_or("Unsupported filename")?),
+    )
 }
 
 #[tauri::command]

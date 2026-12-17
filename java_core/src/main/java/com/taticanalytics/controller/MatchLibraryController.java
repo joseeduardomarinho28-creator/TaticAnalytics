@@ -5,6 +5,7 @@ import com.taticanalytics.service.MatchLibrary;
 import com.taticanalytics.service.MatchLibrary.Entry;
 import com.taticanalytics.service.MatchLibrary.Metadata;
 import com.taticanalytics.service.MatchLibrary.SaveResult;
+import com.taticanalytics.service.MatchLibrary.SourceVideo;
 import com.taticanalytics.service.MatchStore;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -32,12 +33,19 @@ public class MatchLibraryController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<SaveResult> save(@RequestPart("file") MultipartFile file,
-                                           @RequestPart("metadata") Metadata metadata) throws IOException {
+                                           @RequestPart("metadata") Metadata metadata,
+                                           @RequestPart(value = "sourceVideo", required = false) SourceVideo sourceVideo,
+                                           @RequestParam(value = "trackingSha256", required = false) String sha256,
+                                           @RequestParam(value = "replaceId", required = false) String replaceId,
+                                           @RequestParam(value = "replaceHash", required = false) String replaceHash)
+            throws IOException {
         try (InputStream tracking = file.getInputStream()) {
-            SaveResult result = library.save(tracking, metadata);
+            SaveResult result = library.save(tracking, metadata, sourceVideo, sha256, replaceId, replaceHash);
             return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result);
         } catch (InvalidTrackingDataException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid tracking JSON", ex);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, ex.getMessage(), ex);
         }
     }
 
