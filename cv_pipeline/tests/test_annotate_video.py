@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
@@ -125,18 +129,15 @@ class CalibrationChoiceTest(unittest.TestCase):
 
 
 class RenderTest(unittest.TestCase):
-    def test_writes_only_the_requested_frames_and_stills(self):
+    def render_clip(self, directory: str) -> Path:
         frames = {i: [ball(40, 40)] for i in range(1, 6)}
         possession = {i: pt.Possession(0, 0, None) for i in frames}
         video = mock.MagicMock()
         video.__enter__.return_value = iter((i, blank()) for i in frames)
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(av, "open_frames", return_value=video),
-        ):
-            output = Path(tmp) / "out.mp4"
+        output = Path(directory) / "out.mp4"
+        with mock.patch.object(av, "open_frames", return_value=video):
             written = av.render(
-                Path(tmp) / "in.mp4",
+                Path(directory) / "in.mp4",
                 frames,
                 possession,
                 calibration(5),
@@ -146,9 +147,71 @@ class RenderTest(unittest.TestCase):
                 last=4,
                 stills=[3],
             )
-            self.assertEqual(written, 3)
-            self.assertGreater(output.stat().st_size, 0)
-            self.assertTrue((Path(tmp) / "out_quadro_000003.jpg").is_file())
+        self.assertEqual(written, 3)
+        self.assertGreater(output.stat().st_size, 0)
+        self.assertEqual(
+            {file.name for file in Path(directory).iterdir()},
+            {"out.mp4", "out_quadro_000003.jpg"},
+        )
+        return output
+
+    def assert_video(self, output: Path, codecs: set[bytes]) -> None:
+        capture = cv2.VideoCapture(str(output))
+        try:
+            self.assertTrue(capture.isOpened())
+            fourcc = int(capture.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, "little").lower()
+            self.assertIn(fourcc, codecs)
+            self.assertAlmostEqual(capture.get(cv2.CAP_PROP_FPS), 30)
+            self.assertEqual(capture.get(cv2.CAP_PROP_FRAME_COUNT), 3)
+            ok, frame = capture.read()
+            self.assertTrue(ok)
+            self.assertEqual(frame.shape[:2], (720, 1280))
+        finally:
+            capture.release()
+
+    def test_missing_ffmpeg_keeps_requested_frames_and_stills(self):
+        warning = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(av.shutil, "which", return_value=None),
+            redirect_stderr(warning),
+        ):
+            self.assert_video(self.render_clip(directory), {b"mp4v", b"fmp4"})
+        self.assertIn("FFmpeg was not found", warning.getvalue())
+        self.assertIn("WebView2", warning.getvalue())
+
+    def test_failed_encoder_does_not_publish_partial_h264(self):
+        def reject_encoder(args, **_kwargs):
+            Path(args[-1]).write_bytes(b"partial output")
+            return subprocess.CompletedProcess(args, 1, stderr="Unknown encoder 'libx264'")
+
+        warning = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(av.shutil, "which", return_value="ffmpeg"),
+            mock.patch.object(av.subprocess, "run", side_effect=reject_encoder),
+            redirect_stderr(warning),
+        ):
+            self.assert_video(self.render_clip(directory), {b"mp4v", b"fmp4"})
+        self.assertIn("Unknown encoder 'libx264'", warning.getvalue())
+
+    def test_h264_export_preserves_frames_and_geometry(self):
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg is None:
+            self.skipTest("Optional FFmpeg binary unavailable")
+        encoders = subprocess.run(
+            [ffmpeg, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        if " libx264 " not in encoders.stdout:
+            self.skipTest("Optional libx264 encoder unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            output = self.render_clip(directory)
+            self.assert_video(output, {b"h264", b"avc1"})
+            payload = output.read_bytes()
+            self.assertLess(payload.index(b"moov"), payload.index(b"mdat"))
 
 
 class CommandRefusalTest(unittest.TestCase):
