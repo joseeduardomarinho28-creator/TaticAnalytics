@@ -71,7 +71,8 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
   const [saved, setSaved] = useState<Saved>()
   const [reviewError, setReviewError] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
-  const refreshButton = useRef<HTMLButtonElement>(null)
+  const exportsHeading = useRef<HTMLHeadingElement>(null)
+  const restoreFocus = useRef<HTMLElement | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const revision = useRef(0)
 
@@ -101,7 +102,12 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
   }, [])
 
   useEffect(() => {
-    if (review) dialog.current?.showModal()
+    if (review) {
+      dialog.current?.showModal()
+    } else {
+      restoreFocus.current?.focus()
+      restoreFocus.current = null
+    }
   }, [review])
 
   async function changeFolder() {
@@ -125,11 +131,10 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
   const target = candidates.find(entry => entry.id === replacement)
 
   function closeReview() {
+    restoreFocus.current = !saved && trigger.current?.isConnected ? trigger.current : exportsHeading.current
     dialog.current?.close()
     setReview(undefined)
     setBusy(false)
-    if (trigger.current?.isConnected && !saved) trigger.current.focus()
-    else refreshButton.current?.focus()
     if (saved?.replaced) replaced(saved.id)
     if (saved) void refresh()
   }
@@ -177,11 +182,11 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
       <div className="library-actions">
         <button onClick={changeFolder} disabled={loading}>{inbox?.connected ? <FolderSimple /> : <Plugs />}
           {inbox?.connected ? t.change : t.reconnect}</button>
-        <button ref={refreshButton} onClick={refresh} disabled={loading}><ArrowClockwise />{t.refresh}</button>
+        <button onClick={refresh} disabled={loading}><ArrowClockwise />{t.refresh}</button>
       </div>
     </div>
     <section className="inbox-exports" aria-labelledby="exports-title" aria-busy={loading}>
-      <h2 id="exports-title">{t.exports}</h2>
+      <h2 id="exports-title" tabIndex={-1} ref={exportsHeading}>{t.exports}</h2>
       {failed && <p role="alert">{t.failed}</p>}
       {loading && !inbox && <p role="status">{t.loading}</p>}
       {inbox && !inbox.connected && <div className="inbox-unavailable">
