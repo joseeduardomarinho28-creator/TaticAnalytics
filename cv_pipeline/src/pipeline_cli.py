@@ -12,6 +12,7 @@ from typing import Any
 
 from config import FULL_PIPELINE_CONFIG, ConfigError, load_config
 from exporter import ExportContractError
+from inbox_publish import InboxPublishError, default_inbox_dir, publish_run
 from main import VideoInspectionError
 from pipeline import DEFAULT_IMGSZ, run_pipeline
 from pipeline_checkpoint import DEFAULT_BATCH_SIZE, DEFAULT_DEVICE
@@ -118,6 +119,52 @@ def add_pipeline_arguments(
         default=25,
         help="Print progress to stderr every N frames (0 disables)",
     )
+    parser.add_argument(
+        "--publish-inbox",
+        action="store_true",
+        help=(
+            "Publish the finished run (tracking.json + match.json) to the local inbox "
+            f"(default: {default_inbox_dir()})"
+        ),
+    )
+    parser.add_argument(
+        "--inbox-dir",
+        type=Path,
+        default=None,
+        help="Destination inbox directory (implies --publish-inbox)",
+    )
+    parser.add_argument(
+        "--run-id",
+        default=None,
+        help="Optional run folder name when publishing to the inbox",
+    )
+    annotated_group = parser.add_mutually_exclusive_group()
+    annotated_group.add_argument(
+        "--annotated-video",
+        type=Path,
+        default=None,
+        help="Optional local annotated video path to reference in match.json when publishing",
+    )
+    annotated_group.add_argument(
+        "--annotated-video-relative",
+        default=None,
+        help=(
+            "Optional explicit run-relative path for an annotated video inside the run folder "
+            "(e.g. annotated.mp4)"
+        ),
+    )
+    parser.add_argument("--home-team", default=None, help="Optional home team name for match.json")
+    parser.add_argument("--away-team", default=None, help="Optional away team name for match.json")
+    parser.add_argument(
+        "--competition", default=None, help="Optional competition name for match.json"
+    )
+    parser.add_argument(
+        "--home-team-id",
+        type=int,
+        choices=(1, 2),
+        default=None,
+        help="Optional tracking team_id (1 or 2) corresponding to the home team in match.json",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -197,6 +244,7 @@ def run_from_args(
     except (
         VideoInspectionError,
         ExportContractError,
+        InboxPublishError,
         ConfigError,
         ValueError,
         OSError,
@@ -206,6 +254,24 @@ def run_from_args(
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
     print(summary.format())
+    if args.publish_inbox or args.inbox_dir is not None:
+        try:
+            publish_result = publish_run(
+                tracking_path=args.output,
+                source_video=args.video,
+                inbox_dir=args.inbox_dir,
+                run_id=args.run_id,
+                annotated_video=args.annotated_video,
+                annotated_video_relative=args.annotated_video_relative,
+                home_team=args.home_team,
+                away_team=args.away_team,
+                competition=args.competition,
+                home_team_id=args.home_team_id,
+            )
+        except (InboxPublishError, ValueError, OSError) as error:
+            print(f"ERROR: {error}", file=sys.stderr)
+            return 2
+        print(publish_result.format())
     return 0
 
 

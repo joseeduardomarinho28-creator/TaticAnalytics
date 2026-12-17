@@ -1,0 +1,461 @@
+"""Tests for publishing finished CV pipeline runs to the local inbox (TA-181)."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SRC_DIR = str(_ROOT / "src")
+_SCRIPTS_DIR = str(_ROOT / "scripts")
+for _entry in (_SRC_DIR, _SCRIPTS_DIR):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
+
+import publish_run as publish_run_cli
+
+import inbox_publish
+import pipeline_cli
+from inbox_publish import (
+    DEFAULT_INBOX_ENV_VAR,
+    DESCRIPTOR_FILENAME,
+    FINGERPRINT_ALGORITHM,
+    FINGERPRINT_CHUNK_BYTES,
+    INBOX_FORMAT_VERSION,
+    TRACKING_FILENAME,
+    InboxPublishError,
+    compute_sha256,
+    compute_video_fingerprint,
+    default_inbox_dir,
+    is_run_complete,
+    publish_run,
+)
+
+SAMPLE_TRACKING = {
+    "match_info": {
+        "video_name": "teste_partida.mp4",
+        "frame_rate": 30.0,
+        "resolution": {"width": 1920, "height": 1080},
+    },
+    "frames": [
+        {
+            "frame_id": 1,
+            "timestamp": 0.033,
+            "entities": [
+                {"id": 0, "type": "ball", "team_id": None, "x": 52.5, "y": 34.0},
+                {"id": 1, "type": "player", "team_id": 1, "x": 40.0, "y": 25.0},
+            ],
+        }
+    ],
+}
+
+
+def _write_tracking(path: Path, payload: dict | None = None) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload if payload is not None else SAMPLE_TRACKING, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+class InboxPublishTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_default_inbox_dir_uses_home_and_env_override(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(DEFAULT_INBOX_ENV_VAR, None)
+            self.assertEqual(default_inbox_dir(), Path.home() / ".taticanalytics" / "inbox")
+
+        with mock.patch.dict(os.environ, {DEFAULT_INBOX_ENV_VAR: "/custom/tatic-inbox"}):
+            self.assertEqual(default_inbox_dir(), Path("/custom/tatic-inbox"))
+
+    def test_publish_run_writes_verbatim_tracking_and_descriptor(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
+        src_video = self.tmp_path / "videos" / "teste_partida.mp4"
+        src_video.parent.mkdir(parents=True, exist_ok=True)
+        src_video.write_bytes(b"small-video-bytes-for-test")
+        annotated = self.tmp_path / "out" / "annotated.mp4"
+        annotated.write_bytes(b"annotated-video-bytes")
+        inbox = self.tmp_path / "inbox"
+        fixed_time = dt.datetime(2026, 12, 17, 15, 30, 0, tzinfo=dt.timezone.utc)
+
+        result = publish_run(
+            tracking_path=src_tracking,
+            source_video=src_video,
+            inbox_dir=inbox,
+            annotated_video=annotated,
+            home_team="Time A",
+            away_team="Time B",
+            competition="Liga Local",
+            home_team_id=1,
+            now_utc=fixed_time,
+        )
+
+        self.assertEqual(result.run_dir.parent, inbox)
+        self.assertTrue(is_run_complete(result.run_dir))
+        self.assertEqual(result.tracking_path.read_bytes(), src_tracking.read_bytes())
+        self.assertEqual(result.tracking_sha256, compute_sha256(src_tracking))
+        self.assertFalse((result.run_dir / "teste_partida.mp4").exists())
+        self.assertFalse((result.run_dir / "annotated.mp4").exists())
+
+        descriptor = json.loads(result.descriptor_path.read_text(encoding="utf-8"))
+        self.assertEqual(descriptor["format_version"], INBOX_FORMAT_VERSION)
+        self.assertEqual(descriptor["run_id"], result.run_id)
+        self.assertEqual(descriptor["created_at"], "2026-12-17T15:30:00Z")
+        self.assertEqual(descriptor["tracking_file"], TRACKING_FILENAME)
+        self.assertEqual(descriptor["tracking_sha256"], result.tracking_sha256)
+        self.assertEqual(
+            descriptor["source_video"],
+            {
+                "path": str(src_video.resolve()),
+                "file_name": "teste_partida.mp4",
+                "file_size_bytes": len(b"small-video-bytes-for-test"),
+                "fingerprint_sha256": hashlib.sha256(b"small-video-bytes-for-test").hexdigest(),
+                "fingerprint_algorithm": FINGERPRINT_ALGORITHM,
+            },
+        )
+        self.assertEqual(descriptor["annotated_video_path"], str(annotated.resolve()))
+        self.assertEqual(descriptor["home_team"], "Time A")
+        self.assertEqual(descriptor["away_team"], "Time B")
+        self.assertEqual(descriptor["competition"], "Liga Local")
+        self.assertEqual(descriptor["home_team_id"], 1)
+
+    def test_video_fingerprint_uses_head_and_tail_for_large_files(self) -> None:
+        video = self.tmp_path / "large.mp4"
+        head = b"H" * FINGERPRINT_CHUNK_BYTES
+        middle = b"M" * 50_000
+        tail = b"T" * FINGERPRINT_CHUNK_BYTES
+        video.write_bytes(head + middle + tail)
+
+        size, digest = compute_video_fingerprint(video)
+        self.assertEqual(size, len(head) + len(middle) + len(tail))
+        self.assertEqual(digest, hashlib.sha256(head + tail).hexdigest())
+
+        video.write_bytes(head + (b"X" * 50_000) + tail)
+        self.assertEqual(compute_video_fingerprint(video), (size, digest))
+
+        video.write_bytes(head + middle + (b"Z" * FINGERPRINT_CHUNK_BYTES))
+        _, altered_digest = compute_video_fingerprint(video)
+        self.assertNotEqual(altered_digest, digest)
+
+    def test_foreign_linux_source_path_preserved_verbatim_on_windows(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        foreign_linux_path = "/kaggle/input/tatic-video/teste_partida.mp4"
+
+        result = publish_run(
+            tracking_path=src_tracking,
+            source_video=foreign_linux_path,
+            inbox_dir=self.tmp_path / "inbox",
+            annotated_video_relative="annotated.mp4",
+        )
+
+        self.assertTrue(is_run_complete(result.run_dir))
+        source = result.descriptor["source_video"]
+        # Foreign Linux path is preserved as a string (never null, never mangled with drive letter).
+        self.assertEqual(source["path"], foreign_linux_path)
+        self.assertEqual(source["file_name"], "teste_partida.mp4")
+        self.assertIsNone(source["file_size_bytes"])
+        self.assertIsNone(source["fingerprint_sha256"])
+        self.assertIsNone(source["fingerprint_algorithm"])
+        self.assertEqual(result.descriptor["annotated_video_path"], "annotated.mp4")
+
+    def test_annotated_video_relative_rejects_traversal_and_absolute_paths(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        src_video = self.tmp_path / "clip.mp4"
+        src_video.write_bytes(b"clip")
+
+        for bad_rel in ("../outside.mp4", "/abs/path.mp4", "C:/abs/path.mp4", ""):
+            with (
+                self.subTest(bad_rel=bad_rel),
+                self.assertRaises(InboxPublishError),
+            ):
+                publish_run(
+                    tracking_path=src_tracking,
+                    source_video=src_video,
+                    inbox_dir=self.tmp_path / "inbox",
+                    annotated_video_relative=bad_rel,
+                )
+
+    def test_source_truncated_between_check_and_copy_fails_without_descriptor(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        src_video = self.tmp_path / "clip.mp4"
+        src_video.write_bytes(b"clip")
+        inbox = self.tmp_path / "inbox"
+        real_copy = inbox_publish._atomic_copy_file
+
+        def _swap_then_copy(src: Path, dst: Path) -> str:
+            # Simulate a concurrent rerun truncating the source right before copy.
+            src.write_text('{"match_info":', encoding="utf-8")
+            return real_copy(src, dst)
+
+        with (
+            mock.patch.object(inbox_publish, "_atomic_copy_file", side_effect=_swap_then_copy),
+            self.assertRaises(InboxPublishError),
+        ):
+            publish_run(
+                tracking_path=src_tracking,
+                source_video=src_video,
+                inbox_dir=inbox,
+                run_id="run-toctou",
+            )
+
+        run_dir = inbox / "run-toctou"
+        self.assertFalse((run_dir / DESCRIPTOR_FILENAME).exists())
+        self.assertFalse(is_run_complete(run_dir))
+
+    def test_incomplete_run_is_never_marked_complete_on_descriptor_failure(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        src_video = self.tmp_path / "clip.mp4"
+        src_video.write_bytes(b"clip")
+        inbox = self.tmp_path / "inbox"
+
+        def _boom(_dst: Path, _payload: dict) -> None:
+            raise OSError("simulated disk full during match.json write")
+
+        with (
+            mock.patch.object(inbox_publish, "_atomic_write_json", side_effect=_boom),
+            self.assertRaisesRegex(OSError, "simulated disk full"),
+        ):
+            publish_run(
+                tracking_path=src_tracking,
+                source_video=src_video,
+                inbox_dir=inbox,
+                run_id="run-partial",
+            )
+
+        run_dir = inbox / "run-partial"
+        self.assertFalse((run_dir / DESCRIPTOR_FILENAME).exists())
+        self.assertFalse(is_run_complete(run_dir))
+
+    def test_is_run_complete_verifies_declared_tracking_hash(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        src_video = self.tmp_path / "clip.mp4"
+        src_video.write_bytes(b"clip")
+        result = publish_run(
+            tracking_path=src_tracking,
+            source_video=src_video,
+            inbox_dir=self.tmp_path / "inbox",
+            run_id="run-hash-check",
+        )
+        self.assertTrue(is_run_complete(result.run_dir))
+
+        # Tamper with or truncate the staged tracking.json after publish.
+        result.tracking_path.write_text('{"match_info": {}, "frames": []}', encoding="utf-8")
+        self.assertFalse(is_run_complete(result.run_dir))
+
+    def test_repeated_exports_create_distinct_folders_and_never_overwrite(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        src_video = self.tmp_path / "clip.mp4"
+        src_video.write_bytes(b"clip")
+        inbox = self.tmp_path / "inbox"
+        fixed_time = dt.datetime(2026, 12, 17, 16, 0, 0, tzinfo=dt.timezone.utc)
+
+        first = publish_run(
+            tracking_path=src_tracking,
+            source_video=src_video,
+            inbox_dir=inbox,
+            now_utc=fixed_time,
+        )
+        second = publish_run(
+            tracking_path=src_tracking,
+            source_video=src_video,
+            inbox_dir=inbox,
+            now_utc=fixed_time,
+        )
+
+        self.assertNotEqual(first.run_id, second.run_id)
+        self.assertNotEqual(first.run_dir, second.run_dir)
+        self.assertTrue(is_run_complete(first.run_dir))
+        self.assertTrue(is_run_complete(second.run_dir))
+
+        original_descriptor = first.descriptor_path.read_bytes()
+        with self.assertRaisesRegex(InboxPublishError, "already exists"):
+            publish_run(
+                tracking_path=src_tracking,
+                source_video=src_video,
+                inbox_dir=inbox,
+                run_id=first.run_id,
+            )
+        self.assertEqual(first.descriptor_path.read_bytes(), original_descriptor)
+
+    def test_invalid_home_team_id_rejected(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        for bad_home_team_id in (0, 3, -1, True):
+            with (
+                self.subTest(bad_home_team_id=bad_home_team_id),
+                self.assertRaisesRegex(InboxPublishError, "home_team_id"),
+            ):
+                publish_run(
+                    tracking_path=src_tracking,
+                    source_video=self.tmp_path / "clip.mp4",
+                    inbox_dir=self.tmp_path / "inbox",
+                    home_team_id=bad_home_team_id,  # type: ignore[arg-type]
+                )
+
+    def test_invalid_and_reserved_run_ids_rejected(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        bad_ids = (
+            "",
+            "   ",
+            "..",
+            "../escape",
+            "a/b",
+            "a:b",
+            "trailing.",
+            "CON",
+            "nul",
+            "COM1",
+            "lpt9.run",
+        )
+        for bad_run_id in bad_ids:
+            with (
+                self.subTest(bad_run_id=bad_run_id),
+                self.assertRaisesRegex(InboxPublishError, "run_id"),
+            ):
+                publish_run(
+                    tracking_path=src_tracking,
+                    source_video=self.tmp_path / "clip.mp4",
+                    inbox_dir=self.tmp_path / "inbox",
+                    run_id=bad_run_id,
+                )
+
+    def test_windows_paths_with_spaces_and_accents(self) -> None:
+        video_dir = self.tmp_path / "Vídeos Análise" / "Temporada 2026"
+        video_dir.mkdir(parents=True)
+        src_video = video_dir / "Clipe São Paulo x Atlético.mp4"
+        src_video.write_bytes(b"accented-video")
+        src_tracking = _write_tracking(self.tmp_path / "Saída Análise" / "tracking.json")
+        inbox = self.tmp_path / "Pasta Local — Inbox"
+
+        result = publish_run(
+            tracking_path=src_tracking,
+            source_video=src_video,
+            inbox_dir=inbox,
+            home_team="São Paulo FC",
+            away_team="Atlético-MG",
+            competition="Campeonato Brasileiro — Série A",
+            home_team_id=2,
+        )
+
+        raw_bytes = result.descriptor_path.read_bytes()
+        self.assertFalse(raw_bytes.startswith(b"\xef\xbb\xbf"))
+        descriptor = json.loads(raw_bytes.decode("utf-8"))
+        self.assertEqual(descriptor["source_video"]["file_name"], "Clipe São Paulo x Atlético.mp4")
+        self.assertIn("Vídeos Análise", descriptor["source_video"]["path"])
+        self.assertEqual(descriptor["home_team"], "São Paulo FC")
+        self.assertEqual(descriptor["away_team"], "Atlético-MG")
+        self.assertEqual(descriptor["competition"], "Campeonato Brasileiro — Série A")
+        self.assertEqual(descriptor["home_team_id"], 2)
+
+    def test_publish_run_cli_and_duplicate_exit_code(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "tracking.json")
+        src_video = self.tmp_path / "clip.mp4"
+        src_video.write_bytes(b"clip")
+        inbox = self.tmp_path / "inbox"
+
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = publish_run_cli.main(
+                [
+                    "--tracking",
+                    str(src_tracking),
+                    "--video",
+                    str(src_video),
+                    "--annotated-video-relative",
+                    "annotated.mp4",
+                    "--inbox-dir",
+                    str(inbox),
+                    "--run-id",
+                    "cli-run-1",
+                    "--home-team",
+                    "Casa",
+                    "--away-team",
+                    "Visitante",
+                    "--home-team-id",
+                    "1",
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("inbox publish complete", stdout.getvalue())
+        self.assertTrue(is_run_complete(inbox / "cli-run-1"))
+        descriptor = json.loads((inbox / "cli-run-1" / DESCRIPTOR_FILENAME).read_text("utf-8"))
+        self.assertEqual(descriptor["source_video"]["path"], str(src_video.resolve()))
+        self.assertEqual(descriptor["annotated_video_path"], "annotated.mp4")
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            dup_code = publish_run_cli.main(
+                [
+                    "--tracking",
+                    str(src_tracking),
+                    "--video",
+                    str(src_video),
+                    "--inbox-dir",
+                    str(inbox),
+                    "--run-id",
+                    "cli-run-1",
+                ]
+            )
+        self.assertEqual(dup_code, 2)
+        self.assertIn("ERROR:", stderr.getvalue())
+
+    def test_pipeline_cli_publish_inbox_flag(self) -> None:
+        src_video = self.tmp_path / "match.mp4"
+        src_video.write_bytes(b"video-data")
+        output_tracking = self.tmp_path / "out" / "tracking.json"
+        inbox = self.tmp_path / "inbox"
+
+        def _fake_run_pipeline(video_path: Path, _calibration: Path, output_path: Path, **_kwargs):
+            _write_tracking(output_path)
+            return SimpleNamespace(format=lambda: f"Pipeline done for {video_path.name}")
+
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(pipeline_cli, "run_pipeline", side_effect=_fake_run_pipeline),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = pipeline_cli.main(
+                [
+                    "--video",
+                    str(src_video),
+                    "--calibration",
+                    str(self.tmp_path / "calib.json"),
+                    "--output",
+                    str(output_tracking),
+                    "--publish-inbox",
+                    "--inbox-dir",
+                    str(inbox),
+                    "--run-id",
+                    "pipeline-run-1",
+                    "--home-team",
+                    "Home FC",
+                ]
+            )
+
+        self.assertEqual(code, 0)
+        out = stdout.getvalue()
+        self.assertIn("Pipeline done for match.mp4", out)
+        self.assertIn("inbox publish complete", out)
+        self.assertTrue(is_run_complete(inbox / "pipeline-run-1"))
+        descriptor = json.loads((inbox / "pipeline-run-1" / DESCRIPTOR_FILENAME).read_text("utf-8"))
+        self.assertEqual(descriptor["home_team"], "Home FC")
+
+
+if __name__ == "__main__":
+    unittest.main()
