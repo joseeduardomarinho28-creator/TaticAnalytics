@@ -456,9 +456,7 @@ class InboxPublishTests(unittest.TestCase):
         self.assertIn("Pipeline done for match.mp4", out)
         self.assertIn("inbox publish complete", out)
         self.assertTrue(is_run_complete(inbox / "pipeline-run-1"))
-        descriptor = json.loads(
-            (inbox / "pipeline-run-1" / DESCRIPTOR_FILENAME).read_text("utf-8")
-        )
+        descriptor = json.loads((inbox / "pipeline-run-1" / DESCRIPTOR_FILENAME).read_text("utf-8"))
         self.assertEqual(descriptor["home_team"], "Home FC")
 
 

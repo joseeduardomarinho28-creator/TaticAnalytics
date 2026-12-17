@@ -344,9 +344,7 @@ def publish_run(
     so consumers never observe a half-published or corrupted run as complete.
     """
     if annotated_video is not None and annotated_video_relative is not None:
-        raise InboxPublishError(
-            "Pass either annotated_video or annotated_video_relative, not both"
-        )
+        raise InboxPublishError("Pass either annotated_video or annotated_video_relative, not both")
     src_tracking = Path(tracking_path).expanduser()
     if not src_tracking.is_file():
         raise InboxPublishError(f"Tracking JSON not found: {src_tracking}")
@@ -383,9 +381,7 @@ def publish_run(
             except FileExistsError:
                 continue
         else:
-            raise InboxPublishError(
-                f"Could not allocate a unique run folder in {resolved_inbox}"
-            )
+            raise InboxPublishError(f"Could not allocate a unique run folder in {resolved_inbox}")
 
     dst_tracking = run_dir / TRACKING_FILENAME
     dst_descriptor = run_dir / DESCRIPTOR_FILENAME
