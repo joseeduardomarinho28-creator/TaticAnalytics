@@ -11,3 +11,11 @@ export function segmentTiming(timing?: TrackingTiming) {
 export function switchTime(position: number, offset: number, duration: number) {
   return Math.max(0, Math.min(position + offset, Number.isFinite(duration) ? duration : Infinity))
 }
+
+export function playbackClock(seconds: number) {
+  const whole = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const minutes = Math.floor(whole / 60)
+  const time = `${pad(minutes % 60)}:${pad(whole % 60)}`
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}:${time}` : time
+}

@@ -4,7 +4,7 @@ use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     os::windows::{ffi::OsStringExt, io::AsRawHandle},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     sync::Mutex,
 };
 use tauri::{
@@ -12,7 +12,10 @@ use tauri::{
     AppHandle, Manager,
 };
 use tauri_plugin_dialog::DialogExt;
-use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+use windows_sys::Win32::{
+    Storage::FileSystem::{GetDriveTypeW, GetFinalPathNameByHandleW},
+    System::WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
+};
 
 #[derive(Default)]
 pub struct VideoLock(Mutex<()>);
@@ -72,7 +75,28 @@ fn media_type(path: &Path) -> Option<&'static str> {
     }
 }
 
+fn require_local_drive(path: &Path) -> std::io::Result<()> {
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        if let Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) = prefix.kind() {
+            let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+            if path.is_absolute()
+                && matches!(
+                    unsafe { GetDriveTypeW(root.as_ptr()) },
+                    DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_CDROM | DRIVE_RAMDISK
+                )
+            {
+                return Ok(());
+            }
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "Video must be on a local drive",
+    ))
+}
+
 fn open_video(path: &Path) -> std::io::Result<File> {
+    require_local_drive(path)?;
     if path.canonicalize()? != path || !path.metadata()?.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -133,11 +157,9 @@ pub async fn choose_video(app: AppHandle, id: String, variant: String) -> Result
         let Some(picked) = picked else {
             return Ok(false);
         };
-        let path = picked
-            .into_path()
-            .map_err(|e| e.to_string())?
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        require_local_drive(&path).map_err(|e| e.to_string())?;
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
         if media_type(&path).is_none() || open_video(&path).is_err() {
             return Err("Video file unavailable".into());
         }
@@ -276,6 +298,19 @@ pub fn serve(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_unc_and_verbatim_unc_before_opening() {
+        for path in [
+            r"\\server\share\video.mp4",
+            r"\\?\UNC\server\share\video.mp4",
+        ] {
+            assert_eq!(
+                open_video(Path::new(path)).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+    }
 
     #[test]
     fn bounds_ranges_and_rejects_invalid_requests() {

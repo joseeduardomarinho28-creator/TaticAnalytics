@@ -1,9 +1,11 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
-import { ArrowsIn, ArrowsOut, LinkSimple, UserFocus, VideoCamera, Warning } from '@phosphor-icons/react'
+import { ArrowsIn, ArrowsOut, LinkSimple, Pause, Play, SpeakerHigh, SpeakerSlash,
+  UserFocus, VideoCamera, Warning } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import type { Language } from './copy'
 import type { TrackingTiming } from './library'
-import { segmentTiming, switchTime } from './video-timing'
+import { playbackClock, segmentTiming, switchTime } from './video-timing'
 
 const labels = {
   'pt-BR': {
@@ -15,6 +17,8 @@ const labels = {
     offset: 'Início do trecho neste vídeo (s)', save: 'Salvar início', jump: 'Ir ao início do trecho',
     range: 'Duração do trecho analisado', unknown: 'Duração do trecho indisponível no JSON.',
     fullscreen: 'Tela cheia', exitFullscreen: 'Sair da tela cheia', fullscreenError: 'Não foi possível alternar a tela cheia.',
+    play: 'Reproduzir', pause: 'Pausar', seek: 'Posição do vídeo', volume: 'Volume',
+    mute: 'Silenciar', unmute: 'Ativar som', transport: 'Controles de reprodução', segment: 'Trecho',
   },
   'en': {
     title: 'Match video', optional: 'Optional videos', original: 'Original', annotated: 'Annotated',
@@ -25,6 +29,8 @@ const labels = {
     offset: 'Segment start in this video (s)', save: 'Save start', jump: 'Go to segment start',
     range: 'Analysed segment duration', unknown: 'Segment duration is unavailable in the JSON.',
     fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', fullscreenError: 'Fullscreen could not be toggled.',
+    play: 'Play', pause: 'Pause', seek: 'Playback position', volume: 'Volume',
+    mute: 'Mute', unmute: 'Unmute', transport: 'Playback controls', segment: 'Segment',
   },
 }
 const variants = ['original', 'annotated'] as const
@@ -47,13 +53,17 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
   const [revision, revise] = useState(() => crypto.randomUUID())
   const [offsetDraft, setOffsetDraft] = useState<string>()
   const player = useRef<HTMLVideoElement>(null)
+  const playerShell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
   const position = useRef<number | undefined>(undefined)
-  const sound = useRef({ volume: 1, muted: false })
+  const resume = useRef(false)
+  const [sound, setSound] = useState({ volume: 1, muted: false })
+  const [playback, setPlayback] = useState({ current: 0, duration: 0, playing: false })
   const segment = segmentTiming(timing)
   const offsetFor = (kind: Variant) => info?.[`${kind}Offset`] ?? (kind === 'original' ? segment?.start ?? 0 : 0)
   const offset = offsetFor(variant)
   const linked = info?.[variant]
+  const silent = sound.muted || sound.volume === 0
   const status = problem ? t[problem] : !info ? (failed ? undefined : t.loading) :
     !linked ? t.missing : !linked.available ? t.moved : loading ? t.loading : undefined
 
@@ -86,7 +96,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
     }
     function keepFocus(event: FocusEvent) {
       const button = fullscreenButton.current
-      if (button && event.target instanceof Node && !button.parentElement?.contains(event.target)) button.focus()
+      if (button && event.target instanceof Node && !playerShell.current?.contains(event.target)) button.focus()
     }
     document.addEventListener('keydown', escape)
     document.addEventListener('focusin', keepFocus)
@@ -100,13 +110,39 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
   function remember() {
     if (player.current && player.current.readyState > 0) {
       position.current = player.current.currentTime - offset
+      resume.current = !player.current.paused && !player.current.ended
     }
   }
 
   function resetSource() {
     setProblem(undefined)
     setLoading(true)
+    setPlayback({ current: 0, duration: 0, playing: false })
     revise(crypto.randomUUID())
+  }
+
+  function syncPlayback(video: HTMLVideoElement) {
+    setPlayback({ current: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0,
+      playing: !video.paused && !video.ended })
+  }
+
+  function togglePlayback() {
+    const video = player.current
+    if (!video) return
+    if (video.paused) void video.play().catch(() => syncPlayback(video))
+    else video.pause()
+  }
+
+  function setVolume(volume: number) {
+    if (!player.current) return
+    player.current.volume = volume
+    player.current.muted = false
+  }
+
+  function seekTo(seconds: number) {
+    if (!player.current) return
+    player.current.currentTime = switchTime(seconds, 0, playback.duration)
+    syncPlayback(player.current)
   }
 
   async function change(command: string, args: object, reload: boolean) {
@@ -158,41 +194,84 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
     </div>
     {failed && <p role="alert">{t.error}</p>}
     {importing ? variants.map(association) : <>
-      <div className={fullscreen ? 'video-surface video-fullscreen' : 'video-surface'}>
-        {linked?.available && !problem && <video key={revision} ref={player} controls preload="metadata" playsInline
-          controlsList="nodownload nofullscreen"
-          lang={language} aria-label={`${t.title} · ${t[variant]}`}
-          src={`${convertFileSrc(`${id}/${variant}`, 'match-video').replace('%2F', '/')}?v=${revision}`}
-          onLoadedMetadata={event => {
-            const node = event.currentTarget
-            node.currentTime = switchTime(position.current ?? 0, offset, node.duration)
-            Object.assign(node, sound.current)
-          }}
-          onVolumeChange={event => {
-            sound.current = { volume: event.currentTarget.volume, muted: event.currentTarget.muted }
-          }}
-          onCanPlay={() => setLoading(false)}
-          onWaiting={() => setLoading(true)}
-          onError={() => {
-            const sourceRevision = revision
-            void invoke<Info>('video_info', { id }).then(value => {
-              if (player.current?.dataset.revision === sourceRevision) {
-                setProblem(value[variant]?.available ? 'codec' : 'moved')
+      <div className={fullscreen ? 'video-player video-fullscreen' : 'video-player'} ref={playerShell}
+        role={fullscreen ? 'dialog' : undefined} aria-modal={fullscreen || undefined}
+        aria-label={fullscreen ? t.title : undefined}>
+        <div className="video-surface">
+          {linked?.available && !problem && <video key={revision} ref={player} preload="metadata" playsInline
+            disablePictureInPicture lang={language} aria-label={`${t.title} · ${t[variant]}`}
+            src={`${convertFileSrc(`${id}/${variant}`, 'match-video').replace('%2F', '/')}?v=${revision}`}
+            onLoadedMetadata={event => {
+              const node = event.currentTarget
+              node.currentTime = switchTime(position.current ?? 0, offset, node.duration)
+              Object.assign(node, sound)
+              syncPlayback(node)
+              if (resume.current) void node.play().catch(() => syncPlayback(node))
+            }}
+            onVolumeChange={event => setSound({ volume: event.currentTarget.volume, muted: event.currentTarget.muted })}
+            onTimeUpdate={event => syncPlayback(event.currentTarget)}
+            onDurationChange={event => syncPlayback(event.currentTarget)}
+            onPlay={event => syncPlayback(event.currentTarget)}
+            onPause={event => syncPlayback(event.currentTarget)}
+            onEnded={event => syncPlayback(event.currentTarget)}
+            onCanPlay={() => setLoading(false)}
+            onWaiting={() => setLoading(true)}
+            onError={() => {
+              const sourceRevision = revision
+              void invoke<Info>('video_info', { id }).then(value => {
+                if (player.current?.dataset.revision === sourceRevision) {
+                  setProblem(value[variant]?.available ? 'codec' : 'moved')
+                }
+              }).catch(() => {
+                if (player.current?.dataset.revision === sourceRevision) setProblem('codec')
+              })
+            }} data-revision={revision} />}
+          {status && <p className="video-status" role="status">
+            {status !== t.loading && <Warning aria-hidden />}{status}
+          </p>}
+          {fullscreenFailed && <p className="video-status" role="alert">{t.fullscreenError}</p>}
+        </div>
+        {(fullscreen || linked?.available && !problem) && <div className="video-transport" role="group" aria-label={t.transport}>
+          <input className="video-seek" type="range" min="0" max={playback.duration || 1} step="0.01"
+            style={{ '--played': `${playback.duration ? Math.min(100, playback.current / playback.duration * 100) : 0}%` } as CSSProperties}
+            disabled={!playback.duration || Boolean(problem)}
+            value={Math.min(playback.current, playback.duration)} aria-label={t.seek}
+            aria-valuetext={`${playbackClock(playback.current)} / ${playbackClock(playback.duration)}`}
+            onChange={event => seekTo(event.currentTarget.valueAsNumber)}
+            onKeyDown={event => {
+              const backward = event.key === 'ArrowLeft' || event.key === 'ArrowDown'
+              if (backward || event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+                event.preventDefault()
+                seekTo(playback.current + (backward ? -5 : 5))
               }
-            }).catch(() => {
-              if (player.current?.dataset.revision === sourceRevision) setProblem('codec')
-            })
-          }} data-revision={revision} />}
-        {status && <p className="video-status" role="status">
-          {status !== t.loading && <Warning aria-hidden />}{status}
-        </p>}
-        {fullscreenFailed && <p className="video-status" role="alert">{t.fullscreenError}</p>}
-        {(fullscreen || linked?.available && !problem) &&
-          <button className="video-fullscreen-button" type="button" ref={fullscreenButton}
-            aria-pressed={fullscreen} onClick={() => void toggleFullscreen(!fullscreen)}>
-            {fullscreen ? <ArrowsIn aria-hidden /> : <ArrowsOut aria-hidden />}
-            {fullscreen ? t.exitFullscreen : t.fullscreen}
-          </button>}
+            }} />
+          <div className="video-transport-row">
+            <button type="button" aria-label={playback.playing ? t.pause : t.play}
+              disabled={!playback.duration || Boolean(problem)} onClick={togglePlayback}>
+              {playback.playing ? <Pause aria-hidden /> : <Play aria-hidden />}
+            </button>
+            <span className="video-clock">{playbackClock(playback.current)} / {playbackClock(playback.duration)}</span>
+            {segment && <span className="video-segment">{t.segment} {playbackClock(offset)}–{playbackClock(offset + segment.duration)}</span>}
+            <div className="video-audio">
+              <button type="button" aria-label={silent ? t.unmute : t.mute} disabled={Boolean(problem)}
+                onClick={() => {
+                  if (!player.current) return
+                  if (!sound.volume) setVolume(0.5)
+                  else player.current.muted = !player.current.muted
+                }}>
+                {silent ? <SpeakerSlash aria-hidden /> : <SpeakerHigh aria-hidden />}
+              </button>
+              <input className="video-volume" type="range" min="0" max="100" step="1"
+                value={sound.muted ? 0 : Math.round(sound.volume * 100)} aria-label={t.volume} disabled={Boolean(problem)}
+                onChange={event => setVolume(event.currentTarget.valueAsNumber / 100)} />
+            </div>
+            <button type="button" ref={fullscreenButton} aria-label={fullscreen ? t.exitFullscreen : t.fullscreen}
+              title={fullscreen ? t.exitFullscreen : t.fullscreen}
+              onClick={() => void toggleFullscreen(!fullscreen)}>
+              {fullscreen ? <ArrowsIn aria-hidden /> : <ArrowsOut aria-hidden />}
+            </button>
+          </div>
+        </div>}
       </div>
       {association(variant)}
       <div className="video-alignment">

@@ -38,6 +38,12 @@ p { margin: 4px 0 0; color: var(--muted); }
 }
 .video-heading { justify-content: space-between; margin-bottom: var(--space); }
 .video-heading button[aria-pressed="true"] { border-color: var(--focus); }
+.video-player {
+  display: flex;
+  flex-direction: column;
+  background: var(--toolbar);
+  border-radius: var(--radius);
+}
 .video-surface {
   position: relative;
   display: grid;
@@ -55,15 +61,55 @@ p { margin: 4px 0 0; color: var(--muted); }
   inset: 0;
   z-index: 10;
   max-height: none;
-  aspect-ratio: auto;
   border-radius: 0;
 }
-.video-fullscreen-button {
-  position: absolute;
-  z-index: 2;
-  top: var(--space);
-  right: var(--space);
+.video-fullscreen .video-surface {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+  aspect-ratio: auto;
 }
+.video-transport {
+  display: grid;
+  gap: 2px;
+  padding: 0 var(--space) var(--space);
+}
+.video-transport-row, .video-audio {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+}
+.video-transport-row button { justify-content: center; width: 36px; padding: 0; }
+.video-audio { margin-inline-start: auto; }
+.video-clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.video-segment { margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.video-segment + .video-audio { margin-inline-start: 0; }
+@media (max-width: 600px) {
+  .video-transport-row { flex-wrap: wrap; }
+  .video-segment { flex-basis: 100%; order: 1; margin-inline-start: 0; }
+  .video-segment + .video-audio { margin-inline-start: auto; }
+}
+.video-seek, .video-volume { accent-color: var(--accent); cursor: pointer; margin: 0; }
+.video-seek {
+  appearance: none;
+  height: 20px;
+  width: 100%;
+  background: transparent;
+}
+.video-seek::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: var(--radius);
+  background: linear-gradient(to right, var(--accent) var(--played), var(--line) var(--played));
+}
+.video-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.video-volume { width: clamp(48px, 14vw, 90px); }
 .video-status {
   display: flex;
   align-items: center;
@@ -81,7 +127,7 @@ p { margin: 4px 0 0; color: var(--muted); }
 .video-alignment input { width: 7rem; }
 .video-alignment span { color: var(--muted); }
 svg { flex-shrink: 0; vertical-align: middle; }
-button, select, .metadata-fields input {
+button, select, .metadata-fields input, .video-alignment input {
   font: inherit;
   color: inherit;
   background: var(--button);

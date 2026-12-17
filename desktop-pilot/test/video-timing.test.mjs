@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { segmentTiming, switchTime } from '../src/video-timing.ts'
+import { playbackClock, segmentTiming, switchTime } from '../src/video-timing.ts'
+
+test('formats playback time for short and full-match clips', () => {
+  assert.equal(playbackClock(0), '00:00')
+  assert.equal(playbackClock(37.9), '00:37')
+  assert.equal(playbackClock(5403), '1:30:03')
+  assert.equal(playbackClock(NaN), '00:00')
+})
 
 test('uses one-based frame IDs and includes gaps and the final frame', () => {
   assert.deepEqual(segmentTiming({ fps: 25, firstFrame: 51, lastFrame: 100 }), { start: 2, duration: 2 })
