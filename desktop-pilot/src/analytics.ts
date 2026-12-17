@@ -54,14 +54,16 @@ export function possessionRows(payload: unknown, teams = false) {
     .map(row => ({ ...row, share: row.seconds / total }))
 }
 
-export function possessionDuration(seconds: number, language: string, precise: boolean) {
-  const whole = precise ? Math.floor(seconds) : Math.round(seconds)
-  const fraction = precise ? Math.round((seconds - whole) * 1000) : 0
-  const rounded = whole + (fraction === 1000 ? 1 : 0)
+export function possessionDuration(seconds: number, language: string) {
   const decimal = language === 'pt-BR' ? ',' : '.'
-  if (seconds > 0 && !rounded && !fraction) return precise ? `< 00:00${decimal}001` : '<00:01'
-  const time = `${String(Math.floor(rounded / 60)).padStart(2, '0')}:${String(rounded % 60).padStart(2, '0')}`
-  return fraction % 1000 ? `${time}${decimal}${String(fraction).padStart(3, '0')}` : time
+  if (seconds > 0 && seconds < 0.1) return `<00:00${decimal}1`
+  const tenths = Math.round(seconds * 10)
+  const whole = Math.floor(tenths / 10)
+  const hours = Math.floor(whole / 3600)
+  const clock = [Math.floor(whole / 60) % 60, whole % 60]
+  if (hours) clock.unshift(hours)
+  const time = clock.map(part => String(part).padStart(2, '0')).join(':')
+  return `${time}${decimal}${tenths % 10}`
 }
 
 export async function loadTeamPossession() {

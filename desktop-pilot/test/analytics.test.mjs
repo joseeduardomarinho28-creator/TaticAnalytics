@@ -61,13 +61,21 @@ test('possession uses attributed seconds, ignores other teams for comparison and
   }
 })
 
-test('possession times follow the JavaFX team and player display precision', () => {
-  assert.equal(possessionDuration(62.125, 'pt-BR', true), '01:02,125')
-  assert.equal(possessionDuration(62.125, 'en', true), '01:02.125')
-  assert.equal(possessionDuration(59.9999, 'en', true), '01:00')
-  assert.equal(possessionDuration(0.0001, 'en', true), '< 00:00.001')
-  assert.equal(possessionDuration(0.49, 'en', false), '<00:01')
-  assert.equal(possessionDuration(0.5, 'en', false), '00:01')
+test('possession durations share one localized format with a tenth-second bound', () => {
+  assert.equal(possessionDuration(0.467, 'pt-BR'), '00:00,5')
+  assert.equal(possessionDuration(0.467, 'en'), '00:00.5')
+  assert.equal(possessionDuration(0, 'en'), '00:00.0')
+  assert.equal(possessionDuration(0.0001, 'en'), '<00:00.1')
+  assert.equal(possessionDuration(0.099, 'pt-BR'), '<00:00,1')
+  assert.equal(possessionDuration(0.1, 'pt-BR'), '00:00,1')
+  assert.equal(possessionDuration(59.96, 'en'), '01:00.0')
+  assert.equal(possessionDuration(3599.94, 'en'), '59:59.9')
+  assert.equal(possessionDuration(3599.96, 'en'), '01:00:00.0')
+  assert.equal(possessionDuration(3662.125, 'pt-BR'), '01:01:02,1')
+
+  const rows = possessionRows({ 1: 0.46, 2: 0.54 }, true)
+  assert.deepEqual(rows.map(row => possessionDuration(row.seconds, 'en')), ['00:00.5', '00:00.5'])
+  assert.deepEqual(rows.map(row => row.share), [0.46, 0.54])
 })
 
 test('browser uses the two Spring possession routes and rejects malformed data', async t => {

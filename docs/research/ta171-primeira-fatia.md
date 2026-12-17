@@ -6,7 +6,7 @@ A [validação local e as capturas](../../desktop-pilot/evidence/ta171.md) usam 
 
 ## Segunda fatia
 
-A análise da partida de exemplo abre com posse por time e por jogador. Os percentuais usam a posse atribuída pelo Spring e os tempos seguem a precisão de exibição do JavaFX. A tela oferece acesso ao ranking e aos perfis dos jogadores. Consulte as [capturas da análise](../../desktop-pilot/evidence/ta171.md).
+A análise da partida de exemplo abre com posse por time e por jogador. Os percentuais usam a posse atribuída pelo Spring sem arredondamento prévio e os dois painéis exibem os tempos com uma casa decimal. A tela oferece acesso ao ranking e aos perfis dos jogadores. Consulte as [capturas da análise](../../desktop-pilot/evidence/ta171.md).
 
 ## O que falta na TA-171
 

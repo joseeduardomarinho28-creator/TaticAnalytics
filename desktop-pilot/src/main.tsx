@@ -198,7 +198,7 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
               <dt><i aria-hidden="true" />{t.team} {id}</dt>
               <dd>{row ? share(row.seconds, (id === 1 ? firstTenths : 1000 - firstTenths) / 10, true) : t.unavailable}</dd>
               {row && <dd className="possession-duration" aria-label={t.possessionTime}>
-                {possessionDuration(row.seconds, language, true)}
+                {possessionDuration(row.seconds, language)}
               </dd>}
             </div>
           })}
@@ -219,7 +219,7 @@ function PossessionPanel({ teams, players, open, playerStatus, retryPlayers }: {
                 <User />{t.player} {row.id}
               </Button> : `${t.player} ${row.id}`}</th>
             <td>{player ? teamName(player, t) : t.unavailable}</td>
-            <td>{possessionDuration(row.seconds, language, false)}</td>
+            <td>{possessionDuration(row.seconds, language)}</td>
             <td>{share(row.seconds, row.share * 100)}</td>
           </tr>
         })}
