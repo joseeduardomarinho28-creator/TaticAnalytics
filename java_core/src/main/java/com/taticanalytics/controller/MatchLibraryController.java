@@ -61,11 +61,10 @@ public class MatchLibraryController {
 
     @PostMapping("/{id}/open")
     @ResponseStatus(HttpStatus.CREATED)
-    public Map<String, String> open(@PathVariable("id") String id) throws IOException {
+    public MatchStore.Registration open(@PathVariable("id") String id) throws IOException {
         try {
-            String matchId = library.readTracking(id, matches::register)
+            return library.readTracking(id, matches::registerWithTiming)
                     .orElseThrow(MatchLibraryController::notFound);
-            return Map.of("matchId", matchId);
         } catch (InvalidTrackingDataException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Stored tracking JSON is invalid", ex);
         }

@@ -7,7 +7,8 @@ export type Metadata = {
 }
 export type Entry = { id: string; metadata: Metadata; savedAt?: string | null }
 export type SaveResult = { entry: Entry; created: boolean }
-export type ActiveMatch = { entry: Entry; session: MatchSession; registration: string }
+export type TrackingTiming = { fps: number | null; firstFrame: number | null; lastFrame: number | null }
+export type ActiveMatch = { entry: Entry; session: MatchSession; registration: string; timing: TrackingTiming }
 export type MatchSelection = ActiveMatch | 'sample' | undefined
 
 export function forgetDeletedMatch(selection: MatchSelection, id: string): MatchSelection {
@@ -43,9 +44,9 @@ export async function deleteEntry(id: string) {
   await request(item(id), { method: 'DELETE' })
 }
 export async function openEntry(id: string, signal = AbortSignal.timeout(300000)) {
-  const { matchId } = await (await request(item(id) + '/open', { method: 'POST' }, signal)).json()
+  const { matchId, fps, firstFrame, lastFrame } = await (await request(item(id) + '/open', { method: 'POST' }, signal)).json()
   if (typeof matchId !== 'string' || !matchId.trim()) throw new Error('Missing matchId')
-  return matchId
+  return { matchId: matchId as string, timing: { fps, firstFrame, lastFrame } as TrackingTiming }
 }
 
 // Share one reopen among analytics requests that saw the same evicted registration.

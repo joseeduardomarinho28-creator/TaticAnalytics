@@ -40,8 +40,15 @@ public class MatchStore {
     }
 
     public synchronized String register(InputStream input) throws IOException {
+        return registerWithTiming(input).matchId();
+    }
+
+    public record Registration(String matchId, Double fps, Integer firstFrame, Integer lastFrame) {}
+
+    public synchronized Registration registerWithTiming(InputStream input) throws IOException {
         // Only one upload is parsed at a time. Readers can continue using matches already loaded.
-        List<FrameData> frames = prepareForPublication(parser.parseUpload(input));
+        double[] fps = {0};
+        List<FrameData> frames = prepareForPublication(parser.parseUpload(input, rate -> fps[0] = rate));
         String matchId = UUID.randomUUID().toString();
         synchronized (uploads) {
             if (uploads.size() == MAX_UPLOADS) {
@@ -49,7 +56,11 @@ public class MatchStore {
             }
             uploads.put(matchId, frames);
         }
-        return matchId;
+        if (frames.isEmpty() || !Double.isFinite(fps[0]) || fps[0] <= 0) {
+            return new Registration(matchId, null, null, null);
+        }
+        return new Registration(matchId, fps[0], frames.get(0).getFrameId(),
+                frames.get(frames.size() - 1).getFrameId());
     }
 
     // Every list returned by this store is frozen and may be read by several threads at once. The parser
