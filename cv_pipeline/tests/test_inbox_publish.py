@@ -154,27 +154,25 @@ class InboxPublishTests(unittest.TestCase):
         _, altered_digest = compute_video_fingerprint(video)
         self.assertNotEqual(altered_digest, digest)
 
-    def test_publish_run_portable_omits_foreign_source_path(self) -> None:
+    def test_foreign_linux_source_path_preserved_verbatim_on_windows(self) -> None:
         src_tracking = _write_tracking(self.tmp_path / "tracking.json")
-        src_video = self.tmp_path / "teste_partida.mp4"
-        src_video.write_bytes(b"kaggle-video-bytes")
+        foreign_linux_path = "/kaggle/input/tatic-video/teste_partida.mp4"
 
         result = publish_run(
             tracking_path=src_tracking,
-            source_video=src_video,
+            source_video=foreign_linux_path,
             inbox_dir=self.tmp_path / "inbox",
-            portable=True,
             annotated_video_relative="annotated.mp4",
         )
 
+        self.assertTrue(is_run_complete(result.run_dir))
         source = result.descriptor["source_video"]
-        self.assertIsNone(source["path"])
+        # Foreign Linux path is preserved as a string (never null, never mangled with drive letter).
+        self.assertEqual(source["path"], foreign_linux_path)
         self.assertEqual(source["file_name"], "teste_partida.mp4")
-        self.assertEqual(source["file_size_bytes"], len(b"kaggle-video-bytes"))
-        self.assertEqual(
-            source["fingerprint_sha256"],
-            hashlib.sha256(b"kaggle-video-bytes").hexdigest(),
-        )
+        self.assertIsNone(source["file_size_bytes"])
+        self.assertIsNone(source["fingerprint_sha256"])
+        self.assertIsNone(source["fingerprint_algorithm"])
         self.assertEqual(result.descriptor["annotated_video_path"], "annotated.mp4")
 
     def test_annotated_video_relative_rejects_traversal_and_absolute_paths(self) -> None:
@@ -379,7 +377,6 @@ class InboxPublishTests(unittest.TestCase):
                     str(src_tracking),
                     "--video",
                     str(src_video),
-                    "--portable",
                     "--annotated-video-relative",
                     "annotated.mp4",
                     "--inbox-dir",
@@ -398,7 +395,7 @@ class InboxPublishTests(unittest.TestCase):
         self.assertIn("inbox publish complete", stdout.getvalue())
         self.assertTrue(is_run_complete(inbox / "cli-run-1"))
         descriptor = json.loads((inbox / "cli-run-1" / DESCRIPTOR_FILENAME).read_text("utf-8"))
-        self.assertIsNone(descriptor["source_video"]["path"])
+        self.assertEqual(descriptor["source_video"]["path"], str(src_video.resolve()))
         self.assertEqual(descriptor["annotated_video_path"], "annotated.mp4")
 
         stderr = io.StringIO()

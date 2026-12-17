@@ -34,7 +34,7 @@ Each completed run folder contains:
 | `tracking_file` | String | Yes | Relative filename of the tracking document inside the run folder (`"tracking.json"`). |
 | `tracking_sha256` | String | Yes | Lowercase 64-character hex SHA-256 of `tracking.json`. Used to avoid importing identical tracking content twice. |
 | `source_video` | Object | Yes | Reference and fast identity fingerprint of the original source video (never copied). |
-| `source_video.path` | String or `null` | Yes | Local path to the source video (relative POSIX path if inside the run folder, resolved local path on the same machine, or `null` for portable/Kaggle runs). |
+| `source_video.path` | String | Yes | Original video path as recorded by the producer (relative POSIX path if inside the run folder, or the producer's absolute path — including foreign paths such as `/kaggle/input/...`). Never `null`. |
 | `source_video.file_name` | String | Yes | Basename of the source video file. |
 | `source_video.file_size_bytes` | Integer or `null` | Yes | Exact byte size of the source video when accessible at publish time; `null` otherwise. |
 | `source_video.fingerprint_sha256` | String or `null` | Yes | Fast sampled candidate fingerprint of the source video (`null` when the file is not accessible at publish time). |
@@ -55,7 +55,7 @@ To suggest when a run is a reprocessing of an already-known source video without
 
 **Candidate match, not proof of identity:** a matching `(file_size_bytes, fingerprint_sha256)` pair — and even more so a `path` or `file_name` fallback — is only a **candidate match**, because bytes in the middle of a large file are not hashed. Consumers must never silently suppress an import or merge/replace runs based on a sampled fingerprint or basename alone; they must require full verification or explicit user confirmation before replacing an existing match. (Duplicate `tracking.json` suppression uses the full `tracking_sha256`.)
 
-**Foreign absolute paths and relinking:** runs produced on another machine or OS (for example, Linux `/kaggle/input/...` paths opened on Windows) should be published with `--portable` so `source_video.path` is `null` while `file_name`, `file_size_bytes`, and `fingerprint_sha256` are preserved. If a consumer encounters a `null` path or a foreign/missing absolute path, it must treat the video as unlinked and offer manual relinking rather than failing the import. Run-relative media paths are declared explicitly via `--annotated-video-relative` and resolved relative to the run folder.
+**Foreign absolute paths and relinking:** the producer always preserves the original video path as a string in `source_video.path`, even when it comes from another machine or OS (for example, a Linux `/kaggle/input/.../teste_partida.mp4` path opened on Windows). Consumers must treat unavailable or foreign paths as **unlinked** and offer manual relinking (never treat a foreign or missing path as an import error, and never attempt to open a foreign path blindly). Run-relative media paths are declared explicitly via `--annotated-video-relative` and resolved relative to the run folder.
 
 ## Example `match.json`
 

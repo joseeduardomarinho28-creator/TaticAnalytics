@@ -9,10 +9,12 @@ Each published run lives in its own subfolder under the inbox directory
   its presence (with a matching ``tracking_sha256``) is the completion signal
   for consumers.
 
-Videos are never copied. External local videos are referenced by their resolved
-local path alongside a fast head+tail candidate fingerprint. Portable/Kaggle
-bundles can omit host-specific source paths (``portable=True``) and declare
-explicit run-relative annotated video paths (``annotated_video_relative``).
+Videos are never copied. External local videos are referenced by their local
+path alongside a fast head+tail candidate fingerprint (foreign paths such as
+Kaggle ``/kaggle/input/...`` are preserved verbatim as strings so consumers
+can treat unavailable paths as unlinked and offer relinking). Explicit
+run-relative annotated video paths can be declared with
+``annotated_video_relative``.
 """
 
 from __future__ import annotations
@@ -56,7 +58,7 @@ class InboxPublishError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class SourceVideoDescriptor:
-    path: str | None
+    path: str
     file_name: str
     file_size_bytes: int | None
     fingerprint_sha256: str | None
@@ -233,27 +235,31 @@ def _validate_home_team_id(home_team_id: int | None) -> int | None:
 
 
 def _format_local_video_reference(video_path: str | Path, run_dir: Path) -> str:
-    """Resolve a local video path; return run-relative POSIX if inside ``run_dir``."""
-    candidate = Path(video_path).expanduser().resolve()
-    resolved_run_dir = run_dir.resolve()
-    try:
-        return candidate.relative_to(resolved_run_dir).as_posix()
-    except ValueError:
-        return str(candidate)
+    """Return run-relative POSIX if inside ``run_dir``, else preserve foreign or resolved path."""
+    raw = str(video_path).strip()
+    candidate = Path(video_path).expanduser()
+    if candidate.exists():
+        resolved = candidate.resolve()
+        resolved_run_dir = run_dir.resolve()
+        try:
+            return resolved.relative_to(resolved_run_dir).as_posix()
+        except ValueError:
+            return str(resolved)
+    # Preserve foreign POSIX absolute paths (e.g. /kaggle/input/... on Windows) verbatim.
+    if raw.startswith("/"):
+        return raw
+    if candidate.is_absolute():
+        return raw
+    return str(candidate.resolve())
 
 
-def _describe_source_video(
-    source_video: str | Path,
-    run_dir: Path,
-    *,
-    portable: bool = False,
-) -> SourceVideoDescriptor:
+def _describe_source_video(source_video: str | Path, run_dir: Path) -> SourceVideoDescriptor:
     raw = str(source_video).strip()
     if not raw:
         raise InboxPublishError("source_video must be a non-empty path")
     candidate = Path(source_video).expanduser()
-    reference: str | None = None if portable else _format_local_video_reference(candidate, run_dir)
-    file_name = candidate.name or raw
+    reference = _format_local_video_reference(raw, run_dir)
+    file_name = PurePosixPath(raw).name if raw.startswith("/") else (candidate.name or raw)
     if candidate.is_file():
         file_size, fingerprint = compute_video_fingerprint(candidate)
         return SourceVideoDescriptor(
@@ -330,7 +336,6 @@ def publish_run(
     run_id: str | None = None,
     annotated_video: str | Path | None = None,
     annotated_video_relative: str | Path | None = None,
-    portable: bool = False,
     home_team: str | None = None,
     away_team: str | None = None,
     competition: str | None = None,
@@ -391,7 +396,7 @@ def publish_run(
         # Validate the copied bytes (not the source) to eliminate TOCTOU races.
         _verify_tracking_json_readable(dst_tracking)
 
-        source_descriptor = _describe_source_video(source_video, run_dir, portable=portable)
+        source_descriptor = _describe_source_video(source_video, run_dir)
         annotated_ref: str | None = annotated_rel_normalized
         if annotated_ref is None and annotated_video is not None and str(annotated_video).strip():
             annotated_ref = _format_local_video_reference(annotated_video, run_dir)

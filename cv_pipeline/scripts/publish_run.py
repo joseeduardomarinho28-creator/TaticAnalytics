@@ -61,14 +61,6 @@ def build_parser() -> argparse.ArgumentParser:
             "the run folder (e.g. annotated.mp4 for Kaggle bundles)"
         ),
     )
-    parser.add_argument(
-        "--portable",
-        action="store_true",
-        help=(
-            "Omit the host-specific absolute source_video.path (writes null while keeping "
-            "file_name, file_size_bytes, and fingerprint_sha256 for relinking)"
-        ),
-    )
     parser.add_argument("--home-team", default=None, help="Optional home team name")
     parser.add_argument("--away-team", default=None, help="Optional away team name")
     parser.add_argument("--competition", default=None, help="Optional competition name")
@@ -93,7 +85,6 @@ def main(argv: list[str] | None = None) -> int:
             run_id=args.run_id,
             annotated_video=args.annotated_video,
             annotated_video_relative=args.annotated_video_relative,
-            portable=args.portable,
             home_team=args.home_team,
             away_team=args.away_team,
             competition=args.competition,

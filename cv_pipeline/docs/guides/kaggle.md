@@ -318,7 +318,7 @@ Check if the distances traveled are plausible for the 41.6 s of the clip, whethe
 
 ## 5. Publish a Kaggle run for the local inbox (TA-181)
 
-To prepare a Kaggle output folder that can be downloaded and dropped directly into your local `~/.taticanalytics/inbox/` directory, run `scripts/publish_run.py` with `--portable` in a final notebook cell (or pass `--publish-inbox --portable --inbox-dir /kaggle/working/inbox` to `scripts/run_pipeline.py`). `--portable` computes the source video size and candidate fingerprint from `/kaggle/input/...` without writing a foreign Linux absolute path into `match.json`.
+To prepare a Kaggle output folder that can be downloaded and dropped directly into your local `~/.taticanalytics/inbox/` directory, run `scripts/publish_run.py` in a final notebook cell (or pass `--publish-inbox --inbox-dir /kaggle/working/inbox` to `scripts/run_pipeline.py`). `match.json` preserves the producer's `/kaggle/input/...` path as a string reference alongside `file_name`, `file_size_bytes`, and `fingerprint_sha256`; on your local machine, the desktop app treats unavailable or foreign paths as unlinked and offers relinking (never failing the import and never opening the foreign path blindly).
 
 ```python
 inbox_dir = WORK / "inbox"
@@ -331,7 +331,6 @@ for name in runs:
         str(output_dir / "tracking.json"),
         "--video",
         str(video),
-        "--portable",
         "--inbox-dir",
         str(inbox_dir),
         "--run-id",
@@ -342,4 +341,4 @@ for name in runs:
     subprocess.run(cmd, cwd=pipeline_dir, check=True)
 ```
 
-Download the generated `<run_id>` folder (containing `tracking.json` and `match.json`, plus `annotated.mp4` if referenced with `--annotated-video-relative`) from Kaggle **Output** and copy it into `~/.taticanalytics/inbox/` (on Windows: `%USERPROFILE%\.taticanalytics\inbox\`). Consumers verify `tracking.json` against `tracking_sha256` before recognising the downloaded run as complete, and prompt to relink the local source video. See [Local inbox format v1](../../../docs/reference/inbox-format-v1.md) for the descriptor schema.
+Download the generated `<run_id>` folder (containing `tracking.json` and `match.json`, plus `annotated.mp4` if referenced with `--annotated-video-relative`) from Kaggle **Output** and copy it into `~/.taticanalytics/inbox/` (on Windows: `%USERPROFILE%\.taticanalytics\inbox\`). Consumers verify `tracking.json` against `tracking_sha256` before recognising the downloaded run as complete, and treat the foreign `/kaggle/input/...` path as unlinked with a relink option. See [Local inbox format v1](../../../docs/reference/inbox-format-v1.md) for the descriptor schema.

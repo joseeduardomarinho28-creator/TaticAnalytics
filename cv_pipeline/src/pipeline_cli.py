@@ -153,11 +153,6 @@ def add_pipeline_arguments(
             "(e.g. annotated.mp4)"
         ),
     )
-    parser.add_argument(
-        "--portable",
-        action="store_true",
-        help="Omit host-specific source_video.path when publishing (for Kaggle/remote runs)",
-    )
     parser.add_argument("--home-team", default=None, help="Optional home team name for match.json")
     parser.add_argument("--away-team", default=None, help="Optional away team name for match.json")
     parser.add_argument(
@@ -268,7 +263,6 @@ def run_from_args(
                 run_id=args.run_id,
                 annotated_video=args.annotated_video,
                 annotated_video_relative=args.annotated_video_relative,
-                portable=args.portable,
                 home_team=args.home_team,
                 away_team=args.away_team,
                 competition=args.competition,
