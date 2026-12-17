@@ -418,13 +418,24 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
   border-bottom: 1px solid var(--line);
 }
 .inbox-run > button { justify-self: end; }
-.inbox-run > button { justify-self: end; }
 .inbox-run p { margin: 0; }
 .inbox-run small, .inbox-video small { display: block; margin-top: 4px; color: var(--muted); }
 .inbox-status svg { flex-shrink: 0; }
 .inbox-unavailable { padding-top: 20px; }
-.inbox-choice { display: grid; gap: 8px; margin-block: 16px; }
-.inbox-choice select { width: 100%; }
+.inbox-choice { display: grid; gap: 8px; min-inline-size: 0; margin: 16px 0; padding: 0; border: 0; }
+.inbox-choice legend { padding: 0; margin-bottom: 8px; }
+.inbox-choice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.inbox-choice label:has(:checked) { border-color: var(--focus); }
+.inbox-choice input { flex: none; accent-color: var(--accent); }
+.inbox-choice small { display: block; color: var(--muted); }
+.inbox-replace-label { display: block; margin-top: 4px; }
 .inbox-video { margin-top: 12px; }
 .inbox-video > button { margin-left: 8px; }
 @media (max-width: 720px) {

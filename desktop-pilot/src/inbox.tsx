@@ -2,9 +2,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { ArrowClockwise, CheckCircle, Clock, FileText, FolderSimple, Plugs, Warning } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { cleanMetadata, listEntries, matchTitle, validMetadata } from './library'
+import { cleanMetadata, dateAdded, listEntries, matchTitle, validMetadata } from './library'
 import type { Entry, Metadata, SourceVideo } from './library'
 import type { Language } from './copy'
+import { libraryCopy } from './library-copy'
 
 export const inboxCopy = {
   'pt-BR': {
@@ -18,7 +19,7 @@ export const inboxCopy = {
     review: 'Revisar importação', cancel: 'Cancelar', submit: 'Importar partida', done: 'Partida salva na biblioteca.',
     failed: 'Não foi possível concluir a operação. Atualize a pasta e tente novamente.',
     candidate: 'Esta exportação pode ser um reprocessamento. Compare com as partidas abaixo.',
-    keep: 'Manter as duas', replace: 'Substituir, mantendo os nomes', choose: 'Escolha o que fazer',
+    keep: 'Manter as duas', replace: 'Substituir, mantendo os nomes',
     original: 'Vídeo original', annotated: 'Vídeo anotado', unlinked: 'Sem vínculo', link: 'Vincular',
     locate: 'Localizar', locateLater: 'Após salvar, use Localizar para escolher o arquivo.',
     linkFailed: 'Um vídeo não pôde ser vinculado. Use Localizar para escolher o arquivo.',
@@ -35,7 +36,7 @@ export const inboxCopy = {
     review: 'Review import', cancel: 'Cancel', submit: 'Import match', done: 'Match saved to the library.',
     failed: 'The operation could not be completed. Refresh the folder and try again.',
     candidate: 'This export may be a reprocessing. Compare it with the matches below.',
-    keep: 'Keep both', replace: 'Replace and keep names', choose: 'Choose what to do',
+    keep: 'Keep both', replace: 'Replace and keep names',
     original: 'Original video', annotated: 'Annotated video', unlinked: 'Unlinked', link: 'Link',
     locate: 'Locate', locateLater: 'After saving, use Locate to choose the file.',
     linkFailed: 'A video could not be linked. Use Locate to choose the file.',
@@ -47,6 +48,7 @@ type UnreadyRun = { id: string; state: 'detected' | 'pending' | 'invalid' }
 type ReadyRun = { id: string; state: 'ready'; hash: string; createdAt: string; metadata: Metadata;
   sourceVideo: SourceVideo; original: string | null; annotated: string | null }
 type Inbox = { path: string; connected: boolean; runs: (UnreadyRun | ReadyRun)[] }
+const verbatimPrefix = '\\\\?\\'
 const variants = ['original', 'annotated'] as const
 type Variant = typeof variants[number]
 type Saved = { id: string; linkFailed: boolean; replaced: boolean }
@@ -58,6 +60,9 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
   replaced: (id: string) => void
 }) {
   const t = inboxCopy[language]
+  const libraryLabels = libraryCopy[language]
+  const runDateFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' })
+  const addedDateFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium' })
   const [inbox, setInbox] = useState<Inbox>()
   const [entries, setEntries] = useState<Entry[]>([])
   const [loading, setLoading] = useState(true)
@@ -124,7 +129,7 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
   const candidates = review ? entries.filter(entry => {
     const prior = entry.sourceVideo
     const next = review.sourceVideo
-    return prior && ((next.fileName && prior.fileName.toLowerCase() === next.fileName.toLowerCase())
+    return prior && ((next.fileName && prior.fileName?.toLowerCase() === next.fileName.toLowerCase())
       || (prior.fingerprintSha256 && prior.fingerprintSha256 === next.fingerprintSha256
         && prior.fileSizeBytes === next.fileSizeBytes))
   }) : []
@@ -176,13 +181,13 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
   return <>
     <div className="inbox-folder">
       <div role="status" className={inbox?.connected ? 'inbox-ready' : 'inbox-pending'}>
-        {inbox && <><strong>{inbox.connected ? <CheckCircle /> : <Warning />}
+        {inbox && <><strong>{inbox.connected ? <CheckCircle aria-hidden="true" /> : <Warning aria-hidden="true" />}
           {inbox.connected ? t.connected : t.disconnected}</strong><p>{inbox.path}</p></>}
       </div>
       <div className="library-actions">
-        <button onClick={changeFolder} disabled={loading}>{inbox?.connected ? <FolderSimple /> : <Plugs />}
+        <button onClick={changeFolder} disabled={loading}>{inbox?.connected ? <FolderSimple aria-hidden="true" /> : <Plugs aria-hidden="true" />}
           {inbox?.connected ? t.change : t.reconnect}</button>
-        <button onClick={refresh} disabled={loading}><ArrowClockwise />{t.refresh}</button>
+        <button onClick={refresh} disabled={loading}><ArrowClockwise aria-hidden="true" />{t.refresh}</button>
       </div>
     </div>
     <section className="inbox-exports" aria-labelledby="exports-title" aria-busy={loading}>
@@ -190,17 +195,18 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
       {failed && <p role="alert">{t.failed}</p>}
       {loading && !inbox && <p role="status">{t.loading}</p>}
       {inbox && !inbox.connected && <div className="inbox-unavailable">
-        <strong><Warning />{t.unavailable}</strong><p>{t.reconnectHelp}</p>
+        <strong><Warning aria-hidden="true" />{t.unavailable}</strong><p>{t.reconnectHelp}</p>
       </div>}
       {inbox?.connected && !inbox.runs.length && <p>{t.empty}</p>}
       {inbox?.connected && !!inbox.runs.length && <ul className="inbox-runs">{inbox.runs.map(run => {
         const state = run.state === 'ready' && entries.some(entry => (entry.trackingSha256 === run.hash || entry.supersededHashes?.includes(run.hash))) ? 'imported' : run.state
         const StatusIcon = state === 'ready' || state === 'imported' ? CheckCircle
           : state === 'invalid' ? Warning : state === 'pending' ? Clock : FileText
+        const createdAt = run.state === 'ready' ? Date.parse(run.createdAt) : NaN
         return <li key={run.id} className="inbox-run">
           <strong>{run.id}</strong>
-          <span className={`inbox-status inbox-${state}`}><StatusIcon />{t[state]}</span>
-          <div><p>{t[`${state}Info`]}</p>{run.state === 'ready' && <small>{run.createdAt}</small>}</div>
+          <span className={`inbox-status inbox-${state}`}><StatusIcon aria-hidden="true" />{t[state]}</span>
+          <div><p>{t[`${state}Info`]}</p>{Number.isFinite(createdAt) && <small>{runDateFormat.format(createdAt)}</small>}</div>
           {run.state === 'ready' && state === 'ready' && <button disabled={loading || failed} onClick={event => {
             trigger.current = event.currentTarget
             setMetadata(run.metadata)
@@ -211,7 +217,7 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
             setSaved(undefined)
             setReview(run)
             setBusy(true)
-          }}><FileText />{t.review}</button>}
+          }}><FileText aria-hidden="true" />{t.review}</button>}
         </li>
       })}</ul>}
     </section>
@@ -229,19 +235,32 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
         </div>)}
         <div className="library-actions"><button onClick={closeReview} disabled={saving}>{t.doneReview}</button></div>
       </> : <form onSubmit={event => { event.preventDefault(); void save() }}>
-        {candidates.length > 0 && <label className="inbox-choice">{t.candidate}
-          <select required value={replacement} onChange={event => setReplacement(event.target.value)} disabled={saving}>
-            <option value="">{t.choose}</option>
-            <option value="keep">{t.keep}</option>
-            {candidates.map(entry => <option value={entry.id} key={entry.id}>{t.replace} · {matchTitle(entry.metadata)}</option>)}
-          </select>
-        </label>}
+        {candidates.length > 0 && <fieldset className="inbox-choice" disabled={saving}>
+          <legend>{t.candidate}</legend>
+          {candidates.map(entry => {
+            const added = dateAdded(entry)
+            return <label key={entry.id}>
+              <input type="radio" name="inbox-reprocessing" value={entry.id} checked={replacement === entry.id}
+                onChange={() => setReplacement(entry.id)} required />
+              <span><strong>{matchTitle(entry.metadata)}</strong>
+                <small>{entry.metadata.competition ?? libraryLabels.noCompetition}</small>
+                <small>{added === undefined ? libraryLabels.noDate : libraryLabels.addedOn(addedDateFormat.format(added))}</small>
+                <span className="inbox-replace-label">{t.replace}</span>
+              </span>
+            </label>
+          })}
+          <label>
+            <input type="radio" name="inbox-reprocessing" value="keep" checked={replacement === 'keep'}
+              onChange={() => setReplacement('keep')} />
+            {t.keep}
+          </label>
+        </fieldset>}
         {fields(target?.metadata ?? metadata, setMetadata, saving || !!target)}
         {variants.map(variant => <div key={variant} className="inbox-video">
           {review[variant] ? <label>
             <input type="checkbox" disabled={saving} checked={!!links[variant]} onChange={event =>
               setLinks(value => ({ ...value, [variant]: event.target.checked ? review[variant]! : undefined }))} />
-            {t.link} · {t[variant]}<small>{review[variant]}</small>
+            {t.link} · {t[variant]}<small>{review[variant].startsWith(verbatimPrefix) ? review[variant].slice(verbatimPrefix.length) : review[variant]}</small>
           </label> : <span>{t[variant]} · {t.unlinked}<small>{t.locateLater}</small></span>}
         </div>)}
         <div className="library-actions">
