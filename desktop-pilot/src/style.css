@@ -52,6 +52,7 @@ nav button[aria-current="page"]::after {
   border-radius: 2px 2px 0 0;
 }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.page-title[tabindex="-1"]:focus { outline: none; }
 .toolbar {
   background: var(--toolbar);
   min-height: 68px;
@@ -85,6 +86,16 @@ button:disabled { opacity: .55; cursor: default; }
 .import-panel { max-width: 640px; overflow-wrap: anywhere; }
 .import-panel h2 { border-bottom: 1px solid var(--line); padding: 12px 0; }
 .import-panel .import-label { color: inherit; margin: 20px 0 8px; font-weight: 600; }
+.drop-area {
+  display: grid;
+  justify-items: start;
+  gap: var(--space);
+  padding: 16px;
+  border: 2px dashed var(--line);
+  border-radius: var(--radius);
+}
+.drop-area p { margin: 0; }
+.drop-area.drop-active { border-style: solid; border-color: var(--focus); background: var(--panel); }
 .import-panel > button:last-child { margin-top: 16px; }
 .import-panel .import-notice { display: flex; gap: var(--space); margin-top: 16px; color: #f2cf91; }
 .upload-progress { margin-top: 16px; }

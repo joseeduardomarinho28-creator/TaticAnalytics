@@ -286,7 +286,7 @@ function Workspace({ language, setLanguage, activate }: {
     <main>
       <div className="page-head">
         <div>
-          <h1 ref={heading} tabIndex={-1}>{view !== 'profile' ? viewTitle : player ? `${t.player} ${player.id}` : t.profile}</h1>
+          <h1 className="page-title" ref={heading} tabIndex={-1}>{view !== 'profile' ? viewTitle : player ? `${t.player} ${player.id}` : t.profile}</h1>
           {view === 'import' ? <p>{t.importHelp}</p> : <p>{view === 'profile' && player ? `${teamName(player, t)} · ` : ''}{match?.name ?? t.sample}</p>}
         </div>
         {view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
@@ -317,9 +317,11 @@ function ImportPanel({ activate, setBusy }: {
   const { t } = useCopy()
   const input = useRef<HTMLInputElement>(null)
   const choose = useRef<HTMLButtonElement>(null)
+  const dragDepth = useRef(0)
   const pending = useRef<AbortController | null>(null)
   const [file, setFile] = useState<File>()
   const [sending, setSending] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [progress, setProgress] = useState<number>()
   const [notice, setNotice] = useState<{ text: ImportNotice; detail?: string }>()
 
@@ -369,19 +371,41 @@ function ImportPanel({ activate, setBusy }: {
     requestAnimationFrame(() => choose.current?.focus())
   }
 
-  return <section className="import-panel" aria-labelledby="local-files"
-    onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = sending ? 'none' : 'copy' }}
-    onDrop={event => { event.preventDefault(); select(event.dataTransfer.files) }}>
+  return <section className="import-panel" aria-labelledby="local-files">
     <h2 id="local-files">{t.localFiles}</h2>
     <p className="import-label" id="tracking-label">{t.trackingFile}</p>
-    <input hidden ref={input} id="tracking-file" type="file" accept=".json" disabled={sending}
-      onChange={event => { select(event.currentTarget.files); event.currentTarget.value = '' }} />
-    <button type="button" ref={choose} disabled={sending} onClick={() => input.current?.click()}
-      aria-labelledby="choose-json tracking-label"
-      aria-describedby={notice ? 'tracking-selection tracking-notice' : 'tracking-selection'}>
-      <FileText /><span id="choose-json">{t.chooseJson}</span>
-    </button>
-    <p id="tracking-selection" role="status"><FileText /> {file?.name ?? t.noFile}</p>
+    <div className={dragging && !sending ? 'drop-area drop-active' : 'drop-area'}
+      onDragEnter={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        dragDepth.current++
+        setDragging(true)
+      }}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = sending ? 'none' : 'copy'
+      }}
+      onDragLeave={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (!dragDepth.current) setDragging(false)
+      }}
+      onDrop={event => {
+        event.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        select(event.dataTransfer.files)
+      }}>
+      <p id="drop-hint">{dragging && !sending ? t.dropNow : t.dropHint}</p>
+      <input hidden ref={input} id="tracking-file" type="file" accept=".json" disabled={sending}
+        onChange={event => { select(event.currentTarget.files); event.currentTarget.value = '' }} />
+      <button type="button" ref={choose} disabled={sending} onClick={() => input.current?.click()}
+        aria-labelledby="choose-json tracking-label"
+        aria-describedby={notice ? 'drop-hint tracking-selection tracking-notice' : 'drop-hint tracking-selection'}>
+        <FileText /><span id="choose-json">{t.chooseJson}</span>
+      </button>
+      <p id="tracking-selection" role="status"><FileText /> {file?.name ?? t.noFile}</p>
+    </div>
     {notice && <p className="import-notice" id="tracking-notice" role={notice.text === 'cancelled' ? 'status' : 'alert'}>
       <Warning /> <span>{t[notice.text]} {notice.detail && <span lang="pt-BR">{notice.detail}</span>}</span>
     </p>}

@@ -2,6 +2,7 @@ export const copy = {
   'pt-BR': {
     importTitle: 'Importar partida', importHelp: 'Arquivo de rastreamento .json de até 640 MiB.',
     localFiles: 'Arquivos locais', trackingFile: 'JSON de rastreamento (obrigatório)', chooseJson: 'Selecionar JSON',
+    dropHint: 'Arraste o JSON para cá.', dropNow: 'Solte o JSON para selecioná-lo.',
     back: 'Voltar', noFile: 'Nenhum arquivo selecionado.', sendMatch: 'Enviar partida',
     cancelUpload: 'Cancelar envio', uploadProgress: 'Progresso do envio',
     preparing: 'Preparando o envio…', waiting: 'Aguardando confirmação do servidor…',
@@ -27,6 +28,7 @@ export const copy = {
   en: {
     importTitle: 'Import match', importHelp: 'Tracking .json file up to 640 MiB.',
     localFiles: 'Local files', trackingFile: 'Tracking JSON (required)', chooseJson: 'Select JSON',
+    dropHint: 'Drag the JSON here.', dropNow: 'Drop the JSON to select it.',
     back: 'Back', noFile: 'No file selected.', sendMatch: 'Upload match',
     cancelUpload: 'Cancel upload', uploadProgress: 'Upload progress',
     preparing: 'Preparing upload…', waiting: 'Waiting for server confirmation…',
