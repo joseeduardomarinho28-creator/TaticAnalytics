@@ -4,9 +4,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, Read, Seek},
-    os::windows::fs::MetadataExt,
+    io::{self, Read, Seek, SeekFrom},
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -93,7 +97,7 @@ fn hex_hash(value: &Value) -> bool {
     })
 }
 
-fn inspect(run: &Path, id: &str) -> Result<Option<(Value, File, u64)>, String> {
+fn descriptor(run: &Path, id: &str) -> Result<Option<Value>, String> {
     let path = run.join("match.json");
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -135,6 +139,13 @@ fn inspect(run: &Path, id: &str) -> Result<Option<(Value, File, u64)>, String> {
     {
         return Err("Invalid inbox descriptor".into());
     }
+    Ok(Some(descriptor))
+}
+
+fn inspect(run: &Path, id: &str) -> Result<Option<(Value, File, u64)>, String> {
+    let Some(descriptor) = descriptor(run, id)? else {
+        return Ok(None);
+    };
     let mut tracking = plain_file(&run.join("tracking.json")).map_err(|e| e.to_string())?;
     let mut digest = Sha256::new();
     let size = io::copy(&mut (&mut tracking).take(TRACKING_MAX + 1), &mut digest)
@@ -198,26 +209,48 @@ fn ready_entry(run: &Path, id: &str, doc: &Value) -> Value {
             .as_i64()
             .is_some_and(|size| size >= 0))
     .then(|| source["fingerprint_sha256"].clone());
+    let original = source["path"]
+        .as_str()
+        .and_then(|path| media_path(run, path));
+    let annotated = doc["annotated_video_path"]
+        .as_str()
+        .and_then(|path| media_path(run, path));
     json!({
         "id": id, "state": "ready", "hash": doc["tracking_sha256"], "createdAt": doc["created_at"],
         "metadata": { "homeTeam": doc["home_team"].as_str().unwrap_or(""), "awayTeam": doc["away_team"].as_str().unwrap_or(""),
             "competition": doc["competition"], "homeTeamId": doc["home_team_id"] },
         "sourceVideo": { "fileName": source["file_name"], "fileSizeBytes": source["file_size_bytes"].as_i64(),
             "fingerprintSha256": fingerprint },
-        "original": source["path"].as_str().and_then(|path| media_path(run, path)),
-        "annotated": doc["annotated_video_path"].as_str().and_then(|path| media_path(run, path)),
+        "originalInRun": original.as_ref().is_some_and(|path| path.starts_with(run)),
+        "annotatedInRun": annotated.as_ref().is_some_and(|path| path.starts_with(run)),
+        "original": original,
+        "annotated": annotated,
     })
 }
 
 #[tauri::command]
 pub async fn inbox_choose(app: AppHandle) -> Result<bool, String> {
+    choose_folder(app, false).await
+}
+
+#[tauri::command]
+pub async fn inbox_choose_videos(app: AppHandle) -> Result<bool, String> {
+    choose_folder(app, true).await
+}
+
+async fn choose_folder(app: AppHandle, videos: bool) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app.dialog().file().blocking_pick_folder() else {
             return Ok(false);
         };
         let picked = picked.into_path().map_err(|e| e.to_string())?;
-        safe_path(&picked).map_err(|e| e.to_string())?;
-        let file = settings(&app)?;
+        let canonical = safe_path(&picked).map_err(|e| e.to_string())?;
+        let picked = if videos { canonical } else { picked };
+        let file = if videos {
+            videos_settings(&app)?
+        } else {
+            settings(&app)?
+        };
         let parent = file.parent().ok_or("Missing settings directory")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
@@ -227,6 +260,214 @@ pub async fn inbox_choose(app: AppHandle) -> Result<bool, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+const SAMPLE: usize = 64 * 1024;
+const MAX_DEPTH: usize = 4;
+const MAX_ENTRIES: usize = 10_000;
+const MAX_MATCHES: usize = 20;
+
+fn videos_settings(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(settings(app)?.with_file_name("inbox-videos-folder.json"))
+}
+
+fn videos_folder(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    match File::open(videos_settings(app)?) {
+        Ok(file) => serde_json::from_reader(file.take(DESCRIPTOR_MAX)).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn sampled_digest(mut file: impl Read + Seek, size: u64) -> io::Result<String> {
+    let mut buffer = vec![0; SAMPLE];
+    let mut digest = Sha256::new();
+    let head = size.min(SAMPLE as u64) as usize;
+    file.read_exact(&mut buffer[..head])?;
+    digest.update(&buffer[..head]);
+    let tail = size.saturating_sub(head as u64).min(SAMPLE as u64) as usize;
+    if tail > 0 {
+        file.seek(SeekFrom::Start(size - tail as u64))?;
+        file.read_exact(&mut buffer[..tail])?;
+        digest.update(&buffer[..tail]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+// Hold the directory open without delete sharing while walking its children.
+fn pin_directory(path: &Path) -> io::Result<File> {
+    let handle = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE
+        .custom_flags(0x02000000 | 0x00200000) // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+        .open(path)?;
+    let metadata = handle.metadata()?;
+    if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Unsafe directory",
+        ));
+    }
+    Ok(handle)
+}
+
+fn pin_ancestors(path: &Path) -> io::Result<Vec<File>> {
+    video::require_local_drive(path)?;
+    let mut ancestors = path.ancestors().collect::<Vec<_>>();
+    ancestors.reverse();
+    ancestors.into_iter().map(pin_directory).collect()
+}
+
+fn matches_sample(path: &Path, size: u64, digest: &str) -> bool {
+    if video::media_type(path).is_none() {
+        return false;
+    }
+    // Callers pin all ancestors. Open the leaf without traversing a reparse point.
+    let Ok(mut file) = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x1)
+        .custom_flags(0x00200000) // FILE_FLAG_OPEN_REPARSE_POINT
+        .open(path)
+    else {
+        return false;
+    };
+    file.metadata()
+        .is_ok_and(|m| m.is_file() && m.file_attributes() & 0x400 == 0 && m.len() == size)
+        && sampled_digest(&mut file, size).is_ok_and(|sample| sample == digest)
+        && file.metadata().is_ok_and(|m| m.len() == size)
+}
+
+struct Search<'a> {
+    size: u64,
+    digest: &'a str,
+    cancel: &'a AtomicBool,
+    remaining: usize,
+    limited: bool,
+    matches: Vec<Value>,
+}
+
+impl Search<'_> {
+    fn walk(&mut self, directory: &Path, depth: usize, items: fs::ReadDir) {
+        for item in items {
+            if self.cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            if self.remaining == 0 || self.matches.len() == MAX_MATCHES {
+                self.limited = true;
+                return;
+            }
+            self.remaining -= 1;
+            let Ok(item) = item else { continue };
+            let Ok(kind) = item.file_type() else { continue };
+            let path = directory.join(item.file_name());
+            if kind.is_dir() {
+                if depth == MAX_DEPTH {
+                    self.limited = true;
+                } else if let Ok(_handle) = pin_directory(&path) {
+                    if let Ok(children) = fs::read_dir(&path) {
+                        self.walk(&path, depth + 1, children);
+                    }
+                }
+            } else if kind.is_file() && matches_sample(&path, self.size, self.digest) {
+                if let (Some(name), Some(path)) = (item.file_name().to_str(), path.to_str()) {
+                    self.matches.push(json!({ "name": name, "path": path }));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct VideoSearch(Mutex<Option<(String, Arc<AtomicBool>)>>);
+
+#[tauri::command]
+pub fn inbox_cancel_video_search(app: AppHandle, request: String) {
+    let state = app.state::<VideoSearch>();
+    if let Ok(active) = state.0.lock() {
+        if let Some((_, token)) = active.as_ref().filter(|(id, _)| id == &request) {
+            token.store(true, Ordering::Relaxed);
+        }
+    };
+}
+
+#[tauri::command]
+pub async fn inbox_search_videos(
+    app: AppHandle,
+    id: String,
+    request: String,
+) -> Result<Value, String> {
+    let token = Arc::new(AtomicBool::new(false));
+    {
+        let state = app.state::<VideoSearch>();
+        let mut active = state.0.lock().map_err(|e| e.to_string())?;
+        if let Some((_, previous)) = active.replace((request.clone(), token.clone())) {
+            previous.store(true, Ordering::Relaxed);
+        }
+    }
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let Some(configured) = videos_folder(&app)? else {
+            return Ok(json!(null));
+        };
+        let root = safe_path(&folder(&app)?).map_err(|e| e.to_string())?;
+        let run = run_path(&root, &id)?;
+        let doc = descriptor(&run, &id)?.ok_or("Export changed")?;
+        let current = ready_entry(&run, &id, &doc);
+        let source = &current["sourceVideo"];
+        let (Some(size), Some(digest)) = (
+            source["fileSizeBytes"].as_u64(),
+            source["fingerprintSha256"].as_str(),
+        ) else {
+            return Err("Missing source fingerprint".into());
+        };
+        if !current["original"].is_null() {
+            return Err("Original already available".into());
+        }
+        let _handles = pin_ancestors(&configured).map_err(|e| e.to_string())?;
+        let directory = safe_path(&configured).map_err(|e| e.to_string())?;
+        let items = fs::read_dir(&directory).map_err(|e| e.to_string())?;
+        let mut search = Search {
+            size,
+            digest,
+            cancel: &token,
+            remaining: MAX_ENTRIES,
+            limited: false,
+            matches: vec![],
+        };
+        search.walk(&directory, 0, items);
+        Ok(json!({ "matches": search.matches, "limited": search.limited }))
+    })
+    .await;
+    let state = handle.state::<VideoSearch>();
+    let mut active = state.0.lock().map_err(|e| e.to_string())?;
+    if active.as_ref().is_some_and(|(id, _)| id == &request) {
+        *active = None;
+    }
+    result.map_err(|e| e.to_string())?
+}
+
+fn link_suggestion(app: &AppHandle, current: &Value, id: &str, path: &Path) -> Option<()> {
+    if !current["original"].is_null() {
+        return None;
+    }
+    let configured = videos_folder(app).ok()??;
+    let relative = path.strip_prefix(&configured).ok()?;
+    if relative.components().count() > MAX_DEPTH + 1
+        || !relative.components().all(
+            |part| matches!(part, Component::Normal(name) if !name.to_string_lossy().contains(':')),
+        )
+    {
+        return None;
+    }
+    let _handles = pin_ancestors(path.parent()?).ok()?;
+    let source = &current["sourceVideo"];
+    matches_sample(
+        path,
+        source["fileSizeBytes"].as_u64()?,
+        source["fingerprintSha256"].as_str()?,
+    )
+    .then_some(())?;
+    video::link_confirmed(app, id, "original", path).ok()
 }
 
 #[tauri::command]
@@ -270,6 +511,7 @@ pub async fn inbox_import(
     metadata: Value,
     replacement: Option<Value>,
     links: Value,
+    suggestion: Option<String>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = safe_path(&folder(&app)?).map_err(|e| e.to_string())?;
@@ -337,6 +579,9 @@ pub async fn inbox_import(
         let mut link_failed = false;
         let replaced = result["replaced"] == true;
         if result["created"] == true || replaced {
+            if let Some(path) = suggestion.as_deref() {
+                link_failed = link_suggestion(&app, &current, saved, Path::new(path)).is_none();
+            }
             for (variant, path) in confirmed_links {
                 if video::link_confirmed(&app, saved, variant, Path::new(path)).is_err() {
                     link_failed = true;
@@ -352,6 +597,70 @@ pub async fn inbox_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampled_digest_matches_the_v1_boundaries() {
+        for size in [
+            0,
+            SAMPLE - 1,
+            SAMPLE,
+            2 * SAMPLE,
+            2 * SAMPLE + 1,
+            3 * SAMPLE,
+        ] {
+            let bytes: Vec<_> = (0..size).map(|index| (index % 251) as u8).collect();
+            let expected = if size <= 2 * SAMPLE {
+                Sha256::digest(&bytes)
+            } else {
+                let mut digest = Sha256::new();
+                digest.update(&bytes[..SAMPLE]);
+                digest.update(&bytes[size - SAMPLE..]);
+                digest.finalize()
+            };
+            assert_eq!(
+                sampled_digest(io::Cursor::new(bytes), size as u64).unwrap(),
+                format!("{expected:x}")
+            );
+        }
+    }
+
+    #[test]
+    fn search_finds_a_renamed_video_and_respects_limits_and_cancellation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let bytes = vec![b'a'; 3 * SAMPLE];
+        let digest = sampled_digest(io::Cursor::new(&bytes), bytes.len() as u64).unwrap();
+        let nested = root.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("renamed.mp4"), &bytes).unwrap();
+        fs::write(nested.join("same-size.mp4"), vec![b'b'; bytes.len()]).unwrap();
+        fs::write(nested.join("same-bytes.txt"), &bytes).unwrap();
+        fs::write(nested.join("wrong-size.mp4"), b"a").unwrap();
+        let _handles = pin_ancestors(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut search = Search {
+            size: bytes.len() as u64,
+            digest: &digest,
+            cancel: &cancel,
+            remaining: MAX_ENTRIES,
+            limited: false,
+            matches: vec![],
+        };
+        search.walk(&root, 0, fs::read_dir(&root).unwrap());
+        assert_eq!(search.matches.len(), 1);
+        assert_eq!(search.matches[0]["name"], "renamed.mp4");
+        search.matches.clear();
+        search.walk(&root, MAX_DEPTH, fs::read_dir(&root).unwrap());
+        assert!(search.matches.is_empty() && search.limited);
+        search.limited = false;
+        search.remaining = 0;
+        search.walk(&root, 0, fs::read_dir(&root).unwrap());
+        assert!(search.matches.is_empty() && search.limited);
+        search.limited = false;
+        cancel.store(true, Ordering::Relaxed);
+        search.walk(&root, 0, fs::read_dir(&root).unwrap());
+        assert!(search.matches.is_empty() && !search.limited);
+    }
 
     #[test]
     fn distinguishes_pending_verified_and_corrupt_exports() {

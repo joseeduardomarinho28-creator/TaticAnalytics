@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowClockwise, CheckCircle, Clock, FileText, FolderSimple, Plugs, Warning } from '@phosphor-icons/react'
+import { ArrowClockwise, CheckCircle, Clock, FileText, FolderSimple, MagnifyingGlass, Plugs, Warning } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { cleanMetadata, dateAdded, listEntries, matchTitle, validMetadata } from './library'
@@ -21,6 +21,16 @@ export const inboxCopy = {
     candidate: 'Esta exportação pode ser um reprocessamento. Compare com as partidas abaixo.',
     keep: 'Manter as duas', replace: 'Substituir, mantendo os nomes',
     original: 'Vídeo original', annotated: 'Vídeo anotado', unlinked: 'Sem vínculo', link: 'Vincular',
+    chooseVideos: "Escolher pasta de v?deos",
+    changeVideos: "Trocar pasta de v?deos",
+    searching: "Buscando v?deo original?",
+    cancelSearch: "Cancelar busca",
+    noMatches: "Nenhum v?deo correspondente encontrado.",
+    searchError: "N?o foi poss?vel buscar na pasta de v?deos.",
+    scanLimit: "A busca atingiu o limite de pastas ou arquivos.",
+    suggestions: "Sugest?es de v?deo original",
+    sampleNotice: "A impress?o digital usa uma amostra. Confira o arquivo antes de vincular.",
+    searchAgain: "Buscar novamente",
     locate: 'Localizar', locateLater: 'Após salvar, use Localizar para escolher o arquivo.',
     linkFailed: 'Um vídeo não pôde ser vinculado. Use Localizar para escolher o arquivo.',
     doneReview: 'Fechar', loading: 'Carregando exportações…',
@@ -38,6 +48,16 @@ export const inboxCopy = {
     candidate: 'This export may be a reprocessing. Compare it with the matches below.',
     keep: 'Keep both', replace: 'Replace and keep names',
     original: 'Original video', annotated: 'Annotated video', unlinked: 'Unlinked', link: 'Link',
+    chooseVideos: "Choose videos folder",
+    changeVideos: "Change videos folder",
+    searching: "Searching for the original video?",
+    cancelSearch: "Cancel search",
+    noMatches: "No matching video found.",
+    searchError: "Could not search the videos folder.",
+    scanLimit: "The search reached its folder or file limit.",
+    suggestions: "Original video suggestions",
+    sampleNotice: "The fingerprint uses a sample. Check the file before linking.",
+    searchAgain: "Search again",
     locate: 'Locate', locateLater: 'After saving, use Locate to choose the file.',
     linkFailed: 'A video could not be linked. Use Locate to choose the file.',
     doneReview: 'Close', loading: 'Loading exports…',
@@ -46,11 +66,14 @@ export const inboxCopy = {
 
 type UnreadyRun = { id: string; state: 'detected' | 'pending' | 'invalid' }
 type ReadyRun = { id: string; state: 'ready'; hash: string; createdAt: string; metadata: Metadata;
-  sourceVideo: SourceVideo; original: string | null; annotated: string | null }
+  sourceVideo: SourceVideo; originalInRun: boolean; annotatedInRun: boolean; original: string | null; annotated: string | null }
 type Inbox = { path: string; connected: boolean; runs: (UnreadyRun | ReadyRun)[] }
 const verbatimPrefix = '\\\\?\\'
 const variants = ['original', 'annotated'] as const
 type Variant = typeof variants[number]
+type Suggestion = { name: string; path: string }
+type SearchResult = { matches: Suggestion[]; limited: boolean }
+type Search = SearchResult | 'idle' | 'searching' | 'cancelled' | 'error' | 'picking'
 type Saved = { id: string; linkFailed: boolean; replaced: boolean }
 
 export function InboxPanel({ language, fields, setBusy, replaced }: {
@@ -75,6 +98,10 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<Saved>()
   const [reviewError, setReviewError] = useState(false)
+  const [search, setSearch] = useState<Search>('idle')
+  const [suggestion, setSuggestion] = useState<string>()
+  const searchRequest = useRef<string | undefined>(undefined)
+  const canSearch = !!review && !review.original && !!review.sourceVideo.fingerprintSha256
   const dialog = useRef<HTMLDialogElement>(null)
   const exportsHeading = useRef<HTMLHeadingElement>(null)
   const restoreFocus = useRef<HTMLElement | null>(null)
@@ -115,6 +142,45 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
     }
   }, [review])
 
+  function cancelSearch() {
+    const request = searchRequest.current
+    searchRequest.current = undefined
+    if (request) void invoke('inbox_cancel_video_search', { request }).catch(() => {})
+  }
+
+  async function findVideos(id: string, pick = false) {
+    const request = crypto.randomUUID()
+    searchRequest.current = request
+    if (!pick) setSuggestion(undefined)
+    setSearch(pick ? 'picking' : 'searching')
+    try {
+      if (pick) {
+        const chosen = await invoke<boolean>('inbox_choose_videos')
+        if (searchRequest.current !== request) return
+        if (!chosen) {
+          setSearch(search)
+          return
+        }
+        setSuggestion(undefined)
+        setSearch('searching')
+      }
+      const result = await invoke<SearchResult | null>('inbox_search_videos', { id, request })
+      if (searchRequest.current === request) setSearch(result ?? 'idle')
+    } catch {
+      if (searchRequest.current === request) {
+        setSuggestion(undefined)
+        setSearch('error')
+      }
+    } finally {
+      if (searchRequest.current === request) searchRequest.current = undefined
+    }
+  }
+
+  useEffect(() => {
+    if (review && canSearch) void findVideos(review.id)
+    return cancelSearch
+  }, [review, canSearch])
+
   async function changeFolder() {
     setLoading(true)
     try {
@@ -137,6 +203,7 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
 
   function closeReview() {
     restoreFocus.current = !saved && trigger.current?.isConnected ? trigger.current : exportsHeading.current
+    cancelSearch()
     dialog.current?.close()
     setReview(undefined)
     setBusy(false)
@@ -146,12 +213,13 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
 
   async function save() {
     if (!review || saving || (!target && !validMetadata(metadata)) || (candidates.length && !replacement)) return
+    cancelSearch()
     setSaving(true)
     setReviewError(false)
     try {
       const result = await invoke<Saved>('inbox_import', {
         id: review.id, reviewed: review, metadata: cleanMetadata(target?.metadata ?? metadata),
-        replacement: target ? { id: target.id, hash: target.trackingSha256 } : null, links,
+        replacement: target ? { id: target.id, hash: target.trackingSha256 } : null, links, suggestion: suggestion ?? null,
       })
       setSaved(result)
       const info = await invoke<Partial<Record<Variant, { available: boolean }>>>('video_info', { id: result.id })
@@ -211,7 +279,12 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
             trigger.current = event.currentTarget
             setMetadata(run.metadata)
             setReplacement('')
-            setLinks({})
+            setLinks({
+              original: run.originalInRun ? run.original ?? undefined : undefined,
+              annotated: run.annotatedInRun ? run.annotated ?? undefined : undefined,
+            })
+            setSearch('idle')
+            setSuggestion(undefined)
             setLinked({})
             setReviewError(false)
             setSaved(undefined)
@@ -223,7 +296,7 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
     </section>
     {review && <dialog ref={dialog} className="library-dialog" aria-labelledby="inbox-review-title" onCancel={event => {
       event.preventDefault()
-      if (!saving) closeReview()
+      if (!saving && search !== 'picking') closeReview()
     }}>
       <h2 id="inbox-review-title">{saved ? t.done : t.review}</h2>
       {reviewError && <p role="alert">{t.failed}</p>}
@@ -261,11 +334,47 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
             <input type="checkbox" disabled={saving} checked={!!links[variant]} onChange={event =>
               setLinks(value => ({ ...value, [variant]: event.target.checked ? review[variant]! : undefined }))} />
             {t.link} · {t[variant]}<small>{review[variant].startsWith(verbatimPrefix) ? review[variant].slice(verbatimPrefix.length) : review[variant]}</small>
-          </label> : <span>{t[variant]} · {t.unlinked}<small>{t.locateLater}</small></span>}
+          </label> : <span>{t[variant]} · {t.unlinked}{(variant !== 'original' || !suggestion) && <small>{t.locateLater}</small>}</span>}
         </div>)}
+        {canSearch && <fieldset className="inbox-choice inbox-suggestions" disabled={saving}>
+          <legend>{t.suggestions}</legend>
+          <div className="library-actions">
+            <button type="button" disabled={search === 'searching' || search === 'picking'}
+              onClick={() => void findVideos(review.id, true)}>
+              <FolderSimple aria-hidden="true" />{search === 'idle' ? t.chooseVideos : t.changeVideos}
+            </button>
+            {search === 'searching' && <button type="button" onClick={() => {
+              cancelSearch()
+              setSearch('cancelled')
+            }}>{t.cancelSearch}</button>}
+            {(search === 'cancelled' || search === 'error') && <button type="button"
+              onClick={() => void findVideos(review.id)}><MagnifyingGlass aria-hidden="true" />{t.searchAgain}</button>}
+          </div>
+          <div role="status">
+            {search === 'searching' && <p>{t.searching}</p>}
+            {search === 'error' && <p>{t.searchError}</p>}
+            {typeof search === 'object' && <>
+              {!search.matches.length && <p>{t.noMatches}</p>}
+              {search.limited && <p>{t.scanLimit}</p>}
+              {!!search.matches.length && <p>{t.sampleNotice}</p>}
+            </>}
+          </div>
+          {typeof search === 'object' && !!search.matches.length && <label>
+            <input type="radio" name="original-suggestion" checked={!suggestion}
+              onChange={() => setSuggestion(undefined)} />
+            {t.unlinked}
+          </label>}
+          {typeof search === 'object' && search.matches.map(file => <label key={file.path}>
+            <input type="radio" name="original-suggestion" checked={suggestion === file.path}
+              onChange={() => setSuggestion(file.path)} />
+            <span><strong>{t.link} ? {file.name}</strong>
+              <small>{file.path.startsWith(verbatimPrefix) ? file.path.slice(verbatimPrefix.length) : file.path}</small>
+            </span>
+          </label>)}
+        </fieldset>}
         <div className="library-actions">
-          <button type="button" onClick={closeReview} disabled={saving}>{t.cancel}</button>
-          <button className="primary" disabled={saving || (!target && !validMetadata(metadata))
+          <button type="button" onClick={closeReview} disabled={saving || search === 'picking'}>{t.cancel}</button>
+          <button className="primary" disabled={saving || search === 'picking' || (!target && !validMetadata(metadata))
             || (candidates.length > 0 && !replacement)}>{t.submit}</button>
         </div>
       </form>}

@@ -442,3 +442,7 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
   .inbox-run { grid-template-columns: minmax(0, 1fr) auto; }
   .inbox-run > div, .inbox-run > button { grid-column: 1 / -1; justify-self: start; }
 }
+
+.inbox-suggestions span { min-width: 0; overflow-wrap: anywhere; }
+.inbox-suggestions .library-actions { flex-wrap: wrap; }
+.inbox-suggestions p { margin: 0.5rem 0; }
