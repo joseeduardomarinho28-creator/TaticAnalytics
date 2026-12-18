@@ -24,6 +24,10 @@ public final class PlayerSpeedSeries {
 
     private static final double SMOOTHING_HALF_WINDOW_SECONDS = 0.1;
     private static final double TIMESTAMP_TOLERANCE_SECONDS = 0.001 + 1e-12;
+    // Windows up to 64 samples (covers all normal frame rates up to ~300 fps) are summed
+    // left-to-right from scratch for bit-identical parity with DistanceSpeedStrategy.
+    // Abnormally dense windows (> 64 samples in 0.2 s) fall back to O(n) compensated prefix sums.
+    private static final int EXACT_WINDOW_MAX_SAMPLES = 64;
 
     private PlayerSpeedSeries() {}
 
@@ -179,8 +183,20 @@ public final class PlayerSpeedSeries {
             int lo = center - half;
             int hi = center + half;
             int count = 2 * half + 1;
-            double sumX = (prefixXHi[hi + 1] - prefixXHi[lo]) + (prefixXLo[hi + 1] - prefixXLo[lo]);
-            double sumY = (prefixYHi[hi + 1] - prefixYHi[lo]) + (prefixYLo[hi + 1] - prefixYLo[lo]);
+            double sumX;
+            double sumY;
+            if (count <= EXACT_WINDOW_MAX_SAMPLES) {
+                sumX = 0.0;
+                sumY = 0.0;
+                for (int i = lo; i <= hi; i++) {
+                    Observation obs = stretch.get(i);
+                    sumX += obs.x();
+                    sumY += obs.y();
+                }
+            } else {
+                sumX = (prefixXHi[hi + 1] - prefixXHi[lo]) + (prefixXLo[hi + 1] - prefixXLo[lo]);
+                sumY = (prefixYHi[hi + 1] - prefixYHi[lo]) + (prefixYLo[hi + 1] - prefixYLo[lo]);
+            }
             smoothedX[center] = sumX / count;
             smoothedY[center] = sumY / count;
         }

@@ -241,10 +241,69 @@ class SprintStrategyTest {
 
         assertEquals(1, new AnalyticsService().calculateSprintCount(frames, PLAYER_ID));
 
-        // Large coordinate offset (1,000 m, ~10x pitch length) at 25 fps -> matches reference loop and counts 1 sprint.
-        List<FrameData> offsetFrames = constantSpeedFrames(1, 0.0, dt, 40, 1_000.0, 7.0);
-        assertMatchesReferenceSmoothing(offsetFrames, 1e-11);
-        assertEquals(1, new AnalyticsService().calculateSprintCount(offsetFrames, PLAYER_ID));
+        // Large coordinate offsets (1,000 m, 1e6 m, 1e7 m) and reviewer's 444-frame threshold case
+        // (start x=84.5, dt=0.0045 -> 45 samples/window <= 64): bit-identical smoothed speeds and sprint count.
+        List<FrameData> case444 = constantSpeedFrames(1, 0.0, 0.0045, 444, 84.5, 7.0);
+        assertBitIdenticalToReference(case444);
+
+        for (double offset : new double[] {1_000.0, 1e6, 1e7}) {
+            List<FrameData> offsetFrames = constantSpeedFrames(1, 0.0, dt, 40, offset, 7.0);
+            assertBitIdenticalToReference(offsetFrames);
+        }
+
+        // Dense timestamps (> 64 samples per 0.2 s window -> uses O(n) compensated prefix-sum path).
+        List<FrameData> dense = constantSpeedFrames(1, 0.0, 0.001, 1500, 10.0, 7.5);
+        List<PlayerSpeedSeries.Sample> denseSeries = PlayerSpeedSeries.compute(dense, PLAYER_ID);
+        assertEquals(1499, denseSeries.size());
+        assertEquals(1, SprintStrategy.countSprints(denseSeries, 7.0, 1.0, 0.5));
+        assertMatchesReferenceSmoothing(dense, 1e-9);
+    }
+
+    private static void assertBitIdenticalToReference(List<FrameData> frames) {
+        assertMatchesReferenceSmoothing(frames, 0.0);
+        List<PlayerSpeedSeries.Sample> actual = PlayerSpeedSeries.compute(frames, PLAYER_ID);
+        List<PlayerSpeedSeries.Sample> reference = referenceSpeedSeries(frames);
+        assertEquals(
+                SprintStrategy.countSprints(reference, 7.0, 1.0, 0.5),
+                SprintStrategy.countSprints(actual, 7.0, 1.0, 0.5));
+    }
+
+    private static List<PlayerSpeedSeries.Sample> referenceSpeedSeries(List<FrameData> frames) {
+        int n = frames.size();
+        double limit = 0.1 + 0.001 + 1e-12;
+        double[] expectedX = new double[n];
+        for (int c = 0; c < n; c++) {
+            int half = 0;
+            while (c - (half + 1) >= 0 && c + (half + 1) < n) {
+                int h = half + 1;
+                double time = frames.get(c).getTimestamp();
+                double first = frames.get(c - h).getTimestamp();
+                double last = frames.get(c + h).getTimestamp();
+                if (first < frames.get(c - h + 1).getTimestamp()
+                        && last > frames.get(c + h - 1).getTimestamp()
+                        && time - first <= limit
+                        && last - time <= limit) {
+                    half = h;
+                } else {
+                    break;
+                }
+            }
+            double sum = 0.0;
+            for (int i = c - half; i <= c + half; i++) {
+                sum += ((Player) frames.get(i).getEntities().get(0)).getX();
+            }
+            expectedX[c] = sum / (2 * half + 1);
+        }
+        List<PlayerSpeedSeries.Sample> series = new ArrayList<>(Math.max(0, n - 1));
+        for (int i = 1; i < n; i++) {
+            double startT = frames.get(i - 1).getTimestamp();
+            double endT = frames.get(i).getTimestamp();
+            double dt = endT - startT;
+            double speed = Math.abs(expectedX[i] - expectedX[i - 1]) / dt;
+            series.add(new PlayerSpeedSeries.Sample(
+                    frames.get(i).getFrameId(), startT, endT, dt, speed, i > 1, false));
+        }
+        return series;
     }
 
     private static void assertMatchesReferenceSmoothing(List<FrameData> frames) {
