@@ -13,14 +13,17 @@ Each completed run folder contains:
 | File | Purpose |
 | --- | --- |
 | `tracking.json` | Verbatim copy of the contract-v1 tracking JSON produced by the pipeline. |
+| `annotated.mp4` | Optional annotated match video rendered inside the run folder **before** `match.json` when `--annotate` is passed (H.264 when FFmpeg with `libx264` is available, `mp4v` fallback with warning otherwise). |
 | `match.json` | Small versioned UTF-8 (without BOM) descriptor written **last and atomically**. |
 
 ## Completion signal, hash verification, and atomic publishing
 
-`match.json` is written **last** via a temporary file in the same directory (`flush` + `fsync` + atomic `os.replace`).
+`match.json` is written **last** via a temporary file in the same directory (`flush` + `fsync` + atomic `os.replace`). Any in-run annotated video (`annotated.mp4`) is rendered via a temporary staging directory and moved into place **before** `match.json` is written.
 
 - Consumers must treat a run folder as **complete** only when `match.json` exists, parses as valid JSON, its referenced `tracking_file` is present inside the run folder, **and** the actual SHA-256 of `tracking_file` matches the declared `tracking_sha256`. Staged or downloaded runs whose `tracking.json` is truncated or modified must not be recognised as complete.
-- A run folder without `match.json` is **incomplete** (still publishing or failed mid-way) and must be ignored.
+- A run folder without `match.json` is **incomplete** (still publishing, still annotating, or interrupted mid-way) and must be ignored.
+- **Annotation failure behaviour:** if `--annotate` fails with a recoverable error (e.g. missing calibration, missing Java/Maven, or video encode error), any partial annotated file is removed, a clear warning is printed to `stderr`, and the run is still published with `"annotated_video_path": null`. A complete run never references a half-written video.
+- **Forward compatibility:** consumers must ignore unknown fields in `match.json` so backward-compatible additions to format v1 do not break existing readers.
 - Consumers never delete or modify pipeline files in the inbox.
 - **Power-loss durability note:** `flush` + `fsync` on the temporary file followed by `os.replace` guarantees atomicity against process crashes, while full power-loss durability of the new directory entry itself depends on the operating system and filesystem metadata journaling.
 
@@ -83,7 +86,17 @@ To suggest when a run is a reprocessing of an already-known source video without
 
 ## Publishing commands
 
-Publish directly at the end of an end-to-end pipeline run:
+Process, render `annotated.mp4` inside the run folder, and publish in one step (`--annotate` implies `--publish-inbox`):
+
+```bash
+python scripts/run_pipeline.py \
+  --video "/path/to/match.mp4" \
+  --calibration "/path/to/camera_calibration.json" \
+  --output "output/match/tracking.json" \
+  --annotate
+```
+
+Publish without rendering an annotated video:
 
 ```bash
 python scripts/run_pipeline.py \

@@ -199,6 +199,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(video::VideoLock::default())
+        .manage(inbox::VideoSearch::default())
         .register_asynchronous_uri_scheme_protocol("match-video", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -216,6 +217,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             analytics,
             inbox::inbox_choose,
+            inbox::inbox_choose_videos,
+            inbox::inbox_search_videos,
+            inbox::inbox_cancel_video_search,
             inbox::inbox_list,
             inbox::inbox_import,
             prepare_upload,
