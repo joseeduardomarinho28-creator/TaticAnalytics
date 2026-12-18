@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 
 DEFAULT_BASELINE_SEED = 0
-DEFAULT_BASELINE_TRIALS = 200
+DEFAULT_BASELINE_TRIALS = 50
 SPATIAL_BASELINE_METHOD = "empirical_gt_pool"
 UNIFORM_BBOX_METHOD = "uniform_in_segment_gt_bbox"
 TEAM_BASELINE_METHOD = "random_permutation_of_predicted_labels_best_mapping"
@@ -62,10 +62,15 @@ def count_distance_matches(
         return 0
     delta = gt_xy[:, None, :] - pred_xy[None, :, :]
     dist = np.hypot(delta[..., 0], delta[..., 1])
-    cost = np.where(dist <= threshold_m, dist, _FAR)
+    within = dist <= threshold_m
+    if not np.any(within):
+        return 0
+    if len(gt_xy) == 1 or len(pred_xy) == 1:
+        return 1
+    cost = np.where(within, dist, _FAR)
     assign = assign_fn or _default_assign
     rows, cols = assign(cost)
-    return int(np.sum(dist[rows, cols] <= threshold_m))
+    return int(np.sum(within[rows, cols]))
 
 
 def position_hit_chance_trials(

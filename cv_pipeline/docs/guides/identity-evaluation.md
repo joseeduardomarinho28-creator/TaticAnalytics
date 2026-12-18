@@ -362,7 +362,7 @@ Every hit-within-distance or proportion-of-correct report includes a `chance_bas
 ### Methods
 
 - **Position hit within threshold (`identity_metrics.py`, `annotator_agreement.py`)**:
-  `empirical_gt_pool` (primary). For each segment and each trial (default `trials=200`,
+  `empirical_gt_pool` (primary). For each segment and each trial (default `trials=50`,
   `seed=0`, configurable via `--baseline-trials` / `--baseline-seed`), synthetic positions for
   frame `i` are drawn with replacement from the **leave-one-frame-out** pool of visible
   ground-truth positions from all *other* frames `j != i` in that segment, using the same
