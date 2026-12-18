@@ -50,7 +50,7 @@ from chance_baseline import (
     DEFAULT_BASELINE_SEED,
     DEFAULT_BASELINE_TRIALS,
     build_position_baseline_report,
-    position_hit_chance_matches,
+    position_hit_chance_trials,
 )
 
 GT_FORMAT = "tatic-identity-gt"
@@ -994,23 +994,25 @@ def bootstrap_difference(
     return _bootstrap(ground_truth, [tracking_a, tracking_b], config, samples, seed, level)
 
 
-def _segment_chance_hits(
+def _segment_chance_trials(
     segment: Segment,
     tracking: Mapping[int, Sequence[Point]],
     cfg: MetricsConfig,
     *,
     trials: int,
     seed: int,
-) -> float | None:
+) -> tuple[np.ndarray, np.ndarray] | None:
     if cfg.similarity != "distance":
         return None
     gt_frames: list[list[tuple[float, float]]] = []
     pred_counts: list[int] = []
     for frame in range(segment.start_frame, segment.end_frame + 1):
-        visible = [p for p in segment.frames[frame] if p.state == "visible"]
+        gt_all = _unique_sorted(segment.frames[frame], f"ground truth frame {frame}")
+        preds = _unique_sorted(tracking.get(frame, ()), f"tracking frame {frame}")
+        visible, preds = _ignore_occluded(gt_all, preds, cfg)
         gt_frames.append([(p.x, p.y) for p in visible])
-        pred_counts.append(len(tracking.get(frame, ())))
-    return position_hit_chance_matches(
+        pred_counts.append(len(preds))
+    return position_hit_chance_trials(
         gt_frames,
         pred_counts,
         cfg.id_distance_m,
@@ -1022,29 +1024,32 @@ def _segment_chance_hits(
 
 def _position_baseline_for_report(
     report: Mapping[str, Any],
-    chance_hits: float | None,
+    chance_trials: tuple[np.ndarray, np.ndarray] | None,
     cfg: MetricsConfig,
     *,
     trials: int,
     seed: int,
 ) -> dict[str, Any]:
-    if cfg.similarity != "distance":
+    if cfg.similarity != "distance" or chance_trials is None:
         return build_position_baseline_report(
             measure="detection_recall_at_id_threshold",
             threshold_m=None,
             denominator=int(report["gt_detections"]),
             observed_hits=float(report["CLEAR"]["TP"]),
-            chance_hits=None,
+            chance_trial_hits=None,
+            uniform_bbox_trial_hits=None,
             seed=seed,
             trials=trials,
             status="not_applicable: iou mode has no pitch-coordinate spatial envelope",
         )
+    emp_trials, bbox_trials = chance_trials
     return build_position_baseline_report(
         measure="detection_recall_at_id_threshold",
         threshold_m=cfg.id_distance_m,
         denominator=int(report["gt_detections"]),
         observed_hits=float(report["CLEAR"]["TP"]),
-        chance_hits=chance_hits,
+        chance_trial_hits=emp_trials,
+        uniform_bbox_trial_hits=bbox_trials,
         seed=seed,
         trials=trials,
     )
@@ -1068,8 +1073,8 @@ def evaluate(
     """
     cfg = config or MetricsConfig()
     parts = _evaluate_segments(ground_truth, tracking, cfg)
-    segment_chance_hits = [
-        _segment_chance_hits(seg, tracking, cfg, trials=baseline_trials, seed=baseline_seed + idx)
+    segment_chance_trials = [
+        _segment_chance_trials(seg, tracking, cfg, trials=baseline_trials, seed=baseline_seed + idx)
         for idx, seg in enumerate(ground_truth.segments)
     ]
     segments: list[dict[str, Any]] = []
@@ -1083,10 +1088,10 @@ def evaluate(
         report["false_merges"] = part["_errors"]["false_merges"]
         report["chance_baseline"] = _position_baseline_for_report(
             report,
-            segment_chance_hits[idx],
+            segment_chance_trials[idx],
             cfg,
             trials=baseline_trials,
-            seed=baseline_seed,
+            seed=baseline_seed + idx,
         )
         segments.append(report)
     strata: dict[str, Any] = {}
@@ -1098,11 +1103,12 @@ def evaluate(
             for i in positions
             for m in segments[i]["false_merges"]
         ][:MAX_REPORTED_MERGES]
-        stratum_chance = (
-            None
-            if cfg.similarity != "distance"
-            else sum(segment_chance_hits[i] or 0.0 for i in positions)
-        )
+        if cfg.similarity != "distance":
+            stratum_chance = None
+        else:
+            emp_sum = np.sum([segment_chance_trials[i][0] for i in positions], axis=0)
+            bbox_sum = np.sum([segment_chance_trials[i][1] for i in positions], axis=0)
+            stratum_chance = (emp_sum, bbox_sum)
         report["chance_baseline"] = _position_baseline_for_report(
             report,
             stratum_chance,
@@ -1115,9 +1121,12 @@ def evaluate(
     clip["false_merges"] = [
         {"segment_id": s["segment_id"], **m} for s in segments for m in s["false_merges"]
     ][:MAX_REPORTED_MERGES]
-    clip_chance = (
-        None if cfg.similarity != "distance" else sum(h or 0.0 for h in segment_chance_hits)
-    )
+    if cfg.similarity != "distance":
+        clip_chance = None
+    else:
+        emp_sum = np.sum([t[0] for t in segment_chance_trials if t is not None], axis=0)
+        bbox_sum = np.sum([t[1] for t in segment_chance_trials if t is not None], axis=0)
+        clip_chance = (emp_sum, bbox_sum)
     clip["chance_baseline"] = _position_baseline_for_report(
         clip,
         clip_chance,

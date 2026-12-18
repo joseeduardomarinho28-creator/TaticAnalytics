@@ -3,7 +3,7 @@
 When players cluster in a small region of the pitch, a naive "percentage of detections within
 threshold_m of ground truth" can look high even for random positions. This module computes a
 seeded chance baseline on the same data so every reported proportion can be read alongside its
-distance threshold, denominator, chance baseline, and margin over baseline.
+distance threshold, denominator, chance baseline, standard error, and margin over baseline.
 """
 
 from __future__ import annotations
@@ -15,9 +15,10 @@ from typing import Any
 import numpy as np
 
 DEFAULT_BASELINE_SEED = 0
-DEFAULT_BASELINE_TRIALS = 20
-SPATIAL_BASELINE_METHOD = "uniform_in_segment_gt_bbox"
-TEAM_BASELINE_METHOD = "random_balanced_binary_best_permutation"
+DEFAULT_BASELINE_TRIALS = 200
+SPATIAL_BASELINE_METHOD = "empirical_gt_pool"
+UNIFORM_BBOX_METHOD = "uniform_in_segment_gt_bbox"
+TEAM_BASELINE_METHOD = "random_permutation_of_predicted_labels_best_mapping"
 _FAR = 1e6
 
 
@@ -25,6 +26,12 @@ def _default_assign(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     from identity_metrics import linear_sum_assignment
 
     return linear_sum_assignment(cost)
+
+
+def _standard_error(values: np.ndarray) -> float:
+    if len(values) <= 1:
+        return 0.0
+    return float(np.std(values, ddof=1) / math.sqrt(len(values)))
 
 
 def spatial_envelope(
@@ -61,7 +68,7 @@ def count_distance_matches(
     return int(np.sum(dist[rows, cols] <= threshold_m))
 
 
-def position_hit_chance_matches(
+def position_hit_chance_trials(
     gt_frames: Sequence[Sequence[tuple[float, float]]],
     pred_counts: Sequence[int],
     threshold_m: float,
@@ -69,12 +76,15 @@ def position_hit_chance_matches(
     trials: int = DEFAULT_BASELINE_TRIALS,
     seed: int = DEFAULT_BASELINE_SEED,
     assign_fn: Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None,
-) -> float:
-    """Mean matched count over ``trials`` random draws inside the segment's GT bounding box.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per-trial matched counts for both the empirical GT pool and uniform-bbox nulls.
 
-    For each trial and each frame, draws ``pred_counts[i]`` synthetic positions uniformly inside
-    the axis-aligned bounding box of all ground-truth positions in ``gt_frames``, then counts
-    one-to-one matches within ``threshold_m``.
+    Primary null (``empirical_gt_pool``): pools all finite GT positions across the segment and
+    draws ``pred_counts[i]`` synthetic positions per frame with replacement from that pool,
+    capturing multi-cluster spatial distributions.
+
+    Secondary null (``uniform_in_segment_gt_bbox``): draws ``pred_counts[i]`` synthetic positions
+    uniformly inside the segment's axis-aligned GT bounding box.
     """
     if len(gt_frames) != len(pred_counts):
         raise ValueError("gt_frames and pred_counts must have the same length")
@@ -89,25 +99,60 @@ def position_hit_chance_matches(
         raise ValueError("threshold_m must be a finite positive number")
     envelope = spatial_envelope(gt_frames)
     if envelope is None:
-        return 0.0
+        zeros = np.zeros(trials, dtype=float)
+        return zeros, zeros.copy()
+
     min_x, max_x, min_y, max_y = envelope
     gt_arrays = [
         np.array(frame, dtype=float) if frame else np.empty((0, 2), dtype=float)
         for frame in gt_frames
     ]
+    pool = np.vstack([arr for arr in gt_arrays if len(arr) > 0])
+    pool_size = len(pool)
+
     rng = np.random.default_rng(seed)
-    total_matches = 0
-    for _ in range(trials):
+    emp_hits = np.zeros(trials, dtype=float)
+    bbox_hits = np.zeros(trials, dtype=float)
+
+    for t in range(trials):
+        e_total = 0
+        b_total = 0
         for gt_xy, count in zip(gt_arrays, pred_counts, strict=True):
             if count <= 0 or len(gt_xy) == 0:
                 continue
+            emp_idx = rng.integers(0, pool_size, size=count)
+            emp_pred = pool[emp_idx]
+            e_total += count_distance_matches(gt_xy, emp_pred, threshold_m, assign_fn=assign_fn)
+
             xs = rng.uniform(min_x, max_x, size=count)
             ys = rng.uniform(min_y, max_y, size=count)
-            pred_xy = np.column_stack((xs, ys))
-            total_matches += count_distance_matches(
-                gt_xy, pred_xy, threshold_m, assign_fn=assign_fn
-            )
-    return total_matches / trials
+            bbox_pred = np.column_stack((xs, ys))
+            b_total += count_distance_matches(gt_xy, bbox_pred, threshold_m, assign_fn=assign_fn)
+        emp_hits[t] = e_total
+        bbox_hits[t] = b_total
+
+    return emp_hits, bbox_hits
+
+
+def position_hit_chance_matches(
+    gt_frames: Sequence[Sequence[tuple[float, float]]],
+    pred_counts: Sequence[int],
+    threshold_m: float,
+    *,
+    trials: int = DEFAULT_BASELINE_TRIALS,
+    seed: int = DEFAULT_BASELINE_SEED,
+    assign_fn: Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None,
+) -> float:
+    """Mean matched count over ``trials`` draws from the segment's empirical GT pool."""
+    emp_hits, _ = position_hit_chance_trials(
+        gt_frames,
+        pred_counts,
+        threshold_m,
+        trials=trials,
+        seed=seed,
+        assign_fn=assign_fn,
+    )
+    return float(np.mean(emp_hits))
 
 
 def build_position_baseline_report(
@@ -116,7 +161,8 @@ def build_position_baseline_report(
     threshold_m: float | None,
     denominator: int,
     observed_hits: float | None,
-    chance_hits: float | None,
+    chance_trial_hits: np.ndarray | None,
+    uniform_bbox_trial_hits: np.ndarray | None = None,
     seed: int = DEFAULT_BASELINE_SEED,
     trials: int = DEFAULT_BASELINE_TRIALS,
     method: str = SPATIAL_BASELINE_METHOD,
@@ -124,7 +170,7 @@ def build_position_baseline_report(
     hit_multiplier: float = 1.0,
 ) -> dict[str, Any]:
     """Assemble a standardized chance-baseline report dict."""
-    if status != "ok" or denominator <= 0 or observed_hits is None or chance_hits is None:
+    if status != "ok" or denominator <= 0 or observed_hits is None or chance_trial_hits is None:
         observed = (
             None
             if observed_hits is None or denominator <= 0
@@ -136,21 +182,37 @@ def build_position_baseline_report(
             "denominator": denominator,
             "observed": observed,
             "chance_baseline": None,
+            "standard_error": None,
             "margin_over_baseline": None,
+            "uniform_bbox_baseline": None,
+            "uniform_bbox_margin": None,
             "method": method if status == "ok" else None,
             "seed": seed if status == "ok" else None,
             "trials": trials if status == "ok" else None,
             "status": status if status != "ok" else "undefined: zero denominator",
         }
     observed = (hit_multiplier * observed_hits) / denominator
-    chance = (hit_multiplier * chance_hits) / denominator
+    emp_rates = (hit_multiplier * chance_trial_hits) / denominator
+    chance = float(np.mean(emp_rates))
+    se = _standard_error(emp_rates)
+
+    bbox_baseline: float | None = None
+    bbox_margin: float | None = None
+    if uniform_bbox_trial_hits is not None:
+        bbox_rates = (hit_multiplier * uniform_bbox_trial_hits) / denominator
+        bbox_baseline = float(np.mean(bbox_rates))
+        bbox_margin = observed - bbox_baseline
+
     return {
         "measure": measure,
         "threshold_m": threshold_m,
         "denominator": denominator,
         "observed": observed,
         "chance_baseline": chance,
+        "standard_error": se,
         "margin_over_baseline": observed - chance,
+        "uniform_bbox_baseline": bbox_baseline,
+        "uniform_bbox_margin": bbox_margin,
         "method": method,
         "seed": seed,
         "trials": trials,
@@ -172,10 +234,12 @@ def evaluate_team_separation(
     trials: int = DEFAULT_BASELINE_TRIALS,
     seed: int = DEFAULT_BASELINE_SEED,
 ) -> dict[str, Any]:
-    """Evaluate 2-team label separation with a seeded chance baseline.
+    """Evaluate 2-team label separation with a permutation chance baseline.
 
     Because unsupervised team IDs (1 and 2) are arbitrary up to a global swap, both the observed
-    accuracy and the chance baseline use the best of the two label permutations.
+    accuracy and the chance baseline take the best of the two label mappings. The null draws
+    random permutations of the observed ``predicted_teams`` vector, preserving its exact marginal
+    label counts.
     """
     if len(ground_truth_teams) != len(predicted_teams):
         raise ValueError("ground_truth_teams and predicted_teams must have the same length")
@@ -192,6 +256,7 @@ def evaluate_team_separation(
             "denominator": 0,
             "observed": None,
             "chance_baseline": None,
+            "standard_error": None,
             "margin_over_baseline": None,
             "method": TEAM_BASELINE_METHOD,
             "seed": seed,
@@ -202,7 +267,10 @@ def evaluate_team_separation(
     pred = np.array(predicted_teams, dtype=int)
     observed = _best_two_team_accuracy(gt, pred)
     rng = np.random.default_rng(seed)
-    chance_scores = [_best_two_team_accuracy(gt, rng.integers(1, 3, size=n)) for _ in range(trials)]
+    chance_scores = np.array(
+        [_best_two_team_accuracy(gt, rng.permutation(pred)) for _ in range(trials)],
+        dtype=float,
+    )
     chance = float(np.mean(chance_scores))
     return {
         "measure": "team_separation_accuracy",
@@ -210,6 +278,7 @@ def evaluate_team_separation(
         "denominator": n,
         "observed": observed,
         "chance_baseline": chance,
+        "standard_error": _standard_error(chance_scores),
         "margin_over_baseline": observed - chance,
         "method": TEAM_BASELINE_METHOD,
         "seed": seed,

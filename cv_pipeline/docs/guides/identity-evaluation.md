@@ -341,8 +341,9 @@ random windows per clip are a pilot with no power calculation.
 
 When players cluster in a small region of the pitch (such as a corner kick or penalty-box
 crowd), a naive "percentage of detections within a distance threshold" can score high even for
-random positions (see `docs/research/video-data-trust-exploration.md`). Code:
-`src/chance_baseline.py`, tests: `tests/test_chance_baseline.py`.
+random positions (see `docs/research/video-data-trust-exploration.md` from the repository root,
+[`../../docs/research/video-data-trust-exploration.md`](../../docs/research/video-data-trust-exploration.md)).
+Code: `src/chance_baseline.py`, tests: `tests/test_chance_baseline.py`.
 
 Every hit-within-distance or proportion-of-correct report includes a `chance_baseline` (or
 `position_match_baseline`) block next to the observed score with:
@@ -351,26 +352,38 @@ Every hit-within-distance or proportion-of-correct report includes a `chance_bas
 - `denominator`: the count the proportion divides by;
 - `observed`: the observed proportion;
 - `chance_baseline`: the seeded chance baseline computed on the same data;
+- `standard_error`: Monte Carlo standard error across trials (`std / sqrt(trials)`);
 - `margin_over_baseline`: `observed - chance_baseline`;
-- `method`, `seed`, `trials`, and `status`.
+- `uniform_bbox_baseline` and `uniform_bbox_margin` (spatial reports only): labelled secondary
+  reference drawing uniformly inside the segment's axis-aligned GT bounding box;
+- `method`, `seed` (segment `i` uses `baseline_seed + i`; pooled `strata`/`clip` report the
+  base `baseline_seed`), `trials`, and `status`.
 
 ### Methods
 
 - **Position hit within threshold (`identity_metrics.py`, `annotator_agreement.py`)**:
-  `uniform_in_segment_gt_bbox`. For each segment and each trial (default `trials=20`,
+  `empirical_gt_pool` (primary). For each segment and each trial (default `trials=200`,
   `seed=0`, configurable via `--baseline-trials` / `--baseline-seed`), synthetic positions are
-  drawn uniformly inside the axis-aligned bounding box of the segment's visible ground-truth
-  positions, using the same per-frame detection count as the evaluated predictions, and matched
-  one-to-one within `threshold_m` with the same Hungarian solver. In `identity_metrics.py` this
-  accompanies detection recall (`CLEAR.TP / gt_detections` at `id_match_distance_m`); in
-  `annotator_agreement.py` it accompanies `coverage.matched_fraction`
-  (`2 * matched / (entities_a + entities_b)` at `match_distance_m`). When players cluster tightly
-  relative to `threshold_m`, `chance_baseline` rises toward `1.0` and `margin_over_baseline`
-  shrinks accordingly.
+  drawn with replacement from the pooled visible ground-truth positions of that segment, using
+  the same per-frame post-filter prediction count (after `_ignore_occluded` in
+  `identity_metrics.py`), and matched one-to-one within `threshold_m` via per-frame
+  max-cardinality Hungarian assignment. Note that `CLEAR.TP` comes from CLEAR matching (which
+  prefers keeping the previous frame's ID pairing), whereas the chance baseline uses per-frame
+  max-cardinality Hungarian matching. In `identity_metrics.py` this accompanies detection recall
+  (`CLEAR.TP / gt_detections` at `id_match_distance_m`); in `annotator_agreement.py` it
+  accompanies `coverage.matched_fraction` (`2 * matched / (entities_a + entities_b)` at
+  `match_distance_m`). Because draws come from the players' own empirical spatial distribution,
+  multi-cluster layouts (such as two tight groups at opposite ends of the pitch) still produce a
+  high `chance_baseline`, whereas `uniform_bbox_baseline` can underestimate chance when clusters
+  are separated by empty space.
 - **Team separation (`chance_baseline.evaluate_team_separation`)**:
-  `random_balanced_binary_best_permutation`. Because unsupervised team IDs (`1` and `2`) are
-  arbitrary up to a global swap, both observed accuracy and the seeded chance baseline take the
-  best of the two label permutations over `N` evaluated players (`threshold_m` is `None`).
+  `random_permutation_of_predicted_labels_best_mapping`. Because unsupervised team IDs (`1` and
+  `2`) are arbitrary up to a global swap, both observed accuracy and the chance baseline take
+  the best of the two label mappings over `N` evaluated players (`threshold_m` is `None`),
+  drawing random permutations of the observed predicted-label vector so the marginal class
+  counts are preserved. Team-separation reports carry this baseline only through the library
+  function `chance_baseline.evaluate_team_separation` (it is not wired into `team_classifier.py`
+  CLI because `team_classifier.py` is unsupervised and takes no ground-truth team labels).
 
 ### Measures without a spatial chance baseline
 
@@ -381,7 +394,8 @@ Every hit-within-distance or proportion-of-correct report includes a `chance_bas
   coverage figure alongside it.
 - **`team_classifier.py` `TeamCentroids.centroid_distance`**: unsupervised colour-feature
   cluster separation is a clustering diagnostic without ground-truth team labels or a
-  correctness denominator; use `evaluate_team_separation` when ground-truth team labels exist.
+  correctness denominator (a chance baseline for it would require a label-shuffle null in
+  colour-feature space); use `evaluate_team_separation` when ground-truth team labels exist.
 - **`validate_calibration.py`**: reports continuous metre errors (median, mean, max) against
   fixed official pitch landmarks rather than a hit-within-distance proportion.
 - **`validate_output.py`**: validates the `tracking.json` schema/contract rather than a

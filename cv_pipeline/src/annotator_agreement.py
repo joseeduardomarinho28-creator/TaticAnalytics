@@ -43,7 +43,7 @@ from chance_baseline import (
     DEFAULT_BASELINE_SEED,
     DEFAULT_BASELINE_TRIALS,
     build_position_baseline_report,
-    position_hit_chance_matches,
+    position_hit_chance_trials,
 )
 from identity_metrics import (
     GroundTruth,
@@ -183,7 +183,7 @@ def _segment_agreement(
         previous = pairs
     total = cover["entities_a"] + cover["entities_b"]
     cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
-    chance_hits = position_hit_chance_matches(
+    emp_trials, bbox_trials = position_hit_chance_trials(
         gt_frames,
         pred_counts,
         tolerance,
@@ -196,7 +196,8 @@ def _segment_agreement(
         threshold_m=tolerance,
         denominator=total,
         observed_hits=float(cover["matched"]),
-        chance_hits=chance_hits,
+        chance_trial_hits=emp_trials,
+        uniform_bbox_trial_hits=bbox_trials,
         seed=baseline_seed,
         trials=baseline_trials,
         hit_multiplier=2.0,
@@ -204,7 +205,8 @@ def _segment_agreement(
     return {
         "table": table,
         "coverage": cover,
-        "chance_hits": chance_hits,
+        "emp_trials": emp_trials,
+        "bbox_trials": bbox_trials,
         "position_match_baseline": baseline,
     }
 
@@ -226,13 +228,15 @@ def _pool_parts(
     total = cover["entities_a"] + cover["entities_b"]
     cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
     pooled["coverage"] = cover
-    chance_hits = sum(float(p["chance_hits"]) for p in parts)
+    emp_trials = np.sum([p["emp_trials"] for p in parts], axis=0)
+    bbox_trials = np.sum([p["bbox_trials"] for p in parts], axis=0)
     pooled["position_match_baseline"] = build_position_baseline_report(
         measure="annotator_matched_fraction",
         threshold_m=tolerance,
         denominator=total,
         observed_hits=float(cover["matched"]),
-        chance_hits=chance_hits,
+        chance_trial_hits=emp_trials,
+        uniform_bbox_trial_hits=bbox_trials,
         seed=baseline_seed,
         trials=baseline_trials,
         hit_multiplier=2.0,
