@@ -26,9 +26,11 @@ import com.taticanalytics.util.MatchConstants;
 /**
  * Test-scoped analysis tool for TA-187: measures possession sensitivity to the ball control
  * radius (0.5, 1.0, 1.5, 2.0 m) and compares the current rule against an experimental variant
- * that requires a ball direction or speed change to count a possession gain.
+ * adapted from Vidal-Codina et al. (2022, §2.3.3) that requires a ball direction or speed change
+ * during the pending candidate episode to confirm a possession gain.
  *
- * <p>Does not modify production defaults or production classes.
+ * <p>Does not modify production defaults or production classes. Constrained to positive
+ * confirmation durations ({@code confirmationSeconds > 0}).
  */
 public final class PossessionSensitivityAnalyzer {
 
@@ -45,12 +47,25 @@ public final class PossessionSensitivityAnalyzer {
         }
     }
 
+    /**
+     * Aggregated possession metrics for one strategy mode (team or player):
+     * <ul>
+     *   <li>{@code gainCount}: entries into a non-null confirmed owner key (including initial acquisition
+     *       from free ball and direct switches from another owner);</li>
+     *   <li>{@code lossCount}: transitions from a non-null confirmed owner key to {@code null} (free/lost);</li>
+     *   <li>{@code directSwitchCount}: transitions directly from one non-null owner key to a different
+     *       non-null owner key;</li>
+     *   <li>{@code changeEvents}: total transitions of the confirmed owner key ({@code gainCount + lossCount}).</li>
+     * </ul>
+     */
     public record ModeSummary(
             Map<Integer, Double> totalsSeconds,
             double creditedSeconds,
             double coverageRatio,
             int changeEvents,
             int gainCount,
+            int lossCount,
+            int directSwitchCount,
             int activeKeys
     ) {}
 
@@ -91,11 +106,17 @@ public final class PossessionSensitivityAnalyzer {
             double[] radii,
             double confirmationSeconds,
             TrajectoryChangeParams trajectoryParams) {
+        if (!Double.isFinite(confirmationSeconds) || confirmationSeconds <= 0.0) {
+            throw new IllegalArgumentException(
+                    "Parameter 'confirmationSeconds' must be a finite number greater than 0");
+        }
         double inPlaySeconds = computeInPlaySeconds(frames);
         List<RadiusReport> reports = new ArrayList<>();
         for (double radius : radii) {
-            ModeSummary baselineTeam = runBaseline(frames, PossessionStrategy.perTeam(), radius, confirmationSeconds, inPlaySeconds);
-            ModeSummary baselinePlayer = runBaseline(frames, PossessionStrategy.perPlayer(), radius, confirmationSeconds, inPlaySeconds);
+            ModeSummary baselineTeam = runBaseline(
+                    frames, PossessionStrategy.perTeam(), true, radius, confirmationSeconds, inPlaySeconds);
+            ModeSummary baselinePlayer = runBaseline(
+                    frames, PossessionStrategy.perPlayer(), false, radius, confirmationSeconds, inPlaySeconds);
             ModeSummary trajectoryTeam = runWithTrajectoryChange(
                     frames, Player::getTeamId, radius, confirmationSeconds, trajectoryParams, inPlaySeconds);
             ModeSummary trajectoryPlayer = runWithTrajectoryChange(
@@ -109,6 +130,7 @@ public final class PossessionSensitivityAnalyzer {
     private ModeSummary runBaseline(
             List<FrameData> frames,
             PossessionStrategy strategy,
+            boolean teamMode,
             double radiusMeters,
             double confirmationSeconds,
             double inPlaySeconds) {
@@ -117,19 +139,49 @@ public final class PossessionSensitivityAnalyzer {
                 frames,
                 MetricParams.forPossession(radiusMeters, confirmationSeconds),
                 events::add);
+
+        Integer lastOwnerKey = null;
+        int changeEvents = 0;
         int gains = 0;
+        int losses = 0;
+        int directSwitches = 0;
+
         for (PossessionChangeEvent event : events) {
-            if (event.newPlayerId() != null && !Objects.equals(event.previousPlayerId(), event.newPlayerId())) {
-                gains++;
+            Integer currentOwnerKey = event.newPlayerId() == null
+                    ? null
+                    : (teamMode ? event.teamId() : event.newPlayerId());
+            if (!Objects.equals(lastOwnerKey, currentOwnerKey)) {
+                changeEvents++;
+                if (currentOwnerKey != null) {
+                    gains++;
+                    if (lastOwnerKey != null) {
+                        directSwitches++;
+                    }
+                } else {
+                    losses++;
+                }
+                lastOwnerKey = currentOwnerKey;
             }
         }
-        return buildSummary(rawTotals, inPlaySeconds, events.size(), gains);
+        return buildSummary(rawTotals, inPlaySeconds, changeEvents, gains, losses, directSwitches);
     }
 
     /**
-     * Experimental variant (TA-187): mirrors {@link PossessionStrategy}'s state machine, but
-     * requires a ball direction or speed change during the candidate's control window before
-     * confirming a possession gain.
+     * Experimental variant (TA-187), adapted from Vidal-Codina et al. (2022, §2.3.3):
+     * mirrors {@link PossessionStrategy}'s positive-confirmation state machine, but requires a
+     * ball direction or speed change to latch during the pending candidate episode before confirming
+     * a possession gain.
+     *
+     * <p>Operational rules:
+     * <ul>
+     *   <li>Checks adjacent velocity pairs and {@code (entryVelocity, currentVelocity)} against
+     *       {@link TrajectoryChangeParams} while the candidate remains pending;</li>
+     *   <li>Once latched, confirmation occurs as soon as {@code pendingSeconds >= confirmationThreshold},
+     *       including late triggers after {@code confirmationSeconds} (back-crediting the pending
+     *       episode duration);</li>
+     *   <li>In team mode, consecutive frames within {@code radiusMeters} accumulate under the team key
+     *       across teammates, matching {@link PossessionStrategy#perTeam()}.</li>
+     * </ul>
      */
     ModeSummary runWithTrajectoryChange(
             List<FrameData> frames,
@@ -138,18 +190,22 @@ public final class PossessionSensitivityAnalyzer {
             double confirmationSeconds,
             TrajectoryChangeParams trajectoryParams,
             double inPlaySeconds) {
-        boolean immediateSwitch = confirmationSeconds == 0.0;
-        double missingBallTolerance = immediateSwitch ? 0.0 : MatchConstants.POSSESSION_MISSING_BALL_TOLERANCE_SECONDS;
+        if (!Double.isFinite(confirmationSeconds) || confirmationSeconds <= 0.0) {
+            throw new IllegalArgumentException(
+                    "Parameter 'confirmationSeconds' must be a finite number greater than 0");
+        }
+        double missingBallTolerance = MatchConstants.POSSESSION_MISSING_BALL_TOLERANCE_SECONDS;
         double confirmationThreshold = confirmationSeconds
                 - Math.min(ROUNDING_TOLERANCE_SECONDS, confirmationSeconds * 1e-6);
 
         Map<Integer, Double> possessionMap = new TreeMap<>();
         int changeEvents = 0;
         int gains = 0;
+        int losses = 0;
+        int directSwitches = 0;
 
         Integer confirmedKey = null;
-        Integer confirmedPlayerId = null;
-        Integer lastReportedPlayerId = null;
+        Integer lastReportedKey = null;
 
         Integer pendingKey = null;
         double pendingSeconds = 0.0;
@@ -176,9 +232,7 @@ public final class PossessionSensitivityAnalyzer {
             boolean toleratedDetectionGap = interruptedDetection && inPlay && missingBallTolerance > 0.0
                     && frame.getTimestamp() - lastVisibleBallTimestamp
                             <= missingBallTolerance + ROUNDING_TOLERANCE_SECONDS;
-            boolean creditableInterval = deltaTime > 0.0 && (immediateSwitch
-                    ? hasPrevious && frame.getFrameId() - previousFrameId == 1
-                    : !brokenContinuity && !interruptedDetection);
+            boolean creditableInterval = deltaTime > 0.0 && !brokenContinuity && !interruptedDetection;
 
             Velocity currentVelocity = null;
             if (ballVisible && previousBall != null && consecutiveFrame && deltaTime > 0.0) {
@@ -187,13 +241,12 @@ public final class PossessionSensitivityAnalyzer {
                 currentVelocity = new Velocity(vx, vy, Math.hypot(vx, vy));
             }
 
-            if ((!immediateSwitch && brokenContinuity) || (interruptedDetection && !toleratedDetectionGap)) {
+            if (brokenContinuity || (interruptedDetection && !toleratedDetectionGap)) {
                 pendingKey = null;
                 pendingSeconds = 0.0;
                 pendingTrajectoryChanged = false;
                 pendingEntryVelocity = null;
                 confirmedKey = null;
-                confirmedPlayerId = null;
             }
 
             Player observedPlayer = null;
@@ -208,29 +261,17 @@ public final class PossessionSensitivityAnalyzer {
                     possessionMap.merge(confirmedKey, deltaTime, Double::sum);
                 }
 
-                if (immediateSwitch) {
-                    if (observedPlayer == null || observedKey == null) {
-                        confirmedKey = null;
-                        confirmedPlayerId = null;
-                    } else if (Objects.equals(observedKey, confirmedKey)) {
-                        confirmedPlayerId = observedPlayer.getId();
-                    } else if (hasTrajectoryChange(previousVelocity, currentVelocity, trajectoryParams)) {
-                        confirmedKey = observedKey;
-                        confirmedPlayerId = observedPlayer.getId();
-                    }
-                } else if (observedPlayer == null || observedKey == null) {
+                if (observedPlayer == null || observedKey == null) {
                     pendingKey = null;
                     pendingSeconds = 0.0;
                     pendingTrajectoryChanged = false;
                     pendingEntryVelocity = null;
                     confirmedKey = null;
-                    confirmedPlayerId = null;
                 } else if (Objects.equals(observedKey, confirmedKey)) {
                     pendingKey = null;
                     pendingSeconds = 0.0;
                     pendingTrajectoryChanged = false;
                     pendingEntryVelocity = null;
-                    confirmedPlayerId = observedPlayer.getId();
                 } else if (Objects.equals(observedKey, pendingKey)) {
                     if (creditableInterval) {
                         pendingSeconds += deltaTime;
@@ -247,7 +288,6 @@ public final class PossessionSensitivityAnalyzer {
                     if (pendingSeconds > 0.0 && pendingSeconds >= confirmationThreshold && pendingTrajectoryChanged) {
                         possessionMap.merge(pendingKey, pendingSeconds, Double::sum);
                         confirmedKey = pendingKey;
-                        confirmedPlayerId = observedPlayer.getId();
                         pendingKey = null;
                         pendingSeconds = 0.0;
                         pendingTrajectoryChanged = false;
@@ -262,13 +302,18 @@ public final class PossessionSensitivityAnalyzer {
                 lastVisibleBallTimestamp = frame.getTimestamp();
             }
 
-            if (!Objects.equals(lastReportedPlayerId, confirmedPlayerId)) {
+            if (!Objects.equals(lastReportedKey, confirmedKey)) {
                 changeEvents++;
-                if (confirmedPlayerId != null) {
+                if (confirmedKey != null) {
                     gains++;
+                    if (lastReportedKey != null) {
+                        directSwitches++;
+                    }
+                } else {
+                    losses++;
                 }
+                lastReportedKey = confirmedKey;
             }
-            lastReportedPlayerId = confirmedPlayerId;
 
             previousFrameId = frame.getFrameId();
             previousTimestamp = frame.getTimestamp();
@@ -277,7 +322,7 @@ public final class PossessionSensitivityAnalyzer {
             previousVelocity = currentVelocity;
         }
 
-        return buildSummary(possessionMap, inPlaySeconds, changeEvents, gains);
+        return buildSummary(possessionMap, inPlaySeconds, changeEvents, gains, losses, directSwitches);
     }
 
     static boolean hasTrajectoryChange(Velocity before, Velocity after, TrajectoryChangeParams params) {
@@ -321,7 +366,9 @@ public final class PossessionSensitivityAnalyzer {
             Map<Integer, Double> rawTotals,
             double inPlaySeconds,
             int changeEvents,
-            int gainCount) {
+            int gainCount,
+            int lossCount,
+            int directSwitchCount) {
         Map<Integer, Double> sorted = new TreeMap<>(rawTotals);
         double credited = 0.0;
         int activeKeys = 0;
@@ -332,7 +379,7 @@ public final class PossessionSensitivityAnalyzer {
             }
         }
         double coverage = inPlaySeconds > 0.0 ? credited / inPlaySeconds : 0.0;
-        return new ModeSummary(sorted, credited, coverage, changeEvents, gainCount, activeKeys);
+        return new ModeSummary(sorted, credited, coverage, changeEvents, gainCount, lossCount, directSwitchCount, activeKeys);
     }
 
     private static Ball findBall(FrameData frame) {
@@ -398,7 +445,7 @@ public final class PossessionSensitivityAnalyzer {
     private static void printMarkdownSummary(ClipReport report) {
         System.out.printf(Locale.ROOT, "=== %s (frames=%d, in_play=%.2fs, confirm=%.2fs) ===%n",
                 report.clipName(), report.frameCount(), report.inPlaySeconds(), report.confirmationSeconds());
-        System.out.println("| Radius (m) | Rule | Team Totals (s) | Team Cov (%) | Team Gains (Events) | Player Cov (%) | Player Gains (Events) | Active Players |");
+        System.out.println("| Radius (m) | Rule | Team Totals (s) | Team Cov (%) | Team Gains/Losses/Switches | Player Cov (%) | Player Gains/Losses/Switches | Active Players |");
         System.out.println("| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |");
         for (RadiusReport r : report.radii()) {
             printRow(r.radiusMeters(), "baseline", r.baselineTeam(), r.baselinePlayer());
@@ -409,16 +456,18 @@ public final class PossessionSensitivityAnalyzer {
 
     private static void printRow(double radius, String rule, ModeSummary team, ModeSummary player) {
         System.out.printf(Locale.ROOT,
-                "| %.1f | %s | %s | %.1f%% | %d (%d) | %.1f%% | %d (%d) | %d |%n",
+                "| %.1f | %s | %s | %.1f%% | %d / %d / %d | %.1f%% | %d / %d / %d | %d |%n",
                 radius,
                 rule,
                 formatTotals(team.totalsSeconds()),
                 team.coverageRatio() * 100.0,
                 team.gainCount(),
-                team.changeEvents(),
+                team.lossCount(),
+                team.directSwitchCount(),
                 player.coverageRatio() * 100.0,
                 player.gainCount(),
-                player.changeEvents(),
+                player.lossCount(),
+                player.directSwitchCount(),
                 player.activeKeys());
     }
 

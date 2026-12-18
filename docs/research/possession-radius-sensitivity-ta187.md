@@ -4,15 +4,15 @@ Data: 2026-12-18. Tarefa de **medição** (sem alteração nos padrões de produ
 
 ## Contexto
 
-A regra atual (`PossessionStrategy`) credita posse quando o jogador mais próximo permanece a até `2,0 m` da bola por `0,3 s` contínuos em quadros `IN_PLAY`. Em [Vidal-Codina et al. (2022, arXiv:2202.00804)](https://arxiv.org/abs/2202.00804), sobre rastreamento óptico a 25 Hz, usa-se raio de `0,5–1,0 m` e exige-se mudança de direção ou velocidade da bola para contar um ganho, descartando bolas que apenas passam perto de um jogador (ver [`video-data-trust-exploration.md`](video-data-trust-exploration.md)).
+A regra atual (`PossessionStrategy`) credita posse quando o jogador mais próximo permanece a até `2,0 m` da bola por `0,3 s` contínuos em quadros `IN_PLAY`. Em [Vidal-Codina et al. (2022, arXiv:2202.00804, §2.3.3)](https://arxiv.org/abs/2202.00804), sobre rastreamento óptico a 25 Hz, usa-se raio de `0,5–1,0 m` e exige-se mudança de direção ou velocidade da bola para contar um ganho, descartando bolas que apenas passam perto de um jogador (ver [`video-data-trust-exploration.md`](video-data-trust-exploration.md)).
 
 ## Dados utilizados
 
 | Clipe | Origem | Quadros | Duração `IN_PLAY` | Taxa | Observações |
 | --- | --- | ---: | ---: | ---: | --- |
 | `tracking_sample.json` | Amostra versionada no repositório | 30 | 0,97 s | 30 fps | Sintético; 2 times, bola a ~0,9 m do jogador |
-| `metrica_10s.json` | Metrica Sports, Sample Game 1 (quadros 17–266) | 250 | 9,96 s | 25 fps | Mesmo recorte principal da [TA-162](open-tracking-validation-ta162.md) |
-| `metrica_60s.json` | Metrica Sports, Sample Game 1 (quadros 17–1516) | 1.500 | 59,96 s | 25 fps | Recorte estendido para capturar mais trocas e passes |
+| `metrica_10s.json` | Metrica Sports, Sample Game 1 (quadros 17–266) | 250 | 9,96 s | 25 fps | Mesmo recorte principal da [TA-162](open-tracking-validation-ta162.md); **aninhado** no início do recorte de 60 s |
+| `metrica_60s.json` | Metrica Sports, Sample Game 1 (quadros 17–1516) | 1.500 | 59,96 s | 25 fps | Recorte estendido que inclui `metrica_10s.json` e captura mais trocas e passes |
 
 - **Termos da amostra aberta:** seguem os termos conferidos em [`open-tracking-validation-ta162.md`](open-tracking-validation-ta162.md) (Metrica Sports Sample Game 1, uso exploratório local com arquivos fora do checkout e crédito à Metrica Sports; SHA-256 conferidos de `Home.csv` e `Away.csv`).
 - **Clipes locais reais:** não havia nenhum JSON de rastreamento real em `cv_pipeline/output/` (apenas `.gitkeep`) nem em outros diretórios documentados do checkout.
@@ -20,75 +20,83 @@ A regra atual (`PossessionStrategy`) credita posse quando o jogador mais próxim
 
 ## Método e variante experimental
 
-A medição usa a ferramenta em escopo de teste [`PossessionSensitivityAnalyzer.java`](../../java_core/src/test/java/com/taticanalytics/research/PossessionSensitivityAnalyzer.java), sem alterar `java_core/src/main/`:
+A medição usa a ferramenta em escopo de teste [`PossessionSensitivityAnalyzer.java`](../../java_core/src/test/java/com/taticanalytics/research/PossessionSensitivityAnalyzer.java), sem alterar `java_core/src/main/` e restrita a confirmações positivas (`confirmationSeconds > 0`):
 
 - **Regra atual (`baseline`):** executa `PossessionStrategy.perTeam()` e `PossessionStrategy.perPlayer()` com `MetricParams.forPossession(r)` para `r ∈ {0,5; 1,0; 1,5; 2,0} m` e confirmação padrão de `0,3 s`.
-- **Variante experimental (`traj-change`):** mantém a mesma máquina de estados de confirmação, mas só confirma um ganho se a bola sofrer mudança de direção (`≥ 20°` quando ambas as velocidades forem `≥ 0,5 m/s`) ou variação de módulo de velocidade (`≥ 1,5 m/s`) durante a janela de controle do candidato.
-- **Métricas reportadas:** totais por time (s), cobertura (`tempo creditado / tempo IN_PLAY`), número de ganhos (`gains`: transições para um possuidor não nulo), total de eventos de mudança (`events`, incluindo perdas para bola livre) e jogadores ativos com tempo > 0.
+- **Variante experimental (`traj-change`), adaptação de Vidal-Codina et al. (§2.3.3):** o artigo original compara direções de entrada/saída ao longo de uma sequência de controle do mesmo jogador, ou velocidades de entrada/saída localmente em qualquer quadro. Esta adaptação espelha a máquina de estados de confirmação positiva de `PossessionStrategy` usando um **episódio de candidato pendente** (*pending candidate episode*):
+  - Enquanto o candidato permanece pendente dentro de `r`, o analisador trava (*latch*) um sinalizador de mudança de trajetória se qualquer par de velocidades adjacentes ou `(velocidade_entrada, velocidade_atual)` atingir mudança de direção `≥ 20°` (com ambas as velocidades `≥ 0,5 m/s`) ou variação de módulo de velocidade `≥ 1,5 m/s`.
+  - O gatilho pode ocorrer após `0,3 s` (gatilho tardio); ao confirmar, credita retroativamente toda a duração acumulada do episódio pendente.
+  - No modo por time, quadros consecutivos dentro de `r` podem acumular sob a mesma chave de time entre companheiros diferentes, espelhando `PossessionStrategy.perTeam()`.
+- **Definições das métricas:**
+  - **Cobertura:** `tempo creditado / denominador`, onde o denominador é o tempo decorrido positivo válido entre quadros `IN_PLAY` consecutivos (incluindo intervalos com bola ausente). Lacunas de bola ausente pausam o crédito de tempo enquanto preservam o estado até a tolerância de `0,2 s`, e reiniciam o estado acima dela.
+  - **Ganhos (`G`):** entradas em uma chave de dono confirmado não nula (inclui a aquisição inicial a partir de bola livre, reaquisições após bola livre e trocas diretas a partir de outro dono).
+  - **Perdas (`P`):** transições de um dono confirmado não nulo para `null` (bola livre ou lacuna acima da tolerância).
+  - **Trocas diretas (`T`):** transições diretas de um dono confirmado não nulo para outro dono confirmado não nulo distinto (sem passar por `null`).
+  - No modo por time, a chave observada é `teamId`: entregas diretas entre companheiros **não** contam como ganho ou troca de time; quando a bola sai do raio em um passe entre companheiros, ocorre uma perda (`P`) seguida de nova aquisição (`G`) do mesmo time.
 
 ## Resultados
 
 ### 1. `tracking_sample.json` (30 quadros, 0,97 s `IN_PLAY`)
 
-| Raio (m) | Regra | Totais por time (s) | Cobertura time (%) | Ganhos time (eventos) | Cobertura jogador (%) | Ganhos jogador (eventos) | Jogadores ativos |
+| Raio (m) | Regra | Totais por time (s) | Cobertura time (%) | Time G / P / T | Cobertura jogador (%) | Jogador G / P / T | Jogadores ativos |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0,5 | baseline | — | 0,0% | 0 (0) | 0,0% | 0 (0) | 0 |
-| 0,5 | traj-change | — | 0,0% | 0 (0) | 0,0% | 0 (0) | 0 |
-| 1,0 | baseline | T1=0,33, T2=0,37 | 72,5% | 2 (3) | 72,5% | 2 (3) | 2 |
-| 1,0 | traj-change | T1=0,33, T2=0,37 | 72,5% | 2 (3) | 72,5% | 2 (3) | 2 |
-| 1,5 | baseline | T1=0,40, T2=0,40 | 82,7% | 2 (3) | 82,7% | 2 (3) | 2 |
-| 1,5 | traj-change | T1=0,40, T2=0,40 | 82,7% | 2 (3) | 82,7% | 2 (3) | 2 |
-| 2,0 | baseline | T1=0,47, T2=0,47 | 96,6% | 2 (3) | 96,6% | 2 (3) | 2 |
-| 2,0 | traj-change | T1=0,47, T2=0,47 | 96,6% | 2 (3) | 96,6% | 2 (3) | 2 |
+| 0,5 | baseline | — | 0,0% | 0 / 0 / 0 | 0,0% | 0 / 0 / 0 | 0 |
+| 0,5 | traj-change | — | 0,0% | 0 / 0 / 0 | 0,0% | 0 / 0 / 0 | 0 |
+| 1,0 | baseline | T1=0,33, T2=0,37 | 72,5% | 2 / 1 / 0 | 72,5% | 2 / 1 / 0 | 2 |
+| 1,0 | traj-change | T1=0,33, T2=0,37 | 72,5% | 2 / 1 / 0 | 72,5% | 2 / 1 / 0 | 2 |
+| 1,5 | baseline | T1=0,40, T2=0,40 | 82,7% | 2 / 1 / 0 | 82,7% | 2 / 1 / 0 | 2 |
+| 1,5 | traj-change | T1=0,40, T2=0,40 | 82,7% | 2 / 1 / 0 | 82,7% | 2 / 1 / 0 | 2 |
+| 2,0 | baseline | T1=0,47, T2=0,47 | 96,6% | 2 / 1 / 0 | 96,6% | 2 / 1 / 0 | 2 |
+| 2,0 | traj-change | T1=0,47, T2=0,47 | 96,6% | 2 / 1 / 0 | 96,6% | 2 / 1 / 0 | 2 |
 
-### 2. `metrica_10s.json` (250 quadros, 9,96 s `IN_PLAY`, crédito: Metrica Sports)
+### 2. `metrica_10s.json` (250 quadros, 9,96 s `IN_PLAY`, aninhado em `metrica_60s.json`; crédito: Metrica Sports)
 
-| Raio (m) | Regra | Totais por time (s) | Cobertura time (%) | Ganhos time (eventos) | Cobertura jogador (%) | Ganhos jogador (eventos) | Jogadores ativos |
+| Raio (m) | Regra | Totais por time (s) | Cobertura time (%) | Time G / P / T | Cobertura jogador (%) | Jogador G / P / T | Jogadores ativos |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0,5 | baseline | T2=7,72 | 77,5% | 4 (7) | 77,5% | 4 (7) | 4 |
-| 0,5 | traj-change | T2=7,72 | 77,5% | 4 (7) | 77,5% | 4 (7) | 4 |
-| 1,0 | baseline | T2=7,92 | 79,5% | 4 (7) | 79,5% | 4 (7) | 4 |
-| 1,0 | traj-change | T2=7,92 | 79,5% | 4 (7) | 79,5% | 4 (7) | 4 |
-| 1,5 | baseline | T2=8,16 | 81,9% | 4 (7) | 81,9% | 4 (7) | 4 |
-| 1,5 | traj-change | T2=8,16 | 81,9% | 4 (7) | 81,9% | 4 (7) | 4 |
-| 2,0 | baseline | T2=8,28 | 83,1% | 4 (7) | 83,1% | 4 (7) | 4 |
-| 2,0 | traj-change | T2=8,28 | 83,1% | 4 (7) | 83,1% | 4 (7) | 4 |
+| 0,5 | baseline | T2=7,72 | 77,5% | 4 / 3 / 0 | 77,5% | 4 / 3 / 0 | 4 |
+| 0,5 | traj-change | T2=7,72 | 77,5% | 4 / 3 / 0 | 77,5% | 4 / 3 / 0 | 4 |
+| 1,0 | baseline | T2=7,92 | 79,5% | 4 / 3 / 0 | 79,5% | 4 / 3 / 0 | 4 |
+| 1,0 | traj-change | T2=7,92 | 79,5% | 4 / 3 / 0 | 79,5% | 4 / 3 / 0 | 4 |
+| 1,5 | baseline | T2=8,16 | 81,9% | 4 / 3 / 0 | 81,9% | 4 / 3 / 0 | 4 |
+| 1,5 | traj-change | T2=8,16 | 81,9% | 4 / 3 / 0 | 81,9% | 4 / 3 / 0 | 4 |
+| 2,0 | baseline | T2=8,28 | 83,1% | 4 / 3 / 0 | 83,1% | 4 / 3 / 0 | 4 |
+| 2,0 | traj-change | T2=8,28 | 83,1% | 4 / 3 / 0 | 83,1% | 4 / 3 / 0 | 4 |
 
-### 3. `metrica_60s.json` (1.500 quadros, 59,96 s `IN_PLAY`, crédito: Metrica Sports)
+### 3. `metrica_60s.json` (1.500 quadros, 59,96 s `IN_PLAY`; crédito: Metrica Sports)
 
-| Raio (m) | Regra | Totais por time (s) | Cobertura time (%) | Ganhos time (eventos) | Cobertura jogador (%) | Ganhos jogador (eventos) | Jogadores ativos |
+| Raio (m) | Regra | Totais por time (s) | Cobertura time (%) | Time G / P / T | Cobertura jogador (%) | Jogador G / P / T | Jogadores ativos |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0,5 | baseline | T1=7,12, T2=25,32 | 54,1% | 12 (24) | 54,1% | 12 (24) | 9 |
-| 0,5 | traj-change | T1=7,12, T2=25,32 | 54,1% | 12 (24) | 54,1% | 12 (24) | 9 |
-| 1,0 | baseline | T1=7,76, T2=25,84 | 56,0% | 13 (26) | 56,0% | 13 (26) | 10 |
-| 1,0 | traj-change | T1=7,76, T2=25,84 | 56,0% | 13 (26) | 56,0% | 13 (26) | 10 |
-| 1,5 | baseline | T1=7,92, T2=27,36 | 58,8% | 15 (28) | 58,8% | 15 (28) | 10 |
-| 1,5 | traj-change | T1=7,92, T2=27,00 | 58,2% | 14 (26) | 58,2% | 14 (26) | 10 |
-| 2,0 | baseline | T1=8,92, T2=28,84 | 63,0% | 19 (36) | 63,0% | 19 (36) | 11 |
-| 2,0 | traj-change | T1=8,56, T2=28,04 | 61,0% | 16 (30) | 61,0% | 16 (30) | 11 |
+| 0,5 | baseline | T1=7,12, T2=25,32 | 54,1% | 12 / 12 / 0 | 54,1% | 12 / 12 / 0 | 9 |
+| 0,5 | traj-change | T1=7,12, T2=25,32 | 54,1% | 12 / 12 / 0 | 54,1% | 12 / 12 / 0 | 9 |
+| 1,0 | baseline | T1=7,76, T2=25,84 | 56,0% | 13 / 13 / 0 | 56,0% | 13 / 13 / 0 | 10 |
+| 1,0 | traj-change | T1=7,76, T2=25,84 | 56,0% | 13 / 13 / 0 | 56,0% | 13 / 13 / 0 | 10 |
+| 1,5 | baseline | T1=7,92, T2=27,36 | 58,8% | 14 / 13 / 1 | 58,8% | 15 / 13 / 2 | 10 |
+| 1,5 | traj-change | T1=7,92, T2=27,00 | 58,2% | 13 / 12 / 1 | 58,2% | 14 / 12 / 2 | 10 |
+| 2,0 | baseline | T1=8,92, T2=28,84 | 63,0% | 18 / 17 / 1 | 63,0% | 19 / 17 / 2 | 11 |
+| 2,0 | traj-change | T1=8,56, T2=28,04 | 61,0% | 15 / 14 / 1 | 61,0% | 16 / 14 / 2 | 11 |
 
 ## Principais achados
 
-1. **Sensibilidade ao raio em jogo real (`metrica_60s.json`):** aumentar o raio de `0,5 m` para `2,0 m` eleva a cobertura em **+8,9 pontos percentuais** (`54,1% → 63,0%`) e os ganhos em **+58%** (`12 → 19`). A proporção entre os times muda pouco (`T2` vai de `78,0%` para `76,4%` do tempo creditado), mas o número de trocas cresce fortemente acima de `1,5 m`.
-2. **Efeito da mudança de trajetória (`traj-change`):** em `0,5 m` e `1,0 m`, a variante coincide exatamente com o `baseline` nos três clipes. A diferença aparece justamente em `1,5 m` (−1 ganho em `metrica_60s.json`) e `2,0 m` (−3 ganhos, cobertura `63,0% → 61,0%`), confirmando que com `2,0 m` há passagens de bola próximas sem mudança de direção ou velocidade que a regra atual conta como posse.
+1. **Sensibilidade ao raio em jogo real (`metrica_60s.json`):** aumentar o raio de `0,5 m` para `2,0 m` no `baseline` eleva a cobertura em **+8,9 pontos percentuais** (`54,1% → 63,0%`), os ganhos de time em **+50%** (`12 → 18`) e os ganhos de jogador em **+58%** (`12 → 19`). A fatia de `T2` no tempo creditado varia pouco (`78,1%` em `0,5 m` para `76,4%` em `2,0 m`), enquanto o número de ganhos e perdas cresce acima de `1,5 m`.
+2. **Efeito da mudança de trajetória (`traj-change`):** em `0,5 m` e `1,0 m`, os agregados medidos coincidem exatamente com o `baseline` nos três clipes. Em `metrica_60s.json`, a regra produziu **1 ganho contado a menos** em `1,5 m` (`14 → 13` por time; `15 → 14` por jogador) e **3 ganhos contados a menos** em `2,0 m` (`18 → 15` por time; `19 → 16` por jogador; cobertura `63,0% → 61,0%`). Como um filtro de porta pode atrasar crédito, deslocar eventos ou alterar estado subsequente, o desfecho individual de cada evento e a acurácia permanecem desconhecidos sem verdade-terreno.
 3. **Sensibilidade em dados sintéticos (`tracking_sample.json`):** `0,5 m` zera a posse porque a distância bola–jogador na amostra é ~0,9 m; isso ilustra o risco de um raio muito apertado quando há erro de projeção/calibração.
 
 ## Limites
 
-- **Sem verdade-terreno:** sem rótulos manuais de posse, não é possível afirmar quais dos 3 ganhos filtrados em `2,0 m` eram falsos positivos e se algum era domínio suave verdadeiro.
+- **Sem verdade-terreno:** sem rótulos manuais de posse, não é possível classificar a acurácia nem afirmar quais eventos diferiram entre `baseline` e `traj-change` em `1,5–2,0 m`.
 - **Tipo de rastreamento:** o Metrica Sample Game 1 é rastreamento óptico a 25 Hz (ruído espacial menor que o pipeline CV de câmera única/móvel do TaticAnalytics). Um raio de `0,5–1,0 m` pode subestimar fortemente a posse em saída do `cv_pipeline`.
-- **Recorte curto e sem paralisações:** todos os quadros foram lidos como `IN_PLAY`, e os limiares da variante experimental (`20°`, `1,5 m/s`) não foram calibrados por validação cruzada.
+- **Assunção de `IN_PLAY` na importação:** o conversor `metrica_to_v1.py` não traz um sinal verificado de paralisações, portanto todos os quadros foram importados como `IN_PLAY`. Além disso, `metrica_10s.json` é um subconjunto de `metrica_60s.json`, e os limiares da variante experimental (`20°`, `1,5 m/s`) não foram calibrados por validação cruzada.
 
 ## Proposta para criar uma pequena amostra rotulada à mão
 
-1. Escolher um trecho de **60 s** de vídeo já existente no fluxo local (`teste_partida.mp4`, após gerar o JSON v1 pelo `cv_pipeline`, ou um trecho de 60 s do Metrica acompanhado de visualização 2D).
-2. Anotar em CSV simples (`start_s,end_s,team_id,player_id,event_type`) apenas intervalos de posse clara e marcar explicitamente casos de `pass_by` (bola passando a < 2 m sem toque).
-3. Se houver dois anotadores, medir concordância antes de usar como referência (mesmo padrão da TA-166). Com 20–30 trocas rotuladas já será possível comparar precisão/revocação entre `1,0 m`, `1,5 m`, `2,0 m` e `traj-change`.
+1. Escolher um trecho de **60 s** de vídeo já existente no fluxo local (`teste_partida.mp4`, após gerar o JSON v1 pelo `cv_pipeline`) ou um trecho de 60 s do Metrica acompanhado de visualização 2D. Em rótulos feitos apenas sobre 2D/óptico onde toque ou altura da bola não podem ser confirmados visualmente, marcar a primeira passada como **provisória**.
+2. Anotar em CSV simples (`start_s,end_s,team_id,player_id,event_type`) intervalos de posse clara e marcar explicitamente casos de `pass_by` (bola passando a < 2 m sem toque).
+3. Se houver dois anotadores, medir concordância antes de usar como referência (mesmo padrão da TA-166). Tratar **20–30 anotações** como um **piloto** inicial para comparar `1,0 m`, `1,5 m`, `2,0 m` e `traj-change` antes de escalar a amostra.
 
 ## Recomendação para decisão
 
-- **Manter `2,0 m` como padrão de produção por enquanto.** Sem medição em saída real do `cv_pipeline` com amostra rotulada à mão, reduzir o raio para `0,5–1,0 m` arrisca perder posses legítimas por ruído de calibração/detecção.
-- **Próximo passo sugerido (caso o usuário aprove):** criar a amostra rotulada de 60 s sobre a saída real do `cv_pipeline` e reexecutar `PossessionSensitivityAnalyzer` para decidir entre manter `2,0 m`, reduzir para `1,5 m`, ou promover o filtro de mudança de trajetória (`traj-change`) como opção em `MetricParams`.
+- **Manter `2,0 m` como padrão de produção por enquanto**, aguardando evidência anotada sobre saída real do `cv_pipeline`. Reduzir o raio para `0,5–1,0 m` sem essa validação arrisca perder posses legítimas por ruído de calibração/detecção.
+- **Próximo passo sugerido (caso o usuário aprove):** executar o piloto de 20–30 anotações sobre saída real do `cv_pipeline` e reexecutar `PossessionSensitivityAnalyzer` para decidir entre manter `2,0 m`, reduzir para `1,5 m`, ou promover o filtro de mudança de trajetória (`traj-change`) como opção em `MetricParams`.
 
 ## Reprodução em PowerShell
 
