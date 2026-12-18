@@ -21,15 +21,15 @@ export const inboxCopy = {
     candidate: 'Esta exportação pode ser um reprocessamento. Compare com as partidas abaixo.',
     keep: 'Manter as duas', replace: 'Substituir, mantendo os nomes',
     original: 'Vídeo original', annotated: 'Vídeo anotado', unlinked: 'Sem vínculo', link: 'Vincular',
-    chooseVideos: "Escolher pasta de v?deos",
-    changeVideos: "Trocar pasta de v?deos",
-    searching: "Buscando v?deo original?",
+    chooseVideos: 'Escolher pasta de vídeos',
+    changeVideos: 'Trocar pasta de vídeos',
+    searching: 'Buscando vídeo original…',
     cancelSearch: "Cancelar busca",
-    noMatches: "Nenhum v?deo correspondente encontrado.",
-    searchError: "N?o foi poss?vel buscar na pasta de v?deos.",
+    noMatches: 'Nenhum vídeo correspondente encontrado.',
+    searchError: 'Não foi possível buscar na pasta de vídeos.',
     scanLimit: "A busca atingiu o limite de pastas ou arquivos.",
-    suggestions: "Sugest?es de v?deo original",
-    sampleNotice: "A impress?o digital usa uma amostra. Confira o arquivo antes de vincular.",
+    suggestions: 'Sugestões de vídeo original',
+    sampleNotice: 'A impressão digital pode usar só uma amostra. A coincidência não prova que é o mesmo vídeo.',
     searchAgain: "Buscar novamente",
     locate: 'Localizar', locateLater: 'Após salvar, use Localizar para escolher o arquivo.',
     linkFailed: 'Um vídeo não pôde ser vinculado. Use Localizar para escolher o arquivo.',
@@ -50,13 +50,13 @@ export const inboxCopy = {
     original: 'Original video', annotated: 'Annotated video', unlinked: 'Unlinked', link: 'Link',
     chooseVideos: "Choose videos folder",
     changeVideos: "Change videos folder",
-    searching: "Searching for the original video?",
+    searching: "Searching for the original video…",
     cancelSearch: "Cancel search",
     noMatches: "No matching video found.",
     searchError: "Could not search the videos folder.",
     scanLimit: "The search reached its folder or file limit.",
     suggestions: "Original video suggestions",
-    sampleNotice: "The fingerprint uses a sample. Check the file before linking.",
+    sampleNotice: 'The fingerprint may use only a sample. A match does not prove this is the same video.',
     searchAgain: "Search again",
     locate: 'Locate', locateLater: 'After saving, use Locate to choose the file.',
     linkFailed: 'A video could not be linked. Use Locate to choose the file.',
@@ -367,7 +367,7 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
           {typeof search === 'object' && search.matches.map(file => <label key={file.path}>
             <input type="radio" name="original-suggestion" checked={suggestion === file.path}
               onChange={() => setSuggestion(file.path)} />
-            <span><strong>{t.link} ? {file.name}</strong>
+            <span><strong>{t.link} · {file.name}</strong>
               <small>{file.path.startsWith(verbatimPrefix) ? file.path.slice(verbatimPrefix.length) : file.path}</small>
             </span>
           </label>)}

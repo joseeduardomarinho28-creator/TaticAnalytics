@@ -378,15 +378,22 @@ impl Search<'_> {
 }
 
 #[derive(Default)]
-pub struct VideoSearch(Mutex<Option<(String, Arc<AtomicBool>)>>);
+struct SearchState {
+    active: Option<(String, Arc<AtomicBool>)>,
+    cancelled: Option<String>,
+}
+
+#[derive(Default)]
+pub struct VideoSearch(Mutex<SearchState>);
 
 #[tauri::command]
 pub fn inbox_cancel_video_search(app: AppHandle, request: String) {
     let state = app.state::<VideoSearch>();
-    if let Ok(active) = state.0.lock() {
-        if let Some((_, token)) = active.as_ref().filter(|(id, _)| id == &request) {
+    if let Ok(mut search) = state.0.lock() {
+        if let Some((_, token)) = search.active.as_ref().filter(|(id, _)| id == &request) {
             token.store(true, Ordering::Relaxed);
         }
+        search.cancelled = Some(request);
     };
 }
 
@@ -399,13 +406,19 @@ pub async fn inbox_search_videos(
     let token = Arc::new(AtomicBool::new(false));
     {
         let state = app.state::<VideoSearch>();
-        let mut active = state.0.lock().map_err(|e| e.to_string())?;
-        if let Some((_, previous)) = active.replace((request.clone(), token.clone())) {
+        let mut search = state.0.lock().map_err(|e| e.to_string())?;
+        if search.cancelled.as_ref() == Some(&request) {
+            return Ok(json!(null));
+        }
+        if let Some((_, previous)) = search.active.replace((request.clone(), token.clone())) {
             previous.store(true, Ordering::Relaxed);
         }
     }
     let handle = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        if token.load(Ordering::Relaxed) {
+            return Ok(json!(null));
+        }
         let Some(configured) = videos_folder(&app)? else {
             return Ok(json!(null));
         };
@@ -439,9 +452,9 @@ pub async fn inbox_search_videos(
     })
     .await;
     let state = handle.state::<VideoSearch>();
-    let mut active = state.0.lock().map_err(|e| e.to_string())?;
-    if active.as_ref().is_some_and(|(id, _)| id == &request) {
-        *active = None;
+    let mut search = state.0.lock().map_err(|e| e.to_string())?;
+    if search.active.as_ref().is_some_and(|(id, _)| id == &request) {
+        search.active = None;
     }
     result.map_err(|e| e.to_string())?
 }
