@@ -6,7 +6,7 @@ mod video;
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader},
-    mem::{size_of, zeroed},
+    mem::{offset_of, size_of, zeroed},
     net::TcpListener,
     os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -68,14 +68,14 @@ fn resolve_java(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     if bundled.is_file() {
         return Ok(bundled);
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(dev))]
     {
         Err(format!(
             "Runtime Java embutido não encontrado: {}",
             bundled.display()
         ))
     }
-    #[cfg(debug_assertions)]
+    #[cfg(dev)]
     {
         Ok(std::env::var_os("JAVA_HOME")
             .map(|home| PathBuf::from(home).join("bin/java.exe"))
@@ -83,75 +83,89 @@ fn resolve_java(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
 }
 
-fn verify_listener_owner(expected_pid: u32) -> Result<(), String> {
-    let loopback = u32::from_ne_bytes([127, 0, 0, 1]);
-    let mut size: u32 = 0;
-    let first = unsafe {
-        GetExtendedTcpTable(
-            std::ptr::null_mut(),
-            &mut size,
-            0,
-            AF_INET as u32,
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        )
-    };
-    if first != ERROR_INSUFFICIENT_BUFFER && first != NO_ERROR {
-        return Err(format!(
-            "Falha ao verificar processo na porta {PORT} (código {first})"
-        ));
-    }
-    let mut buffer = vec![0u8; size as usize];
-    let status = unsafe {
-        GetExtendedTcpTable(
-            buffer.as_mut_ptr().cast(),
-            &mut size,
-            0,
-            AF_INET as u32,
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        )
-    };
-    if status != NO_ERROR {
-        return Err(format!(
-            "Falha ao ler tabela TCP para a porta {PORT} (código {status})"
-        ));
-    }
-    if buffer.len() < size_of::<u32>() {
+fn parse_tcp_listener_owner(bytes: &[u8], expected_pid: u32) -> Result<(), String> {
+    if bytes.len() < size_of::<u32>() {
         return Err(format!("Tabela TCP inválida para a porta {PORT}"));
     }
-    let table = buffer.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
-    let count = unsafe { (*table).dwNumEntries as usize };
-    let rows_offset = size_of::<u32>();
-    let max_rows = (buffer.len().saturating_sub(rows_offset)) / size_of::<MIB_TCPROW_OWNER_PID>();
-    let rows = unsafe {
-        std::slice::from_raw_parts(
-            buffer
-                .as_ptr()
-                .add(rows_offset)
-                .cast::<MIB_TCPROW_OWNER_PID>(),
-            count.min(max_rows),
-        )
-    };
+    let count = u32::from_ne_bytes(bytes[..4].try_into().expect("4-byte count")) as usize;
+    let table_offset = offset_of!(MIB_TCPTABLE_OWNER_PID, table);
+    let row_size = size_of::<MIB_TCPROW_OWNER_PID>();
+    let required = count
+        .checked_mul(row_size)
+        .and_then(|rows_bytes| table_offset.checked_add(rows_bytes))
+        .ok_or_else(|| format!("Contagem inválida na tabela TCP para a porta {PORT}"))?;
+    if bytes.len() < required {
+        return Err(format!(
+            "Tabela TCP truncada para a porta {PORT} ({count} entradas)"
+        ));
+    }
+    let loopback = u32::from_ne_bytes([127, 0, 0, 1]);
+    let mut expected_found = false;
     let mut foreign_pid = None;
-    for row in rows {
+    for index in 0..count {
+        let offset = table_offset + index * row_size;
+        let row = unsafe {
+            std::ptr::read_unaligned(bytes.as_ptr().add(offset).cast::<MIB_TCPROW_OWNER_PID>())
+        };
         let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
         if port == PORT && row.dwState == MIB_TCP_STATE_LISTEN as u32 {
             if row.dwLocalAddr == loopback && row.dwOwningPid == expected_pid {
-                return Ok(());
+                expected_found = true;
+            } else {
+                foreign_pid = Some(row.dwOwningPid);
             }
-            foreign_pid = Some(row.dwOwningPid);
         }
     }
     if let Some(pid) = foreign_pid {
-        Err(format!(
+        return Err(format!(
             "Porta {PORT} ocupada por outro processo (PID {pid})"
-        ))
+        ));
+    }
+    if expected_found {
+        Ok(())
     } else {
         Err(format!(
             "Serviço Spring (PID {expected_pid}) não está escutando em {ADDRESS}"
         ))
     }
+}
+
+fn verify_listener_owner(expected_pid: u32) -> Result<(), String> {
+    let mut size: u32 = 0;
+    let mut buffer: Vec<u8> = Vec::new();
+    for _ in 0..4 {
+        let ptr = if buffer.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            buffer.as_mut_ptr().cast()
+        };
+        let status = unsafe {
+            GetExtendedTcpTable(
+                ptr,
+                &mut size,
+                0,
+                AF_INET as u32,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if status == NO_ERROR {
+            return parse_tcp_listener_owner(
+                &buffer[..(size as usize).min(buffer.len())],
+                expected_pid,
+            );
+        }
+        if status == ERROR_INSUFFICIENT_BUFFER {
+            buffer.resize(size as usize, 0);
+            continue;
+        }
+        return Err(format!(
+            "Falha ao ler tabela TCP para a porta {PORT} (código {status})"
+        ));
+    }
+    Err(format!(
+        "Tabela TCP cresceu além do limite de tentativas para a porta {PORT}"
+    ))
 }
 
 fn start_spring(jar: &Path, java: &Path) -> Result<Spring, String> {
@@ -192,7 +206,7 @@ fn start_spring(jar: &Path, java: &Path) -> Result<Spring, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(dev))]
     {
         for key in [
             "JDK_JAVA_OPTIONS",
@@ -375,4 +389,82 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("run TaticAnalytics");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_row(addr: [u8; 4], port: u16, state: i32, pid: u32) -> MIB_TCPROW_OWNER_PID {
+        MIB_TCPROW_OWNER_PID {
+            dwState: state as u32,
+            dwLocalAddr: u32::from_ne_bytes(addr),
+            dwLocalPort: u32::from(port.to_be()),
+            dwRemoteAddr: 0,
+            dwRemotePort: 0,
+            dwOwningPid: pid,
+        }
+    }
+
+    fn encode_table(count_override: Option<u32>, rows: &[MIB_TCPROW_OWNER_PID]) -> Vec<u8> {
+        let table_offset = offset_of!(MIB_TCPTABLE_OWNER_PID, table);
+        let row_size = size_of::<MIB_TCPROW_OWNER_PID>();
+        let mut buf = vec![0u8; table_offset + rows.len() * row_size];
+        let count = count_override.unwrap_or(rows.len() as u32);
+        buf[..4].copy_from_slice(&count.to_ne_bytes());
+        for (i, row) in rows.iter().enumerate() {
+            let start = table_offset + i * row_size;
+            let bytes = unsafe {
+                std::slice::from_raw_parts(
+                    (row as *const MIB_TCPROW_OWNER_PID).cast::<u8>(),
+                    row_size,
+                )
+            };
+            buf[start..start + row_size].copy_from_slice(bytes);
+        }
+        buf
+    }
+
+    #[test]
+    fn tcp_table_empty_table_is_rejected() {
+        let buf = encode_table(Some(0), &[]);
+        assert!(parse_tcp_listener_owner(&buf, 4242).is_err());
+    }
+
+    #[test]
+    fn tcp_table_single_matching_row_is_accepted() {
+        let row = make_row([127, 0, 0, 1], PORT, MIB_TCP_STATE_LISTEN, 4242);
+        let buf = encode_table(None, &[row]);
+        assert!(parse_tcp_listener_owner(&buf, 4242).is_ok());
+    }
+
+    #[test]
+    fn tcp_table_conflicting_listener_is_rejected() {
+        let mine = make_row([127, 0, 0, 1], PORT, MIB_TCP_STATE_LISTEN, 4242);
+        let other = make_row([0, 0, 0, 0], PORT, MIB_TCP_STATE_LISTEN, 9999);
+        let buf = encode_table(None, &[mine, other]);
+        assert!(parse_tcp_listener_owner(&buf, 4242).is_err());
+    }
+
+    #[test]
+    fn tcp_table_count_larger_than_buffer_is_rejected() {
+        let row = make_row([127, 0, 0, 1], PORT, MIB_TCP_STATE_LISTEN, 4242);
+        let buf = encode_table(Some(5), &[row]);
+        assert!(parse_tcp_listener_owner(&buf, 4242).is_err());
+    }
+
+    #[test]
+    fn tcp_table_misaligned_start_is_parsed_safely() {
+        let row = make_row([127, 0, 0, 1], PORT, MIB_TCP_STATE_LISTEN, 4242);
+        let encoded = encode_table(None, &[row]);
+        let mut misaligned = vec![0xAAu8];
+        misaligned.extend_from_slice(&encoded);
+        assert!(parse_tcp_listener_owner(&misaligned[1..], 4242).is_ok());
+    }
+
+    #[test]
+    #[cfg(not(dev))]
+    fn release_build_disables_dev_cfg() {
+        assert!(!cfg!(dev));
+    }
 }

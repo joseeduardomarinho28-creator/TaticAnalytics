@@ -34,10 +34,9 @@ O envio multipart usa o WebView para obter progresso e cancelamento sem ler o ar
 npm.cmd run build
 cargo fmt --check --manifest-path src-tauri/Cargo.toml
 cargo check --locked --manifest-path src-tauri/Cargo.toml
-npm.cmd run tauri -- build --no-bundle
 ```
 
-A última linha gera um executável de produção sem instalador. Para gerar o instalador completo com Java embutido, use a seção abaixo.
+Os comandos acima validam o frontend e o código Rust no fluxo de desenvolvimento (exigindo apenas `spring.jar`). Para gerar o executável e o instalador completo com runtime Java embutido, use o script na seção abaixo.
 
 ## Instalador Windows (TA-172)
 
@@ -53,10 +52,10 @@ O script gera `desktop-pilot/src-tauri/target/release/bundle/nsis/TaticAnalytics
 - **FFmpeg**: não é empacotado; o aplicativo continua funcionando sem ele.
 - **Tamanho medido do instalador**: **48,92 MiB** (51.301.426 bytes).
 - **Tempo de abertura medido** (instalação em pasta temporária, sem `JAVA_HOME` nem Java no `PATH`): janela visível em **2,81 s**; API Spring pronta em `http://127.0.0.1:18780/api/v1/analytics/players` em **10,27 s**.
-- **Rede, identidade do servidor e permissões**: o Spring escuta exclusivamente em `127.0.0.1:18780` (nunca `0.0.0.0`). Antes de liberar consultas ou envios, o código nativo consulta a tabela TCP do Windows (`GetExtendedTcpTable`) para confirmar que o processo em `LISTENING` na porta `18780` é o mesmo PID `java.exe` iniciado pelo app. Risco residual conhecido: entre essa verificação e uma requisição HTTP direta do WebView ainda existe uma janela teórica de corrida (TOCTOU) caso outro processo local assuma a porta após uma queda súbita do filho; eliminar totalmente essa janela exigiria um token efêmero por sessão ou transporte privado autenticado. A instalação `currentUser` grava no perfil do usuário instalador, onde o próprio usuário e processos na mesma conta têm permissão de escrita. O instalador **não possui assinatura digital de código** — o aviso do Windows SmartScreen é esperado na primeira execução.
+- **Rede, identidade do servidor e permissões**: o Spring escuta exclusivamente em `127.0.0.1:18780` (nunca `0.0.0.0`). Antes de liberar consultas ou envios, o código nativo consulta a tabela TCP do Windows (`GetExtendedTcpTable`) para confirmar que o processo filho `java.exe` é o único processo em `LISTENING` na porta `18780`. **Risco residual conhecido**: essa verificação não vincula a conexão HTTP em si ao processo filho — tanto no caminho nativo (Rust) quanto no caminho do WebView, e especialmente no intervalo entre `await prepare_upload` e o envio do corpo do upload, existe uma janela de corrida (TOCTOU) caso o filho encerre e outro listener local assuma a porta `18780`. Além disso, enviar um token em HTTP simples ao próprio listener não autentica o servidor antes de expor o corpo da requisição; eliminar esse risco exige um transporte autenticado com verificação prévia do servidor (por exemplo, desafio-resposta com segredo por sessão antes de transmitir dados da partida). A instalação `currentUser` grava no perfil do usuário instalador, onde o próprio usuário e processos na mesma conta têm permissão de escrita. O instalador **não possui assinatura digital de código** — o aviso do Windows SmartScreen é esperado na primeira execução.
 - **Encerramento**: fechar a janela ou encerrar `taticanalytics-pilot.exe` pelo Gerenciador de Tarefas encerra o `java.exe` filho via Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), sem deixar `java.exe` órfão. Não cobre processos Java externos iniciados manualmente pelo usuário na porta 18780.
 - **Atalhos**: a instalação cria atalhos no Menu Iniciar e na Área de Trabalho apontando para `taticanalytics-pilot.exe` com o ícone do aplicativo (`icons/icon.ico`), removidos na desinstalação.
-- **Atualização sobre versão anterior (*upgrade-in-place*)**: mantendo o mesmo `identifier` (`com.taticanalytics.pilot`), um instalador de versão superior atualiza a instalação existente sem duplicar a entrada no registro de desinstalação e preserva `~/.taticanalytics`. Verificado instalando `0.1.0`, gerando `0.1.1` com `npm.cmd run tauri -- build --bundles nsis --config '{"version":"0.1.1"}'` e instalando sobre o mesmo diretório (`/S /D=`).
+- **Atualização sobre versão anterior (*upgrade-in-place*)**: mantendo o mesmo `identifier` (`com.taticanalytics.pilot`), um instalador de versão superior atualiza a instalação existente sem duplicar a entrada no registro de desinstalação e preserva `~/.taticanalytics`. Verificado instalando `0.1.0`, gerando `0.1.1` com `powershell -ExecutionPolicy Bypass -File scripts/build-windows-installer.ps1 -SkipNpmCi -Version 0.1.1` e instalando sobre o mesmo diretório (`/S /D=`).
 - **Desinstalação**: remove a pasta instalada do aplicativo e os atalhos, preservando por padrão os dados do usuário em `~/.taticanalytics` (biblioteca e pasta local).
 
 ## Vídeos da partida

@@ -76,6 +76,10 @@ $TauriConf = Get-Content -Raw -Path $TauriConfPath | ConvertFrom-Json
 $ProductName = $TauriConf.productName
 $EffectiveVersion = if ($Version) { $Version } else { $TauriConf.version }
 
+if ($EffectiveVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+    throw "Invalid SemVer version '$EffectiveVersion'. Expected MAJOR.MINOR.PATCH (optional prerelease)."
+}
+
 Write-Host "==> Toolchain versions"
 Write-Host ("  JDK   : {0} ({1})" -f (& $JlinkExe --version), $JdkHome)
 Write-Host ("  Maven : {0}" -f ((& $mvnCmd.Source -v | Select-Object -First 1).Trim()))
@@ -116,9 +120,16 @@ Write-Host ("    Built minimal JRE ({0:N2} MiB uncompressed)" -f ($jreSizeBytes 
 
 Write-Host "==> 3/4 Building Tauri Windows NSIS installer..."
 $NsisDir = Join-Path $DesktopPilotDir "src-tauri\target\release\bundle\nsis"
-$ExpectedInstaller = Join-Path $NsisDir ("{0}_{1}_x64-setup.exe" -f $ProductName, $EffectiveVersion)
-if (Test-Path $ExpectedInstaller) {
-    Remove-Item -Force $ExpectedInstaller
+$InstallerFileName = "{0}_{1}_x64-setup.exe" -f $ProductName, $EffectiveVersion
+if ($InstallerFileName -match '[\\/:*?"<>|]') {
+    throw "Invalid characters in installer filename: $InstallerFileName"
+}
+$ExpectedInstaller = Join-Path $NsisDir $InstallerFileName
+if ((Split-Path -Parent $ExpectedInstaller) -ne $NsisDir) {
+    throw "Installer path escaped expected NSIS directory: $ExpectedInstaller"
+}
+if (Test-Path -LiteralPath $ExpectedInstaller) {
+    Remove-Item -LiteralPath $ExpectedInstaller -Force
 }
 
 Push-Location $DesktopPilotDir
@@ -133,7 +144,8 @@ try {
     $tauriArgs = @("run", "tauri", "--", "build", "--bundles", "nsis", "--config", $ReleaseConfRel)
     if ($Version) {
         $tempVersionConf = Join-Path ([IO.Path]::GetTempPath()) ("ta172-version-" + [guid]::NewGuid() + ".json")
-        @{ version = $EffectiveVersion } | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 $tempVersionConf
+        $versionJson = @{ version = $EffectiveVersion } | ConvertTo-Json -Compress
+        [System.IO.File]::WriteAllText($tempVersionConf, $versionJson, [System.Text.UTF8Encoding]::new($false))
         $tauriArgs += @("--config", $tempVersionConf)
     }
     $tauriArgs += @("--", "--locked")
@@ -144,8 +156,8 @@ try {
         }
     }
     finally {
-        if ($tempVersionConf -and (Test-Path $tempVersionConf)) {
-            Remove-Item -Force $tempVersionConf -ErrorAction SilentlyContinue
+        if ($tempVersionConf -and (Test-Path -LiteralPath $tempVersionConf)) {
+            Remove-Item -LiteralPath $tempVersionConf -Force -ErrorAction SilentlyContinue
         }
     }
 }
@@ -154,11 +166,11 @@ finally {
 }
 
 Write-Host "==> 4/4 Verifying installer output..."
-if (-not (Test-Path $ExpectedInstaller)) {
+if (-not (Test-Path -LiteralPath $ExpectedInstaller)) {
     throw "Expected NSIS installer not found at $ExpectedInstaller"
 }
 
-$Installer = Get-Item $ExpectedInstaller
+$Installer = Get-Item -LiteralPath $ExpectedInstaller
 Write-Host ""
 Write-Host "Build succeeded!"
 Write-Host ("  Installer : {0}" -f $Installer.FullName)
