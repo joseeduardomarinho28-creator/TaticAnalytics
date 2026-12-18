@@ -42,7 +42,21 @@ impl Drop for Spring {
     }
 }
 
-fn start_spring(jar: &Path) -> Result<Spring, String> {
+fn resolve_java(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(bundled) = app
+        .path()
+        .resolve("jre/bin/java.exe", BaseDirectory::Resource)
+    {
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+    std::env::var_os("JAVA_HOME")
+        .map(|home| PathBuf::from(home).join("bin/java.exe"))
+        .unwrap_or_else(|| PathBuf::from("java.exe"))
+}
+
+fn start_spring(jar: &Path, java: &Path) -> Result<Spring, String> {
     drop(TcpListener::bind(ADDRESS).map_err(|error| format!("Porta 18780 indisponível: {error}"))?);
     let job = unsafe {
         let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
@@ -63,9 +77,6 @@ fn start_spring(jar: &Path) -> Result<Spring, String> {
         }
         job
     };
-    let java = std::env::var_os("JAVA_HOME")
-        .map(|home| PathBuf::from(home).join("bin/java.exe"))
-        .unwrap_or_else(|| PathBuf::from("java.exe"));
     if !jar.is_file() {
         return Err(format!("JAR do Spring não encontrado: {}", jar.display()));
     }
@@ -149,7 +160,8 @@ fn ensure_spring(app: &tauri::AppHandle, backend: &Backend) -> Result<(), String
             .path()
             .resolve("spring.jar", BaseDirectory::Resource)
             .map_err(|error| error.to_string())?;
-        *spring = Some(start_spring(&jar)?);
+        let java = resolve_java(app);
+        *spring = Some(start_spring(&jar, &java)?);
     }
     Ok(())
 }

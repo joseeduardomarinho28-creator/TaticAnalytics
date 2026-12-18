@@ -13,8 +13,20 @@
     "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:18780; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src http://match-video.localhost" }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
-    "resources": { "resources/spring.jar": "spring.jar" }
+    "resources": {
+      "resources/spring.jar": "spring.jar",
+      "resources/jre": "jre"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

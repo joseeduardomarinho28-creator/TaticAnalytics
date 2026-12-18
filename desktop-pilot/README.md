@@ -37,7 +37,25 @@ cargo check --locked --manifest-path src-tauri/Cargo.toml
 npm.cmd run tauri -- build --no-bundle
 ```
 
-A última linha gera um executável de produção. Distribua-o com o `spring.jar` ao lado e o Java/WebView2 disponíveis. O piloto tem empacotamento de instalador desativado.
+A última linha gera um executável de produção sem instalador. Para gerar o instalador completo com Java embutido, use a seção abaixo.
+
+## Instalador Windows (TA-172)
+
+Execute a partir da raiz do repositório com JDK 17 (com `jlink`), Maven, Node 22 com npm, Rust stable MSVC e Visual Studio com **Desenvolvimento para desktop com C++**:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-windows-installer.ps1
+```
+
+O script gera `desktop-pilot/src-tauri/target/release/bundle/nsis/TaticAnalytics Pilot_0.1.0_x64-setup.exe` (instalador NSIS por usuário, sem exigir elevação UAC).
+
+- **Conteúdo empacotado**: executável Tauri, bootstrapper do Microsoft Edge WebView2 (`embedBootstrapper`), `spring.jar` (18,96 MiB) e runtime mínimo Java 17 gerado com `jlink` (45,07 MiB descompactado). Não exige Java instalado no sistema.
+- **FFmpeg**: não é empacotado; o aplicativo continua funcionando sem ele.
+- **Tamanho medido do instalador**: **48,92 MiB** (51.301.426 bytes).
+- **Tempo de abertura medido** (instalação em pasta temporária, sem `JAVA_HOME` nem Java no `PATH`): janela visível em **2,81 s**; API Spring pronta em `http://127.0.0.1:18780/api/v1/analytics/players` em **10,27 s**.
+- **Rede e segurança**: o Spring escuta exclusivamente em `127.0.0.1:18780` (nunca `0.0.0.0`). O instalador **não possui assinatura digital de código** — o aviso do Windows SmartScreen é esperado na primeira execução.
+- **Encerramento**: fechar a janela ou encerrar `taticanalytics-pilot.exe` pelo Gerenciador de Tarefas encerra o `java.exe` filho via Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), sem deixar `java.exe` órfão. Não cobre processos Java externos iniciados manualmente pelo usuário na porta 18780.
+- **Desinstalação**: remove a pasta instalada do aplicativo e preserva por padrão os dados do usuário em `~/.taticanalytics` (biblioteca e pasta local).
 
 ## Vídeos da partida
 
@@ -83,7 +101,7 @@ O frontend consulta `GET /api/v1/analytics/players`, `/player/{id}/stats` e `/pl
 | Fluxo | Aplicativo com navegação, importação, análise e idiomas | Importação, análise, perfil e ranking em português e inglês |
 | Ajuste de janela | Layout, controles e estilos JavaFX | Breakpoints CSS com os mesmos componentes |
 | Spring local | Launcher empacotado inicia ou reaproveita servidor | Processo próprio e erro recuperável para porta ocupada |
-| Instalação | Imagem de aplicativo com Java e Spring, 112 MiB | Build exige Rust/MSVC. Execução exige Java e WebView2 |
-| Tempo e memória | Primeira janela em 1,16–2,81 s. API pronta em 5,37–7,42 s. Working set de 417–423 MiB | Medição comparável pendente em pacote equivalente |
+| Instalação | Imagem de aplicativo com Java e Spring, 112 MiB | Instalador NSIS de 48,92 MiB com runtime `jlink` (45,07 MiB), Spring e bootstrapper WebView2 (sem assinatura de código) |
+| Tempo e memória | Primeira janela em 1,16–2,81 s. API pronta em 5,37–7,42 s. Working set de 417–423 MiB | Janela em 2,81 s; API pronta em 10,27 s (medição fria com instalador NSIS) |
 
 A TA-142 mantém JavaFX como base de entrega. A tela piloto permite avaliar CSS responsivo e a integração nativa com Spring. Uma decisão de migração ainda depende de empacotamento equivalente, cobertura das telas, localização e validação em máquinas limpas.
