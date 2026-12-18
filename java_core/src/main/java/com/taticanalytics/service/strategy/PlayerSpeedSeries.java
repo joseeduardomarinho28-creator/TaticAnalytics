@@ -105,15 +105,31 @@ public final class PlayerSpeedSeries {
             return false;
         }
 
-        double[] prefixX = new double[size + 1];
-        double[] prefixY = new double[size + 1];
+        // Compensated (TwoSum) prefix sums keep O(n) window queries without catastrophic
+        // cancellation on long stretches (e.g. 80k+ frames at non-zero pitch coordinates).
+        double[] prefixXHi = new double[size + 1];
+        double[] prefixXLo = new double[size + 1];
+        double[] prefixYHi = new double[size + 1];
+        double[] prefixYLo = new double[size + 1];
         int[] monoLeft = new int[size];
         int[] monoRight = new int[size];
 
         for (int i = 0; i < size; i++) {
             Observation obs = stretch.get(i);
-            prefixX[i + 1] = prefixX[i] + obs.x();
-            prefixY[i + 1] = prefixY[i] + obs.y();
+            double x = obs.x();
+            double sx = prefixXHi[i] + x;
+            double bx = sx - prefixXHi[i];
+            double ex = (prefixXHi[i] - (sx - bx)) + (x - bx);
+            prefixXHi[i + 1] = sx;
+            prefixXLo[i + 1] = prefixXLo[i] + ex;
+
+            double y = obs.y();
+            double sy = prefixYHi[i] + y;
+            double by = sy - prefixYHi[i];
+            double ey = (prefixYHi[i] - (sy - by)) + (y - by);
+            prefixYHi[i + 1] = sy;
+            prefixYLo[i + 1] = prefixYLo[i] + ey;
+
             if (i > 0
                     && Double.isFinite(obs.timestamp())
                     && Double.isFinite(stretch.get(i - 1).timestamp())
@@ -163,8 +179,10 @@ public final class PlayerSpeedSeries {
             int lo = center - half;
             int hi = center + half;
             int count = 2 * half + 1;
-            smoothedX[center] = (prefixX[hi + 1] - prefixX[lo]) / count;
-            smoothedY[center] = (prefixY[hi + 1] - prefixY[lo]) / count;
+            double sumX = (prefixXHi[hi + 1] - prefixXHi[lo]) + (prefixXLo[hi + 1] - prefixXLo[lo]);
+            double sumY = (prefixYHi[hi + 1] - prefixYHi[lo]) + (prefixYLo[hi + 1] - prefixYLo[lo]);
+            smoothedX[center] = sumX / count;
+            smoothedY[center] = sumY / count;
         }
 
         boolean emittedAny = false;

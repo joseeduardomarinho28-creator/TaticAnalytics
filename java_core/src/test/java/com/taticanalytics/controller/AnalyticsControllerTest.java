@@ -856,12 +856,14 @@ public class AnalyticsControllerTest {
             "sprintSpeedThreshold, -1",
             "sprintSpeedThreshold, 1e-13",
             "sprintSpeedThreshold, 0.05",
+            "sprintSpeedThreshold, 0.0999",
             "sprintSpeedThreshold, NaN",
             "sprintSpeedThreshold, Infinity",
             "sprintSpeedThreshold, -Infinity",
             "sprintMinDuration, 0",
             "sprintMinDuration, -0.5",
             "sprintMinDuration, 0.01",
+            "sprintMinDuration, 0.0499",
             "sprintMinDuration, NaN",
             "sprintMinDuration, Infinity",
             "sprintMaxGap, -0.1",
@@ -892,5 +894,22 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.sprintCount").value(0));
 
         verify(analyticsService).calculatePlayerStats(frames, 10, 1e9, 1e9, 1e9);
+    }
+
+    @Test
+    public void shouldAcceptInclusiveMinimumSprintParameters() throws Exception {
+        List<FrameData> frames = List.of();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePlayerStats(frames, 10, 0.1, 0.05, 0.0))
+                .thenReturn(new PlayerStats(100.0, 5.0, 2));
+
+        mockMvc.perform(get("/api/v1/analytics/player/10/stats")
+                        .param("sprintSpeedThreshold", "0.1")
+                        .param("sprintMinDuration", "0.05")
+                        .param("sprintMaxGap", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sprintCount").value(2));
+
+        verify(analyticsService).calculatePlayerStats(frames, 10, 0.1, 0.05, 0.0);
     }
 }

@@ -224,7 +224,34 @@ class SprintStrategyTest {
         assertMatchesReferenceSmoothing(irregular);
     }
 
+    @Test
+    void preservesPrecisionAfterLongStationaryPrefixAndLargeCoordinateOffsets() {
+        // Adversarial case: 80,000 stationary frames at x=50 at 25 fps, then 49 intervals at 7.0 m/s.
+        int stationary = 80_000;
+        int sprintIntervals = 49;
+        double dt = 0.04;
+        List<FrameData> frames = new ArrayList<>(stationary + sprintIntervals);
+        for (int i = 0; i < stationary; i++) {
+            frames.add(frame(i + 1, i * dt, 50.0));
+        }
+        for (int i = 1; i <= sprintIntervals; i++) {
+            int idx = stationary - 1 + i;
+            frames.add(frame(idx + 1, idx * dt, 50.0 + 7.0 * (i * dt)));
+        }
+
+        assertEquals(1, new AnalyticsService().calculateSprintCount(frames, PLAYER_ID));
+
+        // Large coordinate offset (1,000 m, ~10x pitch length) at 25 fps -> matches reference loop and counts 1 sprint.
+        List<FrameData> offsetFrames = constantSpeedFrames(1, 0.0, dt, 40, 1_000.0, 7.0);
+        assertMatchesReferenceSmoothing(offsetFrames, 1e-11);
+        assertEquals(1, new AnalyticsService().calculateSprintCount(offsetFrames, PLAYER_ID));
+    }
+
     private static void assertMatchesReferenceSmoothing(List<FrameData> frames) {
+        assertMatchesReferenceSmoothing(frames, 1e-12);
+    }
+
+    private static void assertMatchesReferenceSmoothing(List<FrameData> frames, double delta) {
         List<PlayerSpeedSeries.Sample> actual = PlayerSpeedSeries.compute(frames, PLAYER_ID);
         int n = frames.size();
         double limit = 0.1 + 0.001 + 1e-12;
@@ -255,7 +282,7 @@ class SprintStrategyTest {
         for (int i = 1; i < n; i++) {
             double dt = frames.get(i).getTimestamp() - frames.get(i - 1).getTimestamp();
             double expectedSpeed = Math.abs(expectedX[i] - expectedX[i - 1]) / dt;
-            assertEquals(expectedSpeed, actual.get(i - 1).speedMetersPerSecond(), 1e-12);
+            assertEquals(expectedSpeed, actual.get(i - 1).speedMetersPerSecond(), delta);
         }
     }
 
@@ -265,9 +292,13 @@ class SprintStrategyTest {
         DistanceSpeedStrategy distanceSpeed = new DistanceSpeedStrategy();
         AnalyticsService service = new AnalyticsService();
 
-        // Independent baseline literal values verified against main's DistanceSpeedStrategy on tracking_sample.json:
-        // Player 1: totalDistance = 5.479100353800051 m, maxSpeed = 6.0 m/s (21.6 km/h)
-        // Player 5: totalDistance = 5.197399239200037 m, maxSpeed = 5.7 m/s (20.52 km/h)
+        // Independent baseline literal values from main's DistanceSpeedStrategy on tracking_sample.json
+        // (verified with `mvn -f java_core/pom.xml exec:java -Dexec.mainClass=com.taticanalytics.Main`).
+        PlayerStats p1 = service.calculatePlayerStats(sampleFrames, 1);
+        assertEquals(2.901204131732961, p1.getTotalDistance(), 1e-9);
+        assertEquals(2.92, p1.getMaxSpeed(), 1e-2);
+        assertEquals(10.52, p1.getMaxSpeedKmh(), 1e-2);
+
         for (int playerId : List.of(1, 5)) {
             PlayerStats direct = distanceSpeed.calculate(sampleFrames, MetricParams.forPlayer(playerId));
             PlayerStats combined = service.calculatePlayerStats(sampleFrames, playerId);
