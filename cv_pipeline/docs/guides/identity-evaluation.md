@@ -337,6 +337,75 @@ at a time and quote clips separately (pooling clips is a limitation, below). Do 
 `max_distance_m`, `id_similarity` or `min_frames` on the windows used to compare trackers. Three
 random windows per clip are a pilot with no power calculation.
 
+## 4b. Chance baselines (TA-186)
+
+When players cluster in a small region of the pitch (such as a corner kick or penalty-box
+crowd), a naive "percentage of detections within a distance threshold" can score high even for
+random positions (see `docs/research/video-data-trust-exploration.md` from the repository root,
+[`../../docs/research/video-data-trust-exploration.md`](../../docs/research/video-data-trust-exploration.md)).
+Code: `src/chance_baseline.py`, tests: `tests/test_chance_baseline.py`.
+
+Every hit-within-distance or proportion-of-correct report includes a `chance_baseline` (or
+`position_match_baseline`) block next to the observed score with:
+
+- `threshold_m`: the distance threshold in metres (`None` for categorical measures);
+- `denominator`: the count the proportion divides by;
+- `observed`: the observed proportion;
+- `chance_baseline`: the seeded chance baseline computed on the same data;
+- `standard_error`: Monte Carlo standard error across trials (`std / sqrt(trials)`);
+- `margin_over_baseline`: `observed - chance_baseline`;
+- `uniform_bbox_baseline` and `uniform_bbox_margin` (spatial reports only): labelled secondary
+  reference drawing uniformly inside the segment's axis-aligned GT bounding box;
+- `method`, `seed` (segment `i` uses `baseline_seed + i`; pooled `strata`/`clip` report the
+  base `baseline_seed`), `trials`, and `status`.
+
+### Methods
+
+- **Position hit within threshold (`identity_metrics.py`, `annotator_agreement.py`)**:
+  `empirical_gt_pool` (primary). For each segment and each trial (default `trials=50`,
+  `seed=0`, configurable via `--baseline-trials` / `--baseline-seed`), synthetic positions for
+  frame `i` are drawn with replacement from the **leave-one-frame-out** pool of visible
+  ground-truth positions from all *other* frames `j != i` in that segment, using the same
+  per-frame post-filter prediction count (after `_ignore_occluded` in `identity_metrics.py`),
+  and matched one-to-one within `threshold_m` via per-frame max-cardinality Hungarian
+  assignment. Excluding frame `i` avoids same-frame zero-distance leakage; when fewer than two
+  frames contain ground-truth positions (a single-frame segment), `chance_baseline` is `None`
+  with `status: "undefined: single-frame pool"` while `uniform_bbox_baseline` is still reported.
+  Note that players who stand still across adjacent frames still raise the leave-one-frame-out
+  null, because other frames contain nearly identical coordinates. Note also that `CLEAR.TP`
+  comes from CLEAR matching (which prefers keeping the previous frame's ID pairing), whereas the
+  chance baseline uses per-frame max-cardinality Hungarian matching. In `identity_metrics.py`
+  this accompanies detection recall (`CLEAR.TP / gt_detections` at `id_match_distance_m`); in
+  `annotator_agreement.py` it accompanies `coverage.matched_fraction`
+  (`2 * matched / (entities_a + entities_b)` at `match_distance_m`). Because draws come from the
+  players' own empirical spatial distribution, multi-cluster layouts (such as two tight groups
+  at opposite ends of the pitch) still produce a high `chance_baseline`, whereas
+  `uniform_bbox_baseline` can underestimate chance when clusters are separated by empty space.
+- **Team separation (`chance_baseline.evaluate_team_separation`)**:
+  `random_permutation_of_predicted_labels_best_mapping`. Because unsupervised team IDs (`1` and
+  `2`) are arbitrary up to a global swap, both observed accuracy and the chance baseline take
+  the best of the two label mappings over `N` evaluated players (`threshold_m` is `None`),
+  drawing random permutations of the observed predicted-label vector so the marginal class
+  counts are preserved. Team-separation reports carry this baseline only through the library
+  function `chance_baseline.evaluate_team_separation` (it is not wired into `team_classifier.py`
+  CLI because `team_classifier.py` is unsupervised and takes no ground-truth team labels).
+
+### Measures without a spatial chance baseline
+
+- **`identity_metrics.py` with `--similarity iou`**: box-only mode has no pitch-coordinate
+  spatial envelope, so `chance_baseline` is `None` with `status` explaining why.
+- **`annotator_agreement.py` Cohen's `kappa`**: kappa already incorporates `expected_agreement`
+  as its chance baseline; `position_match_baseline` covers the spatial `matched_fraction`
+  coverage figure alongside it.
+- **`team_classifier.py` `TeamCentroids.centroid_distance`**: unsupervised colour-feature
+  cluster separation is a clustering diagnostic without ground-truth team labels or a
+  correctness denominator (a chance baseline for it would require a label-shuffle null in
+  colour-feature space); use `evaluate_team_separation` when ground-truth team labels exist.
+- **`validate_calibration.py`**: reports continuous metre errors (median, mean, max) against
+  fixed official pitch landmarks rather than a hit-within-distance proportion.
+- **`validate_output.py`**: validates the `tracking.json` schema/contract rather than a
+  statistical accuracy proportion.
+
 ## 5. Limitations
 
 - One clip per run: no pooling or cluster bootstrap across clips.

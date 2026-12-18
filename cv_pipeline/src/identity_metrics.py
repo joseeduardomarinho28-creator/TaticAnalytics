@@ -46,6 +46,13 @@ from typing import Any
 
 import numpy as np
 
+from chance_baseline import (
+    DEFAULT_BASELINE_SEED,
+    DEFAULT_BASELINE_TRIALS,
+    build_position_baseline_report,
+    position_hit_chance_trials,
+)
+
 GT_FORMAT = "tatic-identity-gt"
 GT_VERSION = 1
 DEFAULT_ENTITY_TYPES = ("player", "referee")
@@ -987,10 +994,128 @@ def bootstrap_difference(
     return _bootstrap(ground_truth, [tracking_a, tracking_b], config, samples, seed, level)
 
 
+def _segment_chance_trials(
+    segment: Segment,
+    tracking: Mapping[int, Sequence[Point]],
+    cfg: MetricsConfig,
+    *,
+    trials: int,
+    seed: int,
+) -> tuple[np.ndarray | None, np.ndarray] | None:
+    if cfg.similarity != "distance":
+        return None
+    gt_frames: list[list[tuple[float, float]]] = []
+    pred_counts: list[int] = []
+    for frame in range(segment.start_frame, segment.end_frame + 1):
+        gt_all = _unique_sorted(segment.frames[frame], f"ground truth frame {frame}")
+        preds = _unique_sorted(tracking.get(frame, ()), f"tracking frame {frame}")
+        visible, preds = _ignore_occluded(gt_all, preds, cfg)
+        gt_frames.append([(p.x, p.y) for p in visible])
+        pred_counts.append(len(preds))
+    return position_hit_chance_trials(
+        gt_frames,
+        pred_counts,
+        cfg.id_distance_m,
+        trials=trials,
+        seed=seed,
+        assign_fn=linear_sum_assignment,
+    )
+
+
+def _position_baseline_for_report(
+    report: Mapping[str, Any],
+    chance_trials: tuple[np.ndarray | None, np.ndarray] | None,
+    cfg: MetricsConfig,
+    *,
+    trials: int,
+    seed: int,
+    denominator: int | None = None,
+    observed_hits: float | None = None,
+    excluded_single_frame_segments: int = 0,
+) -> dict[str, Any]:
+    denom = int(report["gt_detections"]) if denominator is None else denominator
+    obs = float(report["CLEAR"]["TP"]) if observed_hits is None else observed_hits
+    if cfg.similarity != "distance" or chance_trials is None:
+        return build_position_baseline_report(
+            measure="detection_recall_at_id_threshold",
+            threshold_m=None,
+            denominator=denom,
+            observed_hits=obs,
+            chance_trial_hits=None,
+            uniform_bbox_trial_hits=None,
+            seed=seed,
+            trials=trials,
+            status="not_applicable: iou mode has no pitch-coordinate spatial envelope",
+            excluded_single_frame_segments=excluded_single_frame_segments,
+        )
+    emp_trials, bbox_trials = chance_trials
+    return build_position_baseline_report(
+        measure="detection_recall_at_id_threshold",
+        threshold_m=cfg.id_distance_m,
+        denominator=denom,
+        observed_hits=obs,
+        chance_trial_hits=emp_trials,
+        uniform_bbox_trial_hits=bbox_trials,
+        seed=seed,
+        trials=trials,
+        excluded_single_frame_segments=excluded_single_frame_segments,
+    )
+
+
+def _pool_position_baseline(
+    report: Mapping[str, Any],
+    indices: Sequence[int],
+    segments: Sequence[Mapping[str, Any]],
+    segment_chance_trials: Sequence[tuple[np.ndarray | None, np.ndarray] | None],
+    cfg: MetricsConfig,
+    *,
+    trials: int,
+    seed: int,
+) -> dict[str, Any]:
+    if cfg.similarity != "distance":
+        return _position_baseline_for_report(report, None, cfg, trials=trials, seed=seed)
+    defined = [
+        i
+        for i in indices
+        if segment_chance_trials[i] is not None and segment_chance_trials[i][0] is not None
+    ]
+    excluded = len(indices) - len(defined)
+    if not defined:
+        bbox_sum = np.sum(
+            [segment_chance_trials[i][1] for i in indices if segment_chance_trials[i] is not None],
+            axis=0,
+        )
+        return _position_baseline_for_report(
+            report,
+            (None, bbox_sum),
+            cfg,
+            trials=trials,
+            seed=seed,
+            excluded_single_frame_segments=excluded,
+        )
+    emp_sum = np.sum([segment_chance_trials[i][0] for i in defined], axis=0)
+    bbox_sum = np.sum([segment_chance_trials[i][1] for i in defined], axis=0)
+    denom = sum(int(segments[i]["gt_detections"]) for i in defined)
+    obs = sum(float(segments[i]["CLEAR"]["TP"]) for i in defined)
+    return _position_baseline_for_report(
+        report,
+        (emp_sum, bbox_sum),
+        cfg,
+        trials=trials,
+        seed=seed,
+        denominator=denom,
+        observed_hits=obs,
+        excluded_single_frame_segments=excluded,
+    )
+
+
 def evaluate(
     ground_truth: GroundTruth,
     tracking: Mapping[int, Sequence[Point]],
     config: MetricsConfig | None = None,
+    *,
+    baseline_trials: int = DEFAULT_BASELINE_TRIALS,
+    baseline_seed: int = DEFAULT_BASELINE_SEED,
 ) -> dict[str, Any]:
     """Evaluate a tracking against a ground truth: per segment, per stratum and pooled.
 
@@ -1002,8 +1127,12 @@ def evaluate(
     """
     cfg = config or MetricsConfig()
     parts = _evaluate_segments(ground_truth, tracking, cfg)
+    segment_chance_trials = [
+        _segment_chance_trials(seg, tracking, cfg, trials=baseline_trials, seed=baseline_seed + idx)
+        for idx, seg in enumerate(ground_truth.segments)
+    ]
     segments: list[dict[str, Any]] = []
-    for seg, part in zip(ground_truth.segments, parts, strict=True):
+    for idx, (seg, part) in enumerate(zip(ground_truth.segments, parts, strict=True)):
         report = _report([part])
         report["segment_id"] = seg.segment_id
         report["stratum"] = seg.stratum
@@ -1011,6 +1140,13 @@ def evaluate(
         report["end_frame"] = seg.end_frame
         report["ignored_tracker_detections"] = part["ignored_tracker_detections"]
         report["false_merges"] = part["_errors"]["false_merges"]
+        report["chance_baseline"] = _position_baseline_for_report(
+            report,
+            segment_chance_trials[idx],
+            cfg,
+            trials=baseline_trials,
+            seed=baseline_seed + idx,
+        )
         segments.append(report)
     strata: dict[str, Any] = {}
     for name, positions in _stratum_positions(ground_truth).items():
@@ -1021,11 +1157,29 @@ def evaluate(
             for i in positions
             for m in segments[i]["false_merges"]
         ][:MAX_REPORTED_MERGES]
+        report["chance_baseline"] = _pool_position_baseline(
+            report,
+            positions,
+            segments,
+            segment_chance_trials,
+            cfg,
+            trials=baseline_trials,
+            seed=baseline_seed,
+        )
         strata[name] = report
     clip = _report(parts)
     clip["false_merges"] = [
         {"segment_id": s["segment_id"], **m} for s in segments for m in s["false_merges"]
     ][:MAX_REPORTED_MERGES]
+    clip["chance_baseline"] = _pool_position_baseline(
+        clip,
+        range(len(segments)),
+        segments,
+        segment_chance_trials,
+        cfg,
+        trials=baseline_trials,
+        seed=baseline_seed,
+    )
     return {
         "config": {
             "max_distance_m": cfg.max_distance_m,
@@ -1033,6 +1187,8 @@ def evaluate(
             "id_match_distance_m": cfg.id_distance_m if cfg.similarity == "distance" else None,
             "min_frames": cfg.min_frames,
             "similarity": cfg.similarity,
+            "baseline_trials": baseline_trials,
+            "baseline_seed": baseline_seed,
         },
         "strata_mixed": len(strata) > 1,
         "clip": clip,
@@ -1043,7 +1199,7 @@ def evaluate(
 
 def _summary_block(label: str, report: Mapping[str, Any]) -> list[str]:
     h, i, c = report["HOTA"], report["Identity"], report["CLEAR"]
-    return [
+    lines = [
         f"[{label}] frames {report['frames']}  gt detections {report['gt_detections']}  "
         f"tracker detections {report['tracker_detections']}",
         f"HOTA {h['HOTA']:.4f}  DetA {h['DetA']:.4f}  AssA {h['AssA']:.4f}  LocA {h['LocA']:.4f}",
@@ -1052,6 +1208,17 @@ def _summary_block(label: str, report: Mapping[str, Any]) -> list[str]:
         f"false-merge IDs {c['false_merge_ids']}  extra IDs {c['extra_ids']}  "
         f"MOTA {c['MOTA']:.4f}",
     ]
+    if cb := report.get("chance_baseline"):
+        if cb["status"] == "ok":
+            lines.append(
+                f"Pos hit <={cb['threshold_m']:.2f}m (n={cb['denominator']}): "
+                f"observed {cb['observed']:.4f}  chance {cb['chance_baseline']:.4f}  "
+                f"margin {cb['margin_over_baseline']:+.4f}  "
+                f"({cb['method']}, seed={cb['seed']}, trials={cb['trials']})"
+            )
+        else:
+            lines.append(f"Pos hit baseline (n={cb['denominator']}): {cb['status']}")
+    return lines
 
 
 def format_summary(result: Mapping[str, Any]) -> str:
@@ -1090,6 +1257,19 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--seed", type=int, default=0, help="Bootstrap seed (default: 0)")
     parser.add_argument(
+        "--baseline-trials",
+        type=int,
+        default=DEFAULT_BASELINE_TRIALS,
+        metavar="N",
+        help=f"Random draws for the spatial chance baseline (default: {DEFAULT_BASELINE_TRIALS})",
+    )
+    parser.add_argument(
+        "--baseline-seed",
+        type=int,
+        default=DEFAULT_BASELINE_SEED,
+        help=f"Seed for the spatial chance baseline (default: {DEFAULT_BASELINE_SEED})",
+    )
+    parser.add_argument(
         "--entity-types",
         nargs="+",
         default=list(DEFAULT_ENTITY_TYPES),
@@ -1106,7 +1286,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         ground_truth = load_ground_truth(args.gt)
         tracking = load_tracking(args.tracking, args.entity_types)
-        result = evaluate(ground_truth, tracking, config)
+        result = evaluate(
+            ground_truth,
+            tracking,
+            config,
+            baseline_trials=args.baseline_trials,
+            baseline_seed=args.baseline_seed,
+        )
         if args.bootstrap:
             result["bootstrap"] = bootstrap_intervals(
                 ground_truth, tracking, config, samples=args.bootstrap, seed=args.seed

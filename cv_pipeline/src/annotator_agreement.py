@@ -39,6 +39,12 @@ from typing import Any
 
 import numpy as np
 
+from chance_baseline import (
+    DEFAULT_BASELINE_SEED,
+    DEFAULT_BASELINE_TRIALS,
+    build_position_baseline_report,
+    position_hit_chance_trials,
+)
 from identity_metrics import (
     GroundTruth,
     IdentityMetricsError,
@@ -139,15 +145,26 @@ def kappa_from_table(both_same: int, a_only: int, b_only: int, both_diff: int) -
 
 
 def _segment_agreement(
-    seg_a: Segment, seg_b: Segment, step: int, tolerance: float, gate: float
+    seg_a: Segment,
+    seg_b: Segment,
+    step: int,
+    tolerance: float,
+    gate: float,
+    *,
+    baseline_trials: int = DEFAULT_BASELINE_TRIALS,
+    baseline_seed: int = DEFAULT_BASELINE_SEED,
 ) -> dict[str, Any]:
     table = [0, 0, 0, 0]
     cover = {"sampled_frames": 0, "entities_a": 0, "entities_b": 0, "matched": 0}
     cover.update(occluded_a=0, occluded_b=0)
+    gt_frames: list[list[tuple[float, float]]] = []
+    pred_counts: list[int] = []
     previous: list[tuple[Point, Point]] | None = None
     for frame in range(seg_a.start_frame, seg_a.end_frame + 1, step):
         a, occ_a = _visible(seg_a, frame)
         b, occ_b = _visible(seg_b, frame)
+        gt_frames.append([(p.x, p.y) for p in a])
+        pred_counts.append(len(b))
         pairs = _match(a, b, tolerance)
         cover["sampled_frames"] += 1
         cover["entities_a"] += len(a)
@@ -166,10 +183,41 @@ def _segment_agreement(
         previous = pairs
     total = cover["entities_a"] + cover["entities_b"]
     cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
-    return {"table": table, "coverage": cover}
+    emp_trials, bbox_trials = position_hit_chance_trials(
+        gt_frames,
+        pred_counts,
+        tolerance,
+        trials=baseline_trials,
+        seed=baseline_seed,
+        assign_fn=linear_sum_assignment,
+    )
+    baseline = build_position_baseline_report(
+        measure="annotator_matched_fraction",
+        threshold_m=tolerance,
+        denominator=total,
+        observed_hits=float(cover["matched"]),
+        chance_trial_hits=emp_trials,
+        uniform_bbox_trial_hits=bbox_trials,
+        seed=baseline_seed,
+        trials=baseline_trials,
+        hit_multiplier=2.0,
+    )
+    return {
+        "table": table,
+        "coverage": cover,
+        "emp_trials": emp_trials,
+        "bbox_trials": bbox_trials,
+        "position_match_baseline": baseline,
+    }
 
 
-def _pool_parts(parts: list[dict[str, Any]]) -> dict[str, Any]:
+def _pool_parts(
+    parts: list[dict[str, Any]],
+    *,
+    tolerance: float,
+    baseline_trials: int,
+    baseline_seed: int,
+) -> dict[str, Any]:
     tables = np.array([p["table"] for p in parts])
     pooled = kappa_from_table(*(int(v) for v in tables.sum(axis=0)))
     cover = {
@@ -180,6 +228,30 @@ def _pool_parts(parts: list[dict[str, Any]]) -> dict[str, Any]:
     total = cover["entities_a"] + cover["entities_b"]
     cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
     pooled["coverage"] = cover
+    defined = [p for p in parts if p["emp_trials"] is not None]
+    excluded = len(parts) - len(defined)
+    if not defined:
+        emp_trials = None
+        bbox_trials = np.sum([p["bbox_trials"] for p in parts], axis=0)
+        base_denom = total
+        base_matched = float(cover["matched"])
+    else:
+        emp_trials = np.sum([p["emp_trials"] for p in defined], axis=0)
+        bbox_trials = np.sum([p["bbox_trials"] for p in defined], axis=0)
+        base_denom = sum(p["coverage"]["entities_a"] + p["coverage"]["entities_b"] for p in defined)
+        base_matched = float(sum(p["coverage"]["matched"] for p in defined))
+    pooled["position_match_baseline"] = build_position_baseline_report(
+        measure="annotator_matched_fraction",
+        threshold_m=tolerance,
+        denominator=base_denom,
+        observed_hits=base_matched,
+        chance_trial_hits=emp_trials,
+        uniform_bbox_trial_hits=bbox_trials,
+        seed=baseline_seed,
+        trials=baseline_trials,
+        hit_multiplier=2.0,
+        excluded_single_frame_segments=excluded,
+    )
     return pooled
 
 
@@ -202,6 +274,8 @@ def annotator_agreement(
     samples: int = 1000,
     seed: int = 0,
     level: float = 0.95,
+    baseline_trials: int = DEFAULT_BASELINE_TRIALS,
+    baseline_seed: int = DEFAULT_BASELINE_SEED,
 ) -> dict[str, Any]:
     """Cohen's kappa on same-person pairs between two annotations of the same segments."""
     _check_shared_clip(first, second)
@@ -241,16 +315,42 @@ def annotator_agreement(
         raise IdentityMetricsError("both annotations must cover the same segments and strata")
     step = max(1, math.floor(rate + 0.5))
     segments = []
-    for seg_a, seg_b in zip(left, right, strict=True):
-        part = _segment_agreement(seg_a, seg_b, step, match_distance_m, gate_m)
+    for idx, (seg_a, seg_b) in enumerate(zip(left, right, strict=True)):
+        part = _segment_agreement(
+            seg_a,
+            seg_b,
+            step,
+            match_distance_m,
+            gate_m,
+            baseline_trials=baseline_trials,
+            baseline_seed=baseline_seed + idx,
+        )
         report = kappa_from_table(*part["table"])
-        report.update(segment_id=seg_a.segment_id, stratum=seg_a.stratum, coverage=part["coverage"])
+        report.update(
+            segment_id=seg_a.segment_id,
+            stratum=seg_a.stratum,
+            coverage=part["coverage"],
+            position_match_baseline=part["position_match_baseline"],
+        )
         segments.append((seg_a.stratum, part, report))
-    pooled = _pool_parts([p for _, p, _ in segments])
+    pooled = _pool_parts(
+        [p for _, p, _ in segments],
+        tolerance=match_distance_m,
+        baseline_trials=baseline_trials,
+        baseline_seed=baseline_seed,
+    )
     by_stratum: dict[str, list[dict[str, Any]]] = {}
     for stratum, part, _ in segments:
         by_stratum.setdefault(stratum, []).append(part)
-    strata = {name: _pool_parts(parts) for name, parts in by_stratum.items()}
+    strata = {
+        name: _pool_parts(
+            parts,
+            tolerance=match_distance_m,
+            baseline_trials=baseline_trials,
+            baseline_seed=baseline_seed,
+        )
+        for name, parts in by_stratum.items()
+    }
     tables = np.array([p["table"] for _, p, _ in segments])
     rng = np.random.default_rng(seed)
     draws, undefined = [], 0
@@ -303,6 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gate-m", type=float, default=DEFAULT_GATE_M)
     parser.add_argument("--bootstrap", type=int, default=1000, metavar="N")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--baseline-trials", type=int, default=DEFAULT_BASELINE_TRIALS, metavar="N")
+    parser.add_argument("--baseline-seed", type=int, default=DEFAULT_BASELINE_SEED)
     parser.add_argument("--output", type=Path, help="Write the full report as JSON")
     args = parser.parse_args(argv)
     try:
@@ -314,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
             gate_m=args.gate_m,
             samples=args.bootstrap,
             seed=args.seed,
+            baseline_trials=args.baseline_trials,
+            baseline_seed=args.baseline_seed,
         )
     except (OSError, ValueError, TypeError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
@@ -324,6 +428,14 @@ def main(argv: list[str] | None = None) -> int:
         f"kappa {pooled['kappa']}  ({pooled['kappa_status']})  "
         f"matched fraction {pooled['coverage']['matched_fraction']}"
     )
+    pm = pooled["position_match_baseline"]
+    if pm["status"] == "ok":
+        print(
+            f"position match <={pm['threshold_m']:.2f}m (n={pm['denominator']}): "
+            f"observed {pm['observed']:.4f}  chance {pm['chance_baseline']:.4f}  "
+            f"margin {pm['margin_over_baseline']:+.4f}  "
+            f"({pm['method']}, seed={pm['seed']}, trials={pm['trials']})"
+        )
     for warning in result["bootstrap"]["warnings"]:
         print(f"warning: {warning}")
     if args.output:
