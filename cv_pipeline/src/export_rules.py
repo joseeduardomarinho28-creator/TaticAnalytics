@@ -425,37 +425,82 @@ def _filter_movement_and_limit(
     the ignored positions would accumulate until none of the ones out by the limit took
     part.
     """
+    if two_neighbour_jump_check:
+        return _filter_two_neighbour_and_limit(
+            frames, entities, points, omitted, confidence, frame_rate, max_ball_speed_kmh
+        )
     ignored: set[_Slot] = set()
     tried: list[set[_Slot]] = []
     while True:
-        if two_neighbour_jump_check:
-            jumps = _two_neighbour_jumps(frames, entities, points, {*omitted, *ignored}, frame_rate)
-            result, over = _two_neighbour_movement_pass(
-                frames,
-                entities,
-                points,
-                omitted,
-                jumps,
-                confidence,
-                frame_rate,
-                max_ball_speed_kmh,
-            )
-        else:
-            starts = _trail_starts(frames, entities, points, {*omitted, *ignored}, frame_rate)
-            result, over = _movement_pass(
-                frames,
-                entities,
-                points,
-                omitted,
-                starts,
-                confidence,
-                frame_rate,
-                max_ball_speed_kmh,
-            )
+        starts = _trail_starts(frames, entities, points, {*omitted, *ignored}, frame_rate)
+        result, over = _movement_pass(
+            frames,
+            entities,
+            points,
+            omitted,
+            starts,
+            confidence,
+            frame_rate,
+            max_ball_speed_kmh,
+        )
         if over == ignored or (over in tried and over <= ignored):
             return result
         tried.append(ignored)
         ignored = ignored | over if over in tried else over
+
+
+def _filter_two_neighbour_and_limit(
+    frames: tuple[FrameResult, ...],
+    entities: list[tuple[EntityObservation, ...]],
+    points: Mapping[_Slot, _Point],
+    omitted: Mapping[_Slot, str],
+    confidence: Mapping[tuple[int, int], float],
+    frame_rate: float,
+    max_ball_speed_kmh: float,
+) -> dict[_Slot, str]:
+    """Apply ball speed, two-neighbour person jump check, and player cap until fixed point.
+
+    Omissions only grow monotonically, so the loop always terminates deterministically
+    and every surviving person observation satisfies both the cap and the two-neighbour
+    speed check.
+    """
+    result = dict(omitted)
+    previous_ball: tuple[int, _Point] | None = None
+    for position, frame in enumerate(frames):
+        for i, entity in enumerate(entities[position]):
+            slot = position, i
+            if slot in result or entity.entity_type != "ball":
+                continue
+            now = frame.frame_index, points[slot]
+            adjacent = previous_ball and previous_ball[0] == frame.frame_index - 1
+            if adjacent and not _reachable(previous_ball, now, frame_rate, max_ball_speed_kmh):
+                result[slot] = SPEED_JUMP
+            previous_ball = now
+
+    while True:
+        changed = False
+        jumps = _two_neighbour_jumps(frames, entities, points, set(result), frame_rate)
+        if jumps:
+            for slot in jumps:
+                result[slot] = SPEED_JUMP
+            changed = True
+
+        for position, frame in enumerate(frames):
+            current = entities[position]
+            candidates = [
+                i
+                for i, entity in enumerate(current)
+                if entity.entity_type == "player" and (position, i) not in result
+            ]
+            if len(candidates) > MAX_PLAYERS_PER_FRAME:
+                for i in _ranked(frame.frame_index, candidates, current, confidence)[
+                    MAX_PLAYERS_PER_FRAME:
+                ]:
+                    result[position, i] = PLAYER_LIMIT
+                    changed = True
+
+        if not changed:
+            return result
 
 
 def _two_neighbour_jumps(
@@ -494,51 +539,6 @@ def _two_neighbour_jumps(
             if not left_ok and not right_ok:
                 jumps.add(slot)
     return jumps
-
-
-def _two_neighbour_movement_pass(
-    frames: tuple[FrameResult, ...],
-    entities: list[tuple[EntityObservation, ...]],
-    points: Mapping[_Slot, _Point],
-    omitted: Mapping[_Slot, str],
-    jumps: set[_Slot],
-    confidence: Mapping[tuple[int, int], float],
-    frame_rate: float,
-    max_ball_speed_kmh: float,
-) -> tuple[dict[_Slot, str], set[_Slot]]:
-    """One pass in frame order using precomputed two-neighbour jumps for people."""
-    result = dict(omitted)
-    over: set[_Slot] = set()
-    previous_ball: tuple[int, _Point] | None = None
-    for position, frame in enumerate(frames):
-        current = entities[position]
-        kept: list[int] = []
-        for i, entity in enumerate(current):
-            slot = position, i
-            if slot in result:
-                continue
-            key = _identity(entity)
-            now = frame.frame_index, points[slot]
-            if key == _BALL:
-                adjacent = previous_ball and previous_ball[0] == frame.frame_index - 1
-                if adjacent and not _reachable(previous_ball, now, frame_rate, max_ball_speed_kmh):
-                    result[slot] = SPEED_JUMP
-                previous_ball = now
-            elif slot in jumps:
-                result[slot] = SPEED_JUMP
-            else:
-                kept.append(i)
-
-        candidates = [i for i in kept if current[i].entity_type == "player"]
-        if len(candidates) > MAX_PLAYERS_PER_FRAME:
-            places = MAX_PLAYERS_PER_FRAME
-            for i in _ranked(frame.frame_index, candidates, current, confidence):
-                if not places:
-                    result[position, i] = PLAYER_LIMIT
-                    over.add((position, i))
-                else:
-                    places -= 1
-    return result, over
 
 
 def _movement_pass(

@@ -561,6 +561,109 @@ class ExportRulesTest(unittest.TestCase):
         self.assertEqual([10.0], exported_x(results))
         self.assertEqual(0, report.count(SPEED_JUMP))
 
+    def test_two_neighbour_cap_with_crossed_priorities_agrees_with_neighbour_check(self):
+        # 21 stable players (ids 1..21) + two extra players (ids 22, 23) with crossed priorities.
+        stable = [player(n, 2.0 + n * 2.0, 20.0) for n in range(1, 22)]
+        track_a = [10.0, 10.1, 50.0, 50.1]
+        track_b = [15.0, 15.1, 55.0, 55.1]
+        frames = sequence(
+            *(
+                [*stable, player(22, xa, 30.0), player(23, xb, 40.0)]
+                for xa, xb in zip(track_a, track_b, strict=True)
+            )
+        )
+        confidence = {(f, n): 0.9 for f in range(1, 5) for n in range(1, 22)}
+        # Crossed priorities: player 22 is lowest in frame 1, player 23 is lowest in frame 4.
+        confidence.update(
+            {
+                (1, 22): 0.1,
+                (1, 23): 0.5,
+                (2, 22): 0.5,
+                (2, 23): 0.1,
+                (3, 22): 0.5,
+                (3, 23): 0.1,
+                (4, 22): 0.5,
+                (4, 23): 0.1,
+            }
+        )
+
+        results, report = self.apply(
+            frames, player_confidence=confidence, two_neighbour_jump_check=True
+        )
+
+        for frame in results:
+            self.assertLessEqual(len(frame.entities), MAX_PLAYERS_PER_FRAME)
+        # Lowest-confidence points dropped by player_limit, never exported without neighbour check.
+        self.assertIn(Discard(22, PLAYER_LIMIT, "player"), results[0].discarded)
+        self.assertIn(Discard(23, PLAYER_LIMIT, "player"), results[3].discarded)
+        # Orphaned frame-2 point of player 22 (10.1 vs 50.0) is dropped as speed_jump.
+        self.assertIn(Discard(22, SPEED_JUMP, "player"), results[1].discarded)
+        # Player 22 survives only on frames 3-4 ([50.0, 50.1]); player 23 on frame 1 (single kept).
+        p22_id = report.player_ids[22]
+        p22_xs = [e.x_metres for f in results for e in f.entities if e.tracker_id == p22_id]
+        self.assertEqual([50.0, 50.1], p22_xs)
+
+    def test_two_neighbour_cap_with_potential_cycle_terminates_deterministically(self):
+        stable = [player(n, 2.0 + n * 2.0, 20.0) for n in range(1, 22)]
+        track_a = [10.0, 10.1, 50.0, 50.1]
+        track_b = [15.0, 15.1, 55.0, 55.1]
+        frames = sequence(
+            *(
+                [*stable, player(22, xa, 30.0), player(23, xb, 40.0)]
+                for xa, xb in zip(track_a, track_b, strict=True)
+            )
+        )
+        confidence = {(f, n): 0.9 for f in range(1, 5) for n in range(1, 22)}
+        confidence.update(
+            {
+                (1, 22): 0.1,
+                (1, 23): 0.5,
+                (2, 22): 0.5,
+                (2, 23): 0.1,
+                (3, 22): 0.1,
+                (3, 23): 0.5,
+                (4, 22): 0.5,
+                (4, 23): 0.1,
+            }
+        )
+
+        results, report = self.apply(
+            frames, player_confidence=confidence, two_neighbour_jump_check=True
+        )
+        for frame in results:
+            self.assertLessEqual(len(frame.entities), MAX_PLAYERS_PER_FRAME)
+        self.assertGreaterEqual(report.count(PLAYER_LIMIT), 2)
+
+    def test_two_neighbour_preserves_ball_speed_behaviour(self):
+        frames = sequence([ball(10.0)], [ball(50.0)], [ball(50.5)])
+        baseline, base_report = self.apply(frames, two_neighbour_jump_check=False)
+        opt_in, opt_report = self.apply(frames, two_neighbour_jump_check=True)
+
+        self.assertEqual(exported_x(baseline), exported_x(opt_in))
+        self.assertEqual(base_report.count(SPEED_JUMP), opt_report.count(SPEED_JUMP))
+
+    def test_two_neighbour_reused_identity_across_gap(self):
+        frames = trail(10.0, 10.1, None, None, None, 60.0, 60.1)
+        results, report = self.apply(frames, two_neighbour_jump_check=True)
+
+        self.assertEqual([10.0, 10.1, None, None, None, 60.0, 60.1], exported_x(results))
+        self.assertEqual(0, report.count(SPEED_JUMP))
+
+    def test_two_neighbour_uses_delta_per_interval(self):
+        # 10 m over 30 frames at 30 fps = 36 km/h (<= 40 km/h): reachable across the gap.
+        reachable_gap = [player(7, 10.0)]
+        frames_ok = sequence(reachable_gap, *([] for _ in range(29)), [player(7, 20.0)])
+        res_ok, rep_ok = self.apply(frames_ok, two_neighbour_jump_check=True)
+        self.assertEqual(0, rep_ok.count(SPEED_JUMP))
+        self.assertEqual(10.0, res_ok[0].entities[0].x_metres)
+        self.assertEqual(20.0, res_ok[-1].entities[0].x_metres)
+
+        # Same 10 m over 1 frame at 30 fps = 1080 km/h (> 40 km/h): both omitted.
+        frames_bad = sequence([player(7, 10.0)], [player(7, 20.0)])
+        res_bad, rep_bad = self.apply(frames_bad, two_neighbour_jump_check=True)
+        self.assertEqual(2, rep_bad.count(SPEED_JUMP))
+        self.assertEqual([None, None], exported_x(res_bad))
+
 
 if __name__ == "__main__":
     unittest.main()
