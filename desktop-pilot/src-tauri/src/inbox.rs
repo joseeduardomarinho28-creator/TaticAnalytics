@@ -294,11 +294,11 @@ fn sampled_digest(mut file: impl Read + Seek, size: u64) -> io::Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
-// Hold the directory open without delete sharing while walking its children.
+// Exclude write and delete sharing while walking the directory's children.
 fn pin_directory(path: &Path) -> io::Result<File> {
     let handle = fs::OpenOptions::new()
         .read(true)
-        .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE
+        .share_mode(0x1) // FILE_SHARE_READ
         .custom_flags(0x02000000 | 0x00200000) // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
         .open(path)?;
     let metadata = handle.metadata()?;
@@ -318,23 +318,20 @@ fn pin_ancestors(path: &Path) -> io::Result<Vec<File>> {
     ancestors.into_iter().map(pin_directory).collect()
 }
 
-fn matches_sample(path: &Path, size: u64, digest: &str) -> bool {
-    if video::media_type(path).is_none() {
-        return false;
-    }
+fn open_matching_sample(path: &Path, size: u64, digest: &str) -> Option<File> {
+    video::media_type(path)?;
     // Callers pin all ancestors. Open the leaf without traversing a reparse point.
-    let Ok(mut file) = fs::OpenOptions::new()
+    let mut file = fs::OpenOptions::new()
         .read(true)
         .share_mode(0x1)
         .custom_flags(0x00200000) // FILE_FLAG_OPEN_REPARSE_POINT
         .open(path)
-    else {
-        return false;
-    };
-    file.metadata()
-        .is_ok_and(|m| m.is_file() && m.file_attributes() & 0x400 == 0 && m.len() == size)
-        && sampled_digest(&mut file, size).is_ok_and(|sample| sample == digest)
-        && file.metadata().is_ok_and(|m| m.len() == size)
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 || metadata.len() != size {
+        return None;
+    }
+    (sampled_digest(&mut file, size).ok()? == digest).then_some(file)
 }
 
 struct Search<'a> {
@@ -368,7 +365,9 @@ impl Search<'_> {
                         self.walk(&path, depth + 1, children);
                     }
                 }
-            } else if kind.is_file() && matches_sample(&path, self.size, self.digest) {
+            } else if kind.is_file()
+                && open_matching_sample(&path, self.size, self.digest).is_some()
+            {
                 if let (Some(name), Some(path)) = (item.file_name().to_str(), path.to_str()) {
                     self.matches.push(json!({ "name": name, "path": path }));
                 }
@@ -474,12 +473,11 @@ fn link_suggestion(app: &AppHandle, current: &Value, id: &str, path: &Path) -> O
     }
     let _handles = pin_ancestors(path.parent()?).ok()?;
     let source = &current["sourceVideo"];
-    matches_sample(
+    let _file = open_matching_sample(
         path,
         source["fileSizeBytes"].as_u64()?,
         source["fingerprintSha256"].as_str()?,
-    )
-    .then_some(())?;
+    )?;
     video::link_confirmed(app, id, "original", path).ok()
 }
 
