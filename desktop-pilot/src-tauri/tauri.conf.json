@@ -17,8 +17,7 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "resources": {
-      "resources/spring.jar": "spring.jar",
-      "resources/jre": "jre"
+      "resources/spring.jar": "spring.jar"
     },
     "windows": {
       "webviewInstallMode": {

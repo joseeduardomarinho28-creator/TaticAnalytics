@@ -19,6 +19,12 @@ use std::{
 };
 use tauri::{path::BaseDirectory, Manager};
 use windows_sys::Win32::{
+    Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR},
+    NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_LISTEN,
+        TCP_TABLE_OWNER_PID_LISTENER,
+    },
+    Networking::WinSock::AF_INET,
     System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -27,6 +33,7 @@ use windows_sys::Win32::{
     System::Threading::CREATE_NO_WINDOW,
 };
 
+const PORT: u16 = 18780;
 const ADDRESS: &str = "127.0.0.1:18780";
 const API: &str = "http://127.0.0.1:18780/api/v1/analytics";
 
@@ -42,18 +49,109 @@ impl Drop for Spring {
     }
 }
 
-fn resolve_java(app: &tauri::AppHandle) -> PathBuf {
-    if let Ok(bundled) = app
-        .path()
-        .resolve("jre/bin/java.exe", BaseDirectory::Resource)
-    {
-        if bundled.is_file() {
-            return bundled;
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(stripped) = text.strip_prefix(r"\\?\") {
+        if !stripped.starts_with("UNC\\") {
+            return PathBuf::from(stripped);
         }
     }
-    std::env::var_os("JAVA_HOME")
-        .map(|home| PathBuf::from(home).join("bin/java.exe"))
-        .unwrap_or_else(|| PathBuf::from("java.exe"))
+    path.to_path_buf()
+}
+
+fn resolve_java(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let bundled = strip_verbatim_prefix(
+        &app.path()
+            .resolve("jre/bin/java.exe", BaseDirectory::Resource)
+            .map_err(|error| format!("Falha ao resolver runtime Java embutido: {error}"))?,
+    );
+    if bundled.is_file() {
+        return Ok(bundled);
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        Err(format!(
+            "Runtime Java embutido não encontrado: {}",
+            bundled.display()
+        ))
+    }
+    #[cfg(debug_assertions)]
+    {
+        Ok(std::env::var_os("JAVA_HOME")
+            .map(|home| PathBuf::from(home).join("bin/java.exe"))
+            .unwrap_or_else(|| PathBuf::from("java.exe")))
+    }
+}
+
+fn verify_listener_owner(expected_pid: u32) -> Result<(), String> {
+    let loopback = u32::from_ne_bytes([127, 0, 0, 1]);
+    let mut size: u32 = 0;
+    let first = unsafe {
+        GetExtendedTcpTable(
+            std::ptr::null_mut(),
+            &mut size,
+            0,
+            AF_INET as u32,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        )
+    };
+    if first != ERROR_INSUFFICIENT_BUFFER && first != NO_ERROR {
+        return Err(format!(
+            "Falha ao verificar processo na porta {PORT} (código {first})"
+        ));
+    }
+    let mut buffer = vec![0u8; size as usize];
+    let status = unsafe {
+        GetExtendedTcpTable(
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+            0,
+            AF_INET as u32,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        )
+    };
+    if status != NO_ERROR {
+        return Err(format!(
+            "Falha ao ler tabela TCP para a porta {PORT} (código {status})"
+        ));
+    }
+    if buffer.len() < size_of::<u32>() {
+        return Err(format!("Tabela TCP inválida para a porta {PORT}"));
+    }
+    let table = buffer.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
+    let count = unsafe { (*table).dwNumEntries as usize };
+    let rows_offset = size_of::<u32>();
+    let max_rows = (buffer.len().saturating_sub(rows_offset)) / size_of::<MIB_TCPROW_OWNER_PID>();
+    let rows = unsafe {
+        std::slice::from_raw_parts(
+            buffer
+                .as_ptr()
+                .add(rows_offset)
+                .cast::<MIB_TCPROW_OWNER_PID>(),
+            count.min(max_rows),
+        )
+    };
+    let mut foreign_pid = None;
+    for row in rows {
+        let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
+        if port == PORT && row.dwState == MIB_TCP_STATE_LISTEN as u32 {
+            if row.dwLocalAddr == loopback && row.dwOwningPid == expected_pid {
+                return Ok(());
+            }
+            foreign_pid = Some(row.dwOwningPid);
+        }
+    }
+    if let Some(pid) = foreign_pid {
+        Err(format!(
+            "Porta {PORT} ocupada por outro processo (PID {pid})"
+        ))
+    } else {
+        Err(format!(
+            "Serviço Spring (PID {expected_pid}) não está escutando em {ADDRESS}"
+        ))
+    }
 }
 
 fn start_spring(jar: &Path, java: &Path) -> Result<Spring, String> {
@@ -80,11 +178,11 @@ fn start_spring(jar: &Path, java: &Path) -> Result<Spring, String> {
     if !jar.is_file() {
         return Err(format!("JAR do Spring não encontrado: {}", jar.display()));
     }
-    let child = Command::new(java)
-        .current_dir(jar.parent().expect("Spring resource directory"))
+    let mut cmd = Command::new(java);
+    cmd.current_dir(jar.parent().expect("Spring resource directory"))
         .arg("-Dfile.encoding=UTF-8")
         .arg("-jar")
-        .arg("spring.jar")
+        .arg(jar)
         .args([
             "--server.address=127.0.0.1",
             "--server.port=18780",
@@ -93,7 +191,32 @@ fn start_spring(jar: &Path, java: &Path) -> Result<Spring, String> {
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(CREATE_NO_WINDOW);
+    #[cfg(not(debug_assertions))]
+    {
+        for key in [
+            "JDK_JAVA_OPTIONS",
+            "JAVA_TOOL_OPTIONS",
+            "_JAVA_OPTIONS",
+            "CLASSPATH",
+        ] {
+            cmd.env_remove(key);
+        }
+        for (key, _) in std::env::vars_os() {
+            if let Some(name) = key.to_str() {
+                let upper = name.to_ascii_uppercase();
+                if upper.starts_with("SPRING_")
+                    || upper.starts_with("SERVER_")
+                    || upper.starts_with("MANAGEMENT_")
+                    || upper.starts_with("LOGGING_")
+                    || upper.starts_with("TATICANALYTICS_CORS_")
+                {
+                    cmd.env_remove(&key);
+                }
+            }
+        }
+    }
+    let child = cmd
         .spawn()
         .map_err(|error| format!("Falha ao iniciar Java: {error}"))?;
     let mut spring = Spring { child, _job: job };
@@ -135,6 +258,10 @@ fn start_spring(jar: &Path, java: &Path) -> Result<Spring, String> {
             "Spring não iniciou na porta 18780: {error}. {details}"
         ));
     }
+    if let Err(error) = verify_listener_owner(spring.child.id()) {
+        drop(spring);
+        return Err(error);
+    }
     Ok(spring)
 }
 
@@ -156,12 +283,16 @@ fn ensure_spring(app: &tauri::AppHandle, backend: &Backend) -> Result<(), String
         }
     }
     if spring.is_none() {
-        let jar = app
-            .path()
-            .resolve("spring.jar", BaseDirectory::Resource)
-            .map_err(|error| error.to_string())?;
-        let java = resolve_java(app);
+        let jar = strip_verbatim_prefix(
+            &app.path()
+                .resolve("spring.jar", BaseDirectory::Resource)
+                .map_err(|error| error.to_string())?,
+        );
+        let java = resolve_java(app)?;
         *spring = Some(start_spring(&jar, &java)?);
+    }
+    if let Some(process) = spring.as_ref() {
+        verify_listener_owner(process.child.id())?;
     }
     Ok(())
 }
