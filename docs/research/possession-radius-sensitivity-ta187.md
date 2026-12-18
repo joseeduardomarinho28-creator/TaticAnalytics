@@ -12,7 +12,7 @@ A regra atual (`PossessionStrategy`) credita posse quando o jogador mais próxim
 | --- | --- | ---: | ---: | ---: | --- |
 | `tracking_sample.json` | Amostra versionada no repositório | 30 | 0,97 s | 30 fps | Sintético; 2 times, bola a ~0,9 m do jogador |
 | `metrica_10s.json` | Metrica Sports, Sample Game 1 (quadros 17–266) | 250 | 9,96 s | 25 fps | Mesmo recorte principal da [TA-162](open-tracking-validation-ta162.md); **aninhado** no início do recorte de 60 s |
-| `metrica_60s.json` | Metrica Sports, Sample Game 1 (quadros 17–1516) | 1.500 | 59,96 s | 25 fps | Recorte estendido que inclui `metrica_10s.json` e captura mais trocas e passes |
+| `metrica_60s.json` | Metrica Sports, Sample Game 1 (quadros 17–1516) | 1.500 | 59,96 s | 25 fps | Recorte estendido que inclui `metrica_10s.json` e captura mais transições de posse |
 
 - **Termos da amostra aberta:** seguem os termos conferidos em [`open-tracking-validation-ta162.md`](open-tracking-validation-ta162.md) (Metrica Sports Sample Game 1, uso exploratório local com arquivos fora do checkout e crédito à Metrica Sports; SHA-256 conferidos de `Home.csv` e `Away.csv`).
 - **Clipes locais reais:** não havia nenhum JSON de rastreamento real em `cv_pipeline/output/` (apenas `.gitkeep`) nem em outros diretórios documentados do checkout.
@@ -84,7 +84,7 @@ A medição usa a ferramenta em escopo de teste [`PossessionSensitivityAnalyzer.
 ## Limites
 
 - **Sem verdade-terreno:** sem rótulos manuais de posse, não é possível classificar a acurácia nem afirmar quais eventos diferiram entre `baseline` e `traj-change` em `1,5–2,0 m`.
-- **Tipo de rastreamento:** o Metrica Sample Game 1 é rastreamento óptico a 25 Hz (ruído espacial menor que o pipeline CV de câmera única/móvel do TaticAnalytics). Um raio de `0,5–1,0 m` pode subestimar fortemente a posse em saída do `cv_pipeline`.
+- **Tipo de rastreamento:** o Metrica Sample Game 1 é rastreamento óptico a 25 Hz; espera-se ruído espacial menor do que no pipeline CV de câmera única/móvel do TaticAnalytics (comparação não medida neste trabalho). Um raio de `0,5–1,0 m` pode subestimar fortemente a posse em saída do `cv_pipeline`.
 - **Assunção de `IN_PLAY` na importação:** o conversor `metrica_to_v1.py` não traz um sinal verificado de paralisações, portanto todos os quadros foram importados como `IN_PLAY`. Além disso, `metrica_10s.json` é um subconjunto de `metrica_60s.json`, e os limiares da variante experimental (`20°`, `1,5 m/s`) não foram calibrados por validação cruzada.
 
 ## Proposta para criar uma pequena amostra rotulada à mão
