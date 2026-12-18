@@ -334,5 +334,65 @@ class JavaCorePossessionTest(unittest.TestCase):
         self.assertEqual(timeline[13].team_2_seconds, 0.0)
 
 
+class PublishVideoVerificationTest(unittest.TestCase):
+    def test_corrupt_mp4v_raises_instead_of_publishing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged = root / "opencv.mp4"
+            staged.write_bytes(b"not-a-valid-video-stream")
+            output = root / "annotated.mp4"
+            with (
+                mock.patch.object(av.shutil, "which", return_value=None),
+                self.assertRaises(RuntimeError),
+            ):
+                av.publish_video(staged, output, expected_frames=3)
+            self.assertFalse(output.exists())
+
+    def test_corrupt_h264_falls_back_to_valid_mp4v(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged = root / "opencv.mp4"
+            output = root / "annotated.mp4"
+            writer = cv2.VideoWriter(str(staged), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (64, 48))
+            try:
+                for _ in range(3):
+                    writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+            finally:
+                writer.release()
+
+            def _fake_ffmpeg(cmd, **_kwargs):
+                Path(cmd[-1]).write_bytes(b"corrupt-h264-bytes")
+                return mock.Mock(returncode=0, stderr="")
+
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(av.shutil, "which", return_value="ffmpeg"),
+                mock.patch.object(av.subprocess, "run", side_effect=_fake_ffmpeg),
+                redirect_stderr(stderr),
+            ):
+                av.publish_video(staged, output, expected_frames=3)
+            self.assertTrue(output.is_file())
+            self.assertIn("failed decode/frame-count verification", stderr.getvalue())
+
+    def test_valid_but_short_stream_raises_instead_of_publishing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged = root / "opencv.mp4"
+            output = root / "annotated.mp4"
+            writer = cv2.VideoWriter(str(staged), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (64, 48))
+            try:
+                for _ in range(2):
+                    writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+            finally:
+                writer.release()
+
+            with (
+                mock.patch.object(av.shutil, "which", return_value=None),
+                self.assertRaises(RuntimeError),
+            ):
+                av.publish_video(staged, output, expected_frames=3)
+            self.assertFalse(output.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
