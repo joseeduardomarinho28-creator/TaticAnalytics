@@ -228,19 +228,29 @@ def _pool_parts(
     total = cover["entities_a"] + cover["entities_b"]
     cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
     pooled["coverage"] = cover
-    emp_parts = [p["emp_trials"] for p in parts]
-    emp_trials = None if any(p is None for p in emp_parts) else np.sum(emp_parts, axis=0)
-    bbox_trials = np.sum([p["bbox_trials"] for p in parts], axis=0)
+    defined = [p for p in parts if p["emp_trials"] is not None]
+    excluded = len(parts) - len(defined)
+    if not defined:
+        emp_trials = None
+        bbox_trials = np.sum([p["bbox_trials"] for p in parts], axis=0)
+        base_denom = total
+        base_matched = float(cover["matched"])
+    else:
+        emp_trials = np.sum([p["emp_trials"] for p in defined], axis=0)
+        bbox_trials = np.sum([p["bbox_trials"] for p in defined], axis=0)
+        base_denom = sum(p["coverage"]["entities_a"] + p["coverage"]["entities_b"] for p in defined)
+        base_matched = float(sum(p["coverage"]["matched"] for p in defined))
     pooled["position_match_baseline"] = build_position_baseline_report(
         measure="annotator_matched_fraction",
         threshold_m=tolerance,
-        denominator=total,
-        observed_hits=float(cover["matched"]),
+        denominator=base_denom,
+        observed_hits=base_matched,
         chance_trial_hits=emp_trials,
         uniform_bbox_trial_hits=bbox_trials,
         seed=baseline_seed,
         trials=baseline_trials,
         hit_multiplier=2.0,
+        excluded_single_frame_segments=excluded,
     )
     return pooled
 

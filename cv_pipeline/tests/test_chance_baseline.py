@@ -10,10 +10,13 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+import numpy as np
+
 from annotator_agreement import annotator_agreement
 from chance_baseline import (
     SPATIAL_BASELINE_METHOD,
     TEAM_BASELINE_METHOD,
+    count_distance_matches,
     evaluate_team_separation,
     position_hit_chance_matches,
 )
@@ -24,6 +27,7 @@ from identity_metrics import (
     Segment,
     evaluate,
     format_summary,
+    linear_sum_assignment,
 )
 
 
@@ -269,6 +273,78 @@ class PositionChanceBaselineTest(unittest.TestCase):
         a = position_hit_chance_matches(gt_frames, [3, 3, 3], 2.5, trials=20, seed=42)
         b = position_hit_chance_matches(gt_frames, [3, 3, 3], 2.5, trials=20, seed=42)
         self.assertEqual(a, b)
+
+    def test_fast_path_matches_plain_hungarian_over_random_cases(self) -> None:
+        rng = np.random.default_rng(0)
+        for _ in range(300):
+            n_gt = int(rng.integers(0, 6))
+            n_pred = int(rng.integers(0, 6))
+            gt_xy = rng.uniform(0.0, 10.0, size=(n_gt, 2))
+            pred_xy = rng.uniform(0.0, 10.0, size=(n_pred, 2))
+            threshold = float(rng.uniform(0.5, 5.0))
+
+            fast = count_distance_matches(
+                gt_xy, pred_xy, threshold, assign_fn=linear_sum_assignment
+            )
+            if n_gt == 0 or n_pred == 0:
+                plain = 0
+            else:
+                delta = gt_xy[:, None, :] - pred_xy[None, :, :]
+                dist = np.hypot(delta[..., 0], delta[..., 1])
+                rows, cols = linear_sum_assignment(np.where(dist <= threshold, dist, 1e6))
+                plain = int(np.sum(dist[rows, cols] <= threshold))
+            self.assertEqual(fast, plain)
+
+    def test_mixed_multi_and_single_frame_segments_pool_defined_segments_with_note(self) -> None:
+        pts_cluster = [Point("p1", 50.0, 30.0), Point("p2", 51.0, 30.0)]
+        multi = Segment(
+            segment_id="multi",
+            start_frame=1,
+            end_frame=2,
+            stratum="mixed",
+            frames={1: pts_cluster, 2: pts_cluster},
+        )
+        single = Segment(
+            segment_id="single",
+            start_frame=3,
+            end_frame=3,
+            stratum="mixed",
+            frames={3: pts_cluster},
+        )
+        tracking = {1: pts_cluster, 2: pts_cluster, 3: pts_cluster}
+        result = evaluate(
+            _gt([multi, single]), tracking, MetricsConfig(), baseline_trials=20, baseline_seed=0
+        )
+        self.assertEqual(
+            result["segments"][1]["chance_baseline"]["status"], "undefined: single-frame pool"
+        )
+        for agg in (
+            result["strata"]["mixed"]["chance_baseline"],
+            result["clip"]["chance_baseline"],
+        ):
+            self.assertEqual(agg["status"], "ok")
+            self.assertEqual(agg["denominator"], 4)
+            self.assertAlmostEqual(agg["chance_baseline"], 1.0)
+            self.assertEqual(agg["excluded_single_frame_segments"], 1)
+            self.assertIn("1 single-frame segment", agg["note"])
+
+        agr = annotator_agreement(
+            _gt([multi, single], frame_rate=1.0),
+            _gt([multi, single], frame_rate=1.0),
+            match_distance_m=2.5,
+            samples=5,
+            baseline_trials=20,
+            baseline_seed=0,
+        )
+        for agg in (
+            agr["strata"]["mixed"]["position_match_baseline"],
+            agr["pooled"]["position_match_baseline"],
+        ):
+            self.assertEqual(agg["status"], "ok")
+            self.assertEqual(agg["denominator"], 8)
+            self.assertAlmostEqual(agg["chance_baseline"], 1.0)
+            self.assertEqual(agg["excluded_single_frame_segments"], 1)
+            self.assertIn("1 single-frame segment", agg["note"])
 
 
 class AnnotatorAgreementBaselineTest(unittest.TestCase):

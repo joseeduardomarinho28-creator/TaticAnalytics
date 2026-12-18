@@ -181,8 +181,14 @@ def build_position_baseline_report(
     method: str = SPATIAL_BASELINE_METHOD,
     status: str = "ok",
     hit_multiplier: float = 1.0,
+    excluded_single_frame_segments: int = 0,
 ) -> dict[str, Any]:
     """Assemble a standardized chance-baseline report dict."""
+    note = (
+        f"{excluded_single_frame_segments} single-frame segment(s) excluded from empirical pool"
+        if excluded_single_frame_segments > 0
+        else None
+    )
     if status != "ok" or denominator <= 0 or observed_hits is None:
         observed = (
             None
@@ -203,6 +209,8 @@ def build_position_baseline_report(
             "seed": seed if status == "ok" else None,
             "trials": trials if status == "ok" else None,
             "status": status if status != "ok" else "undefined: zero denominator",
+            "excluded_single_frame_segments": excluded_single_frame_segments,
+            "note": note,
         }
     observed = (hit_multiplier * observed_hits) / denominator
     bbox_baseline: float | None = None
@@ -227,6 +235,8 @@ def build_position_baseline_report(
             "seed": seed,
             "trials": trials,
             "status": "undefined: single-frame pool",
+            "excluded_single_frame_segments": excluded_single_frame_segments,
+            "note": note,
         }
 
     emp_rates = (hit_multiplier * chance_trial_hits) / denominator
@@ -247,6 +257,8 @@ def build_position_baseline_report(
         "seed": seed,
         "trials": trials,
         "status": "ok",
+        "excluded_single_frame_segments": excluded_single_frame_segments,
+        "note": note,
     }
 
 

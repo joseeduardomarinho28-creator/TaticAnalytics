@@ -1029,29 +1029,83 @@ def _position_baseline_for_report(
     *,
     trials: int,
     seed: int,
+    denominator: int | None = None,
+    observed_hits: float | None = None,
+    excluded_single_frame_segments: int = 0,
 ) -> dict[str, Any]:
+    denom = int(report["gt_detections"]) if denominator is None else denominator
+    obs = float(report["CLEAR"]["TP"]) if observed_hits is None else observed_hits
     if cfg.similarity != "distance" or chance_trials is None:
         return build_position_baseline_report(
             measure="detection_recall_at_id_threshold",
             threshold_m=None,
-            denominator=int(report["gt_detections"]),
-            observed_hits=float(report["CLEAR"]["TP"]),
+            denominator=denom,
+            observed_hits=obs,
             chance_trial_hits=None,
             uniform_bbox_trial_hits=None,
             seed=seed,
             trials=trials,
             status="not_applicable: iou mode has no pitch-coordinate spatial envelope",
+            excluded_single_frame_segments=excluded_single_frame_segments,
         )
     emp_trials, bbox_trials = chance_trials
     return build_position_baseline_report(
         measure="detection_recall_at_id_threshold",
         threshold_m=cfg.id_distance_m,
-        denominator=int(report["gt_detections"]),
-        observed_hits=float(report["CLEAR"]["TP"]),
+        denominator=denom,
+        observed_hits=obs,
         chance_trial_hits=emp_trials,
         uniform_bbox_trial_hits=bbox_trials,
         seed=seed,
         trials=trials,
+        excluded_single_frame_segments=excluded_single_frame_segments,
+    )
+
+
+def _pool_position_baseline(
+    report: Mapping[str, Any],
+    indices: Sequence[int],
+    segments: Sequence[Mapping[str, Any]],
+    segment_chance_trials: Sequence[tuple[np.ndarray | None, np.ndarray] | None],
+    cfg: MetricsConfig,
+    *,
+    trials: int,
+    seed: int,
+) -> dict[str, Any]:
+    if cfg.similarity != "distance":
+        return _position_baseline_for_report(report, None, cfg, trials=trials, seed=seed)
+    defined = [
+        i
+        for i in indices
+        if segment_chance_trials[i] is not None and segment_chance_trials[i][0] is not None
+    ]
+    excluded = len(indices) - len(defined)
+    if not defined:
+        bbox_sum = np.sum(
+            [segment_chance_trials[i][1] for i in indices if segment_chance_trials[i] is not None],
+            axis=0,
+        )
+        return _position_baseline_for_report(
+            report,
+            (None, bbox_sum),
+            cfg,
+            trials=trials,
+            seed=seed,
+            excluded_single_frame_segments=excluded,
+        )
+    emp_sum = np.sum([segment_chance_trials[i][0] for i in defined], axis=0)
+    bbox_sum = np.sum([segment_chance_trials[i][1] for i in defined], axis=0)
+    denom = sum(int(segments[i]["gt_detections"]) for i in defined)
+    obs = sum(float(segments[i]["CLEAR"]["TP"]) for i in defined)
+    return _position_baseline_for_report(
+        report,
+        (emp_sum, bbox_sum),
+        cfg,
+        trials=trials,
+        seed=seed,
+        denominator=denom,
+        observed_hits=obs,
+        excluded_single_frame_segments=excluded,
     )
 
 
@@ -1103,16 +1157,11 @@ def evaluate(
             for i in positions
             for m in segments[i]["false_merges"]
         ][:MAX_REPORTED_MERGES]
-        if cfg.similarity != "distance":
-            stratum_chance = None
-        else:
-            emp_parts = [segment_chance_trials[i][0] for i in positions]
-            emp_sum = None if any(p is None for p in emp_parts) else np.sum(emp_parts, axis=0)
-            bbox_sum = np.sum([segment_chance_trials[i][1] for i in positions], axis=0)
-            stratum_chance = (emp_sum, bbox_sum)
-        report["chance_baseline"] = _position_baseline_for_report(
+        report["chance_baseline"] = _pool_position_baseline(
             report,
-            stratum_chance,
+            positions,
+            segments,
+            segment_chance_trials,
             cfg,
             trials=baseline_trials,
             seed=baseline_seed,
@@ -1122,16 +1171,11 @@ def evaluate(
     clip["false_merges"] = [
         {"segment_id": s["segment_id"], **m} for s in segments for m in s["false_merges"]
     ][:MAX_REPORTED_MERGES]
-    if cfg.similarity != "distance":
-        clip_chance = None
-    else:
-        emp_parts = [t[0] for t in segment_chance_trials if t is not None]
-        emp_sum = None if any(p is None for p in emp_parts) else np.sum(emp_parts, axis=0)
-        bbox_sum = np.sum([t[1] for t in segment_chance_trials if t is not None], axis=0)
-        clip_chance = (emp_sum, bbox_sum)
-    clip["chance_baseline"] = _position_baseline_for_report(
+    clip["chance_baseline"] = _pool_position_baseline(
         clip,
-        clip_chance,
+        range(len(segments)),
+        segments,
+        segment_chance_trials,
         cfg,
         trials=baseline_trials,
         seed=baseline_seed,
