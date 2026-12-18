@@ -55,7 +55,9 @@ O script gera `desktop-pilot/src-tauri/target/release/bundle/nsis/TaticAnalytics
 - **Tempo de abertura medido** (instalação em pasta temporária, sem `JAVA_HOME` nem Java no `PATH`): janela visível em **2,81 s**; API Spring pronta em `http://127.0.0.1:18780/api/v1/analytics/players` em **10,27 s**.
 - **Rede e segurança**: o Spring escuta exclusivamente em `127.0.0.1:18780` (nunca `0.0.0.0`). O instalador **não possui assinatura digital de código** — o aviso do Windows SmartScreen é esperado na primeira execução.
 - **Encerramento**: fechar a janela ou encerrar `taticanalytics-pilot.exe` pelo Gerenciador de Tarefas encerra o `java.exe` filho via Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), sem deixar `java.exe` órfão. Não cobre processos Java externos iniciados manualmente pelo usuário na porta 18780.
-- **Desinstalação**: remove a pasta instalada do aplicativo e preserva por padrão os dados do usuário em `~/.taticanalytics` (biblioteca e pasta local).
+- **Atalhos**: a instalação cria atalhos no Menu Iniciar e na Área de Trabalho apontando para `taticanalytics-pilot.exe` com o ícone do aplicativo (`icons/icon.ico`), removidos na desinstalação.
+- **Atualização sobre versão anterior (*upgrade-in-place*)**: mantendo o mesmo `identifier` (`com.taticanalytics.pilot`), um instalador de versão superior atualiza a instalação existente sem duplicar a entrada no registro de desinstalação e preserva `~/.taticanalytics`. Verificado instalando `0.1.0`, gerando `0.1.1` com `npm.cmd run tauri -- build --bundles nsis --config '{"version":"0.1.1"}'` e instalando sobre o mesmo diretório (`/S /D=`).
+- **Desinstalação**: remove a pasta instalada do aplicativo e os atalhos, preservando por padrão os dados do usuário em `~/.taticanalytics` (biblioteca e pasta local).
 
 ## Vídeos da partida
 
