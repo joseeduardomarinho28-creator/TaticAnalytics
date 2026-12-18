@@ -53,7 +53,7 @@ public class PlayerStatsController {
         statsNote.managedProperty().bind(statsNote.textProperty().isNotEmpty());
         distanceCard.getChildren().add(0, StatCard.heading(Icon.PERSON_SIMPLE_RUN, text("stats.distance")));
         speedCard.getChildren().add(0, StatCard.heading(Icon.LIGHTNING, text("stats.speed")));
-        sprintsCard.getChildren().add(0, StatCard.heading(Icon.PERSON_SIMPLE_RUN, text("stats.sprints")));
+        sprintsCard.getChildren().add(0, StatCard.heading(Icon.TIMER, text("stats.sprints")));
         showing = statsState.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
