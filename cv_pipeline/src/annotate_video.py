@@ -290,9 +290,34 @@ def annotate_frame(
     return image
 
 
-def publish_video(staged: Path, output: Path) -> None:
+def _verify_video_decodes(path: Path, expected_frames: int) -> bool:
+    """Return True only when ``path`` decodes cleanly with ``expected_frames`` frames."""
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    capture = cv2.VideoCapture(str(path))
+    if not capture.isOpened():
+        capture.release()
+        return False
+    decoded = 0
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok or frame is None:
+                break
+            decoded += 1
+    finally:
+        capture.release()
+    return decoded == expected_frames
+
+
+def publish_video(staged: Path, output: Path, *, expected_frames: int | None = None) -> None:
     """Publish the H.264 MP4 if available, or keep the completed OpenCV export."""
     if output.suffix.lower() not in {".mp4", ".m4v"}:
+        if expected_frames is not None and not _verify_video_decodes(staged, expected_frames):
+            raise RuntimeError(
+                f"Encoded video failed decode/frame-count verification "
+                f"(expected {expected_frames} frames): {output}"
+            )
         staged.replace(output)
         return
 
@@ -331,14 +356,28 @@ def publish_video(staged: Path, output: Path) -> None:
                 check=False,
             )
             if result.returncode == 0 and encoded.is_file() and encoded.stat().st_size:
-                encoded.replace(output)
-                return
-            diagnostics = result.stderr.strip().splitlines()
-            reason = (
-                diagnostics[0] if diagnostics else f"FFmpeg exited with status {result.returncode}"
-            )
+                if expected_frames is None or _verify_video_decodes(encoded, expected_frames):
+                    encoded.replace(output)
+                    return
+                reason = (
+                    f"FFmpeg H.264 output failed decode/frame-count verification "
+                    f"(expected {expected_frames} frames)"
+                )
+            else:
+                diagnostics = result.stderr.strip().splitlines()
+                reason = (
+                    diagnostics[0]
+                    if diagnostics
+                    else f"FFmpeg exited with status {result.returncode}"
+                )
         except OSError as error:
             reason = str(error)
+
+    if expected_frames is not None and not _verify_video_decodes(staged, expected_frames):
+        raise RuntimeError(
+            f"Encoded video failed decode/frame-count verification "
+            f"(expected {expected_frames} frames): {output}"
+        )
 
     print(
         f"Warning: {reason}. Saved MPEG-4 Part 2 (mp4v), which WebView2 may not play. "
@@ -404,7 +443,7 @@ def render(
                 writer.release()
         if written != last - first + 1:
             raise RuntimeError(f"The video ended early: {written} of {last - first + 1} frames")
-        publish_video(staged, output)
+        publish_video(staged, output, expected_frames=written)
         return written
 
 

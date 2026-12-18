@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -193,11 +195,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _resolve_annotation_calibration(args: argparse.Namespace, summary: Any) -> Path | None:
+def _resolve_annotation_calibration(
+    args: argparse.Namespace, summary: Any, effective_work_dir: Path | None
+) -> Path | None:
     if getattr(summary, "calibration_kind", None) == "camera_calibration":
         return args.calibration
-    if args.work_dir is not None:
-        candidate = args.work_dir / "camera_motion" / "camera_calibration.json"
+    if effective_work_dir is not None:
+        candidate = effective_work_dir / "camera_motion" / "camera_calibration.json"
         if candidate.is_file():
             return candidate
     if args.calibration is not None and args.calibration.is_file():
@@ -241,87 +245,95 @@ def run_from_args(
     if args.resume and args.work_dir is None:
         parser.error("--resume requires --work-dir")
 
-    try:
-        roi = _parse_ignore_rect(args.roi) if args.roi else None
-        ignored = tuple(_parse_ignore_rect(raw) for raw in args.ignore_rect)
-        frame_mask = FrameMask.from_rects(roi, ignored)
-        summary = run_pipeline(
-            args.video,
-            args.calibration,
-            args.output,
-            detector_factory=detector_factory,
-            config=config,
-            config_path=args.config,
-            model_path=args.model,
-            ball_model_path=args.ball_model,
-            tracker=args.tracker,
-            imgsz=args.imgsz,
-            conf=args.conf,
-            device=args.device,
-            frame_mask=frame_mask,
-            pitch_margin_metres=args.pitch_margin,
-            ball_policy=args.ball_policy,
-            min_player_trail_frames=args.min_player_trail_frames,
-            max_frames=args.max_frames,
-            work_dir=args.work_dir,
-            batch_size=args.batch_size,
-            resume=args.resume,
-            summary_json=args.summary_json,
-            write_calibration_video=args.write_calibration_video,
-            progress_every=args.progress_every,
-        )
-    except (
-        VideoInspectionError,
-        ExportContractError,
-        InboxPublishError,
-        ConfigError,
-        ValueError,
-        OSError,
-        RuntimeError,
-        ImportError,
-    ) as error:
-        print(f"ERROR: {error}", file=sys.stderr)
-        return 2
-    print(summary.format())
-    if args.publish_inbox or args.inbox_dir is not None or args.annotate:
-        annotate_fn: Callable[[Path, Path], Any] | None = None
-        if args.annotate:
-            calibration_for_annotation = _resolve_annotation_calibration(args, summary)
-
-            def _render_annotated(dst_tracking: Path, dst_annotated: Path) -> Any:
-                if calibration_for_annotation is None:
-                    raise ValueError(
-                        "Annotated video requires camera_calibration.json or --work-dir "
-                        "when calibrating from keyframes"
-                    )
-                return annotate_video(
-                    args.video,
-                    dst_tracking,
-                    calibration_for_annotation,
-                    dst_annotated,
-                    java_classpath=args.java_classpath,
-                )
-
-            annotate_fn = _render_annotated
-        try:
-            publish_result = publish_run(
-                tracking_path=args.output,
-                source_video=args.video,
-                inbox_dir=args.inbox_dir,
-                run_id=args.run_id,
-                annotated_video=args.annotated_video,
-                annotated_video_relative=args.annotated_video_relative,
-                annotate_fn=annotate_fn,
-                home_team=args.home_team,
-                away_team=args.away_team,
-                competition=args.competition,
-                home_team_id=args.home_team_id,
+    with contextlib.ExitStack() as stack:
+        effective_work_dir = args.work_dir
+        if args.annotate and effective_work_dir is None:
+            effective_work_dir = Path(
+                stack.enter_context(tempfile.TemporaryDirectory(prefix="ta189-work-"))
             )
-        except (InboxPublishError, ValueError, OSError) as error:
+        try:
+            roi = _parse_ignore_rect(args.roi) if args.roi else None
+            ignored = tuple(_parse_ignore_rect(raw) for raw in args.ignore_rect)
+            frame_mask = FrameMask.from_rects(roi, ignored)
+            summary = run_pipeline(
+                args.video,
+                args.calibration,
+                args.output,
+                detector_factory=detector_factory,
+                config=config,
+                config_path=args.config,
+                model_path=args.model,
+                ball_model_path=args.ball_model,
+                tracker=args.tracker,
+                imgsz=args.imgsz,
+                conf=args.conf,
+                device=args.device,
+                frame_mask=frame_mask,
+                pitch_margin_metres=args.pitch_margin,
+                ball_policy=args.ball_policy,
+                min_player_trail_frames=args.min_player_trail_frames,
+                max_frames=args.max_frames,
+                work_dir=effective_work_dir,
+                batch_size=args.batch_size,
+                resume=args.resume,
+                summary_json=args.summary_json,
+                write_calibration_video=args.write_calibration_video,
+                progress_every=args.progress_every,
+            )
+        except (
+            VideoInspectionError,
+            ExportContractError,
+            InboxPublishError,
+            ConfigError,
+            ValueError,
+            OSError,
+            RuntimeError,
+            ImportError,
+        ) as error:
             print(f"ERROR: {error}", file=sys.stderr)
             return 2
-        print(publish_result.format())
-    return 0
+        print(summary.format())
+        if args.publish_inbox or args.inbox_dir is not None or args.annotate:
+            annotate_fn: Callable[[Path, Path], Any] | None = None
+            if args.annotate:
+                calibration_for_annotation = _resolve_annotation_calibration(
+                    args, summary, effective_work_dir
+                )
+
+                def _render_annotated(dst_tracking: Path, dst_annotated: Path) -> Any:
+                    if calibration_for_annotation is None:
+                        raise ValueError(
+                            "Annotated video requires camera_calibration.json or --work-dir "
+                            "when calibrating from keyframes"
+                        )
+                    return annotate_video(
+                        args.video,
+                        dst_tracking,
+                        calibration_for_annotation,
+                        dst_annotated,
+                        java_classpath=args.java_classpath,
+                    )
+
+                annotate_fn = _render_annotated
+            try:
+                publish_result = publish_run(
+                    tracking_path=args.output,
+                    source_video=args.video,
+                    inbox_dir=args.inbox_dir,
+                    run_id=args.run_id,
+                    annotated_video=args.annotated_video,
+                    annotated_video_relative=args.annotated_video_relative,
+                    annotate_fn=annotate_fn,
+                    home_team=args.home_team,
+                    away_team=args.away_team,
+                    competition=args.competition,
+                    home_team_id=args.home_team_id,
+                )
+            except (InboxPublishError, ValueError, OSError) as error:
+                print(f"ERROR: {error}", file=sys.stderr)
+                return 2
+            print(publish_result.format())
+        return 0
 
 
 def main(

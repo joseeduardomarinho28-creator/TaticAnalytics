@@ -38,6 +38,7 @@ DEFAULT_INBOX_ENV_VAR = "TATIC_INBOX_DIR"
 TRACKING_FILENAME = "tracking.json"
 DESCRIPTOR_FILENAME = "match.json"
 DEFAULT_ANNOTATED_FILENAME = "annotated.mp4"
+_PROTOCOL_FILENAMES = frozenset({TRACKING_FILENAME.lower(), DESCRIPTOR_FILENAME.lower()})
 FINGERPRINT_ALGORITHM = "head_tail_64k_v1"
 FINGERPRINT_CHUNK_BYTES = 65_536
 _INVALID_RUN_ID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -162,6 +163,22 @@ def _validate_run_relative_path(raw_path: str | Path, *, label: str) -> str:
     if normalized in {".", ""}:
         raise InboxPublishError(f"{label} must point to a file inside the run folder: {raw_path!r}")
     return normalized
+
+
+def _validate_annotated_filename(raw_name: str) -> str:
+    """Validate an in-run annotated video filename (single file, no protocol collisions)."""
+    cleaned = str(raw_name).strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned:
+        raise InboxPublishError(
+            f"annotated_video_filename must be a plain filename without paths: {raw_name!r}"
+        )
+    if cleaned in {".", ".."} or ".." in cleaned:
+        raise InboxPublishError(f"Invalid annotated_video_filename: {raw_name!r}")
+    if cleaned.lower() in _PROTOCOL_FILENAMES:
+        raise InboxPublishError(
+            f"annotated_video_filename cannot collide with protocol file {cleaned!r}"
+        )
+    return _validate_run_relative_path(cleaned, label="annotated_video_filename")
 
 
 def is_run_complete(run_dir: str | Path) -> bool:
@@ -380,9 +397,7 @@ def publish_run(
         )
     generated_annotated_rel: str | None = None
     if annotate_fn is not None:
-        generated_annotated_rel = _validate_run_relative_path(
-            annotated_video_filename, label="annotated_video_filename"
-        )
+        generated_annotated_rel = _validate_annotated_filename(annotated_video_filename)
 
     timestamp = (now_utc or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
     created_at = timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -430,7 +445,7 @@ def publish_run(
                 annotate_fn(dst_tracking, dst_annotated)
                 if not dst_annotated.is_file() or dst_annotated.stat().st_size == 0:
                     raise RuntimeError(f"Annotated video was not created: {dst_annotated.name}")
-            except (OSError, ValueError, RuntimeError) as error:
+            except Exception as error:
                 dst_annotated.unlink(missing_ok=True)
                 annotation_warning = (
                     f"Annotation failed ({error}); published run without annotated video."

@@ -606,6 +606,119 @@ class InboxPublishTests(unittest.TestCase):
         descriptor = json.loads((run_dir / DESCRIPTOR_FILENAME).read_text(encoding="utf-8"))
         self.assertEqual(descriptor["annotated_video_path"], "annotated.mp4")
 
+    def test_publish_run_catches_cv2_error_during_annotation(self) -> None:
+        import cv2
+
+        src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
+        src_video = self.tmp_path / "videos" / "match.mp4"
+        src_video.parent.mkdir(parents=True, exist_ok=True)
+        src_video.write_bytes(b"video-data")
+        inbox = self.tmp_path / "inbox"
+
+        def _cv2_failing_annotate(_dst_tracking: Path, dst_annotated: Path) -> None:
+            dst_annotated.write_bytes(b"partial")
+            raise cv2.error("simulated OpenCV encoder error")
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = publish_run(
+                tracking_path=src_tracking,
+                source_video=src_video,
+                inbox_dir=inbox,
+                run_id="cv2-error-run",
+                annotate_fn=_cv2_failing_annotate,
+            )
+
+        self.assertTrue(is_run_complete(result.run_dir))
+        self.assertFalse((result.run_dir / "annotated.mp4").exists())
+        self.assertIsNotNone(result.annotation_warning)
+        self.assertIn("WARNING:", stderr.getvalue())
+        descriptor = json.loads(result.descriptor_path.read_text(encoding="utf-8"))
+        self.assertIsNone(descriptor["annotated_video_path"])
+
+    def test_pipeline_cli_annotate_preserves_keyframe_calibration_without_work_dir(self) -> None:
+        src_video = self.tmp_path / "match.mp4"
+        src_video.write_bytes(b"video-data")
+        keyframe_dir = self.tmp_path / "keyframes"
+        keyframe_dir.mkdir()
+        (keyframe_dir / "manifest.json").write_text('{"keyframes": []}', encoding="utf-8")
+        output_tracking = self.tmp_path / "out" / "tracking.json"
+        inbox = self.tmp_path / "inbox"
+        observed_calib_paths: list[Path] = []
+
+        def _fake_run_pipeline(video_path: Path, _calibration: Path, output_path: Path, **kwargs):
+            _write_tracking(output_path)
+            work_dir = kwargs.get("work_dir")
+            self.assertIsNotNone(work_dir)
+            computed = Path(work_dir) / "camera_motion" / "camera_calibration.json"
+            computed.parent.mkdir(parents=True, exist_ok=True)
+            computed.write_text('{"schema_version": 1}', encoding="utf-8")
+            return SimpleNamespace(
+                calibration_kind="keyframes",
+                format=lambda: f"Pipeline done for {video_path.name}",
+            )
+
+        def _fake_annotate_video(
+            _video_path: Path,
+            _tracking_path: Path,
+            calibration_path: Path,
+            output_path: Path,
+            *,
+            java_classpath: str | None = None,
+        ):
+            self.assertTrue(calibration_path.is_file())
+            self.assertEqual(calibration_path.name, "camera_calibration.json")
+            observed_calib_paths.append(calibration_path)
+            output_path.write_bytes(b"annotated-mp4")
+            return 1, {}
+
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(pipeline_cli, "run_pipeline", side_effect=_fake_run_pipeline),
+            mock.patch.object(pipeline_cli, "annotate_video", side_effect=_fake_annotate_video),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = pipeline_cli.main(
+                [
+                    "--video",
+                    str(src_video),
+                    "--calibration",
+                    str(keyframe_dir),
+                    "--output",
+                    str(output_tracking),
+                    "--annotate",
+                    "--inbox-dir",
+                    str(inbox),
+                    "--run-id",
+                    "keyframes-no-workdir",
+                ]
+            )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(observed_calib_paths), 1)
+        self.assertTrue(is_run_complete(inbox / "keyframes-no-workdir"))
+        descriptor = json.loads(
+            (inbox / "keyframes-no-workdir" / DESCRIPTOR_FILENAME).read_text(encoding="utf-8")
+        )
+        self.assertEqual(descriptor["annotated_video_path"], "annotated.mp4")
+
+    def test_publish_run_rejects_protocol_or_path_annotated_filename(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
+        src_video = self.tmp_path / "videos" / "match.mp4"
+        src_video.parent.mkdir(parents=True, exist_ok=True)
+        src_video.write_bytes(b"video-data")
+        inbox = self.tmp_path / "inbox"
+
+        for bad_name in ("tracking.json", "MATCH.JSON", "sub/annotated.mp4", "../out.mp4", ""):
+            with self.assertRaises(InboxPublishError):
+                publish_run(
+                    tracking_path=src_tracking,
+                    source_video=src_video,
+                    inbox_dir=inbox,
+                    annotate_fn=lambda _t, p: p.write_bytes(b"x"),
+                    annotated_video_filename=bad_name,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

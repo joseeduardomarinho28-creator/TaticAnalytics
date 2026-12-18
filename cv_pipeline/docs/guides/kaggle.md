@@ -343,7 +343,11 @@ run_tracking(
 )
 ```
 
-`run_pipeline.py` renders `annotated.mp4` inside `/kaggle/working/inbox/<run_id>/` (using H.264 when FFmpeg with `libx264` is available, or falling back to `mp4v` with a warning otherwise) **before** writing `match.json`, and records `"annotated_video_path": "annotated.mp4"` as a run-relative POSIX path. If annotation fails (for example, if Java/Maven is unavailable in the notebook), the run is still published without `annotated.mp4` (`"annotated_video_path": null`) with a clear warning on `stderr`.
+`run_pipeline.py` renders `annotated.mp4` inside `/kaggle/working/inbox/<run_id>/` (using H.264 when FFmpeg with `libx264` is available, or falling back to `mp4v` with a warning otherwise) **before** writing `match.json`, and records `"annotated_video_path": "annotated.mp4"` as a run-relative POSIX path.
+
+- **Annotated output is optional:** if you only need `tracking.json` and `match.json`, omit `--annotate` and pass `--publish-inbox --inbox-dir /kaggle/working/inbox` instead.
+- **Java/Maven prerequisites for `--annotate`:** rendering the possession scoreboard invokes `java_core` via JDK 17 and Maven (or a pre-built `--java-classpath`). If Java/Maven is unavailable in the Kaggle image, annotation fails gracefully with a warning on `stderr` and the run is still published with `"annotated_video_path": null`.
+- **Explicit `--run-id` recovery:** publishing never overwrites an existing `<run_id>` folder. If you re-run Cell 3 in the same session after a partial or previous run, either pass a new `--run-id`, omit `--run-id` to auto-generate a unique timestamped ID, or remove the previous `/kaggle/working/inbox/<run_id>` folder before re-running.
 
 `match.json` preserves the producer's `/kaggle/input/...` path as a string reference alongside `file_name`, `file_size_bytes`, and `fingerprint_sha256`; on your local machine, the desktop app treats unavailable or foreign paths as unlinked and offers relinking (never failing the import and never opening the foreign path blindly).
 
