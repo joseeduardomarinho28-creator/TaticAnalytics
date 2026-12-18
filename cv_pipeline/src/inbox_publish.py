@@ -26,7 +26,9 @@ import os
 import re
 import secrets
 import shutil
+import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -35,6 +37,7 @@ INBOX_FORMAT_VERSION = 1
 DEFAULT_INBOX_ENV_VAR = "TATIC_INBOX_DIR"
 TRACKING_FILENAME = "tracking.json"
 DESCRIPTOR_FILENAME = "match.json"
+DEFAULT_ANNOTATED_FILENAME = "annotated.mp4"
 FINGERPRINT_ALGORITHM = "head_tail_64k_v1"
 FINGERPRINT_CHUNK_BYTES = 65_536
 _INVALID_RUN_ID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -83,6 +86,7 @@ class PublishResult:
     descriptor_path: Path
     tracking_sha256: str
     descriptor: dict[str, Any]
+    annotation_warning: str | None = None
 
     def format(self) -> str:
         lines = [
@@ -94,6 +98,8 @@ class PublishResult:
         ]
         if self.descriptor.get("annotated_video_path"):
             lines.append(f"Annotated video: {self.descriptor['annotated_video_path']}")
+        if self.annotation_warning:
+            lines.append(f"Warning: {self.annotation_warning}")
         return "\n".join(lines)
 
 
@@ -336,6 +342,8 @@ def publish_run(
     run_id: str | None = None,
     annotated_video: str | Path | None = None,
     annotated_video_relative: str | Path | None = None,
+    annotate_fn: Callable[[Path, Path], Any] | None = None,
+    annotated_video_filename: str = DEFAULT_ANNOTATED_FILENAME,
     home_team: str | None = None,
     away_team: str | None = None,
     competition: str | None = None,
@@ -345,11 +353,21 @@ def publish_run(
     """Publish a finished pipeline run into a new subfolder of the local inbox.
 
     Never overwrites an existing run folder. Copies ``tracking.json`` first,
-    validates the copied bytes, and writes ``match.json`` last and atomically
-    so consumers never observe a half-published or corrupted run as complete.
+    validates the copied bytes, optionally renders an annotated video inside
+    the run folder via ``annotate_fn``, and writes ``match.json`` last and
+    atomically so consumers never observe a half-published or corrupted run
+    as complete. If ``annotate_fn`` raises a recoverable error
+    (``OSError``, ``ValueError``, ``RuntimeError``), any partial annotated
+    file is removed, a warning is printed to stderr, and the run is still
+    published with ``annotated_video_path: null``.
     """
-    if annotated_video is not None and annotated_video_relative is not None:
-        raise InboxPublishError("Pass either annotated_video or annotated_video_relative, not both")
+    annotated_modes = sum(
+        mode is not None for mode in (annotated_video, annotated_video_relative, annotate_fn)
+    )
+    if annotated_modes > 1:
+        raise InboxPublishError(
+            "Pass at most one of annotated_video, annotated_video_relative, or annotate_fn"
+        )
     src_tracking = Path(tracking_path).expanduser()
     if not src_tracking.is_file():
         raise InboxPublishError(f"Tracking JSON not found: {src_tracking}")
@@ -359,6 +377,11 @@ def publish_run(
     if annotated_video_relative is not None:
         annotated_rel_normalized = _validate_run_relative_path(
             annotated_video_relative, label="annotated_video_relative"
+        )
+    generated_annotated_rel: str | None = None
+    if annotate_fn is not None:
+        generated_annotated_rel = _validate_run_relative_path(
+            annotated_video_filename, label="annotated_video_filename"
         )
 
     timestamp = (now_utc or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
@@ -390,6 +413,10 @@ def publish_run(
 
     dst_tracking = run_dir / TRACKING_FILENAME
     dst_descriptor = run_dir / DESCRIPTOR_FILENAME
+    dst_annotated: Path | None = (
+        run_dir / generated_annotated_rel if generated_annotated_rel is not None else None
+    )
+    annotation_warning: str | None = None
 
     try:
         tracking_sha256 = _atomic_copy_file(src_tracking, dst_tracking)
@@ -398,7 +425,21 @@ def publish_run(
 
         source_descriptor = _describe_source_video(source_video, run_dir)
         annotated_ref: str | None = annotated_rel_normalized
-        if annotated_ref is None and annotated_video is not None and str(annotated_video).strip():
+        if annotate_fn is not None and dst_annotated is not None:
+            try:
+                annotate_fn(dst_tracking, dst_annotated)
+                if not dst_annotated.is_file() or dst_annotated.stat().st_size == 0:
+                    raise RuntimeError(f"Annotated video was not created: {dst_annotated.name}")
+            except (OSError, ValueError, RuntimeError) as error:
+                dst_annotated.unlink(missing_ok=True)
+                annotation_warning = (
+                    f"Annotation failed ({error}); published run without annotated video."
+                )
+                print(f"WARNING: {annotation_warning}", file=sys.stderr)
+                annotated_ref = None
+            else:
+                annotated_ref = generated_annotated_rel
+        elif annotated_ref is None and annotated_video is not None and str(annotated_video).strip():
             annotated_ref = _format_local_video_reference(annotated_video, run_dir)
 
         descriptor: dict[str, Any] = {
@@ -416,8 +457,10 @@ def publish_run(
         }
         _atomic_write_json(dst_descriptor, descriptor)
     except BaseException:
-        # Ensure match.json is never left behind on a failed publish.
+        # Ensure match.json is never left behind on a failed or interrupted publish.
         dst_descriptor.unlink(missing_ok=True)
+        if dst_annotated is not None:
+            dst_annotated.unlink(missing_ok=True)
         # If tracking validation failed on the copied file, remove the invalid copy too.
         if dst_tracking.exists():
             try:
@@ -436,4 +479,5 @@ def publish_run(
         descriptor_path=dst_descriptor,
         tracking_sha256=tracking_sha256,
         descriptor=descriptor,
+        annotation_warning=annotation_warning,
     )

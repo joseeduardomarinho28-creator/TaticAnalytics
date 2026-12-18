@@ -431,35 +431,64 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def annotate_video(
+    video_path: str | Path,
+    tracking_path: str | Path,
+    calibration_path: str | Path,
+    output: str | Path,
+    *,
+    start: float = 0.0,
+    duration: float | None = None,
+    stills: Sequence[int] = (),
+    java_classpath: str | None = None,
+    protected_inputs: Sequence[Path] = (),
+) -> tuple[int, dict[int, Possession]]:
+    """Render an annotated video from tracking JSON, calibration, and source clip."""
+    if start < 0 or (duration is not None and duration <= 0):
+        raise ValueError("--start must be >= 0 and --duration > 0")
+    video = Path(video_path)
+    tracking = Path(tracking_path)
+    calibration_file = Path(calibration_path)
+    output_path = Path(output)
+    frame_rate, frames = load_tracking(tracking)
+    # Everything that can be refused is refused before Maven and Java run.
+    check_outputs(output_path, stills, [video, tracking, calibration_file, *protected_inputs])
+    first = round(start * frame_rate) + 1
+    last = None if duration is None else first + max(1, round(duration * frame_rate)) - 1
+    frame_range(frames, first, last)
+    calibration = load_calibration(calibration_file, video)
+    print("Calculating possession with the Java Core...", flush=True)
+    possession = possession_timeline(tracking, java_classpath)
+    written = render(
+        video,
+        frames,
+        possession,
+        calibration,
+        output_path,
+        frame_rate=frame_rate,
+        first=first,
+        last=last,
+        stills=stills,
+    )
+    return written, possession
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        if args.start < 0 or (args.duration is not None and args.duration <= 0):
-            raise ValueError("--start must be >= 0 and --duration > 0")
         tracking = args.run_dir / "tracking.json"
-        frame_rate, frames = load_tracking(tracking)
         calibration_path = find_calibration(args.run_dir, args.calibration)
-        # Everything that can be refused is refused before Maven and Java run.
         meta = args.run_dir / "work" / "checkpoint_meta.json"
-        check_outputs(args.output, args.stills, [args.video, tracking, calibration_path, meta])
-        first = round(args.start * frame_rate) + 1
-        last = (
-            None if args.duration is None else first + max(1, round(args.duration * frame_rate)) - 1
-        )
-        frame_range(frames, first, last)
-        calibration = load_calibration(calibration_path, args.video)
-        print("Calculating possession with the Java Core...", flush=True)
-        possession = possession_timeline(tracking, args.java_classpath)
-        written = render(
+        written, possession = annotate_video(
             args.video,
-            frames,
-            possession,
-            calibration,
+            tracking,
+            calibration_path,
             args.output,
-            frame_rate=frame_rate,
-            first=first,
-            last=last,
+            start=args.start,
+            duration=args.duration,
             stills=args.stills,
+            java_classpath=args.java_classpath,
+            protected_inputs=(meta,),
         )
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}")

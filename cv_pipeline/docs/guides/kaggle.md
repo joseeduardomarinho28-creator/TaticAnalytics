@@ -316,29 +316,35 @@ curl.exe -sS "http://127.0.0.1:18081/api/v1/analytics/player/1/heatmap?matchId=$
 
 Check if the distances traveled are plausible for the 41.6 s of the clip, whether the total team possession fits in this interval and whether the heatmap contains filled cells.
 
-## 5. Publish a Kaggle run for the local inbox (TA-181)
+## 5. Annotate and publish a Kaggle run for the local inbox (TA-181 / TA-189)
 
-To prepare a Kaggle output folder that can be downloaded and dropped directly into your local `~/.taticanalytics/inbox/` directory, run `scripts/publish_run.py` in a final notebook cell (or pass `--publish-inbox --inbox-dir /kaggle/working/inbox` to `scripts/run_pipeline.py`). `match.json` preserves the producer's `/kaggle/input/...` path as a string reference alongside `file_name`, `file_size_bytes`, and `fingerprint_sha256`; on your local machine, the desktop app treats unavailable or foreign paths as unlinked and offers relinking (never failing the import and never opening the foreign path blindly).
+To produce a self-contained Kaggle output folder (`tracking.json`, `annotated.mp4`, and `match.json`) in a single command so it can be downloaded and dropped directly into your local `~/.taticanalytics/inbox/` directory, pass `--annotate` and `--inbox-dir` directly to `scripts/run_pipeline.py` in Cell 3 (`--annotate` implies `--publish-inbox`):
 
 ```python
 inbox_dir = WORK / "inbox"
-for name in runs:
-    output_dir = WORK / f"ta63-{name}"
-    cmd = [
-        sys.executable,
-        "scripts/publish_run.py",
-        "--tracking",
-        str(output_dir / "tracking.json"),
-        "--video",
-        str(video),
+run_tracking(
+    output_dir,
+    calibration if name == "A" else calibration_for_b,
+    model_args,
+    [
+        "--work-dir",
+        str(output_dir / "work"),
+        "--batch-size",
+        "100",
+        "--resume",
+        "--progress-every",
+        "50",
+        "--annotate",
         "--inbox-dir",
         str(inbox_dir),
         "--run-id",
         f"kaggle-ta63-{name}",
-    ]
-    # If you also rendered annotated.mp4 and will place it inside the downloaded run folder,
-    # pass "--annotated-video-relative", "annotated.mp4" so match.json stores a run-relative path.
-    subprocess.run(cmd, cwd=pipeline_dir, check=True)
+    ],
+)
 ```
 
-Download the generated `<run_id>` folder (containing `tracking.json` and `match.json`, plus `annotated.mp4` if referenced with `--annotated-video-relative`) from Kaggle **Output** and copy it into `~/.taticanalytics/inbox/` (on Windows: `%USERPROFILE%\.taticanalytics\inbox\`). Consumers verify `tracking.json` against `tracking_sha256` before recognising the downloaded run as complete, and treat the foreign `/kaggle/input/...` path as unlinked with a relink option. See [Local inbox format v1](../../../docs/reference/inbox-format-v1.md) for the descriptor schema.
+`run_pipeline.py` renders `annotated.mp4` inside `/kaggle/working/inbox/<run_id>/` (using H.264 when FFmpeg with `libx264` is available, or falling back to `mp4v` with a warning otherwise) **before** writing `match.json`, and records `"annotated_video_path": "annotated.mp4"` as a run-relative POSIX path. If annotation fails (for example, if Java/Maven is unavailable in the notebook), the run is still published without `annotated.mp4` (`"annotated_video_path": null`) with a clear warning on `stderr`.
+
+`match.json` preserves the producer's `/kaggle/input/...` path as a string reference alongside `file_name`, `file_size_bytes`, and `fingerprint_sha256`; on your local machine, the desktop app treats unavailable or foreign paths as unlinked and offers relinking (never failing the import and never opening the foreign path blindly).
+
+Download the generated `<run_id>` folder (containing `tracking.json`, `annotated.mp4`, and `match.json`) from Kaggle **Output** and copy it into `~/.taticanalytics/inbox/` (on Windows: `%USERPROFILE%\.taticanalytics\inbox\`). Consumers verify `tracking.json` against `tracking_sha256` before recognising the downloaded run as complete. See [Local inbox format v1](../../../docs/reference/inbox-format-v1.md) for the descriptor schema.

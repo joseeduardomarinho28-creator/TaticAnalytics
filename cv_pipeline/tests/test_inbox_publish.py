@@ -456,6 +456,156 @@ class InboxPublishTests(unittest.TestCase):
         descriptor = json.loads((inbox / "pipeline-run-1" / DESCRIPTOR_FILENAME).read_text("utf-8"))
         self.assertEqual(descriptor["home_team"], "Home FC")
 
+    def test_publish_run_with_annotate_fn_writes_video_before_descriptor(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
+        src_video = self.tmp_path / "videos" / "match.mp4"
+        src_video.parent.mkdir(parents=True, exist_ok=True)
+        src_video.write_bytes(b"video-data")
+        inbox = self.tmp_path / "inbox"
+        observed: dict[str, bool] = {}
+
+        def _fake_annotate(dst_tracking: Path, dst_annotated: Path) -> None:
+            run_dir = dst_annotated.parent
+            observed["tracking_present"] = dst_tracking.is_file()
+            observed["descriptor_absent"] = not (run_dir / DESCRIPTOR_FILENAME).exists()
+            observed["incomplete_during_annotate"] = not is_run_complete(run_dir)
+            dst_annotated.write_bytes(b"h264-annotated-bytes")
+
+        result = publish_run(
+            tracking_path=src_tracking,
+            source_video=src_video,
+            inbox_dir=inbox,
+            run_id="annotated-run-1",
+            annotate_fn=_fake_annotate,
+        )
+
+        self.assertTrue(observed["tracking_present"])
+        self.assertTrue(observed["descriptor_absent"])
+        self.assertTrue(observed["incomplete_during_annotate"])
+        self.assertTrue(is_run_complete(result.run_dir))
+        self.assertIsNone(result.annotation_warning)
+        self.assertTrue((result.run_dir / "annotated.mp4").is_file())
+        descriptor = json.loads(result.descriptor_path.read_text(encoding="utf-8"))
+        self.assertEqual(descriptor["annotated_video_path"], "annotated.mp4")
+
+    def test_publish_run_annotation_failure_warns_and_publishes_without_video(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
+        src_video = self.tmp_path / "videos" / "match.mp4"
+        src_video.parent.mkdir(parents=True, exist_ok=True)
+        src_video.write_bytes(b"video-data")
+        inbox = self.tmp_path / "inbox"
+
+        def _failing_annotate(_dst_tracking: Path, dst_annotated: Path) -> None:
+            dst_annotated.write_bytes(b"partial-half-written-video")
+            raise RuntimeError("Java Core unavailable")
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = publish_run(
+                tracking_path=src_tracking,
+                source_video=src_video,
+                inbox_dir=inbox,
+                run_id="failed-annotate-run",
+                annotate_fn=_failing_annotate,
+            )
+
+        self.assertTrue(is_run_complete(result.run_dir))
+        self.assertFalse((result.run_dir / "annotated.mp4").exists())
+        self.assertIsNotNone(result.annotation_warning)
+        self.assertIn("WARNING:", stderr.getvalue())
+        self.assertIn("Java Core unavailable", stderr.getvalue())
+        descriptor = json.loads(result.descriptor_path.read_text(encoding="utf-8"))
+        self.assertIsNone(descriptor["annotated_video_path"])
+
+    def test_publish_run_interrupted_during_annotation_leaves_incomplete_run(self) -> None:
+        src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
+        src_video = self.tmp_path / "videos" / "match.mp4"
+        src_video.parent.mkdir(parents=True, exist_ok=True)
+        src_video.write_bytes(b"video-data")
+        inbox = self.tmp_path / "inbox"
+
+        def _interrupted_annotate(_dst_tracking: Path, dst_annotated: Path) -> None:
+            dst_annotated.write_bytes(b"partial-bytes-before-ctrl-c")
+            raise KeyboardInterrupt()
+
+        with self.assertRaises(KeyboardInterrupt):
+            publish_run(
+                tracking_path=src_tracking,
+                source_video=src_video,
+                inbox_dir=inbox,
+                run_id="interrupted-run",
+                annotate_fn=_interrupted_annotate,
+            )
+
+        run_dir = inbox / "interrupted-run"
+        self.assertFalse((run_dir / DESCRIPTOR_FILENAME).exists())
+        self.assertFalse((run_dir / "annotated.mp4").exists())
+        self.assertFalse(is_run_complete(run_dir))
+
+    def test_pipeline_cli_annotate_implies_publish_and_reuses_annotate_video(self) -> None:
+        src_video = self.tmp_path / "match.mp4"
+        src_video.write_bytes(b"video-data")
+        calib_path = self.tmp_path / "camera_calibration.json"
+        calib_path.write_text("{}", encoding="utf-8")
+        output_tracking = self.tmp_path / "out" / "tracking.json"
+        inbox = self.tmp_path / "inbox"
+        recorded_calls: list[tuple[Path, Path, Path, Path, str | None]] = []
+
+        def _fake_run_pipeline(video_path: Path, _calibration: Path, output_path: Path, **_kwargs):
+            _write_tracking(output_path)
+            return SimpleNamespace(
+                calibration_kind="camera_calibration",
+                format=lambda: f"Pipeline done for {video_path.name}",
+            )
+
+        def _fake_annotate_video(
+            video_path: Path,
+            tracking_path: Path,
+            calibration_path: Path,
+            output_path: Path,
+            *,
+            java_classpath: str | None = None,
+        ):
+            recorded_calls.append(
+                (video_path, tracking_path, calibration_path, output_path, java_classpath)
+            )
+            self.assertFalse((output_path.parent / DESCRIPTOR_FILENAME).exists())
+            output_path.write_bytes(b"annotated-mp4")
+            return 1, {}
+
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(pipeline_cli, "run_pipeline", side_effect=_fake_run_pipeline),
+            mock.patch.object(pipeline_cli, "annotate_video", side_effect=_fake_annotate_video),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = pipeline_cli.main(
+                [
+                    "--video",
+                    str(src_video),
+                    "--calibration",
+                    str(calib_path),
+                    "--output",
+                    str(output_tracking),
+                    "--annotate",
+                    "--inbox-dir",
+                    str(inbox),
+                    "--run-id",
+                    "one-step-1",
+                ]
+            )
+
+        self.assertEqual(code, 0)
+        run_dir = inbox / "one-step-1"
+        self.assertTrue(is_run_complete(run_dir))
+        self.assertEqual(len(recorded_calls), 1)
+        self.assertEqual(
+            recorded_calls[0],
+            (src_video, run_dir / TRACKING_FILENAME, calib_path, run_dir / "annotated.mp4", None),
+        )
+        descriptor = json.loads((run_dir / DESCRIPTOR_FILENAME).read_text(encoding="utf-8"))
+        self.assertEqual(descriptor["annotated_video_path"], "annotated.mp4")
+
 
 if __name__ == "__main__":
     unittest.main()

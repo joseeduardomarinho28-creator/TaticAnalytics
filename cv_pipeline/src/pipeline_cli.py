@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from annotate_video import annotate_video
 from config import FULL_PIPELINE_CONFIG, ConfigError, load_config
 from exporter import ExportContractError
 from inbox_publish import InboxPublishError, default_inbox_dir, publish_run
@@ -153,6 +154,22 @@ def add_pipeline_arguments(
             "(e.g. annotated.mp4)"
         ),
     )
+    annotated_group.add_argument(
+        "--annotate",
+        action="store_true",
+        help=(
+            "Render annotated.mp4 inside the published run folder before writing match.json "
+            "(implies --publish-inbox)"
+        ),
+    )
+    parser.add_argument(
+        "--java-classpath",
+        default=None,
+        help=(
+            "Optional compiled java_core classpath for possession calculation when "
+            "--annotate is set"
+        ),
+    )
     parser.add_argument("--home-team", default=None, help="Optional home team name for match.json")
     parser.add_argument("--away-team", default=None, help="Optional away team name for match.json")
     parser.add_argument(
@@ -174,6 +191,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--video", required=True, type=Path, help="Path to the input video")
     add_pipeline_arguments(parser, output_required=True)
     return parser
+
+
+def _resolve_annotation_calibration(args: argparse.Namespace, summary: Any) -> Path | None:
+    if getattr(summary, "calibration_kind", None) == "camera_calibration":
+        return args.calibration
+    if args.work_dir is not None:
+        candidate = args.work_dir / "camera_motion" / "camera_calibration.json"
+        if candidate.is_file():
+            return candidate
+    if args.calibration is not None and args.calibration.is_file():
+        return args.calibration
+    return None
 
 
 def run_from_args(
@@ -254,7 +283,26 @@ def run_from_args(
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
     print(summary.format())
-    if args.publish_inbox or args.inbox_dir is not None:
+    if args.publish_inbox or args.inbox_dir is not None or args.annotate:
+        annotate_fn: Callable[[Path, Path], Any] | None = None
+        if args.annotate:
+            calibration_for_annotation = _resolve_annotation_calibration(args, summary)
+
+            def _render_annotated(dst_tracking: Path, dst_annotated: Path) -> Any:
+                if calibration_for_annotation is None:
+                    raise ValueError(
+                        "Annotated video requires camera_calibration.json or --work-dir "
+                        "when calibrating from keyframes"
+                    )
+                return annotate_video(
+                    args.video,
+                    dst_tracking,
+                    calibration_for_annotation,
+                    dst_annotated,
+                    java_classpath=args.java_classpath,
+                )
+
+            annotate_fn = _render_annotated
         try:
             publish_result = publish_run(
                 tracking_path=args.output,
@@ -263,6 +311,7 @@ def run_from_args(
                 run_id=args.run_id,
                 annotated_video=args.annotated_video,
                 annotated_video_relative=args.annotated_video_relative,
+                annotate_fn=annotate_fn,
                 home_team=args.home_team,
                 away_team=args.away_team,
                 competition=args.competition,
