@@ -8,7 +8,12 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record PlayerStats(
         double totalDistance,
         Double maxSpeed,
-        Double maxSpeedKmh) {
+        Double maxSpeedKmh,
+        int sprintCount) {
+
+    public PlayerStats(double totalDistance, Double maxSpeed, Double maxSpeedKmh) {
+        this(totalDistance, maxSpeed, maxSpeedKmh, 0);
+    }
 
     public PlayerStats {
         if (!Double.isFinite(totalDistance)) {
@@ -20,13 +25,17 @@ public record PlayerStats(
         if (maxSpeedKmh != null && !Double.isFinite(maxSpeedKmh)) {
             throw new IllegalArgumentException("O campo 'maxSpeedKmh' deve ser um número finito.");
         }
+        if (sprintCount < 0) {
+            throw new IllegalArgumentException("O campo 'sprintCount' não pode ser negativo.");
+        }
     }
 
     @JsonCreator
     public static PlayerStats fromJson(
             @JsonProperty("totalDistance") Double totalDistance,
             @JsonProperty(value = "maxSpeed", required = true) Double maxSpeed,
-            @JsonProperty("maxSpeedKmh") Double maxSpeedKmh) {
+            @JsonProperty("maxSpeedKmh") Double maxSpeedKmh,
+            @JsonProperty("sprintCount") Integer sprintCount) {
         if (totalDistance == null) {
             throw new IllegalArgumentException("O campo 'totalDistance' é obrigatório.");
         }
@@ -36,6 +45,6 @@ public record PlayerStats(
         if (maxSpeed != null && maxSpeedKmh == null) {
             maxSpeedKmh = maxSpeed * 3.6;
         }
-        return new PlayerStats(totalDistance, maxSpeed, maxSpeedKmh);
+        return new PlayerStats(totalDistance, maxSpeed, maxSpeedKmh, sprintCount == null ? 0 : sprintCount);
     }
 }

@@ -30,6 +30,10 @@ public final class RankingText {
         return entry.distanceMeters() == null ? text("value.unavailable") : meters(entry.distanceMeters());
     }
 
+    static String sprints(RankingEntry entry) {
+        return entry.sprintCount() == null ? text("value.unavailable") : Integer.toString(entry.sprintCount());
+    }
+
     /** A distance as the screens show it: whole meters, because the measurement is approximate. */
     public static String meters(double distance) {
         NumberFormat format = NumberFormat.getIntegerInstance(UiText.locale());

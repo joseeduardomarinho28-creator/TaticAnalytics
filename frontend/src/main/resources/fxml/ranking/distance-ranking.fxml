@@ -39,6 +39,7 @@
                     <TableColumn fx:id="playerColumn" text="%label.player" prefWidth="100.0" sortable="false" reorderable="false"/>
                     <TableColumn fx:id="teamColumn" text="%label.team" prefWidth="115.0" sortable="false" reorderable="false"/>
                     <TableColumn fx:id="distanceColumn" text="%ranking.column.distance" prefWidth="95.0" sortable="false" reorderable="false"/>
+                    <TableColumn fx:id="sprintsColumn" text="%ranking.column.sprints" prefWidth="65.0" sortable="false" reorderable="false"/>
                     <TableColumn fx:id="framesColumn" text="%ranking.column.frames" prefWidth="65.0" sortable="false" reorderable="false"/>
                     <TableColumn fx:id="statusColumn" text="%ranking.column.status" prefWidth="230.0" sortable="false" reorderable="false"/>
                 </columns>

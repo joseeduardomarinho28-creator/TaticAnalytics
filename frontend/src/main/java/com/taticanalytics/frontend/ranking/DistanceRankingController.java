@@ -102,6 +102,8 @@ public final class DistanceRankingController {
     @FXML
     private TableColumn<RankingEntry, String> distanceColumn;
     @FXML
+    private TableColumn<RankingEntry, String> sprintsColumn;
+    @FXML
     private TableColumn<RankingEntry, String> framesColumn;
     @FXML
     private TableColumn<RankingEntry, String> statusColumn;
@@ -152,6 +154,7 @@ public final class DistanceRankingController {
         bind(playerColumn, RankingText::player);
         bind(teamColumn, RankingText::team);
         bind(distanceColumn, RankingText::distance);
+        bind(sprintsColumn, RankingText::sprints);
         bind(framesColumn, entry -> Integer.toString(entry.frameCount()));
         bind(statusColumn, RankingText::status);
         table.setRowFactory(view -> new TableRow<>() {
@@ -205,6 +208,7 @@ public final class DistanceRankingController {
         positionColumn.getStyleClass().add("ranking-position");
         positionColumn.setPrefWidth(75);
         distanceColumn.setPrefWidth(330);
+        sprintsColumn.setMinWidth(64);
         framesColumn.setMinWidth(64);
         statusColumn.setPrefWidth(200);
         table.widthProperty().addListener((observable, before, width) -> {
