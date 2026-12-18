@@ -363,19 +363,24 @@ Every hit-within-distance or proportion-of-correct report includes a `chance_bas
 
 - **Position hit within threshold (`identity_metrics.py`, `annotator_agreement.py`)**:
   `empirical_gt_pool` (primary). For each segment and each trial (default `trials=200`,
-  `seed=0`, configurable via `--baseline-trials` / `--baseline-seed`), synthetic positions are
-  drawn with replacement from the pooled visible ground-truth positions of that segment, using
-  the same per-frame post-filter prediction count (after `_ignore_occluded` in
-  `identity_metrics.py`), and matched one-to-one within `threshold_m` via per-frame
-  max-cardinality Hungarian assignment. Note that `CLEAR.TP` comes from CLEAR matching (which
-  prefers keeping the previous frame's ID pairing), whereas the chance baseline uses per-frame
-  max-cardinality Hungarian matching. In `identity_metrics.py` this accompanies detection recall
-  (`CLEAR.TP / gt_detections` at `id_match_distance_m`); in `annotator_agreement.py` it
-  accompanies `coverage.matched_fraction` (`2 * matched / (entities_a + entities_b)` at
-  `match_distance_m`). Because draws come from the players' own empirical spatial distribution,
-  multi-cluster layouts (such as two tight groups at opposite ends of the pitch) still produce a
-  high `chance_baseline`, whereas `uniform_bbox_baseline` can underestimate chance when clusters
-  are separated by empty space.
+  `seed=0`, configurable via `--baseline-trials` / `--baseline-seed`), synthetic positions for
+  frame `i` are drawn with replacement from the **leave-one-frame-out** pool of visible
+  ground-truth positions from all *other* frames `j != i` in that segment, using the same
+  per-frame post-filter prediction count (after `_ignore_occluded` in `identity_metrics.py`),
+  and matched one-to-one within `threshold_m` via per-frame max-cardinality Hungarian
+  assignment. Excluding frame `i` avoids same-frame zero-distance leakage; when fewer than two
+  frames contain ground-truth positions (a single-frame segment), `chance_baseline` is `None`
+  with `status: "undefined: single-frame pool"` while `uniform_bbox_baseline` is still reported.
+  Note that players who stand still across adjacent frames still raise the leave-one-frame-out
+  null, because other frames contain nearly identical coordinates. Note also that `CLEAR.TP`
+  comes from CLEAR matching (which prefers keeping the previous frame's ID pairing), whereas the
+  chance baseline uses per-frame max-cardinality Hungarian matching. In `identity_metrics.py`
+  this accompanies detection recall (`CLEAR.TP / gt_detections` at `id_match_distance_m`); in
+  `annotator_agreement.py` it accompanies `coverage.matched_fraction`
+  (`2 * matched / (entities_a + entities_b)` at `match_distance_m`). Because draws come from the
+  players' own empirical spatial distribution, multi-cluster layouts (such as two tight groups
+  at opposite ends of the pitch) still produce a high `chance_baseline`, whereas
+  `uniform_bbox_baseline` can underestimate chance when clusters are separated by empty space.
 - **Team separation (`chance_baseline.evaluate_team_separation`)**:
   `random_permutation_of_predicted_labels_best_mapping`. Because unsupervised team IDs (`1` and
   `2`) are arbitrary up to a global swap, both observed accuracy and the chance baseline take

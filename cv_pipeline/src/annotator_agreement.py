@@ -228,7 +228,8 @@ def _pool_parts(
     total = cover["entities_a"] + cover["entities_b"]
     cover["matched_fraction"] = 2 * cover["matched"] / total if total else None
     pooled["coverage"] = cover
-    emp_trials = np.sum([p["emp_trials"] for p in parts], axis=0)
+    emp_parts = [p["emp_trials"] for p in parts]
+    emp_trials = None if any(p is None for p in emp_parts) else np.sum(emp_parts, axis=0)
     bbox_trials = np.sum([p["bbox_trials"] for p in parts], axis=0)
     pooled["position_match_baseline"] = build_position_baseline_report(
         measure="annotator_matched_fraction",

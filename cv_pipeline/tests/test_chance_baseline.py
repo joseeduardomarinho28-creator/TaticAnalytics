@@ -33,9 +33,9 @@ def _gt(segments: list[Segment], frame_rate: float = 10.0) -> GroundTruth:
 
 class PositionChanceBaselineTest(unittest.TestCase):
     def test_clustered_players_produce_exact_unit_chance_and_zero_margin(self) -> None:
-        # Four players inside a 1m x 1m box: max distance between any two points in the box is
-        # sqrt(2) ~= 1.414m <= 2.5m. Every draw matches all 4 players, so chance_baseline == 1.0
-        # and margin_over_baseline == 0.0.
+        # Four players inside a 1m x 1m box over 2 frames: max distance between any two points
+        # in the box is sqrt(2) ~= 1.414m <= 2.5m. Every leave-one-frame-out draw matches all 4
+        # players, so chance_baseline == 1.0 and margin_over_baseline == 0.0.
         pts = [
             Point("p1", 50.0, 30.0),
             Point("p2", 51.0, 30.0),
@@ -73,69 +73,159 @@ class PositionChanceBaselineTest(unittest.TestCase):
         self.assertIn("margin +0.0000", summary)
 
     def test_two_tight_clusters_catch_clustering_where_uniform_bbox_fails(self) -> None:
-        # Two tight 5m x 5m clusters (11 players at x=10..15, 11 at x=70..75), threshold 2.5m.
-        # Uniform-in-bbox spans 65m x 5m so it severely underestimates chance (< 0.15), whereas
-        # empirical_gt_pool draws from the players' own two-cluster distribution: even exact-point
-        # collisions alone expect 1 - (21/22)^22 ~= 0.641, and with 2.5m radius it is higher still.
-        cluster_a = [Point(f"a{i}", 10.0 + (i % 4) * 1.5, 30.0 + (i // 4) * 1.5) for i in range(11)]
-        cluster_b = [Point(f"b{i}", 70.0 + (i % 4) * 1.5, 30.0 + (i // 4) * 1.5) for i in range(11)]
-        pts = cluster_a + cluster_b
+        # Two tight 5m x 5m clusters (11 players at x=10..15, 11 at x=70..75) over 2 frames
+        # (shifted by 0.4m in frame 2 so no exact same-coordinate coincidence), threshold 2.5m.
+        # Uniform-in-bbox spans ~65m x 5m so it underestimates chance (< 0.25), whereas
+        # leave-one-frame-out empirical_gt_pool still draws from the two tight clusters (> 0.64).
+        f1 = [Point(f"a{i}", 10.0 + (i % 4) * 1.5, 30.0 + (i // 4) * 1.5) for i in range(11)] + [
+            Point(f"b{i}", 70.0 + (i % 4) * 1.5, 30.0 + (i // 4) * 1.5) for i in range(11)
+        ]
+        f2 = [Point(p.identity, p.x + 0.4, p.y + 0.4) for p in f1]
         seg = Segment(
             segment_id="two-clusters",
             start_frame=1,
-            end_frame=1,
+            end_frame=2,
             stratum="set-piece",
-            frames={1: pts},
+            frames={1: f1, 2: f2},
         )
         result = evaluate(
-            _gt([seg]), {1: pts}, MetricsConfig(), baseline_trials=50, baseline_seed=0
+            _gt([seg]), {1: f1, 2: f2}, MetricsConfig(), baseline_trials=50, baseline_seed=0
         )
 
         cb = result["strata"]["set-piece"]["chance_baseline"]
-        self.assertEqual(cb["denominator"], 22)
+        self.assertEqual(cb["status"], "ok")
+        self.assertEqual(cb["denominator"], 44)
         self.assertAlmostEqual(cb["observed"], 1.0)
         self.assertGreater(cb["chance_baseline"], 0.64)
         self.assertLess(cb["uniform_bbox_baseline"], 0.25)
         self.assertLess(cb["margin_over_baseline"], cb["uniform_bbox_margin"])
 
+    def test_corners_moving_across_frames_has_near_zero_chance(self) -> None:
+        # Four players near the four pitch corners, shifting by 6m between frames so no point in
+        # another frame is within 2.5m of any point in the current frame: leave-one-frame-out
+        # chance must be < 0.1 (exact 0.0).
+        f1 = [
+            Point("p1", 0.0, 0.0),
+            Point("p2", 105.0, 0.0),
+            Point("p3", 0.0, 68.0),
+            Point("p4", 105.0, 68.0),
+        ]
+        f2 = [
+            Point("p1", 6.0, 0.0),
+            Point("p2", 99.0, 0.0),
+            Point("p3", 6.0, 68.0),
+            Point("p4", 99.0, 68.0),
+        ]
+        f3 = [
+            Point("p1", 12.0, 0.0),
+            Point("p2", 93.0, 0.0),
+            Point("p3", 12.0, 68.0),
+            Point("p4", 93.0, 68.0),
+        ]
+        seg = Segment(
+            segment_id="corners",
+            start_frame=1,
+            end_frame=3,
+            stratum="open",
+            frames={1: f1, 2: f2, 3: f3},
+        )
+        result = evaluate(
+            _gt([seg]), {1: f1, 2: f2, 3: f3}, MetricsConfig(), baseline_trials=50, baseline_seed=0
+        )
+        cb = result["strata"]["open"]["chance_baseline"]
+        self.assertEqual(cb["status"], "ok")
+        self.assertLess(cb["chance_baseline"], 0.1)
+        self.assertAlmostEqual(cb["chance_baseline"], 0.0)
+
+    def test_spread_out_22_players_moving_has_low_chance(self) -> None:
+        # 22 players spread across a 105m x 68m pitch, moving 4m along x each frame so other-frame
+        # positions are outside the 2.5m threshold.
+        base = [Point(f"p{i}", 5.0 + (i % 6) * 16.0, 8.0 + (i // 6) * 16.0) for i in range(22)]
+        f1 = base
+        f2 = [Point(p.identity, p.x + 4.0, p.y) for p in base]
+        f3 = [Point(p.identity, p.x + 8.0, p.y) for p in base]
+        seg = Segment(
+            segment_id="spread22",
+            start_frame=1,
+            end_frame=3,
+            stratum="open",
+            frames={1: f1, 2: f2, 3: f3},
+        )
+        result = evaluate(
+            _gt([seg]), {1: f1, 2: f2, 3: f3}, MetricsConfig(), baseline_trials=50, baseline_seed=0
+        )
+        cb = result["strata"]["open"]["chance_baseline"]
+        self.assertEqual(cb["status"], "ok")
+        self.assertLess(cb["chance_baseline"], 0.1)
+
+    def test_single_frame_segment_reports_undefined_single_frame_pool(self) -> None:
+        # A single-frame segment has no other frames for leave-one-frame-out, so empirical_gt_pool
+        # must report undefined rather than leaking the frame's own GT points.
+        pts = [Point(f"p{i}", 5.0 + (i % 6) * 16.0, 8.0 + (i // 6) * 16.0) for i in range(22)]
+        seg = Segment(
+            segment_id="one-frame", start_frame=1, end_frame=1, stratum="open", frames={1: pts}
+        )
+        result = evaluate(
+            _gt([seg]), {1: pts}, MetricsConfig(), baseline_trials=20, baseline_seed=0
+        )
+        cb = result["strata"]["open"]["chance_baseline"]
+        self.assertEqual(cb["status"], "undefined: single-frame pool")
+        self.assertEqual(cb["denominator"], 22)
+        self.assertAlmostEqual(cb["observed"], 1.0)
+        self.assertIsNone(cb["chance_baseline"])
+        self.assertIsNone(cb["standard_error"])
+        self.assertIsNone(cb["margin_over_baseline"])
+        self.assertIsNotNone(cb["uniform_bbox_baseline"])
+        self.assertLess(cb["uniform_bbox_baseline"], 0.2)
+
     def test_occluded_distractor_filter_excludes_ignored_predictions_from_baseline(self) -> None:
-        # 1 visible GT at (10, 10) and 1 occluded GT at (80, 50). The only tracker prediction
-        # sits on the occluded GT and is filtered out by _ignore_occluded, leaving 0 post-filter
-        # predictions -> chance_baseline must be 0.0 (not biased upward by the ignored detection).
+        # 1 visible GT at (10, 10) and 1 occluded GT at (80, 50) across 2 frames. The only tracker
+        # prediction sits on the occluded GT and is filtered out by _ignore_occluded, leaving 0
+        # post-filter predictions -> chance_baseline must be 0.0.
         gt_pts = [
             Point("vis", 10.0, 10.0, state="visible"),
             Point("occ", 80.0, 50.0, state="occluded"),
         ]
         pred_pts = [Point("t1", 80.0, 50.0)]
         seg = Segment(
-            segment_id="occ", start_frame=1, end_frame=1, stratum="random", frames={1: gt_pts}
+            segment_id="occ",
+            start_frame=1,
+            end_frame=2,
+            stratum="random",
+            frames={1: gt_pts, 2: gt_pts},
         )
         result = evaluate(
-            _gt([seg]), {1: pred_pts}, MetricsConfig(), baseline_trials=20, baseline_seed=0
+            _gt([seg]),
+            {1: pred_pts, 2: pred_pts},
+            MetricsConfig(),
+            baseline_trials=20,
+            baseline_seed=0,
         )
         cb = result["segments"][0]["chance_baseline"]
-        self.assertEqual(cb["denominator"], 1)
+        self.assertEqual(cb["status"], "ok")
+        self.assertEqual(cb["denominator"], 2)
         self.assertAlmostEqual(cb["observed"], 0.0)
         self.assertAlmostEqual(cb["chance_baseline"], 0.0)
 
     def test_single_gt_point_degenerate_bbox_and_empty_segment(self) -> None:
+        p = [Point("p1", 52.5, 34.0)]
         single = Segment(
             segment_id="one",
             start_frame=1,
-            end_frame=1,
+            end_frame=2,
             stratum="edge",
-            frames={1: [Point("p1", 52.5, 34.0)]},
+            frames={1: p, 2: p},
         )
         empty = Segment(
             segment_id="empty",
-            start_frame=2,
-            end_frame=2,
+            start_frame=3,
+            end_frame=3,
             stratum="empty",
-            frames={2: []},
+            frames={3: []},
         )
         result = evaluate(
             _gt([single, empty]),
-            {1: [Point("t1", 52.5, 34.0)], 2: []},
+            {1: p, 2: p, 3: []},
             MetricsConfig(),
             baseline_trials=10,
             baseline_seed=5,
@@ -152,9 +242,9 @@ class PositionChanceBaselineTest(unittest.TestCase):
         self.assertIsNone(cb_empty["chance_baseline"])
         self.assertEqual(cb_empty["status"], "undefined: zero denominator")
 
-        # Pooled clip sums both segments: denominator 1 + 0 = 1.
+        # Pooled clip sums both segments: denominator 2 + 0 = 2.
         cb_clip = result["clip"]["chance_baseline"]
-        self.assertEqual(cb_clip["denominator"], 1)
+        self.assertEqual(cb_clip["denominator"], 2)
         self.assertEqual(cb_clip["seed"], 5)
         self.assertAlmostEqual(cb_clip["chance_baseline"], 1.0)
 
@@ -189,10 +279,10 @@ class AnnotatorAgreementBaselineTest(unittest.TestCase):
             Point("a3", 20.0, 21.0),
         ]
         seg_a = Segment(
-            segment_id="s1", start_frame=1, end_frame=1, stratum="crowd", frames={1: pts}
+            segment_id="s1", start_frame=1, end_frame=2, stratum="crowd", frames={1: pts, 2: pts}
         )
         seg_b = Segment(
-            segment_id="s1", start_frame=1, end_frame=1, stratum="crowd", frames={1: pts}
+            segment_id="s1", start_frame=1, end_frame=2, stratum="crowd", frames={1: pts, 2: pts}
         )
         report = annotator_agreement(
             _gt([seg_a], frame_rate=1.0),
@@ -206,7 +296,7 @@ class AnnotatorAgreementBaselineTest(unittest.TestCase):
         self.assertEqual(pm["status"], "ok")
         self.assertEqual(pm["method"], SPATIAL_BASELINE_METHOD)
         self.assertAlmostEqual(pm["threshold_m"], 2.5)
-        self.assertEqual(pm["denominator"], 6)
+        self.assertEqual(pm["denominator"], 12)
         self.assertAlmostEqual(pm["observed"], 1.0)
         self.assertAlmostEqual(pm["chance_baseline"], 1.0)
         self.assertAlmostEqual(pm["margin_over_baseline"], 0.0)

@@ -76,12 +76,13 @@ def position_hit_chance_trials(
     trials: int = DEFAULT_BASELINE_TRIALS,
     seed: int = DEFAULT_BASELINE_SEED,
     assign_fn: Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Per-trial matched counts for both the empirical GT pool and uniform-bbox nulls.
+) -> tuple[np.ndarray | None, np.ndarray]:
+    """Per-trial matched counts for both the leave-one-frame-out GT pool and uniform-bbox nulls.
 
-    Primary null (``empirical_gt_pool``): pools all finite GT positions across the segment and
-    draws ``pred_counts[i]`` synthetic positions per frame with replacement from that pool,
-    capturing multi-cluster spatial distributions.
+    Primary null (``empirical_gt_pool``): for each frame ``i``, pools all finite GT positions from
+    all *other* frames ``j != i`` in the segment and draws ``pred_counts[i]`` synthetic positions
+    with replacement from that pool (excluding frame ``i`` to prevent same-frame zero-distance
+    leakage). Returns ``None`` for the empirical array when fewer than two frames have GT points.
 
     Secondary null (``uniform_in_segment_gt_bbox``): draws ``pred_counts[i]`` synthetic positions
     uniformly inside the segment's axis-aligned GT bounding box.
@@ -107,28 +108,35 @@ def position_hit_chance_trials(
         np.array(frame, dtype=float) if frame else np.empty((0, 2), dtype=float)
         for frame in gt_frames
     ]
-    pool = np.vstack([arr for arr in gt_arrays if len(arr) > 0])
-    pool_size = len(pool)
+    non_empty_indices = [idx for idx, arr in enumerate(gt_arrays) if len(arr) > 0]
+    has_lofo_pool = len(non_empty_indices) >= 2
+    other_pools: list[np.ndarray | None] = []
+    for idx in range(len(gt_arrays)):
+        others = [gt_arrays[j] for j in non_empty_indices if j != idx]
+        other_pools.append(np.vstack(others) if others else None)
 
     rng = np.random.default_rng(seed)
-    emp_hits = np.zeros(trials, dtype=float)
+    emp_hits: np.ndarray | None = np.zeros(trials, dtype=float) if has_lofo_pool else None
     bbox_hits = np.zeros(trials, dtype=float)
 
     for t in range(trials):
         e_total = 0
         b_total = 0
-        for gt_xy, count in zip(gt_arrays, pred_counts, strict=True):
+        for idx, (gt_xy, count) in enumerate(zip(gt_arrays, pred_counts, strict=True)):
             if count <= 0 or len(gt_xy) == 0:
                 continue
-            emp_idx = rng.integers(0, pool_size, size=count)
-            emp_pred = pool[emp_idx]
-            e_total += count_distance_matches(gt_xy, emp_pred, threshold_m, assign_fn=assign_fn)
+            pool = other_pools[idx]
+            if emp_hits is not None and pool is not None:
+                emp_idx = rng.integers(0, len(pool), size=count)
+                emp_pred = pool[emp_idx]
+                e_total += count_distance_matches(gt_xy, emp_pred, threshold_m, assign_fn=assign_fn)
 
             xs = rng.uniform(min_x, max_x, size=count)
             ys = rng.uniform(min_y, max_y, size=count)
             bbox_pred = np.column_stack((xs, ys))
             b_total += count_distance_matches(gt_xy, bbox_pred, threshold_m, assign_fn=assign_fn)
-        emp_hits[t] = e_total
+        if emp_hits is not None:
+            emp_hits[t] = e_total
         bbox_hits[t] = b_total
 
     return emp_hits, bbox_hits
@@ -142,8 +150,8 @@ def position_hit_chance_matches(
     trials: int = DEFAULT_BASELINE_TRIALS,
     seed: int = DEFAULT_BASELINE_SEED,
     assign_fn: Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None,
-) -> float:
-    """Mean matched count over ``trials`` draws from the segment's empirical GT pool."""
+) -> float | None:
+    """Mean matched count over ``trials`` draws from the leave-one-frame-out GT pool."""
     emp_hits, _ = position_hit_chance_trials(
         gt_frames,
         pred_counts,
@@ -152,7 +160,7 @@ def position_hit_chance_matches(
         seed=seed,
         assign_fn=assign_fn,
     )
-    return float(np.mean(emp_hits))
+    return None if emp_hits is None else float(np.mean(emp_hits))
 
 
 def build_position_baseline_report(
@@ -170,7 +178,7 @@ def build_position_baseline_report(
     hit_multiplier: float = 1.0,
 ) -> dict[str, Any]:
     """Assemble a standardized chance-baseline report dict."""
-    if status != "ok" or denominator <= 0 or observed_hits is None or chance_trial_hits is None:
+    if status != "ok" or denominator <= 0 or observed_hits is None:
         observed = (
             None
             if observed_hits is None or denominator <= 0
@@ -192,16 +200,33 @@ def build_position_baseline_report(
             "status": status if status != "ok" else "undefined: zero denominator",
         }
     observed = (hit_multiplier * observed_hits) / denominator
-    emp_rates = (hit_multiplier * chance_trial_hits) / denominator
-    chance = float(np.mean(emp_rates))
-    se = _standard_error(emp_rates)
-
     bbox_baseline: float | None = None
     bbox_margin: float | None = None
     if uniform_bbox_trial_hits is not None:
         bbox_rates = (hit_multiplier * uniform_bbox_trial_hits) / denominator
         bbox_baseline = float(np.mean(bbox_rates))
         bbox_margin = observed - bbox_baseline
+
+    if chance_trial_hits is None:
+        return {
+            "measure": measure,
+            "threshold_m": threshold_m,
+            "denominator": denominator,
+            "observed": observed,
+            "chance_baseline": None,
+            "standard_error": None,
+            "margin_over_baseline": None,
+            "uniform_bbox_baseline": bbox_baseline,
+            "uniform_bbox_margin": bbox_margin,
+            "method": method,
+            "seed": seed,
+            "trials": trials,
+            "status": "undefined: single-frame pool",
+        }
+
+    emp_rates = (hit_multiplier * chance_trial_hits) / denominator
+    chance = float(np.mean(emp_rates))
+    se = _standard_error(emp_rates)
 
     return {
         "measure": measure,

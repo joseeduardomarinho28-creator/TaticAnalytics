@@ -1001,7 +1001,7 @@ def _segment_chance_trials(
     *,
     trials: int,
     seed: int,
-) -> tuple[np.ndarray, np.ndarray] | None:
+) -> tuple[np.ndarray | None, np.ndarray] | None:
     if cfg.similarity != "distance":
         return None
     gt_frames: list[list[tuple[float, float]]] = []
@@ -1024,7 +1024,7 @@ def _segment_chance_trials(
 
 def _position_baseline_for_report(
     report: Mapping[str, Any],
-    chance_trials: tuple[np.ndarray, np.ndarray] | None,
+    chance_trials: tuple[np.ndarray | None, np.ndarray] | None,
     cfg: MetricsConfig,
     *,
     trials: int,
@@ -1106,7 +1106,8 @@ def evaluate(
         if cfg.similarity != "distance":
             stratum_chance = None
         else:
-            emp_sum = np.sum([segment_chance_trials[i][0] for i in positions], axis=0)
+            emp_parts = [segment_chance_trials[i][0] for i in positions]
+            emp_sum = None if any(p is None for p in emp_parts) else np.sum(emp_parts, axis=0)
             bbox_sum = np.sum([segment_chance_trials[i][1] for i in positions], axis=0)
             stratum_chance = (emp_sum, bbox_sum)
         report["chance_baseline"] = _position_baseline_for_report(
@@ -1124,7 +1125,8 @@ def evaluate(
     if cfg.similarity != "distance":
         clip_chance = None
     else:
-        emp_sum = np.sum([t[0] for t in segment_chance_trials if t is not None], axis=0)
+        emp_parts = [t[0] for t in segment_chance_trials if t is not None]
+        emp_sum = None if any(p is None for p in emp_parts) else np.sum(emp_parts, axis=0)
         bbox_sum = np.sum([t[1] for t in segment_chance_trials if t is not None], axis=0)
         clip_chance = (emp_sum, bbox_sum)
     clip["chance_baseline"] = _position_baseline_for_report(
