@@ -76,8 +76,9 @@ $TauriConf = Get-Content -Raw -Path $TauriConfPath | ConvertFrom-Json
 $ProductName = $TauriConf.productName
 $EffectiveVersion = if ($Version) { $Version } else { $TauriConf.version }
 
-if ($EffectiveVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
-    throw "Invalid SemVer version '$EffectiveVersion'. Expected MAJOR.MINOR.PATCH (optional prerelease)."
+$StrictSemVer = '\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z'
+if ($EffectiveVersion -cnotmatch $StrictSemVer) {
+    throw "Invalid SemVer version '$EffectiveVersion'. Expected strict SemVer 2.0.0 (e.g. 0.1.0, 0.1.1-rc.1+build.1)."
 }
 
 Write-Host "==> Toolchain versions"
