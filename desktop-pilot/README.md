@@ -59,7 +59,11 @@ O Tauri mantém os vínculos em `video-links` no diretório local de dados do ap
 
 Uma pasta sem `match.json` aparece como **Pendente**. Depois de conferir o SHA-256 do rastreamento, **Revisar importação** permite confirmar os metadados antes de salvar. O mesmo rastreamento aparece como **Já importado** enquanto sua entrada estiver na biblioteca, inclusive após substituição. Uma impressão digital amostrada ou um nome de arquivo em comum sugere um reprocessamento. Escolha manter as duas partidas ou substituir o rastreamento de uma entrada, preservando os metadados cadastrados.
 
-Confirme cada caminho de vídeo que deseja vincular. Para caminhos indisponíveis ou estrangeiros, use **Localizar** depois de salvar. A biblioteca guarda uma cópia do rastreamento e referências aos vídeos. Os arquivos da pasta do pipeline ficam intactos. [Formato da pasta local](../docs/reference/inbox-format-v1.md)
+Os vídeos validados dentro da pasta da exportação aparecem com **Vincular** marcado. Confira as opções antes de importar. Se o original estiver indisponível e a exportação tiver uma impressão digital, escolha uma pasta de vídeos. O app guarda a pasta localmente e repete a busca ao abrir a próxima revisão elegível.
+
+A busca pode ser cancelada e examina até quatro níveis de subpastas, 10 mil entradas e 20 sugestões. Cada sugestão mostra o nome e o caminho. Uma impressão digital amostrada pode coincidir mesmo se os vídeos forem diferentes. Selecione o arquivo para vinculá-lo ao importar ou use **Localizar** depois de salvar.
+
+Os comandos Rust abrem o seletor nativo, lembram a pasta em `inbox-videos-folder.json` e leem somente arquivos de vídeo em unidades locais, ignorando junções e links simbólicos. A busca verifica o tamanho antes de calcular o SHA-256 de até 128 KiB por vídeo. Ao importar, o Rust verifica novamente o caminho e a impressão digital da sugestão escolhida. Os comandos de seleção, busca e cancelamento usam a integração Tauri existente, sem ampliar a CSP nem conceder acesso direto ao sistema de arquivos ou ao seletor no WebView. A biblioteca guarda uma cópia do rastreamento e referências aos vídeos. [Formato da pasta local](../docs/reference/inbox-format-v1.md) · [Verificação e capturas no Windows](evidence/ta189.md)
 
 
 ## Dados e apresentação
