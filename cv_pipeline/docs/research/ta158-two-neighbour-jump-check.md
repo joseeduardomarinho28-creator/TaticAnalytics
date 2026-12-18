@@ -4,9 +4,14 @@ Isolated evaluation of replacing the last-exported-position speed check (TA-122)
 
 ## Method
 
-- **Inputs:** existing local checkpoint batches (no model, no GPU, `clamp_tolerance_metres=1.0`, `min_player_trail_frames=ExportConfig().min_player_trail_frames`, 30 fps):
-  - `teste_partida` (Argentina vs Algeria, 1,248 frames)
-  - `noruega` (Norway vs France, 1,767 frames)
+- **Reproducible script:** [`cv_pipeline/scripts/measure_two_neighbour.py`](../../scripts/measure_two_neighbour.py). Run:
+  ```bash
+  python cv_pipeline/scripts/measure_two_neighbour.py ~/.taticanalytics/outputs/ta130/kaggle-run/agnostic/work/batches
+  python cv_pipeline/scripts/measure_two_neighbour.py ~/.taticanalytics/outputs/noruega/analise/base/work/batches
+  ```
+- **Inputs:** existing local checkpoint batches (no model, no GPU, confirmed tracks only, synthetic `team_id=1`, `require_player_teams=False`, `clamp_tolerance_metres=1.0`, `min_player_trail_frames=ExportConfig().min_player_trail_frames`, 30 fps, unrounded `x_metres`/`y_metres` as returned by `apply_export_rules`):
+  - `teste_partida` (Argentina vs Algeria, 1,248 frames, `~/.taticanalytics/outputs/ta130/kaggle-run/agnostic/work/batches`)
+  - `noruega` (Norway vs France, 1,767 frames, `~/.taticanalytics/outputs/noruega/analise/base/work/batches`)
 - **Rule under test:** a person observation is omitted as `speed_jump` only when it exceeds `40 km/h` against **both** immediate neighbours (or its single neighbour at the first/last observation of a track), iterated monotonically with the per-frame player cap (`MAX_PLAYERS_PER_FRAME`) until fixed point. No producer-side smoothing was added.
 - **Exact metric definitions:**
   - **Kinematically plausible vs step > 40 km/h:** a recovered point is counted as *kinematically plausible* when every adjacent exported frame (`f - 1`, `f + 1`) of the same player implies `<= 40 km/h`; otherwise it is counted as `step > 40 km/h`. There is no ground truth, so plausible points are not claimed to be real running.
