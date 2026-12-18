@@ -42,6 +42,7 @@ _PROTOCOL_FILENAMES = frozenset({TRACKING_FILENAME.lower(), DESCRIPTOR_FILENAME.
 FINGERPRINT_ALGORITHM = "head_tail_64k_v1"
 FINGERPRINT_CHUNK_BYTES = 65_536
 _INVALID_RUN_ID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_SAFE_ANNOTATED_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _STEM_SANITIZE = re.compile(r"[^A-Za-z0-9._-]+")
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _WINDOWS_RESERVED_NAMES = frozenset(
@@ -166,19 +167,27 @@ def _validate_run_relative_path(raw_path: str | Path, *, label: str) -> str:
 
 
 def _validate_annotated_filename(raw_name: str) -> str:
-    """Validate an in-run annotated video filename (single file, no protocol collisions)."""
-    cleaned = str(raw_name).strip()
-    if not cleaned or "/" in cleaned or "\\" in cleaned:
-        raise InboxPublishError(
-            f"annotated_video_filename must be a plain filename without paths: {raw_name!r}"
-        )
-    if cleaned in {".", ".."} or ".." in cleaned:
+    """Validate an in-run annotated video filename strictly against Windows/protocol collisions."""
+    if not isinstance(raw_name, str) or not raw_name:
         raise InboxPublishError(f"Invalid annotated_video_filename: {raw_name!r}")
-    if cleaned.lower() in _PROTOCOL_FILENAMES:
+    if raw_name != raw_name.strip() or raw_name.endswith(".") or raw_name.endswith(" "):
         raise InboxPublishError(
-            f"annotated_video_filename cannot collide with protocol file {cleaned!r}"
+            f"annotated_video_filename must not have leading/trailing spaces or dots: {raw_name!r}"
         )
-    return _validate_run_relative_path(cleaned, label="annotated_video_filename")
+    if not _SAFE_ANNOTATED_FILENAME.match(raw_name) or ".." in raw_name:
+        raise InboxPublishError(
+            f"annotated_video_filename must be a safe plain filename: {raw_name!r}"
+        )
+    stem = raw_name.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        raise InboxPublishError(
+            f"Invalid annotated_video_filename (Windows reserved device name): {raw_name!r}"
+        )
+    if raw_name.lower() in _PROTOCOL_FILENAMES:
+        raise InboxPublishError(
+            f"annotated_video_filename cannot collide with protocol file {raw_name!r}"
+        )
+    return raw_name
 
 
 def is_run_complete(run_dir: str | Path) -> bool:
@@ -373,10 +382,11 @@ def publish_run(
     validates the copied bytes, optionally renders an annotated video inside
     the run folder via ``annotate_fn``, and writes ``match.json`` last and
     atomically so consumers never observe a half-published or corrupted run
-    as complete. If ``annotate_fn`` raises a recoverable error
-    (``OSError``, ``ValueError``, ``RuntimeError``), any partial annotated
-    file is removed, a warning is printed to stderr, and the run is still
-    published with ``annotated_video_path: null``.
+    as complete. If ``annotate_fn`` raises any ``Exception`` (including
+    ``cv2.error``), any partial annotated file is removed, a warning is
+    printed to stderr, and the run is still published with
+    ``annotated_video_path: null``. Interrupts (``BaseException`` such as
+    ``KeyboardInterrupt``) propagate and leave the run without ``match.json``.
     """
     annotated_modes = sum(
         mode is not None for mode in (annotated_video, annotated_video_relative, annotate_fn)

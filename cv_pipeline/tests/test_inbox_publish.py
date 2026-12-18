@@ -696,11 +696,63 @@ class InboxPublishTests(unittest.TestCase):
 
         self.assertEqual(code, 0)
         self.assertEqual(len(observed_calib_paths), 1)
+        # Temporary work_dir must be cleaned up after pipeline_cli finishes.
+        self.assertFalse(observed_calib_paths[0].exists())
         self.assertTrue(is_run_complete(inbox / "keyframes-no-workdir"))
         descriptor = json.loads(
             (inbox / "keyframes-no-workdir" / DESCRIPTOR_FILENAME).read_text(encoding="utf-8")
         )
         self.assertEqual(descriptor["annotated_video_path"], "annotated.mp4")
+
+    def test_pipeline_cli_annotate_cleans_temp_work_dir_on_interrupt(self) -> None:
+        src_video = self.tmp_path / "match.mp4"
+        src_video.write_bytes(b"video-data")
+        keyframe_dir = self.tmp_path / "keyframes"
+        keyframe_dir.mkdir()
+        (keyframe_dir / "manifest.json").write_text('{"keyframes": []}', encoding="utf-8")
+        output_tracking = self.tmp_path / "out" / "tracking.json"
+        inbox = self.tmp_path / "inbox"
+        created_work_dirs: list[Path] = []
+
+        def _fake_run_pipeline(video_path: Path, _calibration: Path, output_path: Path, **kwargs):
+            _write_tracking(output_path)
+            work_dir = Path(kwargs["work_dir"])
+            created_work_dirs.append(work_dir)
+            computed = work_dir / "camera_motion" / "camera_calibration.json"
+            computed.parent.mkdir(parents=True, exist_ok=True)
+            computed.write_text('{"schema_version": 1}', encoding="utf-8")
+            return SimpleNamespace(
+                calibration_kind="keyframes",
+                format=lambda: f"Pipeline done for {video_path.name}",
+            )
+
+        def _interrupted_annotate(*_args, **_kwargs):
+            raise KeyboardInterrupt()
+
+        with (
+            mock.patch.object(pipeline_cli, "run_pipeline", side_effect=_fake_run_pipeline),
+            mock.patch.object(pipeline_cli, "annotate_video", side_effect=_interrupted_annotate),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            pipeline_cli.main(
+                [
+                    "--video",
+                    str(src_video),
+                    "--calibration",
+                    str(keyframe_dir),
+                    "--output",
+                    str(output_tracking),
+                    "--annotate",
+                    "--inbox-dir",
+                    str(inbox),
+                    "--run-id",
+                    "keyframes-interrupted",
+                ]
+            )
+
+        self.assertEqual(len(created_work_dirs), 1)
+        self.assertFalse(created_work_dirs[0].exists())
+        self.assertFalse(is_run_complete(inbox / "keyframes-interrupted"))
 
     def test_publish_run_rejects_protocol_or_path_annotated_filename(self) -> None:
         src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
@@ -708,16 +760,40 @@ class InboxPublishTests(unittest.TestCase):
         src_video.parent.mkdir(parents=True, exist_ok=True)
         src_video.write_bytes(b"video-data")
         inbox = self.tmp_path / "inbox"
+        callback_called = False
 
-        for bad_name in ("tracking.json", "MATCH.JSON", "sub/annotated.mp4", "../out.mp4", ""):
-            with self.assertRaises(InboxPublishError):
+        def _should_not_run(_t: Path, p: Path) -> None:
+            nonlocal callback_called
+            callback_called = True
+            p.write_bytes(b"x")
+
+        bad_names = (
+            "tracking.json",
+            "MATCH.JSON",
+            "match.json.",
+            "match.json ",
+            " tracking.json",
+            "tracking.json:stream",
+            "annotated.mp4:ads",
+            "CON.mp4",
+            "nul.mp4",
+            "sub/annotated.mp4",
+            "sub\\annotated.mp4",
+            "../out.mp4",
+            "a..b.mp4",
+            "bad*name.mp4",
+            "",
+        )
+        for bad_name in bad_names:
+            with self.assertRaises(InboxPublishError, msg=f"Should reject {bad_name!r}"):
                 publish_run(
                     tracking_path=src_tracking,
                     source_video=src_video,
                     inbox_dir=inbox,
-                    annotate_fn=lambda _t, p: p.write_bytes(b"x"),
+                    annotate_fn=_should_not_run,
                     annotated_video_filename=bad_name,
                 )
+        self.assertFalse(callback_called)
 
 
 if __name__ == "__main__":

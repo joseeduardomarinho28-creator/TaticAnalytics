@@ -374,6 +374,25 @@ class PublishVideoVerificationTest(unittest.TestCase):
             self.assertTrue(output.is_file())
             self.assertIn("failed decode/frame-count verification", stderr.getvalue())
 
+    def test_valid_but_short_stream_raises_instead_of_publishing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged = root / "opencv.mp4"
+            output = root / "annotated.mp4"
+            writer = cv2.VideoWriter(str(staged), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (64, 48))
+            try:
+                for _ in range(2):
+                    writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+            finally:
+                writer.release()
+
+            with (
+                mock.patch.object(av.shutil, "which", return_value=None),
+                self.assertRaises(RuntimeError),
+            ):
+                av.publish_video(staged, output, expected_frames=3)
+            self.assertFalse(output.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
