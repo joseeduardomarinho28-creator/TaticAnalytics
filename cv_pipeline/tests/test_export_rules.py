@@ -502,10 +502,64 @@ class ExportRulesTest(unittest.TestCase):
                 for bad in (float("nan"), -5.0, True)
             ),
             *(("min_player_trail", one, {"min_player_trail_frames": bad}) for bad in (0, True)),
+            *(
+                ("two_neighbour_jump_check", one, {"two_neighbour_jump_check": bad})
+                for bad in (1, "yes", None)
+            ),
         ]
         for message, frames, kwargs in cases:
             with self.subTest(message, **kwargs), self.assertRaisesRegex(ValueError, message):
                 self.apply(frames, **kwargs)
+
+    def test_two_neighbour_bad_first_frame_does_not_corrupt_track(self):
+        frames = trail(50.0, 10.0, 10.1, 10.2)
+        results, report = self.apply(frames, two_neighbour_jump_check=True)
+
+        self.assertEqual([None, 10.0, 10.1, 10.2], exported_x(results))
+        self.assertEqual(1, report.count(SPEED_JUMP))
+        self.assertEqual(0, report.count(UNCONFIRMED_START))
+        self.assertEqual([Discard(7, SPEED_JUMP, "player")], list(results[0].discarded))
+
+    def test_two_neighbour_bad_last_frame_is_omitted(self):
+        frames = trail(10.0, 10.1, 10.2, 50.0)
+        results, report = self.apply(frames, two_neighbour_jump_check=True)
+
+        self.assertEqual([10.0, 10.1, 10.2, None], exported_x(results))
+        self.assertEqual(1, report.count(SPEED_JUMP))
+        self.assertEqual([Discard(7, SPEED_JUMP, "player")], list(results[-1].discarded))
+
+    def test_two_neighbour_consecutive_divergent_jumps_are_omitted(self):
+        frames = trail(10.0, 10.1, 50.0, 90.0, 10.4, 10.5)
+        results, report = self.apply(frames, two_neighbour_jump_check=True)
+
+        self.assertEqual([10.0, 10.1, None, None, 10.4, 10.5], exported_x(results))
+        self.assertEqual(2, report.count(SPEED_JUMP))
+
+    def test_two_neighbour_consecutive_mutually_consistent_jumps_are_kept(self):
+        frames = trail(10.0, 10.1, 50.0, 50.1, 10.4, 10.5)
+        results, report = self.apply(frames, two_neighbour_jump_check=True)
+
+        self.assertEqual([10.0, 10.1, 50.0, 50.1, 10.4, 10.5], exported_x(results))
+        self.assertEqual(0, report.count(SPEED_JUMP))
+
+    def test_two_neighbour_gap_edges_preserve_consistent_flanks_and_drop_lone_jump(self):
+        flanks = trail(10.0, 10.1, None, None, 30.0, 30.1)
+        flank_results, flank_report = self.apply(flanks, two_neighbour_jump_check=True)
+
+        self.assertEqual([10.0, 10.1, None, None, 30.0, 30.1], exported_x(flank_results))
+        self.assertEqual(0, flank_report.count(SPEED_JUMP))
+
+        lone_jump = trail(10.0, 10.1, None, 50.0, None, 10.5, 10.6)
+        jump_results, jump_report = self.apply(lone_jump, two_neighbour_jump_check=True)
+
+        self.assertEqual([10.0, 10.1, None, None, None, 10.5, 10.6], exported_x(jump_results))
+        self.assertEqual(1, jump_report.count(SPEED_JUMP))
+
+    def test_two_neighbour_single_observation_is_kept(self):
+        results, report = self.apply(trail(10.0), two_neighbour_jump_check=True)
+
+        self.assertEqual([10.0], exported_x(results))
+        self.assertEqual(0, report.count(SPEED_JUMP))
 
 
 if __name__ == "__main__":

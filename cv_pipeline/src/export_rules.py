@@ -108,6 +108,7 @@ def apply_export_rules(
     require_player_teams: bool = False,
     max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
     stationary_ball_min_seconds: int = ExportConfig().stationary_ball_min_seconds,
+    two_neighbour_jump_check: bool = False,
 ) -> tuple[tuple[FrameResult, ...], ExportRulesReport]:
     """Filter and renumber a whole sequence.
 
@@ -130,6 +131,8 @@ def apply_export_rules(
     if not (_is_finite(max_ball_speed_kmh) and max_ball_speed_kmh > 0):
         raise ValueError("max_ball_speed_kmh must be a positive finite number")
     validate_stationary_ball_min_seconds(stationary_ball_min_seconds)
+    if not isinstance(two_neighbour_jump_check, bool):
+        raise ValueError("two_neighbour_jump_check must be a boolean")
     frames = tuple(frames)
     original = _validated_entities(frames)
     entities, retyped = _stable_types(original)
@@ -159,7 +162,14 @@ def apply_export_rules(
     points = _field_positions(frames, entities, clamp_tolerance_metres, omitted)
     _omit_short_trails(entities, points, min_player_trail_frames, omitted)
     omitted = _filter_movement_and_limit(
-        frames, entities, points, omitted, confidence, frame_rate, max_ball_speed_kmh
+        frames,
+        entities,
+        points,
+        omitted,
+        confidence,
+        frame_rate,
+        max_ball_speed_kmh,
+        two_neighbour_jump_check=two_neighbour_jump_check,
     )
     if stationary_ball_min_seconds:
         _omit_stationary_ball(
@@ -404,25 +414,131 @@ def _filter_movement_and_limit(
     confidence: Mapping[tuple[int, int], float],
     frame_rate: float,
     max_ball_speed_kmh: float,
+    *,
+    two_neighbour_jump_check: bool = False,
 ) -> dict[_Slot, str]:
     """Add the speed, start and player limit omissions to ``omitted``.
 
-    The limit depends on who fails the movement rules, and the starts must ignore who is
-    out by the limit, so the pass repeats until the starts ignored exactly those. If
-    that ever alternated, the ignored positions would accumulate until none of the ones
-    out by the limit took part in a start.
+    The limit depends on who fails the movement rules, and the starts (or two-neighbour
+    checks when ``two_neighbour_jump_check`` is enabled) must ignore who is out by the
+    limit, so the pass repeats until they ignored exactly those. If that ever alternated,
+    the ignored positions would accumulate until none of the ones out by the limit took
+    part.
     """
     ignored: set[_Slot] = set()
     tried: list[set[_Slot]] = []
     while True:
-        starts = _trail_starts(frames, entities, points, {*omitted, *ignored}, frame_rate)
-        result, over = _movement_pass(
-            frames, entities, points, omitted, starts, confidence, frame_rate, max_ball_speed_kmh
-        )
+        if two_neighbour_jump_check:
+            jumps = _two_neighbour_jumps(frames, entities, points, {*omitted, *ignored}, frame_rate)
+            result, over = _two_neighbour_movement_pass(
+                frames,
+                entities,
+                points,
+                omitted,
+                jumps,
+                confidence,
+                frame_rate,
+                max_ball_speed_kmh,
+            )
+        else:
+            starts = _trail_starts(frames, entities, points, {*omitted, *ignored}, frame_rate)
+            result, over = _movement_pass(
+                frames,
+                entities,
+                points,
+                omitted,
+                starts,
+                confidence,
+                frame_rate,
+                max_ball_speed_kmh,
+            )
         if over == ignored or (over in tried and over <= ignored):
             return result
         tried.append(ignored)
         ignored = ignored | over if over in tried else over
+
+
+def _two_neighbour_jumps(
+    frames: tuple[FrameResult, ...],
+    entities: list[tuple[EntityObservation, ...]],
+    points: Mapping[_Slot, _Point],
+    ignored: set[_Slot],
+    frame_rate: float,
+) -> set[_Slot]:
+    """Return person slots whose speed exceeds the limit against both immediate neighbours.
+
+    Isolated opt-in alternative to the last-exported-position check (TA-158):
+    - Single-observation trails have no neighbours to contradict them and are kept.
+    - First observation is omitted if it exceeds the limit to its right neighbour.
+    - Last observation is omitted if it exceeds the limit from its left neighbour.
+    - Interior observations are omitted only if they exceed the limit against both
+      immediate neighbours.
+    """
+    trails: dict[tuple[str, int], list[tuple[_Slot, tuple[int, _Point]]]] = {}
+    for position, frame in enumerate(frames):
+        for i, entity in enumerate(entities[position]):
+            slot = position, i
+            if entity.entity_type != "ball" and slot not in ignored:
+                trails.setdefault(_identity(entity), []).append(
+                    (slot, (frame.frame_index, points[slot]))
+                )
+
+    jumps: set[_Slot] = set()
+    for trail in trails.values():
+        count = len(trail)
+        if count <= 1:
+            continue
+        for index, (slot, sample) in enumerate(trail):
+            left_ok = index > 0 and _reachable(trail[index - 1][1], sample, frame_rate)
+            right_ok = index + 1 < count and _reachable(sample, trail[index + 1][1], frame_rate)
+            if not left_ok and not right_ok:
+                jumps.add(slot)
+    return jumps
+
+
+def _two_neighbour_movement_pass(
+    frames: tuple[FrameResult, ...],
+    entities: list[tuple[EntityObservation, ...]],
+    points: Mapping[_Slot, _Point],
+    omitted: Mapping[_Slot, str],
+    jumps: set[_Slot],
+    confidence: Mapping[tuple[int, int], float],
+    frame_rate: float,
+    max_ball_speed_kmh: float,
+) -> tuple[dict[_Slot, str], set[_Slot]]:
+    """One pass in frame order using precomputed two-neighbour jumps for people."""
+    result = dict(omitted)
+    over: set[_Slot] = set()
+    previous_ball: tuple[int, _Point] | None = None
+    for position, frame in enumerate(frames):
+        current = entities[position]
+        kept: list[int] = []
+        for i, entity in enumerate(current):
+            slot = position, i
+            if slot in result:
+                continue
+            key = _identity(entity)
+            now = frame.frame_index, points[slot]
+            if key == _BALL:
+                adjacent = previous_ball and previous_ball[0] == frame.frame_index - 1
+                if adjacent and not _reachable(previous_ball, now, frame_rate, max_ball_speed_kmh):
+                    result[slot] = SPEED_JUMP
+                previous_ball = now
+            elif slot in jumps:
+                result[slot] = SPEED_JUMP
+            else:
+                kept.append(i)
+
+        candidates = [i for i in kept if current[i].entity_type == "player"]
+        if len(candidates) > MAX_PLAYERS_PER_FRAME:
+            places = MAX_PLAYERS_PER_FRAME
+            for i in _ranked(frame.frame_index, candidates, current, confidence):
+                if not places:
+                    result[position, i] = PLAYER_LIMIT
+                    over.add((position, i))
+                else:
+                    places -= 1
+    return result, over
 
 
 def _movement_pass(
