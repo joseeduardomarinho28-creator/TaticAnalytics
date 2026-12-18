@@ -562,7 +562,7 @@ class ExportRulesTest(unittest.TestCase):
         self.assertEqual(0, report.count(SPEED_JUMP))
 
     def test_two_neighbour_cap_with_crossed_priorities_agrees_with_neighbour_check(self):
-        # 21 stable players in frames 1 and 4 (20 in frames 2 and 3 so cap triggers only on 1 & 4)
+        # 21 stable players in frames 1 and 2 (20 in frames 3 and 4 so cap triggers on 1 & 2)
         # plus two extra players (ids 22, 23) with crossed priorities.
         stable_21 = [player(n, 2.0 + n * 2.0, 20.0) for n in range(1, 22)]
         stable_20 = stable_21[:-1]
@@ -570,22 +570,22 @@ class ExportRulesTest(unittest.TestCase):
         track_b = [15.0, 15.1, 55.0, 55.1]
         frames = sequence(
             [*stable_21, player(22, track_a[0], 30.0), player(23, track_b[0], 40.0)],
-            [*stable_20, player(22, track_a[1], 30.0), player(23, track_b[1], 40.0)],
+            [*stable_21, player(22, track_a[1], 30.0), player(23, track_b[1], 40.0)],
             [*stable_20, player(22, track_a[2], 30.0), player(23, track_b[2], 40.0)],
-            [*stable_21, player(22, track_a[3], 30.0), player(23, track_b[3], 40.0)],
+            [*stable_20, player(22, track_a[3], 30.0), player(23, track_b[3], 40.0)],
         )
         confidence = {(f, n): 0.9 for f in range(1, 5) for n in range(1, 22)}
-        # Crossed priorities: player 22 is lowest in frame 1, player 23 is lowest in frame 4.
+        # Crossed priorities on frames 1-2: player 22 is lowest in frame 1, player 23 in frame 2.
         confidence.update(
             {
                 (1, 22): 0.1,
                 (1, 23): 0.5,
                 (2, 22): 0.5,
-                (2, 23): 0.5,
+                (2, 23): 0.1,
                 (3, 22): 0.5,
                 (3, 23): 0.5,
                 (4, 22): 0.5,
-                (4, 23): 0.1,
+                (4, 23): 0.5,
             }
         )
 
@@ -597,10 +597,10 @@ class ExportRulesTest(unittest.TestCase):
             self.assertLessEqual(len(frame.entities), MAX_PLAYERS_PER_FRAME)
         # Lowest-confidence points dropped by player_limit, never exported without neighbour check.
         self.assertIn(Discard(22, PLAYER_LIMIT, "player"), results[0].discarded)
-        self.assertIn(Discard(23, PLAYER_LIMIT, "player"), results[3].discarded)
-        # Orphaned points (10.1 in frame 2, 55.0 in frame 3) are dropped as speed_jump.
+        self.assertIn(Discard(23, PLAYER_LIMIT, "player"), results[1].discarded)
+        # Orphaned points (10.1 in frame 2, 15.0 in frame 1) are dropped as speed_jump.
         self.assertIn(Discard(22, SPEED_JUMP, "player"), results[1].discarded)
-        self.assertIn(Discard(23, SPEED_JUMP, "player"), results[2].discarded)
+        self.assertIn(Discard(23, SPEED_JUMP, "player"), results[0].discarded)
         p22_id = report.player_ids[22]
         p23_id = report.player_ids[23]
         self.assertEqual(
@@ -608,7 +608,7 @@ class ExportRulesTest(unittest.TestCase):
             [e.x_metres for f in results for e in f.entities if e.tracker_id == p22_id],
         )
         self.assertEqual(
-            [15.0, 15.1],
+            [55.0, 55.1],
             [e.x_metres for f in results for e in f.entities if e.tracker_id == p23_id],
         )
 

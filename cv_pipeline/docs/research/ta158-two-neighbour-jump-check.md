@@ -17,7 +17,8 @@ Isolated evaluation of replacing the last-exported-position speed check (TA-122)
   - **Kinematically plausible vs step > 40 km/h:** a recovered point is counted as *kinematically plausible* when every adjacent exported frame (`f - 1`, `f + 1`) of the same player implies `<= 40 km/h`; otherwise it is counted as `step > 40 km/h`. There is no ground truth, so plausible points are not claimed to be real running.
   - **Trajectory gaps:** total count of frame-index discontinuities `f_{i+1} != f_i + 1` across all exported player tracks (summed per track after `min_player_trail_frames` and `player_limit`).
   - **Raw distance and raw max speed:** computed strictly between consecutive exported frames (`f_{i+1} == f_i + 1`) within each contiguous segment, with `speed_kmh = hypot(dx, dy) * 30.0 * 3.6`.
-  - **0.2 s MA distance and max speed:** centered 7-frame moving average (window shrunk at segment edges) applied per contiguous segment, then summed/maxed over consecutive frames.
+  - **0.2 s MA distance and max speed:** centered 7-frame moving average with symmetric edge-shrinking (`half = min(3, i, n - 1 - i)`) applied per contiguous segment, then summed/maxed over consecutive frames.
+  - **Sensitivity notes:** (a) the script passes detector confidence only for `player` detections, so referees reclassified as players at frames 26 and 1318 rank at `0.0` and yield to player 23 (passing the original non-ball confidence instead gives `897 -> 823` gaps on `noruega`); (b) cutting each end independently with that original non-ball confidence gives `696.37 -> 738.73 m` for the 0.2 s MA on `noruega`.
 
 ## Results (before vs after)
 
