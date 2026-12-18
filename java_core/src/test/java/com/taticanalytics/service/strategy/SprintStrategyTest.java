@@ -171,12 +171,92 @@ class SprintStrategyTest {
     }
 
     @Test
+    void stationaryPlayerNeverMatchesTinyPositiveThreshold() {
+        List<FrameData> frames = constantSpeedFrames(1, 0.0, 0.1, 15, 10.0, 0.0);
+
+        assertEquals(0, new AnalyticsService().calculateSprintCount(frames, PLAYER_ID, 1e-13, 1.0, 0.5));
+    }
+
+    @Test
+    void hugeFiniteThresholdReturnsZeroSprints() {
+        List<FrameData> frames = constantSpeedFrames(1, 0.0, 0.1, 15, 0.0, 8.0);
+
+        assertEquals(0, new AnalyticsService().calculateSprintCount(frames, PLAYER_ID, 1e9, 1.0, 0.5));
+        assertEquals(0, new AnalyticsService().calculateSprintCount(frames, PLAYER_ID, 7.0, 1e9, 0.5));
+        assertEquals(1, new AnalyticsService().calculateSprintCount(frames, PLAYER_ID, 7.0, 1.0, 1e9));
+    }
+
+    @Test
     void rejectsInvalidSprintParameters() {
         List<FrameData> frames = List.of();
         AnalyticsService service = new AnalyticsService();
         assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 0.0, 1.0, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, -1.0, 1.0, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, Double.NaN, 1.0, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, Double.POSITIVE_INFINITY, 1.0, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, Double.NEGATIVE_INFINITY, 1.0, 0.5));
         assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 7.0, 0.0, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 7.0, -0.5, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 7.0, Double.NaN, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 7.0, Double.POSITIVE_INFINITY, 0.5));
         assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 7.0, 1.0, -0.1));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 7.0, 1.0, Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> service.calculateSprintCount(frames, PLAYER_ID, 7.0, 1.0, Double.POSITIVE_INFINITY));
+    }
+
+    @Test
+    void twoPointerSmoothingMatchesReferenceLoopOnRegularAndIrregularInputs() {
+        // Regular 25 fps with curvature
+        List<FrameData> regular = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            double t = i * 0.04;
+            regular.add(frame(i + 1, t, t * 7.5 + Math.sin(t) * 0.4));
+        }
+        assertMatchesReferenceSmoothing(regular);
+
+        // Irregular timestamps (including tight cluster and wider spacing)
+        double[] irregularTimes = {0.0, 0.01, 0.02, 0.10, 0.11, 0.15, 0.25, 0.26, 0.40, 0.55};
+        List<FrameData> irregular = new ArrayList<>();
+        for (int i = 0; i < irregularTimes.length; i++) {
+            double t = irregularTimes[i];
+            irregular.add(frame(i + 1, t, 7.0 * t));
+        }
+        assertMatchesReferenceSmoothing(irregular);
+    }
+
+    private static void assertMatchesReferenceSmoothing(List<FrameData> frames) {
+        List<PlayerSpeedSeries.Sample> actual = PlayerSpeedSeries.compute(frames, PLAYER_ID);
+        int n = frames.size();
+        double limit = 0.1 + 0.001 + 1e-12;
+        double[] expectedX = new double[n];
+        for (int c = 0; c < n; c++) {
+            int half = 0;
+            while (c - (half + 1) >= 0 && c + (half + 1) < n) {
+                int h = half + 1;
+                double time = frames.get(c).getTimestamp();
+                double first = frames.get(c - h).getTimestamp();
+                double last = frames.get(c + h).getTimestamp();
+                if (first < frames.get(c - h + 1).getTimestamp()
+                        && last > frames.get(c + h - 1).getTimestamp()
+                        && time - first <= limit
+                        && last - time <= limit) {
+                    half = h;
+                } else {
+                    break;
+                }
+            }
+            double sum = 0.0;
+            for (int i = c - half; i <= c + half; i++) {
+                sum += ((Player) frames.get(i).getEntities().get(0)).getX();
+            }
+            expectedX[c] = sum / (2 * half + 1);
+        }
+        assertEquals(n - 1, actual.size());
+        for (int i = 1; i < n; i++) {
+            double dt = frames.get(i).getTimestamp() - frames.get(i - 1).getTimestamp();
+            double expectedSpeed = Math.abs(expectedX[i] - expectedX[i - 1]) / dt;
+            assertEquals(expectedSpeed, actual.get(i - 1).speedMetersPerSecond(), 1e-12);
+        }
     }
 
     @Test
@@ -185,6 +265,9 @@ class SprintStrategyTest {
         DistanceSpeedStrategy distanceSpeed = new DistanceSpeedStrategy();
         AnalyticsService service = new AnalyticsService();
 
+        // Independent baseline literal values verified against main's DistanceSpeedStrategy on tracking_sample.json:
+        // Player 1: totalDistance = 5.479100353800051 m, maxSpeed = 6.0 m/s (21.6 km/h)
+        // Player 5: totalDistance = 5.197399239200037 m, maxSpeed = 5.7 m/s (20.52 km/h)
         for (int playerId : List.of(1, 5)) {
             PlayerStats direct = distanceSpeed.calculate(sampleFrames, MetricParams.forPlayer(playerId));
             PlayerStats combined = service.calculatePlayerStats(sampleFrames, playerId);
@@ -194,12 +277,13 @@ class SprintStrategyTest {
             assertEquals(direct.getMaxSpeedKmh(), combined.getMaxSpeedKmh());
         }
 
-        // Also verify on a synthetic sprint sequence with a 0.5 s sustained window.
+        // Synthetic sprint sequence: constant 8.0 m/s over 1.4 s -> exact analytical baseline
+        // totalDistance = 11.2 m, sustained 0.5 s maxSpeed = 8.0 m/s (28.8 km/h), sprintCount = 1.
         List<FrameData> sprintFrames = constantSpeedFrames(1, 0.0, 0.1, 15, 0.0, 8.0);
-        PlayerStats direct = distanceSpeed.calculate(sprintFrames, MetricParams.forPlayer(PLAYER_ID));
         PlayerStats combined = service.calculatePlayerStats(sprintFrames, PLAYER_ID);
-        assertEquals(direct.getTotalDistance(), combined.getTotalDistance(), 1e-12);
-        assertEquals(direct.getMaxSpeed(), combined.getMaxSpeed(), 1e-12);
+        assertEquals(11.2, combined.getTotalDistance(), 1e-9);
+        assertEquals(8.0, combined.getMaxSpeed(), 1e-9);
+        assertEquals(28.8, combined.getMaxSpeedKmh(), 1e-9);
         assertEquals(1, combined.getSprintCount());
     }
 

@@ -52,17 +52,20 @@ public class SprintStrategy implements MetricCalculationStrategy<Integer> {
         boolean active = false;
         double measuredDuration = 0.0;
         double lastHighEndTimestamp = 0.0;
+        double speedTolerance = Math.min(EPSILON, speedThresholdMps * 1e-9);
+        double durationTolerance = Math.min(EPSILON, minDurationSeconds * 1e-9);
 
         for (PlayerSpeedSeries.Sample sample : series) {
             if (active && sample.afterStoppage()) {
-                if (measuredDuration >= minDurationSeconds - EPSILON) {
+                if (measuredDuration >= minDurationSeconds - durationTolerance) {
                     sprints++;
                 }
                 active = false;
                 measuredDuration = 0.0;
             }
 
-            if (sample.speedMetersPerSecond() < speedThresholdMps - EPSILON) {
+            if (sample.speedMetersPerSecond() <= 0.0
+                    || sample.speedMetersPerSecond() < speedThresholdMps - speedTolerance) {
                 continue;
             }
 
@@ -78,7 +81,7 @@ public class SprintStrategy implements MetricCalculationStrategy<Integer> {
                 measuredDuration += sample.durationSeconds();
                 lastHighEndTimestamp = sample.endTimestamp();
             } else {
-                if (measuredDuration >= minDurationSeconds - EPSILON) {
+                if (measuredDuration >= minDurationSeconds - durationTolerance) {
                     sprints++;
                 }
                 measuredDuration = sample.durationSeconds();
@@ -86,7 +89,7 @@ public class SprintStrategy implements MetricCalculationStrategy<Integer> {
             }
         }
 
-        if (active && measuredDuration >= minDurationSeconds - EPSILON) {
+        if (active && measuredDuration >= minDurationSeconds - durationTolerance) {
             sprints++;
         }
 

@@ -1,10 +1,12 @@
 package com.taticanalytics.frontend.controller;
 
+import java.util.List;
+
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.layout.Pane;
 
-/** Two equal cards side by side while each keeps room for its value, one per row otherwise. */
+/** Equal cards laid out two per row while each keeps room for its value, one per row otherwise. */
 public final class CardRow extends Pane {
     private static final double GAP = 12;
 
@@ -30,26 +32,53 @@ public final class CardRow extends Pane {
 
     @Override
     protected double computePrefHeight(double width) {
+        List<Node> children = getManagedChildren();
+        if (children.isEmpty()) {
+            return 0;
+        }
         double available = width < 0 ? computePrefWidth(-1) : width;
         double card = cardWidth(available);
-        double first = getChildren().get(0).prefHeight(card);
-        double second = getChildren().get(1).prefHeight(card);
-        return card < available ? Math.max(first, second) : first + GAP + second;
+        int columns = card < available ? 2 : 1;
+        double totalHeight = 0;
+        for (int i = 0; i < children.size(); i += columns) {
+            if (i > 0) {
+                totalHeight += GAP;
+            }
+            totalHeight += rowHeight(children, i, columns, card);
+        }
+        return totalHeight;
     }
 
     @Override
     protected void layoutChildren() {
-        double card = cardWidth(getWidth());
-        Node first = getChildren().get(0);
-        Node second = getChildren().get(1);
-        if (card < getWidth()) {
-            first.resizeRelocate(0, 0, card, getHeight());
-            second.resizeRelocate(card + GAP, 0, card, getHeight());
-        } else {
-            double top = first.prefHeight(card);
-            first.resizeRelocate(0, 0, card, top);
-            second.resizeRelocate(0, top + GAP, card, second.prefHeight(card));
+        List<Node> children = getManagedChildren();
+        if (children.isEmpty()) {
+            return;
         }
+        double width = getWidth();
+        double card = cardWidth(width);
+        int columns = card < width ? 2 : 1;
+        int rowCount = (children.size() + columns - 1) / columns;
+        double y = 0;
+        for (int i = 0; i < children.size(); i += columns) {
+            double height = rowCount == 1 && columns > 1
+                    ? getHeight()
+                    : rowHeight(children, i, columns, card);
+            for (int col = 0; col < columns && i + col < children.size(); col++) {
+                double x = col * (card + GAP);
+                children.get(i + col).resizeRelocate(x, y, card, height);
+            }
+            y += height + GAP;
+        }
+    }
+
+    private static double rowHeight(List<Node> children, int start, int columns, double cardWidth) {
+        double max = 0;
+        int end = Math.min(start + columns, children.size());
+        for (int i = start; i < end; i++) {
+            max = Math.max(max, children.get(i).prefHeight(cardWidth));
+        }
+        return max;
     }
 
     private static double cardWidth(double width) {

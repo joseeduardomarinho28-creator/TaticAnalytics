@@ -49,6 +49,8 @@ public final class MatchConstants {
     public static final double SPRINT_SPEED_THRESHOLD_MPS = 7.0;
     public static final double SPRINT_MIN_DURATION_SECONDS = 1.0;
     public static final double SPRINT_MAX_GAP_SECONDS = 0.5;
+    public static final double SPRINT_MIN_SPEED_THRESHOLD_MPS = 0.1;
+    public static final double SPRINT_MIN_DURATION_LIMIT_SECONDS = 0.05;
 
     // Default resolution/granularity for spatial heatmaps (10 rows, 15 columns of grid cells)
     public static final int DEFAULT_GRID_ROWS = 10;

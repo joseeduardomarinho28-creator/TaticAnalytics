@@ -80,8 +80,8 @@ public class AnalyticsController {
             @RequestParam(name = "sprintMaxGap", required = false) Double sprintMaxGap,
             @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
-        validatePositiveFinite("sprintSpeedThreshold", sprintSpeedThreshold);
-        validatePositiveFinite("sprintMinDuration", sprintMinDuration);
+        validateMinFinite("sprintSpeedThreshold", sprintSpeedThreshold, MatchConstants.SPRINT_MIN_SPEED_THRESHOLD_MPS);
+        validateMinFinite("sprintMinDuration", sprintMinDuration, MatchConstants.SPRINT_MIN_DURATION_LIMIT_SECONDS);
         validateNonNegativeFinite("sprintMaxGap", sprintMaxGap);
 
         List<FrameData> frames = framesFor(matchId);
@@ -221,10 +221,10 @@ public class AnalyticsController {
         }
     }
 
-    private static void validatePositiveFinite(String parameter, Double value) {
-        if (value != null && (!Double.isFinite(value) || value <= 0)) {
+    private static void validateMinFinite(String parameter, Double value, double minInclusive) {
+        if (value != null && (!Double.isFinite(value) || value < minInclusive)) {
             throw new IllegalArgumentException(
-                    "Parameter '" + parameter + "' must be a finite number greater than 0");
+                    "Parameter '" + parameter + "' must be a finite number greater than or equal to " + minInclusive);
         }
     }
 

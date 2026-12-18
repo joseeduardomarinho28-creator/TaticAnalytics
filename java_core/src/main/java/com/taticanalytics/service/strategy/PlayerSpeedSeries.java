@@ -105,22 +105,66 @@ public final class PlayerSpeedSeries {
             return false;
         }
 
+        double[] prefixX = new double[size + 1];
+        double[] prefixY = new double[size + 1];
+        int[] monoLeft = new int[size];
+        int[] monoRight = new int[size];
+
+        for (int i = 0; i < size; i++) {
+            Observation obs = stretch.get(i);
+            prefixX[i + 1] = prefixX[i] + obs.x();
+            prefixY[i + 1] = prefixY[i] + obs.y();
+            if (i > 0
+                    && Double.isFinite(obs.timestamp())
+                    && Double.isFinite(stretch.get(i - 1).timestamp())
+                    && stretch.get(i - 1).timestamp() < obs.timestamp()) {
+                monoLeft[i] = monoLeft[i - 1];
+            } else {
+                monoLeft[i] = i;
+            }
+        }
+        monoRight[size - 1] = size - 1;
+        for (int i = size - 2; i >= 0; i--) {
+            double curr = stretch.get(i).timestamp();
+            double next = stretch.get(i + 1).timestamp();
+            if (Double.isFinite(curr) && Double.isFinite(next) && curr < next) {
+                monoRight[i] = monoRight[i + 1];
+            } else {
+                monoRight[i] = i;
+            }
+        }
+
+        double limit = SMOOTHING_HALF_WINDOW_SECONDS + TIMESTAMP_TOLERANCE_SECONDS;
         double[] smoothedX = new double[size];
         double[] smoothedY = new double[size];
+        int left = 0;
+        int right = 0;
         for (int center = 0; center < size; center++) {
-            int half = 0;
-            while (fitsSmoothingWindow(stretch, center, half + 1)) {
-                half++;
+            double time = stretch.get(center).timestamp();
+            if (!Double.isFinite(time)) {
+                smoothedX[center] = stretch.get(center).x();
+                smoothedY[center] = stretch.get(center).y();
+                continue;
             }
-            double sumX = 0.0;
-            double sumY = 0.0;
-            for (int i = center - half; i <= center + half; i++) {
-                sumX += stretch.get(i).x();
-                sumY += stretch.get(i).y();
+            if (left < monoLeft[center]) {
+                left = monoLeft[center];
             }
+            while (left < center && time - stretch.get(left).timestamp() > limit) {
+                left++;
+            }
+            if (right < center) {
+                right = center;
+            }
+            int rightBound = monoRight[center];
+            while (right + 1 <= rightBound && stretch.get(right + 1).timestamp() - time <= limit) {
+                right++;
+            }
+            int half = Math.min(center - left, right - center);
+            int lo = center - half;
+            int hi = center + half;
             int count = 2 * half + 1;
-            smoothedX[center] = sumX / count;
-            smoothedY[center] = sumY / count;
+            smoothedX[center] = (prefixX[hi + 1] - prefixX[lo]) / count;
+            smoothedY[center] = (prefixY[hi + 1] - prefixY[lo]) / count;
         }
 
         boolean emittedAny = false;
@@ -150,19 +194,5 @@ public final class PlayerSpeedSeries {
             pendingStoppage = false;
         }
         return emittedAny;
-    }
-
-    private static boolean fitsSmoothingWindow(List<Observation> stretch, int center, int half) {
-        if (center - half < 0 || center + half >= stretch.size()) {
-            return false;
-        }
-        double time = stretch.get(center).timestamp();
-        double first = stretch.get(center - half).timestamp();
-        double last = stretch.get(center + half).timestamp();
-        double limit = SMOOTHING_HALF_WINDOW_SECONDS + TIMESTAMP_TOLERANCE_SECONDS;
-        return first < stretch.get(center - half + 1).timestamp()
-                && last > stretch.get(center + half - 1).timestamp()
-                && time - first <= limit
-                && last - time <= limit;
     }
 }
