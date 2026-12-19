@@ -46,7 +46,7 @@ Each completed run folder contains:
 | `home_team` | String or `null` | Yes | Optional home team name. |
 | `away_team` | String or `null` | Yes | Optional away team name. |
 | `competition` | String or `null` | Yes | Optional competition name. |
-| `home_team_color`, `away_team_color` | String or `null` | No | Optional home and away colors. Use `#rgb`, `#rrggbb` or `rgb()` with three integers from 0 to 255 separated by commas or spaces. The desktop reader normalizes to lowercase `#rrggbb`. Missing, null, empty, and strings of up to 64 ASCII spaces or tabs mean absent. Display requires a known `home_team_id`. |
+| `home_team_color`, `away_team_color` | String or `null` | No | Optional home and away colors. Use `#rgb`, `#rrggbb` or `rgb()` with three integers from 0 to 255 separated by commas or spaces. The desktop reader normalizes to lowercase `#rrggbb`. Publishers may omit either field or use `null`, an empty string, or up to 64 ASCII spaces or tabs to mean absent, while any other non-string value or malformed color string makes the desktop reader mark the run invalid with reason `invalidTeamColor`. Display requires a known `home_team_id`. |
 | `home_team_id` | Integer (`1` or `2`) or `null` | Yes | Optional tracking `team_id` corresponding to the home team. |
 
 ## Source video candidate matching (`head_tail_64k_v1`) and relinking
