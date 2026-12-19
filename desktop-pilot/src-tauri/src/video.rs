@@ -133,8 +133,26 @@ pub(crate) fn validate_opened_file(
     path: &Path,
     reject_reparse: bool,
 ) -> std::io::Result<()> {
+    validate_opened_path(file, path, reject_reparse, false)
+}
+
+pub(crate) fn validate_opened_directory(file: &File, path: &Path) -> std::io::Result<()> {
+    validate_opened_path(file, path, true, true)
+}
+
+fn validate_opened_path(
+    file: &File,
+    path: &Path,
+    reject_reparse: bool,
+    directory: bool,
+) -> std::io::Result<()> {
     // Recheck the opened handle so a replaced junction cannot redirect a range read.
     let metadata = file.metadata()?;
+    let correct_type = if directory {
+        metadata.is_dir()
+    } else {
+        metadata.is_file()
+    };
     if reject_reparse && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -153,7 +171,7 @@ pub(crate) fn validate_opened_file(
     if count == 0
         || count >= resolved.len()
         || PathBuf::from(std::ffi::OsString::from_wide(&resolved[..count])) != path
-        || !metadata.is_file()
+        || !correct_type
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,

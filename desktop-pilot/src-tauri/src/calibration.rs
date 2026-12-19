@@ -474,25 +474,44 @@ fn save_revision(entry: &Path, hash: &str, calibration: &Calibration) -> Result<
 }
 
 pub fn remove_revision(app: &AppHandle, id: &str, hash: &str) {
-    if valid_hash(hash) {
-        if let Ok(entry) = entry_dir(app, id) {
-            if let Ok(directory) = run_path(&entry, &format!("calibration-{hash}")) {
-                let _ = remove_revision_file(&directory.join(NAME));
-            }
+    if let Ok(entry) = entry_dir(app, id) {
+        remove_revision_copy(&entry, hash);
+    }
+}
+
+fn remove_revision_copy(entry: &Path, hash: &str) {
+    if !valid_hash(hash) {
+        return;
+    }
+    if let Ok(directory) = run_path(entry, &format!("calibration-{hash}")) {
+        match remove_revision_file(&directory.join(NAME)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return,
         }
+        // Windows refuses a directory disposition while any entries remain.
+        let _ = remove_revision_path(&directory, true);
     }
 }
 
 fn remove_revision_file(path: &Path) -> io::Result<()> {
+    remove_revision_path(path, false)
+}
+
+fn remove_revision_path(path: &Path, directory: bool) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{
         FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_INFO,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
     };
     let file = File::options()
         .access_mode(DELETE | FILE_READ_ATTRIBUTES)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
-    video::validate_opened_file(&file, path, true)?;
+    if directory {
+        video::validate_opened_directory(&file, path)?;
+    } else {
+        video::validate_opened_file(&file, path, true)?;
+    }
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // Delete the checked file by handle, so a subsequent rename cannot redirect removal.
     let removed = unsafe {
@@ -653,6 +672,94 @@ mod tests {
     fn check(value: Value) -> Result<(), &'static str> {
         let data = serde_json::from_value(value).map_err(|_| "invalidCalibration")?;
         validate(&data, &tracking(), None)
+    }
+
+    #[test]
+    fn verification_cache_hits_invalidates_and_evicts() {
+        let temp = tempfile::tempdir().unwrap();
+        let video = temp.path().join("video.mp4");
+        let other_video = temp.path().join("other.mp4");
+        let tracking = temp.path().join("tracking.json");
+        for path in [&video, &other_video, &tracking] {
+            fs::write(path, b"initial").unwrap();
+        }
+        let videos = Mutex::new(None);
+        let revisions = Mutex::new(None);
+        let mut checks = 0;
+        let mut lookup = |path: &Path, binding: &str, cache: &VerificationCache<usize>| {
+            let mut file = File::open(path).unwrap();
+            cached_verification(&mut file, binding, cache, "changed", |_| {
+                checks += 1;
+                Ok(checks)
+            })
+            .unwrap()
+        };
+        assert_eq!(lookup(&video, "", &videos), 1);
+        assert_eq!(lookup(&video, "", &videos), 1);
+        assert_eq!(lookup(&tracking, "revision", &revisions), 2);
+        assert_eq!(lookup(&tracking, "revision", &revisions), 2);
+        fs::write(&video, b"updated video").unwrap();
+        assert_eq!(lookup(&video, "", &videos), 3);
+        fs::write(&tracking, b"updated tracking").unwrap();
+        assert_eq!(lookup(&tracking, "revision", &revisions), 4);
+        assert_eq!(lookup(&tracking, "other revision", &revisions), 5);
+        assert_eq!(lookup(&other_video, "", &videos), 6);
+        assert_eq!(lookup(&video, "", &videos), 7);
+    }
+
+    #[test]
+    fn removes_only_the_sidecar_and_its_empty_revision_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let entry = safe_path(temp.path()).unwrap();
+        let hash = "a".repeat(64);
+        let directory = entry.join(format!("calibration-{hash}"));
+        fs::create_dir(&directory).unwrap();
+        let sidecar = directory.join(NAME);
+        let other = directory.join("keep.json");
+        fs::write(&sidecar, EXAMPLE).unwrap();
+        fs::write(&other, b"keep").unwrap();
+        remove_revision_copy(&entry, "../unrelated");
+        assert!(sidecar.is_file());
+        remove_revision_copy(&entry, &hash);
+        assert!(!sidecar.exists());
+        assert_eq!(fs::read(&other).unwrap(), b"keep");
+        fs::remove_file(&other).unwrap();
+        remove_revision_copy(&entry, &hash);
+        assert!(!directory.exists());
+
+        let target = entry.join("target");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join(NAME), EXAMPLE).unwrap();
+        create_junction(
+            &temp.path().join(format!("calibration-{hash}")),
+            &temp.path().join("target"),
+        );
+        remove_revision_copy(&entry, &hash);
+        assert!(directory.is_dir());
+        assert!(target.join(NAME).is_file());
+        assert!(remove_revision_path(&directory, true).is_err());
+
+        let other_hash = "b".repeat(64);
+        let other_directory = entry.join(format!("calibration-{other_hash}"));
+        fs::create_dir(&other_directory).unwrap();
+        let junction_sidecar = temp
+            .path()
+            .join(format!("calibration-{other_hash}"))
+            .join(NAME);
+        create_junction(&junction_sidecar, &temp.path().join("target"));
+        remove_revision_copy(&entry, &other_hash);
+        assert!(junction_sidecar.is_dir());
+        assert!(target.join(NAME).is_file());
+    }
+
+    fn create_junction(junction: &Path, target: &Path) {
+        let result = Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(junction)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
     }
 
     #[test]
@@ -866,13 +973,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         fs::write(target.join(NAME), EXAMPLE).unwrap();
         let junction = temp.path().join("junction");
-        let result = Command::new("cmd")
-            .args(["/d", "/c", "mklink", "/J"])
-            .arg(&junction)
-            .arg(&target)
-            .output()
-            .unwrap();
-        assert!(result.status.success());
+        create_junction(&junction, &target);
         assert_eq!(
             read(&root.join("junction"), &json!(NAME)).err(),
             Some("invalidCalibrationFile")
