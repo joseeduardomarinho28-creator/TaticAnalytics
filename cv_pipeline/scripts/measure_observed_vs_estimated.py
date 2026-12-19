@@ -24,7 +24,7 @@ import json
 import math
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,7 +36,6 @@ if str(SRC_DIR) not in sys.path:
 from config import ExportConfig  # noqa: E402
 from export_rules import apply_export_rules  # noqa: E402
 from field_model import FIELD_LENGTH, FIELD_WIDTH  # noqa: E402
-from models import FrameResult  # noqa: E402
 from pitch_coverage import PitchGrid, load_batch_frames  # noqa: E402
 
 CLAMP_EPS = 1e-9
@@ -128,9 +127,16 @@ def _smooth_run(run: Sequence[SamplePoint]) -> list[tuple[float, float]]:
     right = 0
     for i in range(n):
         t = run[i].timestamp
-        while left < i and t - run[left].timestamp > DISTANCE_SMOOTH_HALF_WINDOW_S + TIMESTAMP_TOLERANCE_S:
+        while (
+            left < i
+            and t - run[left].timestamp > DISTANCE_SMOOTH_HALF_WINDOW_S + TIMESTAMP_TOLERANCE_S
+        ):
             left += 1
-        while right + 1 < n and run[right + 1].timestamp - t <= DISTANCE_SMOOTH_HALF_WINDOW_S + TIMESTAMP_TOLERANCE_S:
+        while (
+            right + 1 < n
+            and run[right + 1].timestamp - t
+            <= DISTANCE_SMOOTH_HALF_WINDOW_S + TIMESTAMP_TOLERANCE_S
+        ):
             right += 1
         count = right - left + 1
         sx = sum(run[k].x for k in range(left, right + 1)) / count
@@ -167,12 +173,16 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
         if len(run) < 2:
             continue
         smoothed = _smooth_run(run)
-        speeds: list[tuple[float, float, bool, bool]] = []  # (timestamp, speed_ms, clamped, propagated)
+        speeds: list[
+            tuple[float, float, bool, bool]
+        ] = []  # (timestamp, speed_ms, clamped, propagated)
         for i in range(1, len(run)):
             dt = run[i].timestamp - run[i - 1].timestamp
             if dt <= 0:
                 continue
-            step = math.hypot(smoothed[i][0] - smoothed[i - 1][0], smoothed[i][1] - smoothed[i - 1][1])
+            step = math.hypot(
+                smoothed[i][0] - smoothed[i - 1][0], smoothed[i][1] - smoothed[i - 1][1]
+            )
             step_clamped = run[i].clamped or run[i - 1].clamped
             step_prop = run[i].propagated or run[i - 1].propagated
             total_distance += step
@@ -192,7 +202,11 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
         # Max sustained speed over shortest window reaching 0.5 s (1 ms tolerance)
         j = 0
         for i in range(len(run)):
-            while j < len(run) and (run[j].timestamp - run[i].timestamp) + TIMESTAMP_TOLERANCE_S < MAX_SPEED_WINDOW_S:
+            while (
+                j < len(run)
+                and (run[j].timestamp - run[i].timestamp) + TIMESTAMP_TOLERANCE_S
+                < MAX_SPEED_WINDOW_S
+            ):
                 j += 1
             if j >= len(run):
                 break
@@ -430,19 +444,29 @@ def analyze_clip(
             "player_observed_in_frame": player_obs,
             "player_estimated_interpolated_or_predicted": 0,
             "player_boundary_clamped_proxy": player_clamped,
-            "player_boundary_clamped_pct": round(100.0 * player_clamped / player_obs, 2) if player_obs else 0.0,
+            "player_boundary_clamped_pct": round(100.0 * player_clamped / player_obs, 2)
+            if player_obs
+            else 0.0,
             "player_low_conf_proxy": player_low_conf,
-            "player_low_conf_pct": round(100.0 * player_low_conf / player_obs, 2) if player_obs else 0.0,
+            "player_low_conf_pct": round(100.0 * player_low_conf / player_obs, 2)
+            if player_obs
+            else 0.0,
             "player_post_gap_proxy": player_post_gap,
-            "player_post_gap_pct": round(100.0 * player_post_gap / player_obs, 2) if player_obs else 0.0,
+            "player_post_gap_pct": round(100.0 * player_post_gap / player_obs, 2)
+            if player_obs
+            else 0.0,
             "player_propagated_homography": player_propagated if calib_prov else None,
             "player_propagated_homography_pct": (
-                round(100.0 * player_propagated / player_obs, 2) if calib_prov and player_obs else None
+                round(100.0 * player_propagated / player_obs, 2)
+                if calib_prov and player_obs
+                else None
             ),
             "ball_observed_in_frame": ball_obs,
             "ball_estimated_interpolated_or_predicted": 0,
             "ball_boundary_clamped_proxy": ball_clamped,
-            "ball_boundary_clamped_pct": round(100.0 * ball_clamped / ball_obs, 2) if ball_obs else 0.0,
+            "ball_boundary_clamped_pct": round(100.0 * ball_clamped / ball_obs, 2)
+            if ball_obs
+            else 0.0,
             "ball_propagated_homography": ball_propagated if calib_prov else None,
         },
         "by_region": {name: dict(counts) for name, counts in per_region.items()},
@@ -453,13 +477,21 @@ def analyze_clip(
         "metrics_impact": {
             "total_distance_m": round(total_dist, 2),
             "clamped_distance_m": round(clamped_dist, 2),
-            "clamped_distance_pct": round(100.0 * clamped_dist / total_dist, 2) if total_dist else 0.0,
+            "clamped_distance_pct": round(100.0 * clamped_dist / total_dist, 2)
+            if total_dist
+            else 0.0,
             "propagated_distance_m": round(prop_dist, 2) if calib_prov else None,
-            "propagated_distance_pct": round(100.0 * prop_dist / total_dist, 2) if calib_prov and total_dist else None,
+            "propagated_distance_pct": round(100.0 * prop_dist / total_dist, 2)
+            if calib_prov and total_dist
+            else None,
             "heatmap_seconds": round(total_heat, 2),
             "clamped_heatmap_seconds": round(clamped_heat, 2),
-            "clamped_heatmap_pct": round(100.0 * clamped_heat / total_heat, 2) if total_heat else 0.0,
-            "propagated_heatmap_pct": round(100.0 * prop_heat / total_heat, 2) if calib_prov and total_heat else None,
+            "clamped_heatmap_pct": round(100.0 * clamped_heat / total_heat, 2)
+            if total_heat
+            else 0.0,
+            "propagated_heatmap_pct": round(100.0 * prop_heat / total_heat, 2)
+            if calib_prov and total_heat
+            else None,
             "players_with_max_speed": players_with_max_speed,
             "max_speed_touches_clamped_players": max_speed_clamped_players,
             "max_speed_touches_propagated_players": max_speed_prop_players if calib_prov else None,
@@ -478,9 +510,13 @@ def analyze_clip(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Measure observed vs estimated position provenance on saved CV batches (TA-195)."
+        description=(
+            "Measure observed vs estimated position provenance on saved CV batches (TA-195)."
+        )
     )
-    parser.add_argument("--batches", type=Path, required=True, help="Path to work/batches directory")
+    parser.add_argument(
+        "--batches", type=Path, required=True, help="Path to work/batches directory"
+    )
     parser.add_argument("--fps", type=float, required=True, help="Clip frame rate in fps")
     parser.add_argument(
         "--camera-calibration",

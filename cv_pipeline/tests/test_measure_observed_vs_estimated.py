@@ -10,7 +10,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from measure_observed_vs_estimated import (  # noqa: E402
+from measure_observed_vs_estimated import (
     SamplePoint,
     analyze_clip,
     compute_player_metrics,
