@@ -103,10 +103,9 @@ public class AnalyticsController {
                 accelerationMinDuration,
                 MatchConstants.ACCELERATION_MIN_DURATION_LIMIT_SECONDS,
                 MatchConstants.ACCELERATION_MAX_DURATION_LIMIT_SECONDS);
-        validateBoundedFinite(
+        validatePositiveBoundedFinite(
                 "accelerationMaxGap",
                 accelerationMaxGap,
-                0.0,
                 MatchConstants.ACCELERATION_MAX_GAP_LIMIT_SECONDS);
         validateBoundedFinite(
                 "highIntensitySpeedThreshold",
@@ -307,6 +306,14 @@ public class AnalyticsController {
             throw new IllegalArgumentException(
                     "Parameter '" + parameter + "' must be a finite number between "
                             + minInclusive + " and " + maxInclusive + " inclusive");
+        }
+    }
+
+    private static void validatePositiveBoundedFinite(String parameter, Double value, double maxInclusive) {
+        if (value != null && (!Double.isFinite(value) || value <= 0.0 || value > maxInclusive)) {
+            throw new IllegalArgumentException(
+                    "Parameter '" + parameter + "' must be a finite number strictly greater than 0 and at most "
+                            + maxInclusive);
         }
     }
 }

@@ -129,6 +129,7 @@ public final class PlayerAccelerationSeries {
         }
 
         double limit = derivativeHalfWindowSeconds + TIMESTAMP_TOLERANCE_SECONDS;
+        double maxSpan = 2.0 * derivativeHalfWindowSeconds + TIMESTAMP_TOLERANCE_SECONDS;
         boolean emittedAny = false;
         boolean pendingStoppage = afterStoppage;
         int discarded = 0;
@@ -159,10 +160,10 @@ public final class PlayerAccelerationSeries {
             int lo = left;
             int hi = right;
             if (lo == hi) {
-                if (i > 0 && monoLeft[i] < i) {
+                if (i > 0 && monoLeft[i] < i && midTimes[i] - midTimes[i - 1] <= maxSpan) {
                     lo = i - 1;
                     hi = i;
-                } else if (i + 1 < size && monoRight[i] > i) {
+                } else if (i + 1 < size && monoRight[i] > i && midTimes[i + 1] - midTimes[i] <= maxSpan) {
                     lo = i;
                     hi = i + 1;
                 } else {
@@ -171,7 +172,7 @@ public final class PlayerAccelerationSeries {
             }
 
             double dt = midTimes[hi] - midTimes[lo];
-            if (!Double.isFinite(dt) || dt <= 0.0) {
+            if (!Double.isFinite(dt) || dt <= 0.0 || dt > maxSpan) {
                 discarded++;
                 continue;
             }

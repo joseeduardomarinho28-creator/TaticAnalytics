@@ -137,15 +137,19 @@ public class PlayerStatsController {
         speedValue.setText(speedKmh == null ? text("value.unavailable")
                 : String.format(UiText.locale(), "%.1f km/h", speedKmh));
         sprintsValue.setText(Integer.toString(stats.sprintCount()));
-        highIntensityValue.setText(RankingText.meters(stats.highIntensityDistance()));
+        Double highIntensity = stats.highIntensityDistance();
+        highIntensityValue.setText(highIntensity == null ? text("value.unavailable")
+                : RankingText.meters(highIntensity));
         Double maxAccel = stats.maxAcceleration();
         accelerationValue.setText(maxAccel == null ? text("value.unavailable")
                 : String.format(UiText.locale(), "%.1f m/s²", maxAccel));
-        accelerationNote.setText(text("stats.acceleration.efforts", stats.accelerationCount()));
+        accelerationNote.setText(maxAccel == null ? text("stats.acceleration.window")
+                : text("stats.acceleration.efforts", stats.accelerationCount()));
         Double maxDecel = stats.maxDeceleration();
         decelerationValue.setText(maxDecel == null ? text("value.unavailable")
                 : String.format(UiText.locale(), "%.1f m/s²", maxDecel));
-        decelerationNote.setText(text("stats.deceleration.efforts", stats.decelerationCount()));
+        decelerationNote.setText(maxDecel == null ? text("stats.deceleration.window")
+                : text("stats.deceleration.efforts", stats.decelerationCount()));
         statsNote.setText(speedKmh == null ? text("stats.speedUnavailable") : "");
         statsState.showContent();
     }

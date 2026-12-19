@@ -237,29 +237,147 @@ class AccelerationStrategyTest {
         List<FrameData> sampleFrames = new JsonFrameParser().loadSampleData();
         AnalyticsService service = new AnalyticsService();
 
-        // Direct baseline from DistanceSpeedStrategy & SprintStrategy (unchanged from main / TA-159).
-        PlayerStats directBase = new DistanceSpeedStrategy().calculate(sampleFrames, MetricParams.forPlayer(1));
-        int directSprints = new SprintStrategy().calculate(sampleFrames, MetricParams.forSprints(1));
-
         PlayerStats stats = service.calculatePlayerStats(sampleFrames, 1);
 
-        // Literal baseline values from main on tracking_sample.json (player 1).
-        assertEquals(2.901204131732961, stats.getTotalDistance(), 1e-12);
-        assertEquals(2.92, stats.getMaxSpeed(), 1e-2);
-        assertEquals(0, stats.getSprintCount());
+        // Independent literal baseline values computed from main's DistanceSpeedStrategy & SprintStrategy
+        // on tracking_sample.json (player 1).
+        double expectedDistance = 2.901204131732961;
+        double expectedMaxSpeed = 2.922054072052743;
+        double expectedMaxSpeedKmh = expectedMaxSpeed * 3.6;
 
         assertEquals(
-                Double.doubleToLongBits(directBase.getTotalDistance()),
+                Double.doubleToLongBits(expectedDistance),
                 Double.doubleToLongBits(stats.getTotalDistance()),
-                "totalDistance must be bit-identical to DistanceSpeedStrategy baseline");
+                "totalDistance must be bit-identical to main baseline literal");
         assertEquals(
-                Double.doubleToLongBits(directBase.getMaxSpeed()),
+                Double.doubleToLongBits(expectedMaxSpeed),
                 Double.doubleToLongBits(stats.getMaxSpeed()),
-                "maxSpeed must be bit-identical to DistanceSpeedStrategy baseline");
-        assertEquals(directSprints, stats.getSprintCount(),
-                "sprintCount must be identical to SprintStrategy baseline");
+                "maxSpeed must be bit-identical to main baseline literal");
+        assertEquals(
+                Double.doubleToLongBits(expectedMaxSpeedKmh),
+                Double.doubleToLongBits(stats.getMaxSpeedKmh()),
+                "maxSpeedKmh must be bit-identical to main baseline literal");
+        assertEquals(0, stats.getSprintCount(),
+                "sprintCount must be identical to main baseline literal");
         assertNotNull(stats.getMaxAcceleration());
         assertNotNull(stats.getMaxDeceleration());
         assertTrue(stats.getHighIntensityDistance() >= 0.0);
+    }
+
+    @Test
+    void analyticsServiceValidatesSprintParametersOnSharedSeriesPath() {
+        AnalyticsService service = new AnalyticsService();
+        List<FrameData> frames = constantAccelerationFrames(1, 0.0, 10.0, 0.0, 4.0, 20, DT);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                service.calculatePlayerStats(frames, PLAYER_ID, 0.0, 1.0, 0.5));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.calculatePlayerStats(frames, PLAYER_ID, 7.0, -0.5, 0.5));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.calculatePlayerStats(frames, PLAYER_ID, 7.0, 1.0, -0.1));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.calculatePlayerStats(frames, PLAYER_ID, Double.NaN, 1.0, 0.5));
+    }
+
+    @Test
+    void sparseStretchExceedingMaxDerivativeSpanIsSkipped() {
+        // Adjacent samples are 0.5 s apart (> 0.2 s max derivative span) -> must not differentiate.
+        List<PlayerSpeedSeries.Sample> sparse = List.of(
+                new PlayerSpeedSeries.Sample(2, 0.0, 0.5, 0.5, 1.0, false, false),
+                new PlayerSpeedSeries.Sample(3, 0.5, 1.0, 0.5, 5.0, true, false),
+                new PlayerSpeedSeries.Sample(4, 1.0, 1.5, 0.5, 9.0, true, false));
+
+        PlayerAccelerationSeries.Result result = PlayerAccelerationSeries.compute(sparse);
+        assertTrue(result.samples().isEmpty(), "Samples separated by > 0.2 s must not be differentiated");
+    }
+
+    @Test
+    void nonLinearSpeedCurveWithIrregularTimestampsTracksLocalDerivative() {
+        // v(t) = 2.0 + 1.5 * t^2 -> a(t) = 3.0 * t. At t = 1.0 s, a(1.0) = 3.0 m/s^2.
+        double[] dts = {0.03, 0.05, 0.02, 0.06, 0.04, 0.03, 0.05, 0.02, 0.06, 0.04,
+                0.03, 0.05, 0.02, 0.06, 0.04, 0.03, 0.05, 0.02, 0.06, 0.04,
+                0.03, 0.05, 0.02, 0.06, 0.04, 0.03, 0.05, 0.02, 0.06, 0.04};
+        List<PlayerSpeedSeries.Sample> series = new ArrayList<>();
+        double t = 0.0;
+        for (int i = 0; i < dts.length; i++) {
+            double dt = dts[i];
+            double mid = t + 0.5 * dt;
+            double speed = 2.0 + 1.5 * mid * mid;
+            series.add(new PlayerSpeedSeries.Sample(i + 1, t, t + dt, dt, speed, i > 0, false));
+            t += dt;
+        }
+
+        AccelerationMetrics metrics = AccelerationStrategy.calculateFromSpeedSeries(series, 3.0, 3.0, 0.2, 0.3);
+        assertNotNull(metrics.maxAcceleration());
+        assertEquals(3.0 * 1.2, metrics.maxAcceleration(), 0.25);
+        assertEquals(0, metrics.discardedSamples());
+    }
+
+    @Test
+    void plausibleNoiseIsRetainedWithoutDiscarding() {
+        // Small +/-0.1 m/s jitter on a 4.0 m/s run produces small plausible accelerations (<= 12 m/s^2).
+        List<PlayerSpeedSeries.Sample> series = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            double s = i * 0.05;
+            double jitter = (i % 2 == 0) ? 0.1 : -0.1;
+            series.add(new PlayerSpeedSeries.Sample(i + 1, s, s + 0.05, 0.05, 4.0 + jitter, i > 0, false));
+        }
+
+        AccelerationMetrics metrics = AccelerationStrategy.calculateFromSpeedSeries(series, 3.0, 3.0, 0.5, 0.3);
+        assertEquals(0, metrics.discardedSamples());
+        assertNotNull(metrics.maxAcceleration());
+        assertTrue(metrics.maxAcceleration() <= MatchConstants.MAX_PLAUSIBLE_ACCELERATION_MPS2);
+        assertEquals(0, metrics.accelerationCount());
+    }
+
+    @Test
+    void duplicatedTimestampsAreSkippedWithoutNonFiniteResults() {
+        List<PlayerSpeedSeries.Sample> series = List.of(
+                new PlayerSpeedSeries.Sample(2, 0.00, 0.05, 0.05, 2.0, false, false),
+                new PlayerSpeedSeries.Sample(3, 0.00, 0.05, 0.05, 3.0, true, false), // duplicate midpoint timestamp
+                new PlayerSpeedSeries.Sample(4, 0.05, 0.10, 0.05, 3.2, true, false));
+
+        PlayerAccelerationSeries.Result result = PlayerAccelerationSeries.compute(series);
+        for (PlayerAccelerationSeries.Sample sample : result.samples()) {
+            assertTrue(Double.isFinite(sample.accelerationMps2()));
+        }
+    }
+
+    @Test
+    void highIntensityDistanceIgnoresGapsAndStoppages() {
+        // Two 1.0 s stretches at 6.0 m/s separated by a 5.0 s gap and an OUT_OF_PLAY stoppage -> 12.0 m total.
+        List<FrameData> frames = new ArrayList<>();
+        double x = 10.0;
+        for (int i = 0; i <= 10; i++) {
+            frames.add(frame(i + 1, i * 0.1, x + 6.0 * (i * 0.1), 30.0, GameStatus.IN_PLAY));
+        }
+        frames.add(frame(12, 1.1, x + 6.6, 30.0, GameStatus.OUT_OF_PLAY));
+        for (int i = 0; i <= 10; i++) {
+            frames.add(frame(100 + i, 6.0 + i * 0.1, 30.0 + 6.0 * (i * 0.1), 30.0, GameStatus.IN_PLAY));
+        }
+
+        double distance = highIntensityStrategy.calculate(frames, MetricParams.forHighIntensityDistance(PLAYER_ID));
+        assertEquals(12.0, distance, 0.1);
+    }
+
+    @Test
+    void effortContinuesAfterDiscardedSampleWithinMaxGap() {
+        // 0.35 s at 4.0 m/s^2, then one impossible spike (discarded), then 0.35 s at 4.0 m/s^2 -> 1 bridged effort.
+        List<PlayerSpeedSeries.Sample> series = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            double s = i * 0.05;
+            series.add(new PlayerSpeedSeries.Sample(i + 1, s, s + 0.05, 0.05, 1.0 + 4.0 * (s + 0.025), i > 0, false));
+        }
+        // Single spike at i = 7
+        series.add(new PlayerSpeedSeries.Sample(8, 0.35, 0.40, 0.05, 50.0, true, false));
+        // Continue accelerating from t = 0.40 (gap across discarded samples <= 0.3 s)
+        for (int i = 0; i < 7; i++) {
+            double s = 0.40 + i * 0.05;
+            series.add(new PlayerSpeedSeries.Sample(20 + i, s, s + 0.05, 0.05, 2.5 + 4.0 * (i * 0.05 + 0.025), i > 0, false));
+        }
+
+        AccelerationMetrics metrics = AccelerationStrategy.calculateFromSpeedSeries(series, 3.0, 3.0, 0.5, 0.3);
+        assertTrue(metrics.discardedSamples() > 0);
+        assertEquals(1, metrics.accelerationCount());
     }
 }

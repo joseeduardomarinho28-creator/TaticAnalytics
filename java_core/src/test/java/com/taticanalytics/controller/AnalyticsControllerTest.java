@@ -961,6 +961,7 @@ public class AnalyticsControllerTest {
             "accelerationMinDuration, 60.1",
             "accelerationMinDuration, NaN",
             "accelerationMinDuration, Infinity",
+            "accelerationMaxGap, 0",
             "accelerationMaxGap, -0.1",
             "accelerationMaxGap, 10.1",
             "accelerationMaxGap, NaN",
@@ -979,5 +980,35 @@ public class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.status").value(400));
 
         verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    public void shouldPreservePlayerStatsJsonKeyOrder() throws Exception {
+        List<FrameData> frames = List.of();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePlayerStats(frames, 10))
+                .thenReturn(new PlayerStats(420.0, 8.2, 4, 4.1, 4.9, 3, 2, 115.5, 1));
+
+        String json = mockMvc.perform(get("/api/v1/analytics/player/10/stats"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        var fieldNames = new java.util.ArrayList<String>();
+        new com.fasterxml.jackson.databind.ObjectMapper().readTree(json).fieldNames().forEachRemaining(fieldNames::add);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of(
+                        "totalDistance",
+                        "maxSpeed",
+                        "sprintCount",
+                        "maxSpeedKmh",
+                        "maxAcceleration",
+                        "maxDeceleration",
+                        "accelerationCount",
+                        "decelerationCount",
+                        "highIntensityDistance",
+                        "discardedAccelerationSamples"),
+                fieldNames);
     }
 }

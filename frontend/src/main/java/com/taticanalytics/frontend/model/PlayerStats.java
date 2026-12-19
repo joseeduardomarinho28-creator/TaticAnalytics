@@ -14,7 +14,7 @@ public record PlayerStats(
         Double maxDeceleration,
         int accelerationCount,
         int decelerationCount,
-        double highIntensityDistance,
+        Double highIntensityDistance,
         int discardedAccelerationSamples) {
 
     public PlayerStats(double totalDistance, Double maxSpeed, Double maxSpeedKmh) {
@@ -22,7 +22,7 @@ public record PlayerStats(
     }
 
     public PlayerStats(double totalDistance, Double maxSpeed, Double maxSpeedKmh, int sprintCount) {
-        this(totalDistance, maxSpeed, maxSpeedKmh, sprintCount, null, null, 0, 0, 0.0, 0);
+        this(totalDistance, maxSpeed, maxSpeedKmh, sprintCount, null, null, 0, 0, null, 0);
     }
 
     public PlayerStats {
@@ -50,7 +50,7 @@ public record PlayerStats(
         if (decelerationCount < 0) {
             throw new IllegalArgumentException("O campo 'decelerationCount' não pode ser negativo.");
         }
-        if (!Double.isFinite(highIntensityDistance) || highIntensityDistance < 0.0) {
+        if (highIntensityDistance != null && (!Double.isFinite(highIntensityDistance) || highIntensityDistance < 0.0)) {
             throw new IllegalArgumentException("O campo 'highIntensityDistance' deve ser um número finito não negativo.");
         }
         if (discardedAccelerationSamples < 0) {
@@ -88,7 +88,7 @@ public record PlayerStats(
                 maxDeceleration,
                 accelerationCount == null ? 0 : accelerationCount,
                 decelerationCount == null ? 0 : decelerationCount,
-                highIntensityDistance == null ? 0.0 : highIntensityDistance,
+                highIntensityDistance,
                 discardedAccelerationSamples == null ? 0 : discardedAccelerationSamples);
     }
 }

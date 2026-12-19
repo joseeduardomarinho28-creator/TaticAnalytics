@@ -18,6 +18,7 @@ public class PlayerStats {
     private final double totalDistance;
     private final Double maxSpeed;
     private final int sprintCount;
+    private final Double maxSpeedKmh;
     private final Double maxAcceleration;
     private final Double maxDeceleration;
     private final int accelerationCount;
@@ -50,6 +51,7 @@ public class PlayerStats {
         this.totalDistance = totalDistance;
         this.maxSpeed = maxSpeed;
         this.sprintCount = sprintCount;
+        this.maxSpeedKmh = maxSpeed == null ? null : maxSpeed * 3.6;
         this.maxAcceleration = maxAcceleration;
         this.maxDeceleration = maxDeceleration;
         this.accelerationCount = accelerationCount;
@@ -86,7 +88,7 @@ public class PlayerStats {
     // Multiplying m/s by 3.6 converts it to kilometers per hour (km/h).
     /** Maximum speed in km/h, or null when there is no complete window. */
     public Double getMaxSpeedKmh() {
-        return this.maxSpeed == null ? null : this.maxSpeed * 3.6;
+        return this.maxSpeedKmh;
     }
 
     /** Maximum plausible positive acceleration in m/s², or null when unavailable (TA-190). */
