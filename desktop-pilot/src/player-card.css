@@ -24,13 +24,19 @@
   border-bottom: 1px solid var(--line);
   padding-bottom: 12px;
 }
+.player-card-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .player-card-head h2 {
   font-size: 24px;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .player-card-head p {
   margin: 4px 0 0;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .player-card-actions {
   display: flex;
@@ -116,6 +122,13 @@
 @media (max-width: 660px) {
   .player-card-body {
     padding: 14px;
+  }
+  .player-card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .player-card-actions {
+    justify-content: flex-end;
   }
   .player-card-top {
     grid-template-columns: minmax(0, 1fr);

@@ -10,6 +10,8 @@ import {
   formatPossessionValue,
   formatSpeedValue,
   hasAnyCardData,
+  summarizeTopZones,
+  validateHeatmapGrid,
 } from '../src/player-card-model.ts'
 
 const labelsFor = language => ({
@@ -148,4 +150,78 @@ test('ignores stale responses and stale errors when switching players quickly', 
   loader.cancel()
   deferred['stats:3'].reject(new Error('late network error'))
   assert.deepEqual(await third, { stale: true })
+})
+
+test('validates heatmap dimensions and cells and rejects malformed payloads in loader', async () => {
+  const valid = validateHeatmapGrid({ rows: 2, cols: 2, grid: [[0, 1.5], [0.25, 0]] })
+  assert.deepEqual(valid, { rows: 2, cols: 2, grid: [[0, 1.5], [0.25, 0]] })
+
+  const malformedPayloads = [
+    null,
+    {},
+    { rows: 2, cols: 2, grid: null },
+    { rows: 2, cols: 2, grid: [[0, 1], [0]] },
+    { rows: 1, cols: 2, grid: [[Number.NaN, 0]] },
+    { rows: 1, cols: 2, grid: [[Number.POSITIVE_INFINITY, 0]] },
+    { rows: 1, cols: 2, grid: [[-0.5, 0]] },
+    { rows: 1, cols: 2, grid: [['1.2', 0]] },
+    { rows: 101, cols: 1, grid: Array.from({ length: 101 }, () => [0]) },
+    { rows: 0, cols: 2, grid: [] },
+    { rows: 1.5, cols: 2, grid: [[0, 0]] },
+  ]
+  for (const payload of malformedPayloads) {
+    assert.throws(() => validateHeatmapGrid(payload))
+  }
+
+  const loader = createPlayerCardLoader({
+    fetchStats: async () => ({ totalDistance: 100, maxSpeedKmh: 20 }),
+    fetchHeatmap: async () => ({ rows: 2, cols: 2, grid: null }),
+    fetchPossession: async () => [{ id: 1, seconds: 2 }],
+  })
+  await assert.rejects(loader.load(1), /Invalid heatmap/)
+})
+
+test('summarizes top heatmap zones with coordinates and localized seconds', () => {
+  const grid = { rows: 2, cols: 3, grid: [[0, 0.5, 0], [1.25, 0, 0.1]] }
+  assert.equal(
+    summarizeTopZones(grid, 'pt-BR', {
+      row: copy['pt-BR'].row,
+      col: copy['pt-BR'].col,
+      noZones: copy['pt-BR'].noZones,
+      topZones: copy['pt-BR'].topZones,
+    }),
+    'Principais zonas: Linha 2, Coluna 1 (1,25 s); Linha 1, Coluna 2 (0,5 s); Linha 2, Coluna 3 (0,1 s).',
+  )
+  assert.equal(
+    summarizeTopZones(grid, 'en', {
+      row: copy.en.row,
+      col: copy.en.col,
+      noZones: copy.en.noZones,
+      topZones: copy.en.topZones,
+    }),
+    'Top zones: Row 2, Column 1 (1.25 s); Row 1, Column 2 (0.5 s); Row 2, Column 3 (0.1 s).',
+  )
+  assert.equal(
+    summarizeTopZones({ rows: 1, cols: 1, grid: [[0]] }, 'en', {
+      row: copy.en.row,
+      col: copy.en.col,
+      noZones: copy.en.noZones,
+      topZones: copy.en.topZones,
+    }),
+    copy.en.noZones,
+  )
+})
+
+test('propagates possession radius to possession fetcher when not cached', async () => {
+  let receivedRadius
+  const loader = createPlayerCardLoader({
+    fetchStats: async () => ({ totalDistance: 50, maxSpeedKmh: 18 }),
+    fetchHeatmap: async () => ({ rows: 1, cols: 1, grid: [[0.5]] }),
+    fetchPossession: async (_matchId, radius) => {
+      receivedRadius = radius
+      return [{ id: 4, seconds: 1.5 }]
+    },
+  })
+  await loader.load(4, undefined, undefined, 3.5)
+  assert.equal(receivedRadius, 3.5)
 })

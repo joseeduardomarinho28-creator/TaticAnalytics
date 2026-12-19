@@ -26,6 +26,7 @@ import {
   buildPlayerCardMetrics,
   createPlayerCardLoader,
   hasAnyCardData,
+  summarizeTopZones,
 } from './player-card-model.ts'
 import type { PlayerCardCached, PlayerCardData, PlayerCardMetricId } from './player-card-model.ts'
 import './player-card.css'
@@ -51,9 +52,14 @@ const metricIcons: Record<PlayerCardMetricId, ReactNode> = {
 
 function MiniHeatmap({ data, language }: { data: Grid; language: Language }) {
   const t = copy[language]
-  const format = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
   const zones = occupiedZones(data)
   const max = zones[0]?.seconds ?? 0
+  const summary = summarizeTopZones(data, language, {
+    row: t.row,
+    col: t.col,
+    noZones: t.noZones,
+    topZones: t.topZones,
+  })
   return (
     <section className="player-card-mini-heat" aria-label={t.miniHeatmap}>
       <h3>{t.heat}</h3>
@@ -75,9 +81,7 @@ function MiniHeatmap({ data, language }: { data: Grid; language: Language }) {
           <b />
         </div>
       </div>
-      <p className="player-card-mini-peak">
-        {max > 0 ? `${t.peak}: ${format.format(max)} s` : t.noZones}
-      </p>
+      <p className="player-card-mini-peak">{summary}</p>
     </section>
   )
 }
@@ -95,6 +99,7 @@ export function PlayerCardDialog({
   teamName,
   language,
   matchId,
+  radius,
   cached,
   opener,
   onClose,
@@ -104,6 +109,7 @@ export function PlayerCardDialog({
   teamName: string
   language: Language
   matchId?: string | MatchSession
+  radius?: number
   cached?: PlayerCardCached
   opener?: HTMLElement | null
   onClose: () => void
@@ -114,7 +120,9 @@ export function PlayerCardDialog({
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const loaderRef = useRef(createPlayerCardLoader())
   const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState<CardState>({ status: 'loading' })
+  const requestKey = `${player.id}:${typeof matchId === 'string' ? matchId : matchId ? 'session' : 'sample'}:${radius ?? 'default'}:${attempt}`
+  const [loaded, setLoaded] = useState<{ key: string; state: CardState }>()
+  const state: CardState = loaded?.key === requestKey ? loaded.state : { status: 'loading' }
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -128,19 +136,18 @@ export function PlayerCardDialog({
 
   useEffect(() => {
     const loader = loaderRef.current
-    setState({ status: 'loading' })
     void loader
-      .load(player.id, matchId, cached)
+      .load(player.id, matchId, cached, radius)
       .then(result => {
-        if (!result.stale) setState({ status: 'ready', data: result.data })
+        if (!result.stale) setLoaded({ key: requestKey, state: { status: 'ready', data: result.data } })
       })
       .catch(error => {
-        setState({ status: 'error', authFailed: isServerAuthError(error) })
+        setLoaded({ key: requestKey, state: { status: 'error', authFailed: isServerAuthError(error) } })
       })
     return () => {
       loader.cancel()
     }
-  }, [player.id, matchId, cached, attempt])
+  }, [player.id, matchId, cached, radius, attempt, requestKey])
 
   function handleClose() {
     const target = opener

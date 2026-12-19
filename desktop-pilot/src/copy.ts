@@ -47,6 +47,7 @@ export const copy = {
     playerCardHonesty: 'Sprints (≥ 7 m/s por ≥ 1 s), esforços (≥ 3 m/s²) e alta intensidade (≥ 5,5 m/s) dependem da qualidade do rastreamento e dos limiares.',
     playerCardEmpty: 'Nenhuma métrica disponível para este jogador.',
     miniHeatmap: 'Mapa de calor compacto',
+    topZones: 'Principais zonas',
   },
   en: {
     importTitle: 'Import match', importHelp: 'Tracking .json file up to 640 MiB.',
@@ -93,6 +94,7 @@ export const copy = {
     playerCardHonesty: 'Sprints (≥ 7 m/s for ≥ 1 s), efforts (≥ 3 m/s²) and high intensity (≥ 5.5 m/s) depend on tracking quality and thresholds.',
     playerCardEmpty: 'No metrics available for this player.',
     miniHeatmap: 'Compact heatmap',
+    topZones: 'Top zones',
   },
 }
 

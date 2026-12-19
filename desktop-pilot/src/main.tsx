@@ -529,7 +529,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
       {card && (() => {
         const cardPlayer = players.find(entry => entry.id === card.id)
         return cardPlayer ? <PlayerCardDialog player={cardPlayer} teamName={teamName(cardPlayer.team_id)}
-          language={language} matchId={match?.session} cached={card.cached} opener={card.opener}
+          language={language} matchId={match?.session} radius={possession.radius} cached={card.cached} opener={card.opener}
           onClose={() => setCard(undefined)}
           onOpenProfile={view === 'profile' && player?.id === cardPlayer.id ? undefined : open} /> : null
       })()}

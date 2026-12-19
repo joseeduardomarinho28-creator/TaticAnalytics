@@ -1,4 +1,4 @@
-import { loadPlayerPossession, possessionDuration, query } from './analytics.ts'
+import { loadPlayerPossession, occupiedZones, possessionDuration, query } from './analytics.ts'
 import type { Grid, Stats } from './analytics.ts'
 import type { Language } from './copy.ts'
 import type { MatchSession } from './library.ts'
@@ -49,6 +49,50 @@ export type PlayerCardCached = {
 
 export function isMeasuredNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+const MAX_HEATMAP_DIMENSION = 100
+
+export function validateHeatmapGrid(payload: unknown): Grid {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Invalid heatmap data')
+  }
+  const { rows, cols, grid } = payload as Record<string, unknown>
+  if (
+    typeof rows !== 'number' || !Number.isInteger(rows) || rows < 1 || rows > MAX_HEATMAP_DIMENSION ||
+    typeof cols !== 'number' || !Number.isInteger(cols) || cols < 1 || cols > MAX_HEATMAP_DIMENSION ||
+    !Array.isArray(grid) || grid.length !== rows
+  ) {
+    throw new Error('Invalid heatmap dimensions')
+  }
+  const validated: number[][] = []
+  for (const row of grid) {
+    if (!Array.isArray(row) || row.length !== cols) {
+      throw new Error('Invalid heatmap row')
+    }
+    const cleanRow: number[] = []
+    for (const cell of row) {
+      if (!isMeasuredNumber(cell)) {
+        throw new Error('Invalid heatmap cell')
+      }
+      cleanRow.push(cell)
+    }
+    validated.push(cleanRow)
+  }
+  return { rows, cols, grid: validated }
+}
+
+export function summarizeTopZones(
+  grid: Grid,
+  language: Language,
+  labels: { row: string; col: string; noZones: string; topZones: string },
+  limit = 3,
+): string {
+  const zones = occupiedZones(grid).slice(0, limit)
+  if (!zones.length) return labels.noZones
+  const format = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
+  const items = zones.map(zone => `${labels.row} ${zone.row}, ${labels.col} ${zone.col} (${format.format(zone.seconds)} s)`)
+  return `${labels.topZones}: ${items.join('; ')}.`
 }
 
 export function formatDistanceValue(meters: unknown, language: Language, unavailable: string): string {
@@ -169,14 +213,14 @@ export function hasAnyCardData(metrics: PlayerCardMetric[], grid: Grid | null | 
 
 export type PlayerCardLoaderDeps = {
   fetchStats: (playerId: number, matchId?: string | MatchSession) => Promise<Stats>
-  fetchHeatmap: (playerId: number, matchId?: string | MatchSession) => Promise<Grid>
-  fetchPossession: (matchId?: string | MatchSession) => Promise<{ id: number; seconds: number }[]>
+  fetchHeatmap: (playerId: number, matchId?: string | MatchSession) => Promise<unknown>
+  fetchPossession: (matchId?: string | MatchSession, radius?: number) => Promise<{ id: number; seconds: number }[]>
 }
 
 const defaultDeps: PlayerCardLoaderDeps = {
   fetchStats: (playerId, matchId) => query<Stats>('stats', playerId, matchId),
   fetchHeatmap: (playerId, matchId) => query<Grid>('heatmap', playerId, matchId),
-  fetchPossession: matchId => loadPlayerPossession(matchId, undefined, true),
+  fetchPossession: (matchId, radius) => loadPlayerPossession(matchId, radius, true),
 }
 
 export function createPlayerCardLoader(deps: PlayerCardLoaderDeps = defaultDeps) {
@@ -186,17 +230,18 @@ export function createPlayerCardLoader(deps: PlayerCardLoaderDeps = defaultDeps)
       playerId: number,
       matchId?: string | MatchSession,
       cached?: PlayerCardCached,
+      radius?: number,
     ): Promise<{ stale: true } | { stale: false; data: PlayerCardData }> {
       const token = ++latestToken
       const statsPromise = cached?.stats !== undefined
         ? Promise.resolve(cached.stats)
         : deps.fetchStats(playerId, matchId)
       const gridPromise = cached?.grid !== undefined
-        ? Promise.resolve(cached.grid)
-        : deps.fetchHeatmap(playerId, matchId)
+        ? Promise.resolve(cached.grid === null ? null : validateHeatmapGrid(cached.grid))
+        : deps.fetchHeatmap(playerId, matchId).then(raw => validateHeatmapGrid(raw))
       const possessionPromise = cached?.possessionSeconds !== undefined
         ? Promise.resolve(cached.possessionSeconds)
-        : deps.fetchPossession(matchId).then(rows => rows.find(row => row.id === playerId)?.seconds ?? null)
+        : deps.fetchPossession(matchId, radius).then(rows => rows.find(row => row.id === playerId)?.seconds ?? null)
 
       try {
         const [stats, grid, possessionSeconds] = await Promise.all([statsPromise, gridPromise, possessionPromise])
