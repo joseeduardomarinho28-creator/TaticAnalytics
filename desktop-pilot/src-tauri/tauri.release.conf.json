@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/spring.jar": "spring.jar",
+      "resources/jre": "jre"
+    }
+  }
+}
