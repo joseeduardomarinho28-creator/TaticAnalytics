@@ -19,7 +19,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{ipc::InvokeBody, path::BaseDirectory, Manager};
 use tempfile::NamedTempFile;
@@ -42,6 +42,8 @@ const PORT: u16 = 18780;
 const ADDRESS: &str = "127.0.0.1:18780";
 const MAX_UPLOAD_BYTES: u64 = 640 * 1024 * 1024;
 const MAX_PENDING_UPLOADS: usize = 4;
+const PENDING_UPLOAD_TTL: Duration = Duration::from_secs(15 * 60);
+const ORPHAN_UPLOAD_MIN_AGE: Duration = Duration::from_secs(10 * 60);
 const UPLOAD_TEMP_PREFIX: &str = "taticanalytics-upload-";
 
 struct Spring {
@@ -317,6 +319,7 @@ struct PendingUpload {
     metadata: Value,
     written: u64,
     cancelled: Arc<AtomicBool>,
+    last_activity: Instant,
 }
 
 #[derive(Default)]
@@ -326,8 +329,41 @@ struct PendingUploads {
 }
 
 impl PendingUploads {
+    fn expire_abandoned(&self) {
+        let now = Instant::now();
+        let mut expired = Vec::new();
+        if let Ok(mut items) = self.items.lock() {
+            items.retain(|id, upload| {
+                let keep = now.duration_since(upload.last_activity) < PENDING_UPLOAD_TTL;
+                if !keep {
+                    upload.cancelled.store(true, Ordering::Relaxed);
+                    expired.push(id.clone());
+                }
+                keep
+            });
+        }
+        if !expired.is_empty() {
+            if let Ok(mut flags) = self.cancel_flags.lock() {
+                for id in expired {
+                    flags.remove(&id);
+                }
+            }
+        }
+    }
+
     fn cancel(&self, upload_id: &str) -> Result<(), String> {
-        if let Some(flag) = self
+        let removed_pending = self
+            .items
+            .lock()
+            .map_err(|e| e.to_string())?
+            .remove(upload_id);
+        if let Some(upload) = removed_pending {
+            upload.cancelled.store(true, Ordering::Relaxed);
+            self.cancel_flags
+                .lock()
+                .map_err(|e| e.to_string())?
+                .remove(upload_id);
+        } else if let Some(flag) = self
             .cancel_flags
             .lock()
             .map_err(|e| e.to_string())?
@@ -335,14 +371,6 @@ impl PendingUploads {
             .cloned()
         {
             flag.store(true, Ordering::Relaxed);
-        }
-        if let Some(upload) = self
-            .items
-            .lock()
-            .map_err(|e| e.to_string())?
-            .remove(upload_id)
-        {
-            upload.cancelled.store(true, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -363,11 +391,20 @@ impl PendingUploads {
 }
 
 fn cleanup_orphan_uploads() {
+    let now = SystemTime::now();
     if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
         for entry in entries.flatten() {
             if let Some(name) = entry.file_name().to_str() {
                 if name.starts_with(UPLOAD_TEMP_PREFIX) {
-                    let _ = std::fs::remove_file(entry.path());
+                    let is_old = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|mtime| now.duration_since(mtime).ok())
+                        .is_some_and(|age| age >= ORPHAN_UPLOAD_MIN_AGE);
+                    if is_old {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
                 }
             }
         }
@@ -585,6 +622,7 @@ async fn upload_begin(
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let uploads = app.state::<PendingUploads>();
+        uploads.expire_abandoned();
         let upload_id = auth_http::encode_hex(&auth_http::random_bytes_32()?[..16]);
         let mut items = uploads.items.lock().map_err(|e| e.to_string())?;
         if items.len() >= MAX_PENDING_UPLOADS {
@@ -608,6 +646,7 @@ async fn upload_begin(
                 metadata,
                 written: 0,
                 cancelled,
+                last_activity: Instant::now(),
             },
         );
         Ok(upload_id)
@@ -653,6 +692,7 @@ async fn upload_chunk(
             .write_all(&bytes)
             .map_err(|e| format!("Falha ao gravar parte do arquivo: {e}"))?;
         upload.written = next_size;
+        upload.last_activity = Instant::now();
         Ok(())
     })
     .await
@@ -874,6 +914,7 @@ mod tests {
                 metadata: json!({}),
                 written: 0,
                 cancelled: Arc::clone(&cancelled),
+                last_activity: Instant::now(),
             },
         );
         let in_flight = uploads.take_for_sending("u1").unwrap();
@@ -881,6 +922,29 @@ mod tests {
         uploads.cancel("u1").unwrap();
         assert!(in_flight.cancelled.load(Ordering::Relaxed));
         uploads.finish_sending("u1");
+        assert!(uploads.cancel_flags.lock().unwrap().is_empty());
+
+        // Cancelling before finish must also remove cancel_flags (no leak)
+        let f2 = NamedTempFile::new().unwrap();
+        let c2 = Arc::new(AtomicBool::new(false));
+        uploads
+            .cancel_flags
+            .lock()
+            .unwrap()
+            .insert("u2".into(), Arc::clone(&c2));
+        uploads.items.lock().unwrap().insert(
+            "u2".into(),
+            PendingUpload {
+                file: f2,
+                file_name: "m2.json".into(),
+                metadata: json!({}),
+                written: 0,
+                cancelled: Arc::clone(&c2),
+                last_activity: Instant::now(),
+            },
+        );
+        uploads.cancel("u2").unwrap();
+        assert!(c2.load(Ordering::Relaxed));
         assert!(uploads.cancel_flags.lock().unwrap().is_empty());
     }
 }

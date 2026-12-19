@@ -59,7 +59,6 @@ export async function uploadMatch(file: File, metadata: Metadata, signal: AbortS
       signal.throwIfAborted()
       const response = await invoke<{ status: number; body: unknown }>('upload_finish', { uploadId })
       uploadId = undefined
-      signal.throwIfAborted()
       return confirmedSave(response.status, response.body)
     } catch (error) {
       if (uploadId) void invoke('upload_cancel', { uploadId }).catch(() => undefined)

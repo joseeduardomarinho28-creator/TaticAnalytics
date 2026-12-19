@@ -705,7 +705,7 @@ function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDele
 }
 
 type ImportNotice = NonNullable<ReturnType<typeof fileIssue>> | 'oneFile' | 'invalidFile'
-  | 'invalidFormat' | 'uploadFailed' | 'cancelled'
+  | 'invalidFormat' | 'uploadFailed' | 'cancelled' | 'cancelledTooLate'
 
 function ImportPanel({ activate, setBusy }: {
   activate: Activate; setBusy: (busy: boolean) => void
@@ -745,7 +745,11 @@ function ImportPanel({ activate, setBusy }: {
       const result = openSaved && saved ? saved : await uploadMatch(file, cleanMetadata(metadata), operation.signal, value => {
         if (!operation.signal.aborted) setProgress(value)
       })
-      operation.signal.throwIfAborted()
+      if (operation.signal.aborted) {
+        setSaved(result)
+        setNotice({ text: 'cancelledTooLate' })
+        return
+      }
       setSaved(result)
       if ((result.created && !isTauri()) || openSaved) {
         setProgress(1)

@@ -794,94 +794,126 @@ mod tests {
     #[test]
     fn rejects_crlf_and_control_bytes_in_request_fields() {
         let secret = Secret::from_bytes([0x11; 32]);
-        assert!(send_request(
-            18780,
-            &secret,
-            "GET\r\nX: 1",
-            "/",
-            None,
-            &[],
-            Duration::from_secs(1)
-        )
-        .is_err());
-        assert!(send_request(
-            18780,
-            &secret,
-            "GET",
-            "/ok\r\nEvil: 1",
-            None,
-            &[],
-            Duration::from_secs(1)
-        )
-        .is_err());
-        assert!(send_request(
-            18780,
-            &secret,
-            "GET",
-            "/has space",
-            None,
-            &[],
-            Duration::from_secs(1)
-        )
-        .is_err());
-        assert!(send_request(
-            18780,
-            &secret,
-            "GET",
-            "/ok",
-            Some("application/json\r\nX: 1"),
-            &[],
-            Duration::from_secs(1)
-        )
-        .is_err());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
 
-        let mut bad_name = [MultipartPart {
-            name: "file\r\nX: 1",
-            filename: None,
-            content_type: None,
-            content: MultipartContent::Bytes(b"a"),
-        }];
-        assert!(send_multipart(
-            18780,
-            &secret,
-            "/ok",
-            &mut bad_name,
-            Duration::from_secs(1),
-            None
-        )
-        .is_err());
+        let assert_token_rejected = |res: Result<HttpResponse, String>, expected_field: &str| {
+            let err = res.err().expect("expected validation error");
+            assert!(
+                err.contains(&format!("Valor HTTP inválido em {expected_field}")),
+                "expected validation error for {expected_field}, got: {err}"
+            );
+            assert!(
+                !err.contains("AUTH_FAILED"),
+                "must fail before connecting, got: {err}"
+            );
+        };
 
-        let mut bad_ct = [MultipartPart {
-            name: "file",
-            filename: Some("a.json"),
-            content_type: Some("application/json\nEvil: 1"),
-            content: MultipartContent::Bytes(b"a"),
-        }];
-        assert!(send_multipart(
-            18780,
-            &secret,
-            "/ok",
-            &mut bad_ct,
-            Duration::from_secs(1),
-            None
-        )
-        .is_err());
+        for bad in ["GET\r", "GET\n", "GET\0", "GET ", "GET\t"] {
+            assert_token_rejected(
+                send_request(port, &secret, bad, "/ok", None, &[], Duration::from_secs(1)),
+                "method",
+            );
+        }
+        for bad in ["/ok\r", "/ok\n", "/ok\0", "/has space", "/has\ttab"] {
+            assert_token_rejected(
+                send_request(port, &secret, "GET", bad, None, &[], Duration::from_secs(1)),
+                "path_and_query",
+            );
+        }
+        for bad in [
+            "application/json\r",
+            "application/json\n",
+            "application/json\0",
+            "application/json ",
+            "application/json\t",
+        ] {
+            assert_token_rejected(
+                send_request(
+                    port,
+                    &secret,
+                    "GET",
+                    "/ok",
+                    Some(bad),
+                    &[],
+                    Duration::from_secs(1),
+                ),
+                "content_type",
+            );
+        }
+        for bad in ["file\r", "file\n", "file\0", "file ", "file\t"] {
+            let mut parts = [MultipartPart {
+                name: bad,
+                filename: None,
+                content_type: None,
+                content: MultipartContent::Bytes(b"a"),
+            }];
+            assert_token_rejected(
+                send_multipart(
+                    port,
+                    &secret,
+                    "/ok",
+                    &mut parts,
+                    Duration::from_secs(1),
+                    None,
+                ),
+                "part.name",
+            );
+        }
+        for bad in [
+            "application/json\r",
+            "application/json\n",
+            "application/json\0",
+            "application/json ",
+            "application/json\t",
+        ] {
+            let mut parts = [MultipartPart {
+                name: "file",
+                filename: Some("a.json"),
+                content_type: Some(bad),
+                content: MultipartContent::Bytes(b"a"),
+            }];
+            assert_token_rejected(
+                send_multipart(
+                    port,
+                    &secret,
+                    "/ok",
+                    &mut parts,
+                    Duration::from_secs(1),
+                    None,
+                ),
+                "part.content_type",
+            );
+        }
+        for bad in ["a.json\r", "a.json\n", "a.json\0"] {
+            let mut parts = [MultipartPart {
+                name: "file",
+                filename: Some(bad),
+                content_type: Some("application/json"),
+                content: MultipartContent::Bytes(b"a"),
+            }];
+            let err = send_multipart(
+                port,
+                &secret,
+                "/ok",
+                &mut parts,
+                Duration::from_secs(1),
+                None,
+            )
+            .err()
+            .expect("expected filename validation error");
+            assert!(
+                err.contains("Nome de arquivo inválido"),
+                "expected filename validation error, got: {err}"
+            );
+            assert!(!err.contains("AUTH_FAILED"));
+        }
 
-        let mut bad_fn = [MultipartPart {
-            name: "file",
-            filename: Some("a.json\r\nX: 1"),
-            content_type: Some("application/json"),
-            content: MultipartContent::Bytes(b"a"),
-        }];
-        assert!(send_multipart(
-            18780,
-            &secret,
-            "/ok",
-            &mut bad_fn,
-            Duration::from_secs(1),
-            None
-        )
-        .is_err());
+        match listener.accept() {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            other => panic!("validation failure must not open any TCP connection, got: {other:?}"),
+        }
     }
 
     #[test]
@@ -938,10 +970,21 @@ mod tests {
             let (line, body) = read_single_http_request(&mut reader).unwrap();
             assert!(line.starts_with("POST /api/v1/analytics/library HTTP/1.1"));
             let text = String::from_utf8(body).unwrap();
+            let boundary = text.lines().next().unwrap().strip_prefix("--").unwrap();
+            assert!(text.ends_with(&format!("--{boundary}--\r\n")));
             assert!(text.contains("name=\"file\"; filename=\"match.json\""));
             assert!(text.contains("{\"frames\":[]}"));
             assert!(text.contains("name=\"metadata\""));
             assert!(text.contains("{\"homeTeam\":\"A\"}"));
+            reader
+                .get_mut()
+                .set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            let mut leftover = [0u8; 1];
+            assert!(
+                reader.read(&mut leftover).is_err(),
+                "no leftover bytes expected"
+            );
 
             let resp_body = r#"{"created":true}"#;
             let resp = format!(
@@ -1183,6 +1226,104 @@ mod tests {
         // Duplicate Content-Length rejected
         let dup = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello";
         assert!(read_http_response(&mut Cursor::new(&dup[..]), 1024).is_err());
+
+        // 1xx informational response rejected
+        let info = b"HTTP/1.1 100 Continue\r\n\r\n";
+        assert!(read_http_response(&mut Cursor::new(&info[..]), 1024).is_err());
+    }
+
+    #[test]
+    fn rejects_post_handshake_redirects_and_response_phase_slow_drip() {
+        let secret_bytes = [0x77; 32];
+        let secret = Secret::from_bytes(secret_bytes);
+
+        // 302 after handshake in send_request
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            answer_valid_handshake(&mut reader, &secret_bytes);
+            let _ = read_single_http_request(&mut reader).unwrap();
+            let _ = reader.get_mut().write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\nContent-Length: 0\r\n\r\n",
+            );
+        });
+        let err = send_request(
+            port,
+            &secret,
+            "GET",
+            "/ok",
+            None,
+            &[],
+            Duration::from_secs(5),
+        )
+        .err()
+        .unwrap();
+        assert!(err.contains("Redirecionamento"), "unexpected error: {err}");
+        server.join().unwrap();
+
+        // 302 after handshake in send_multipart
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            answer_valid_handshake(&mut reader, &secret_bytes);
+            let _ = read_single_http_request(&mut reader).unwrap();
+            let _ = reader
+                .get_mut()
+                .write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1/\r\nContent-Length: 0\r\n\r\n");
+        });
+        let mut parts = [MultipartPart {
+            name: "metadata",
+            filename: None,
+            content_type: Some("application/json"),
+            content: MultipartContent::Bytes(b"{}"),
+        }];
+        let err = send_multipart(
+            port,
+            &secret,
+            "/ok",
+            &mut parts,
+            Duration::from_secs(5),
+            None,
+        )
+        .err()
+        .unwrap();
+        assert!(err.contains("Redirecionamento"), "unexpected error: {err}");
+        server.join().unwrap();
+
+        // Response-phase slow drip hits overall deadline
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            answer_valid_handshake(&mut reader, &secret_bytes);
+            let _ = read_single_http_request(&mut reader).unwrap();
+            for b in b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" {
+                if reader.get_mut().write_all(&[*b]).is_err() {
+                    break;
+                }
+                let _ = reader.get_mut().flush();
+                thread::sleep(Duration::from_millis(60));
+            }
+        });
+        let start = Instant::now();
+        let err = send_request(
+            port,
+            &secret,
+            "GET",
+            "/ok",
+            None,
+            &[],
+            Duration::from_millis(300),
+        )
+        .err()
+        .expect("response slow drip must time out");
+        assert!(start.elapsed() < Duration::from_secs(2), "err={err}");
+        server.join().unwrap();
     }
 
     #[test]

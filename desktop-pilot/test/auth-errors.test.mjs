@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { isServerAuthError, LibraryError, rethrowInvokeError, ServerAuthError } from '../src/library.ts'
 import { uploadMatch } from '../src/import-match.ts'
+import { loadProfileRanking } from '../src/analytics.ts'
 
 test('rethrowInvokeError maps AUTH_FAILED to ServerAuthError and HTTP status to LibraryError', () => {
   assert.throws(
@@ -16,7 +17,7 @@ test('rethrowInvokeError maps AUTH_FAILED to ServerAuthError and HTTP status to 
   assert.equal(isServerAuthError(new Error('network error')), false)
 })
 
-test('uploadMatch in Tauri mode streams chunks, calls upload_finish, and honours abort during finish', async () => {
+test('uploadMatch in Tauri mode streams chunks and returns saved result if cancel arrives after body is sent', async () => {
   const calls = []
   let resolveFinish
   const prevIsTauri = globalThis.isTauri
@@ -42,7 +43,6 @@ test('uploadMatch in Tauri mode streams chunks, calls upload_finish, and honours
     const progress = []
     const promise = uploadMatch(file, { homeTeam: 'A', awayTeam: 'B' }, controller.signal, value => progress.push(value))
 
-    // Wait until upload_finish has been invoked
     for (let i = 0; i < 20 && !resolveFinish; i++) {
       await new Promise(r => setTimeout(r, 10))
     }
@@ -51,12 +51,44 @@ test('uploadMatch in Tauri mode streams chunks, calls upload_finish, and honours
     assert.equal(calls[1].options?.headers?.['x-upload-id'], 'up-1')
     assert.equal(progress.at(-1), 1)
 
-    // Cancel while upload_finish is in flight
+    // Cancel after body is already sent and server responds 201 Created: return saved result honestly.
     controller.abort(new DOMException('Cancelled', 'AbortError'))
     resolveFinish({ status: 201, body: { created: true, entry: { id: 'm1', metadata: { homeTeam: 'A', awayTeam: 'B' } } } })
 
-    await assert.rejects(promise, error => error?.name === 'AbortError')
+    const saved = await promise
+    assert.equal(saved.created, true)
+    assert.equal(saved.entry.id, 'm1')
     assert.ok(calls.some(c => c.cmd === 'upload_cancel' && c.args?.uploadId === 'up-1'))
+  } finally {
+    globalThis.isTauri = prevIsTauri
+    globalThis.window = prevWindow
+  }
+})
+
+test('loadProfileRanking stops immediately and rethrows ServerAuthError without retrying remaining players', async () => {
+  let invokeCount = 0
+  const prevIsTauri = globalThis.isTauri
+  const prevWindow = globalThis.window
+  globalThis.isTauri = true
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      invoke: () => {
+        invokeCount++
+        return Promise.reject('AUTH_FAILED: identidade do servidor local não pôde ser verificada')
+      },
+    },
+  }
+  try {
+    const players = [
+      { id: 1, type: 'player', team_id: 1, frame_count: 10 },
+      { id: 2, type: 'player', team_id: 1, frame_count: 10 },
+      { id: 3, type: 'player', team_id: 2, frame_count: 10 },
+    ]
+    await assert.rejects(
+      () => loadProfileRanking(players),
+      error => error instanceof ServerAuthError,
+    )
+    assert.equal(invokeCount, 1, 'should stop at the first ServerAuthError')
   } finally {
     globalThis.isTauri = prevIsTauri
     globalThis.window = prevWindow

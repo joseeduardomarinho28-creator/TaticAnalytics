@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { apiBase, LibraryError, MatchSession, rethrowInvokeError } from './library.ts'
+import { apiBase, isServerAuthError, LibraryError, MatchSession, rethrowInvokeError } from './library.ts'
 import type { TrackingTeamId } from './library.ts'
 
 export type Player = { id: number; type: string; team_id: number | null; frame_count: number }
@@ -62,7 +62,8 @@ export async function loadProfileRanking(players: Player[], matchId?: string | M
       const stats = await query<Stats>('stats', id, matchId)
       if (!Number.isFinite(stats.totalDistance) || stats.totalDistance < 0) throw new Error('Invalid distance')
       entries.set(id, stats)
-    } catch {
+    } catch (error) {
+      if (isServerAuthError(error)) throw error
       failed = true
     }
   }
