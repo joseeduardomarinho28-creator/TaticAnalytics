@@ -14,25 +14,29 @@ from field_model import FIELD_LENGTH, FIELD_WIDTH
 from pitch_coverage import (
     PitchGrid,
     analyze_pitch_coverage,
+    ensure_within_root,
     load_batch_frames,
     render_markdown,
 )
 
 
-def _resolve_batches_dir(path: Path) -> Path:
-    if (path / "work" / "batches").is_dir():
-        return path / "work" / "batches"
-    return path
+def _resolve_batches_dir(input_dir: Path, authorized_root: Path) -> Path:
+    candidate = input_dir / "work" / "batches"
+    if candidate.is_dir():
+        return ensure_within_root(candidate, authorized_root)
+    return ensure_within_root(input_dir, authorized_root)
 
 
-def _detect_fps(batches_dir: Path) -> float | None:
-    tracking_path = batches_dir.parent.parent / "tracking.json"
+def _detect_fps(input_dir: Path, authorized_root: Path) -> float | None:
+    """Auto-detect frame_rate only from tracking.json directly inside the user-provided root."""
+    tracking_path = input_dir / "tracking.json"
     if not tracking_path.is_file():
         return None
+    resolved = ensure_within_root(tracking_path, authorized_root)
     try:
-        payload = json.loads(tracking_path.read_text(encoding="utf-8"))
+        payload = json.loads(resolved.read_text(encoding="utf-8"))
         fps = payload.get("match_info", {}).get("frame_rate")
-        if isinstance(fps, (int, float)) and fps > 0:
+        if isinstance(fps, (int, float)) and not isinstance(fps, bool) and fps > 0:
             return float(fps)
     except (OSError, ValueError, TypeError):
         return None
@@ -53,7 +57,8 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=None,
         help=(
-            "Video frame rate. Defaults to tracking.json match_info.frame_rate if found, else 30.0."
+            "Video frame rate. Defaults to tracking.json match_info.frame_rate "
+            "inside input_dir if found, else 30.0."
         ),
     )
     parser.add_argument(
@@ -93,11 +98,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    batches_dir = _resolve_batches_dir(args.input_dir)
-    fps = args.fps if args.fps is not None else (_detect_fps(batches_dir) or 30.0)
+    authorized_root = args.input_dir.resolve(strict=True)
+    batches_dir = _resolve_batches_dir(args.input_dir, authorized_root)
+    fps = (
+        args.fps if args.fps is not None else (_detect_fps(args.input_dir, authorized_root) or 30.0)
+    )
     clip_name = args.clip_name or args.input_dir.name
 
-    frames, confidence = load_batch_frames(batches_dir)
+    frames, confidence = load_batch_frames(batches_dir, authorized_root=authorized_root)
     grid = PitchGrid(
         x_bins=args.x_bins,
         y_bins=args.y_bins,
