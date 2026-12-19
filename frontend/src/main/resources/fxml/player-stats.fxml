@@ -21,6 +21,18 @@
                 <Label fx:id="sprintsValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
                 <Label text="%stats.sprints.window" wrapText="true" minHeight="-Infinity" styleClass="stat-note"/>
             </VBox>
+            <VBox fx:id="highIntensityCard" spacing="4.0" minWidth="0" minHeight="-Infinity" styleClass="stat-card">
+                <Label fx:id="highIntensityValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
+                <Label text="%stats.highIntensity.window" wrapText="true" minHeight="-Infinity" styleClass="stat-note"/>
+            </VBox>
+            <VBox fx:id="accelerationCard" spacing="4.0" minWidth="0" minHeight="-Infinity" styleClass="stat-card">
+                <Label fx:id="accelerationValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
+                <Label fx:id="accelerationNote" text="%stats.acceleration.window" wrapText="true" minHeight="-Infinity" styleClass="stat-note"/>
+            </VBox>
+            <VBox fx:id="decelerationCard" spacing="4.0" minWidth="0" minHeight="-Infinity" styleClass="stat-card">
+                <Label fx:id="decelerationValue" text="%value.unavailable" minWidth="-Infinity" minHeight="-Infinity" styleClass="stat-value"/>
+                <Label fx:id="decelerationNote" text="%stats.deceleration.window" wrapText="true" minHeight="-Infinity" styleClass="stat-note"/>
+            </VBox>
         </CardRow>
         <Label fx:id="statsNote" wrapText="true" textAlignment="CENTER" minHeight="-Infinity" styleClass="stat-note"/>
     </VBox>

@@ -912,4 +912,103 @@ public class AnalyticsControllerTest {
 
         verify(analyticsService).calculatePlayerStats(frames, 10, 0.1, 0.05, 0.0);
     }
+
+    @Test
+    public void shouldReturnAccelerationAndHighIntensityStatsWithCustomParameters() throws Exception {
+        List<FrameData> frames = List.of();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePlayerStats(frames, 10, 7.0, 1.0, 0.5, 2.5, 3.5, 0.4, 0.2, 5.0))
+                .thenReturn(new PlayerStats(420.0, 8.2, 4, 4.1, 4.9, 3, 2, 115.5, 1));
+
+        mockMvc.perform(get("/api/v1/analytics/player/10/stats")
+                        .param("accelerationThreshold", "2.5")
+                        .param("decelerationThreshold", "3.5")
+                        .param("accelerationMinDuration", "0.4")
+                        .param("accelerationMaxGap", "0.2")
+                        .param("highIntensitySpeedThreshold", "5.0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalDistance").value(420.0))
+                .andExpect(jsonPath("$.maxSpeed").value(8.2))
+                .andExpect(jsonPath("$.sprintCount").value(4))
+                .andExpect(jsonPath("$.maxAcceleration").value(4.1))
+                .andExpect(jsonPath("$.maxDeceleration").value(4.9))
+                .andExpect(jsonPath("$.accelerationCount").value(3))
+                .andExpect(jsonPath("$.decelerationCount").value(2))
+                .andExpect(jsonPath("$.highIntensityDistance").value(115.5))
+                .andExpect(jsonPath("$.discardedAccelerationSamples").value(1));
+
+        verify(analyticsService).calculatePlayerStats(frames, 10, 7.0, 1.0, 0.5, 2.5, 3.5, 0.4, 0.2, 5.0);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "accelerationThreshold, 0",
+            "accelerationThreshold, -1",
+            "accelerationThreshold, 0.05",
+            "accelerationThreshold, 12.1",
+            "accelerationThreshold, 1e9",
+            "accelerationThreshold, NaN",
+            "accelerationThreshold, Infinity",
+            "accelerationThreshold, -Infinity",
+            "decelerationThreshold, 0",
+            "decelerationThreshold, -2",
+            "decelerationThreshold, 12.5",
+            "decelerationThreshold, NaN",
+            "decelerationThreshold, Infinity",
+            "accelerationMinDuration, 0",
+            "accelerationMinDuration, -0.5",
+            "accelerationMinDuration, 0.01",
+            "accelerationMinDuration, 60.1",
+            "accelerationMinDuration, NaN",
+            "accelerationMinDuration, Infinity",
+            "accelerationMaxGap, 0",
+            "accelerationMaxGap, -0.1",
+            "accelerationMaxGap, 10.1",
+            "accelerationMaxGap, NaN",
+            "accelerationMaxGap, Infinity",
+            "highIntensitySpeedThreshold, 0",
+            "highIntensitySpeedThreshold, -1",
+            "highIntensitySpeedThreshold, 0.05",
+            "highIntensitySpeedThreshold, 20.1",
+            "highIntensitySpeedThreshold, 1e9",
+            "highIntensitySpeedThreshold, NaN",
+            "highIntensitySpeedThreshold, Infinity"
+    })
+    public void shouldRejectInvalidAccelerationAndHighIntensityParametersWith400(String param, String value) throws Exception {
+        mockMvc.perform(get("/api/v1/analytics/player/10/stats").param(param, value))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    public void shouldPreservePlayerStatsJsonKeyOrder() throws Exception {
+        List<FrameData> frames = List.of();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePlayerStats(frames, 10))
+                .thenReturn(new PlayerStats(420.0, 8.2, 4, 4.1, 4.9, 3, 2, 115.5, 1));
+
+        String json = mockMvc.perform(get("/api/v1/analytics/player/10/stats"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        var fieldNames = new java.util.ArrayList<String>();
+        new com.fasterxml.jackson.databind.ObjectMapper().readTree(json).fieldNames().forEachRemaining(fieldNames::add);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of(
+                        "totalDistance",
+                        "maxSpeed",
+                        "sprintCount",
+                        "maxSpeedKmh",
+                        "maxAcceleration",
+                        "maxDeceleration",
+                        "accelerationCount",
+                        "decelerationCount",
+                        "highIntensityDistance",
+                        "discardedAccelerationSamples"),
+                fieldNames);
+    }
 }

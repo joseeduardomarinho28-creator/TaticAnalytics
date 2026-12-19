@@ -19,10 +19,14 @@ import com.taticanalytics.model.PlayerStats;
 import com.taticanalytics.model.Referee;
 import com.taticanalytics.model.TrackedEntitySummary;
 import com.taticanalytics.service.event.PossessionObserver;
+import com.taticanalytics.service.strategy.AccelerationMetrics;
+import com.taticanalytics.service.strategy.AccelerationStrategy;
 import com.taticanalytics.service.strategy.DistanceSpeedStrategy;
 import com.taticanalytics.service.strategy.HeatmapStrategy;
+import com.taticanalytics.service.strategy.HighIntensityDistanceStrategy;
 import com.taticanalytics.service.strategy.MetricCalculationStrategy;
 import com.taticanalytics.service.strategy.MetricParams;
+import com.taticanalytics.service.strategy.PlayerSpeedSeries;
 import com.taticanalytics.service.strategy.PossessionStrategy;
 import com.taticanalytics.service.strategy.SprintStrategy;
 import com.taticanalytics.util.MatchConstants;
@@ -64,6 +68,8 @@ public class AnalyticsService {
     // only needs to know "something that calculates this metric", not which concrete class it is.
     private final MetricCalculationStrategy<PlayerStats> distanceSpeedStrategy;
     private final MetricCalculationStrategy<Integer> sprintStrategy;
+    private final MetricCalculationStrategy<AccelerationMetrics> accelerationStrategy;
+    private final MetricCalculationStrategy<Double> highIntensityDistanceStrategy;
     private final MetricCalculationStrategy<Map<Integer, Double>> playerPossessionStrategy;
     private final MetricCalculationStrategy<Map<Integer, Double>> teamPossessionStrategy;
     private final MetricCalculationStrategy<HeatmapGrid> heatmapStrategy;
@@ -77,29 +83,46 @@ public class AnalyticsService {
         this(
             new DistanceSpeedStrategy(),
             new SprintStrategy(),
+            new AccelerationStrategy(),
+            new HighIntensityDistanceStrategy(),
             PossessionStrategy.perPlayer(),
             PossessionStrategy.perTeam(),
             new HeatmapStrategy()
         );
     }
 
-    // Compatibility 4-strategy constructor (uses default SprintStrategy).
+    // Compatibility 4-strategy constructor (uses default sprint, acceleration and high-intensity strategies).
     public AnalyticsService(MetricCalculationStrategy<PlayerStats> distanceSpeedStrategy,
                             MetricCalculationStrategy<Map<Integer, Double>> playerPossessionStrategy,
                             MetricCalculationStrategy<Map<Integer, Double>> teamPossessionStrategy,
                             MetricCalculationStrategy<HeatmapGrid> heatmapStrategy) {
-        this(distanceSpeedStrategy, new SprintStrategy(), playerPossessionStrategy, teamPossessionStrategy, heatmapStrategy);
+        this(distanceSpeedStrategy, new SprintStrategy(), new AccelerationStrategy(),
+            new HighIntensityDistanceStrategy(), playerPossessionStrategy, teamPossessionStrategy, heatmapStrategy);
+    }
+
+    // Compatibility 5-strategy constructor (uses default acceleration and high-intensity strategies).
+    public AnalyticsService(MetricCalculationStrategy<PlayerStats> distanceSpeedStrategy,
+                            MetricCalculationStrategy<Integer> sprintStrategy,
+                            MetricCalculationStrategy<Map<Integer, Double>> playerPossessionStrategy,
+                            MetricCalculationStrategy<Map<Integer, Double>> teamPossessionStrategy,
+                            MetricCalculationStrategy<HeatmapGrid> heatmapStrategy) {
+        this(distanceSpeedStrategy, sprintStrategy, new AccelerationStrategy(),
+            new HighIntensityDistanceStrategy(), playerPossessionStrategy, teamPossessionStrategy, heatmapStrategy);
     }
 
     // The "choose your strategies" constructor. It makes the pattern useful: a test (or a future feature)
     // can hand in a different algorithm without touching this class.
     public AnalyticsService(MetricCalculationStrategy<PlayerStats> distanceSpeedStrategy,
                             MetricCalculationStrategy<Integer> sprintStrategy,
+                            MetricCalculationStrategy<AccelerationMetrics> accelerationStrategy,
+                            MetricCalculationStrategy<Double> highIntensityDistanceStrategy,
                             MetricCalculationStrategy<Map<Integer, Double>> playerPossessionStrategy,
                             MetricCalculationStrategy<Map<Integer, Double>> teamPossessionStrategy,
                             MetricCalculationStrategy<HeatmapGrid> heatmapStrategy) {
         this.distanceSpeedStrategy = distanceSpeedStrategy;
         this.sprintStrategy = sprintStrategy;
+        this.accelerationStrategy = accelerationStrategy;
+        this.highIntensityDistanceStrategy = highIntensityDistanceStrategy;
         this.playerPossessionStrategy = playerPossessionStrategy;
         this.teamPossessionStrategy = teamPossessionStrategy;
         this.heatmapStrategy = heatmapStrategy;
@@ -183,10 +206,106 @@ public class AnalyticsService {
             double sprintSpeedThresholdMps,
             double sprintMinDurationSeconds,
             double sprintMaxGapSeconds) {
+        return calculatePlayerStats(
+                frames,
+                entityId,
+                sprintSpeedThresholdMps,
+                sprintMinDurationSeconds,
+                sprintMaxGapSeconds,
+                MatchConstants.ACCELERATION_THRESHOLD_MPS2,
+                MatchConstants.DECELERATION_THRESHOLD_MPS2,
+                MatchConstants.ACCELERATION_MIN_DURATION_SECONDS,
+                MatchConstants.ACCELERATION_MAX_GAP_SECONDS,
+                MatchConstants.HIGH_INTENSITY_SPEED_THRESHOLD_MPS);
+    }
+
+    public PlayerStats calculatePlayerStats(
+            List<FrameData> frames,
+            int entityId,
+            double sprintSpeedThresholdMps,
+            double sprintMinDurationSeconds,
+            double sprintMaxGapSeconds,
+            double accelerationThresholdMps2,
+            double decelerationThresholdMps2,
+            double accelerationMinDurationSeconds,
+            double accelerationMaxGapSeconds,
+            double highIntensitySpeedThresholdMps) {
         PlayerStats base = distanceSpeedStrategy.calculate(frames, MetricParams.forPlayer(entityId));
-        int sprints = calculateSprintCount(
-                frames, entityId, sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds);
-        return new PlayerStats(base.getTotalDistance(), base.getMaxSpeed(), sprints);
+
+        boolean shareSeries = sprintStrategy.getClass() == SprintStrategy.class
+                && accelerationStrategy.getClass() == AccelerationStrategy.class
+                && highIntensityDistanceStrategy.getClass() == HighIntensityDistanceStrategy.class;
+
+        int sprints;
+        AccelerationMetrics accel;
+        double highIntensityDistance;
+
+        if (shareSeries) {
+            List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(frames, entityId);
+            sprints = SprintStrategy.countSprints(
+                    speedSeries, sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds);
+            accel = AccelerationStrategy.calculateFromSpeedSeries(
+                    speedSeries,
+                    accelerationThresholdMps2,
+                    decelerationThresholdMps2,
+                    accelerationMinDurationSeconds,
+                    accelerationMaxGapSeconds);
+            highIntensityDistance = HighIntensityDistanceStrategy.calculateFromSpeedSeries(
+                    speedSeries, highIntensitySpeedThresholdMps);
+        } else {
+            sprints = calculateSprintCount(
+                    frames, entityId, sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds);
+            accel = calculateAccelerationMetrics(
+                    frames,
+                    entityId,
+                    accelerationThresholdMps2,
+                    decelerationThresholdMps2,
+                    accelerationMinDurationSeconds,
+                    accelerationMaxGapSeconds);
+            highIntensityDistance = calculateHighIntensityDistance(frames, entityId, highIntensitySpeedThresholdMps);
+        }
+
+        return new PlayerStats(
+                base.getTotalDistance(),
+                base.getMaxSpeed(),
+                sprints,
+                accel.maxAcceleration(),
+                accel.maxDeceleration(),
+                accel.accelerationCount(),
+                accel.decelerationCount(),
+                highIntensityDistance,
+                accel.discardedSamples());
+    }
+
+    public AccelerationMetrics calculateAccelerationMetrics(List<FrameData> frames, int entityId) {
+        return accelerationStrategy.calculate(frames, MetricParams.forAcceleration(entityId));
+    }
+
+    public AccelerationMetrics calculateAccelerationMetrics(
+            List<FrameData> frames,
+            int entityId,
+            double accelerationThresholdMps2,
+            double decelerationThresholdMps2,
+            double minDurationSeconds,
+            double maxGapSeconds) {
+        return accelerationStrategy.calculate(
+                frames,
+                MetricParams.forAcceleration(
+                        entityId,
+                        accelerationThresholdMps2,
+                        decelerationThresholdMps2,
+                        minDurationSeconds,
+                        maxGapSeconds));
+    }
+
+    public double calculateHighIntensityDistance(List<FrameData> frames, int entityId) {
+        return highIntensityDistanceStrategy.calculate(frames, MetricParams.forHighIntensityDistance(entityId));
+    }
+
+    public double calculateHighIntensityDistance(
+            List<FrameData> frames, int entityId, double highIntensitySpeedThresholdMps) {
+        return highIntensityDistanceStrategy.calculate(
+                frames, MetricParams.forHighIntensityDistance(entityId, highIntensitySpeedThresholdMps));
     }
 
     public int calculateSprintCount(List<FrameData> frames, int entityId) {

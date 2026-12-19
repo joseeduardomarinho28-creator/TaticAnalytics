@@ -48,6 +48,15 @@ public class SprintStrategy implements MetricCalculationStrategy<Integer> {
             double speedThresholdMps,
             double minDurationSeconds,
             double maxGapSeconds) {
+        if (!Double.isFinite(speedThresholdMps) || speedThresholdMps <= 0.0) {
+            throw new IllegalArgumentException("sprintSpeedThresholdMps must be a finite number > 0");
+        }
+        if (!Double.isFinite(minDurationSeconds) || minDurationSeconds <= 0.0) {
+            throw new IllegalArgumentException("sprintMinDurationSeconds must be a finite number > 0");
+        }
+        if (!Double.isFinite(maxGapSeconds) || maxGapSeconds < 0.0) {
+            throw new IllegalArgumentException("sprintMaxGapSeconds must be a finite number >= 0");
+        }
         int sprints = 0;
         boolean active = false;
         double measuredDuration = 0.0;

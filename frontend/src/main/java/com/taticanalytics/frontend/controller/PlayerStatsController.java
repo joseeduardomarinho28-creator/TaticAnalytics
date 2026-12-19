@@ -33,11 +33,27 @@ public class PlayerStatsController {
     @FXML
     private VBox sprintsCard;
     @FXML
+    private VBox highIntensityCard;
+    @FXML
+    private VBox accelerationCard;
+    @FXML
+    private VBox decelerationCard;
+    @FXML
     private Label distanceValue;
     @FXML
     private Label speedValue;
     @FXML
     private Label sprintsValue;
+    @FXML
+    private Label highIntensityValue;
+    @FXML
+    private Label accelerationValue;
+    @FXML
+    private Label accelerationNote;
+    @FXML
+    private Label decelerationValue;
+    @FXML
+    private Label decelerationNote;
     @FXML
     private Label statsNote;
 
@@ -54,6 +70,9 @@ public class PlayerStatsController {
         distanceCard.getChildren().add(0, StatCard.heading(Icon.PERSON_SIMPLE_RUN, text("stats.distance")));
         speedCard.getChildren().add(0, StatCard.heading(Icon.LIGHTNING, text("stats.speed")));
         sprintsCard.getChildren().add(0, StatCard.heading(Icon.TIMER, text("stats.sprints")));
+        highIntensityCard.getChildren().add(0, StatCard.heading(Icon.FLAME, text("stats.highIntensity")));
+        accelerationCard.getChildren().add(0, StatCard.heading(Icon.TREND_UP, text("stats.acceleration")));
+        decelerationCard.getChildren().add(0, StatCard.heading(Icon.TREND_DOWN, text("stats.deceleration")));
         showing = statsState.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
@@ -86,6 +105,11 @@ public class PlayerStatsController {
         distanceValue.setText(text("value.unavailable"));
         speedValue.setText(text("value.unavailable"));
         sprintsValue.setText(text("value.unavailable"));
+        highIntensityValue.setText(text("value.unavailable"));
+        accelerationValue.setText(text("value.unavailable"));
+        accelerationNote.setText(text("stats.acceleration.window"));
+        decelerationValue.setText(text("value.unavailable"));
+        decelerationNote.setText(text("stats.deceleration.window"));
         statsNote.setText("");
         if (frameCount != null && frameCount < 2) {
             statsState.showEmpty(text("stats.insufficient"));
@@ -113,8 +137,31 @@ public class PlayerStatsController {
         speedValue.setText(speedKmh == null ? text("value.unavailable")
                 : String.format(UiText.locale(), "%.1f km/h", speedKmh));
         sprintsValue.setText(Integer.toString(stats.sprintCount()));
+        highIntensityValue.setText(formatHighIntensity(stats.highIntensityDistance()));
+        Double maxAccel = stats.maxAcceleration();
+        accelerationValue.setText(formatAccelerationValue(maxAccel));
+        accelerationNote.setText(formatAccelerationNote(maxAccel, stats.accelerationCount()));
+        Double maxDecel = stats.maxDeceleration();
+        decelerationValue.setText(formatAccelerationValue(maxDecel));
+        decelerationNote.setText(formatDecelerationNote(maxDecel, stats.decelerationCount()));
         statsNote.setText(speedKmh == null ? text("stats.speedUnavailable") : "");
         statsState.showContent();
+    }
+
+    static String formatHighIntensity(Double meters) {
+        return meters == null ? text("value.unavailable") : RankingText.meters(meters);
+    }
+
+    static String formatAccelerationValue(Double value) {
+        return value == null ? text("value.unavailable") : String.format(UiText.locale(), "%.1f m/s²", value);
+    }
+
+    static String formatAccelerationNote(Double maxAccel, int count) {
+        return maxAccel == null ? text("stats.acceleration.window") : text("stats.acceleration.efforts", count);
+    }
+
+    static String formatDecelerationNote(Double maxDecel, int count) {
+        return maxDecel == null ? text("stats.deceleration.window") : text("stats.deceleration.efforts", count);
     }
 
     private void showFailure(long version, Throwable error) {

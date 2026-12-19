@@ -18,6 +18,13 @@ public class PlayerStats {
     private final double totalDistance;
     private final Double maxSpeed;
     private final int sprintCount;
+    private final Double maxSpeedKmh;
+    private final Double maxAcceleration;
+    private final Double maxDeceleration;
+    private final int accelerationCount;
+    private final int decelerationCount;
+    private final double highIntensityDistance;
+    private final int discardedAccelerationSamples;
 
     // OOP CONCEPT: Constructor and Final Field Initialization
     // When fields are marked as `final` without an initial value (like `= 0.0`), 
@@ -28,9 +35,29 @@ public class PlayerStats {
     }
 
     public PlayerStats(double totalDistance, Double maxSpeed, int sprintCount) {
+        this(totalDistance, maxSpeed, sprintCount, null, null, 0, 0, 0.0, 0);
+    }
+
+    public PlayerStats(
+            double totalDistance,
+            Double maxSpeed,
+            int sprintCount,
+            Double maxAcceleration,
+            Double maxDeceleration,
+            int accelerationCount,
+            int decelerationCount,
+            double highIntensityDistance,
+            int discardedAccelerationSamples) {
         this.totalDistance = totalDistance;
         this.maxSpeed = maxSpeed;
         this.sprintCount = sprintCount;
+        this.maxSpeedKmh = maxSpeed == null ? null : maxSpeed * 3.6;
+        this.maxAcceleration = maxAcceleration;
+        this.maxDeceleration = maxDeceleration;
+        this.accelerationCount = accelerationCount;
+        this.decelerationCount = decelerationCount;
+        this.highIntensityDistance = highIntensityDistance;
+        this.discardedAccelerationSamples = discardedAccelerationSamples;
     }
 
     // OOP CONCEPT: Getters (Read-Only Access)
@@ -61,6 +88,36 @@ public class PlayerStats {
     // Multiplying m/s by 3.6 converts it to kilometers per hour (km/h).
     /** Maximum speed in km/h, or null when there is no complete window. */
     public Double getMaxSpeedKmh() {
-        return this.maxSpeed == null ? null : this.maxSpeed * 3.6;
+        return this.maxSpeedKmh;
+    }
+
+    /** Maximum plausible positive acceleration in m/s², or null when unavailable (TA-190). */
+    public Double getMaxAcceleration() {
+        return this.maxAcceleration;
+    }
+
+    /** Maximum plausible deceleration magnitude in m/s² (positive), or null when unavailable (TA-190). */
+    public Double getMaxDeceleration() {
+        return this.maxDeceleration;
+    }
+
+    /** Number of qualifying high-intensity acceleration efforts (TA-190). */
+    public int getAccelerationCount() {
+        return this.accelerationCount;
+    }
+
+    /** Number of qualifying high-intensity deceleration efforts (TA-190). */
+    public int getDecelerationCount() {
+        return this.decelerationCount;
+    }
+
+    /** Distance in meters covered at or above the high-intensity speed threshold on measured IN_PLAY frames (TA-190). */
+    public double getHighIntensityDistance() {
+        return this.highIntensityDistance;
+    }
+
+    /** Number of acceleration samples discarded by the plausibility guard (TA-190). */
+    public int getDiscardedAccelerationSamples() {
+        return this.discardedAccelerationSamples;
     }
 }
