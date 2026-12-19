@@ -137,21 +137,31 @@ public class PlayerStatsController {
         speedValue.setText(speedKmh == null ? text("value.unavailable")
                 : String.format(UiText.locale(), "%.1f km/h", speedKmh));
         sprintsValue.setText(Integer.toString(stats.sprintCount()));
-        Double highIntensity = stats.highIntensityDistance();
-        highIntensityValue.setText(highIntensity == null ? text("value.unavailable")
-                : RankingText.meters(highIntensity));
+        highIntensityValue.setText(formatHighIntensity(stats.highIntensityDistance()));
         Double maxAccel = stats.maxAcceleration();
-        accelerationValue.setText(maxAccel == null ? text("value.unavailable")
-                : String.format(UiText.locale(), "%.1f m/s²", maxAccel));
-        accelerationNote.setText(maxAccel == null ? text("stats.acceleration.window")
-                : text("stats.acceleration.efforts", stats.accelerationCount()));
+        accelerationValue.setText(formatAccelerationValue(maxAccel));
+        accelerationNote.setText(formatAccelerationNote(maxAccel, stats.accelerationCount()));
         Double maxDecel = stats.maxDeceleration();
-        decelerationValue.setText(maxDecel == null ? text("value.unavailable")
-                : String.format(UiText.locale(), "%.1f m/s²", maxDecel));
-        decelerationNote.setText(maxDecel == null ? text("stats.deceleration.window")
-                : text("stats.deceleration.efforts", stats.decelerationCount()));
+        decelerationValue.setText(formatAccelerationValue(maxDecel));
+        decelerationNote.setText(formatDecelerationNote(maxDecel, stats.decelerationCount()));
         statsNote.setText(speedKmh == null ? text("stats.speedUnavailable") : "");
         statsState.showContent();
+    }
+
+    static String formatHighIntensity(Double meters) {
+        return meters == null ? text("value.unavailable") : RankingText.meters(meters);
+    }
+
+    static String formatAccelerationValue(Double value) {
+        return value == null ? text("value.unavailable") : String.format(UiText.locale(), "%.1f m/s²", value);
+    }
+
+    static String formatAccelerationNote(Double maxAccel, int count) {
+        return maxAccel == null ? text("stats.acceleration.window") : text("stats.acceleration.efforts", count);
+    }
+
+    static String formatDecelerationNote(Double maxDecel, int count) {
+        return maxDecel == null ? text("stats.deceleration.window") : text("stats.deceleration.efforts", count);
     }
 
     private void showFailure(long version, Throwable error) {

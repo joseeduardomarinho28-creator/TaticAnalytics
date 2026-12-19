@@ -3,35 +3,13 @@ package com.taticanalytics.frontend.controller;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
-
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taticanalytics.frontend.model.PlayerStats;
 import com.taticanalytics.frontend.text.UiText;
 
-import javafx.application.Platform;
-import javafx.fxml.FXMLLoader;
-import javafx.scene.control.Label;
-
 class PlayerStatsControllerTest {
-
-    @BeforeAll
-    static void startJavaFx() throws Exception {
-        CountDownLatch latch = new CountDownLatch(1);
-        try {
-            Platform.startup(latch::countDown);
-        } catch (IllegalStateException alreadyStarted) {
-            latch.countDown();
-        }
-        latch.await(10, TimeUnit.SECONDS);
-    }
 
     @Test
     void missingHighIntensityAndAccelerationFieldsDeserializeAsNull() throws Exception {
@@ -48,42 +26,21 @@ class PlayerStatsControllerTest {
     }
 
     @Test
-    void unavailableHighIntensityAndAccelerationShowUnavailableText() throws Exception {
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-        CountDownLatch done = new CountDownLatch(1);
-        Platform.runLater(() -> {
-            try {
-                FXMLLoader loader = new FXMLLoader(
-                        PlayerStatsController.class.getResource("/fxml/player-stats.fxml"),
-                        UiText.resources());
-                loader.load();
-                PlayerStatsController controller = loader.getController();
-
-                PlayerStats noAccelData = new PlayerStats(120.5, 6.0, 21.6, 1, null, null, 0, 0, null, 0);
-                Method showStats = PlayerStatsController.class.getDeclaredMethod("showStats", long.class, PlayerStats.class);
-                showStats.setAccessible(true);
-                showStats.invoke(controller, 0L, noAccelData);
-
-                assertEquals(UiText.text("value.unavailable"), label(controller, "highIntensityValue").getText());
-                assertEquals(UiText.text("value.unavailable"), label(controller, "accelerationValue").getText());
-                assertEquals(UiText.text("value.unavailable"), label(controller, "decelerationValue").getText());
-                assertEquals(UiText.text("stats.acceleration.window"), label(controller, "accelerationNote").getText());
-                assertEquals(UiText.text("stats.deceleration.window"), label(controller, "decelerationNote").getText());
-            } catch (Throwable t) {
-                failure.set(t);
-            } finally {
-                done.countDown();
-            }
-        });
-        done.await(10, TimeUnit.SECONDS);
-        if (failure.get() != null) {
-            throw new AssertionError(failure.get());
-        }
+    void unavailableHighIntensityAndAccelerationFormatAsUnavailable() {
+        assertEquals(UiText.text("value.unavailable"), PlayerStatsController.formatHighIntensity(null));
+        assertEquals(UiText.text("value.unavailable"), PlayerStatsController.formatAccelerationValue(null));
+        assertEquals(UiText.text("stats.acceleration.window"), PlayerStatsController.formatAccelerationNote(null, 0));
+        assertEquals(UiText.text("stats.deceleration.window"), PlayerStatsController.formatDecelerationNote(null, 0));
     }
 
-    private static Label label(PlayerStatsController controller, String fieldName) throws Exception {
-        Field field = PlayerStatsController.class.getDeclaredField(fieldName);
-        field.setAccessible(true);
-        return (Label) field.get(controller);
+    @Test
+    void availableHighIntensityAndAccelerationFormatValuesAndEffortCounts() {
+        assertEquals("645 m", PlayerStatsController.formatHighIntensity(645.0));
+        assertEquals(String.format(UiText.locale(), "%.1f m/s²", 4.3),
+                PlayerStatsController.formatAccelerationValue(4.3));
+        assertEquals(UiText.text("stats.acceleration.efforts", 14),
+                PlayerStatsController.formatAccelerationNote(4.3, 14));
+        assertEquals(UiText.text("stats.deceleration.efforts", 18),
+                PlayerStatsController.formatDecelerationNote(5.1, 18));
     }
 }
