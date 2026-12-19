@@ -17,7 +17,27 @@ export function forgetDeletedMatch(selection: MatchSelection, id: string): Match
   return typeof selection === 'object' && selection.entry.id === id ? undefined : selection
 }
 
-export const apiBase = () => (isTauri() ? 'http://127.0.0.1:18780' : '') + '/api/v1/analytics'
+export const apiBase = () => '/api/v1/analytics'
+
+export class ServerAuthError extends Error {
+  constructor(message = 'Local server authentication failed') {
+    super(message)
+  }
+}
+
+export function isServerAuthError(error: unknown): boolean {
+  if (error instanceof ServerAuthError) return true
+  const msg = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return msg.includes('AUTH_FAILED:')
+}
+
+export function rethrowInvokeError(error: unknown): never {
+  const msg = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error)
+  if (msg.includes('AUTH_FAILED:')) throw new ServerAuthError(msg)
+  const match = /^HTTP (\d{3})\b/.exec(msg)
+  if (match) throw new LibraryError(Number(match[1]))
+  throw error instanceof Error ? error : new Error(msg)
+}
 
 export class LibraryError extends Error {
   readonly status: number
@@ -29,24 +49,58 @@ export class LibraryError extends Error {
 }
 
 async function request(path = '', options?: RequestInit, signal = AbortSignal.timeout(30000)) {
-  if (isTauri()) await invoke('prepare_upload')
   const response = await fetch(`${apiBase()}/library${path}`, { ...options, signal })
   if (!response.ok) throw new LibraryError(response.status)
   return response
 }
 
-export const listEntries = async (): Promise<Entry[]> => (await request()).json()
+export async function listEntries(): Promise<Entry[]> {
+  if (isTauri()) {
+    try {
+      return await invoke<Entry[]>('library_list')
+    } catch (error) {
+      rethrowInvokeError(error)
+    }
+  }
+  return (await request()).json()
+}
 const item = (id: string) => '/' + encodeURIComponent(id)
 export async function editEntry(id: string, metadata: Metadata): Promise<Entry> {
+  if (isTauri()) {
+    try {
+      return await invoke<Entry>('library_edit', { id, metadata })
+    } catch (error) {
+      rethrowInvokeError(error)
+    }
+  }
   return (await request(item(id), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metadata),
   })).json()
 }
 export async function deleteEntry(id: string) {
+  if (isTauri()) {
+    try {
+      await invoke('library_delete', { id })
+      return
+    } catch (error) {
+      rethrowInvokeError(error)
+    }
+  }
   await request(item(id), { method: 'DELETE' })
 }
 export async function openEntry(id: string, signal = AbortSignal.timeout(300000)) {
-  const { matchId, fps, firstFrame, lastFrame } = await (await request(item(id) + '/open', { method: 'POST' }, signal)).json()
+  let payload: { matchId?: unknown; fps?: number | null; firstFrame?: number | null; lastFrame?: number | null }
+  if (isTauri()) {
+    try {
+      payload = await invoke('library_open', { id })
+    } catch (error) {
+      rethrowInvokeError(error)
+    }
+    signal.throwIfAborted()
+  } else {
+    payload = await (await request(item(id) + '/open', { method: 'POST' }, signal)).json()
+  }
+  const { matchId, fps = null, firstFrame = null, lastFrame = null } = payload
   if (typeof matchId !== 'string' || !matchId.trim()) throw new Error('Missing matchId')
   return { matchId: matchId as string, timing: { fps, firstFrame, lastFrame } as TrackingTiming }
 }
