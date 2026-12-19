@@ -76,7 +76,7 @@ function hexToRgb(hex: string): Rgb {
  * Returns a canonical lowercase `#rrggbb` string or `null`. Never throws.
  */
 export function parseCssColor(input: unknown): string | null {
-  if (typeof input !== 'string') return null
+  if (typeof input !== 'string' || input.length > 64 || /[^\t -~]/.test(input)) return null
   const trimmed = input.trim()
   if (!trimmed || trimmed.length > 32) return null
 
@@ -432,21 +432,23 @@ export function resolveTeamColors(
 
 /**
  * Extracts raw team colors from optional match metadata without mutating it,
- * mapping home/away colors using `homeTeamId` (defaulting to team 1 = home).
+ * mapping home/away colors only when the home tracking team is known.
  */
 export function resolveMatchTeamColors(
   metadata?: TeamColorMetadata | null,
   options?: { pitchColor?: string; maxAttempts?: number },
 ): ResolvedTeamColors {
   if (!metadata) return resolveTeamColors(undefined, undefined, options)
-  const homeId: TeamId = metadata.homeTeamId === 2 ? 2 : 1
-  const awayId: TeamId = homeId === 1 ? 2 : 1
   const raw: Partial<Record<TeamId, unknown>> = {
     1: metadata.teamColors?.[1],
     2: metadata.teamColors?.[2],
   }
-  if (raw[homeId] === undefined && metadata.homeTeamColor !== undefined) raw[homeId] = metadata.homeTeamColor
-  if (raw[awayId] === undefined && metadata.awayTeamColor !== undefined) raw[awayId] = metadata.awayTeamColor
+  const homeId = metadata.homeTeamId
+  if (homeId === 1 || homeId === 2) {
+    const awayId = homeId === 1 ? 2 : 1
+    if (raw[homeId] === undefined) raw[homeId] = metadata.homeTeamColor
+    if (raw[awayId] === undefined) raw[awayId] = metadata.awayTeamColor
+  }
   return resolveTeamColors(raw[1], raw[2], options)
 }
 

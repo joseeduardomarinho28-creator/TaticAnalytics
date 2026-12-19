@@ -14,13 +14,14 @@ import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessi
   filterPlayers, loadProfileRanking, teamPossessionSides } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
-import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, isServerAuthError, LibraryError, listEntries,
+import { cleanMetadata, dateAdded, isValidOptionalColor, deleteEntry, editEntry, forgetDeletedMatch, isServerAuthError, LibraryError, listEntries,
   MatchSession, matchTitle, openEntry, teamLabel, trackingTeamIds, validMetadata, visibleEntries } from './library.ts'
 import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from './library.ts'
 import { libraryCopy } from './library-copy'
 import { copy } from './copy'
 import type { Language } from './copy'
-import { resolveMatchTeamColors } from './team-colors'
+import { parseCssColor, resolveMatchTeamColors } from './team-colors'
+import type { TeamColorMetadata } from './team-colors'
 import { TeamColorLegend, TeamMarker, teamColorCopy, teamColorVars } from './team-color-ui'
 import '@fontsource/inter/latin-400.css'
 import '@fontsource/inter/latin-600.css'
@@ -193,9 +194,15 @@ function useTeamLabel() {
   return (id: number | null) => teamLabel(id, metadata, t)
 }
 
+const SAMPLE_TEAM_COLORS: TeamColorMetadata = {
+  homeTeamId: 1,
+  homeTeamColor: '#c8102e',
+  awayTeamColor: '#1d5fd6',
+}
+
 function useTeamColors() {
   const metadata = useContext(ActiveMatch)?.entry.metadata
-  return resolveMatchTeamColors(metadata)
+  return resolveMatchTeamColors(metadata ?? SAMPLE_TEAM_COLORS)
 }
 
 async function loadRanking(players: Player[], matchId?: MatchSession) {
@@ -583,6 +590,50 @@ function MetadataFields({ value, change, disabled, showMappingHint }: {
         {trackingTeamIds.map(id => <option key={id} value={id}>{t.team} {id}</option>)}
       </select>
     </label>
+    <div className="team-color-fields">
+      {(['homeTeamColor', 'awayTeamColor'] as const).map(field => {
+        const raw = value[field] ?? ''
+        const parsed = raw.trim() ? parseCssColor(raw) : null
+        const invalid = !isValidOptionalColor(raw)
+        const inputId = `metadata-${field}`
+        const errorId = `${inputId}-error`
+        const hintId = `${inputId}-hint`
+        return <div className="team-color-field" key={field}>
+          <label htmlFor={inputId}>{t[field]}</label>
+          <div className="team-color-row">
+            <input
+              type="color"
+              className="team-color-swatch"
+              aria-label={`${t[field]} — ${t.colorPicker}`}
+              value={parsed ?? '#888888'}
+              onChange={event => change({ ...value, [field]: event.target.value })}
+            />
+            <input
+              id={inputId}
+              type="text"
+              className="team-color-input"
+              maxLength={64}
+              placeholder={t.colorPlaceholder}
+              value={raw}
+              aria-invalid={invalid ? 'true' : undefined}
+              aria-describedby={invalid ? `${errorId} ${hintId}` : hintId}
+              onChange={event => change({ ...value, [field]: event.target.value })}
+            />
+            {raw !== '' && <button
+              type="button"
+              className="team-color-clear"
+              onClick={() => change({ ...value, [field]: null })}
+              aria-label={`${t.clearColor} ${t[field]}`}
+            >{t.clearColor}</button>}
+          </div>
+          <span id={errorId} className="field-error" aria-live="polite">
+            {invalid && `${t.invalidColor} ${t.invalidColorSwatch}`}
+          </span>
+          <small id={hintId} className="field-hint">{t.colorHint}</small>
+        </div>
+      })}
+    </div>
+    {value.homeTeamId == null && <p className="field-hint">{t.colorMappingHint}</p>}
     {showMappingHint && <p>{t.mappingHint}</p>}
   </fieldset>
 }

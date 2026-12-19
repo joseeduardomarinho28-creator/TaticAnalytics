@@ -17,7 +17,7 @@ import {
   resolveTeamColors,
   teamMarkerDescriptor,
 } from '../src/team-colors.ts'
-import { TeamColorLegend, TeamMarker } from '../src/team-color-ui.ts'
+import { TeamColorLegend, TeamMarker, teamColorVars } from '../src/team-color-ui.ts'
 
 test('lifts dark uniforms (black and navy) to at least 4.5:1 against pitch green', () => {
   const result = resolveTeamColors('#000000', '#0a1931')
@@ -229,8 +229,29 @@ test('renders real TeamColorLegend and TeamMarker HTML with filled/ring markers,
   assert.match(ringMarkerHtml, /aria-hidden="true"/)
 })
 
+test('legend, possession colors, and ranking markers follow the explicit home team assignment', () => {
+  const home = '#c8102e'
+  const away = '#1d5fd6'
+  for (const [homeTeamId, team1, team2] of [[1, home, away], [2, away, home], [null, null, null]]) {
+    const colors = resolveMatchTeamColors({ homeTeamId, homeTeamColor: home, awayTeamColor: away })
+    const expected = resolveTeamColors(team1, team2)
+    assert.deepEqual(colors, expected)
+    const legend = renderToStaticMarkup(createElement(TeamColorLegend, {
+      colors, team1Name: 'Team 1', team2Name: 'Team 2', language: 'en',
+    }))
+    for (const id of [1, 2]) {
+      assert.ok(legend.includes(`team-${id}`))
+      assert.ok(legend.includes(`--team-color:${expected[id].display}`))
+      assert.deepEqual(teamColorVars(colors[id]), teamColorVars(expected[id]))
+      const rankingMarker = renderToStaticMarkup(createElement(TeamMarker, { color: colors[id], teamId: id }))
+      assert.ok(rankingMarker.includes(`--team-color:${expected[id].display}`))
+    }
+  }
+})
+
 test('wires TeamColorLegend, TeamMarker, and teamColorVars into Heatmap, Ranking, and PossessionContent in main.tsx', () => {
   const source = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
+  assert.equal(source.match(/const teamColors = useTeamColors\(\)/g)?.length, 3)
   assert.match(source, /<TeamColorLegend\s+colors=\{teamColors\}/)
   assert.match(source, /<TeamMarker\s+color=\{teamColors\[player\.team_id\]\}\s+teamId=\{player\.team_id\}\s*\/>/)
   assert.match(source, /<TeamMarker\s+color=\{color\}\s+teamId=\{teamId\}\s*\/>/)
