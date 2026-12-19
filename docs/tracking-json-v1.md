@@ -1,5 +1,7 @@
 # Tracking JSON v1 contract
 
+> **Notice:** the [Tracking JSON v2 contract](reference/tracking-json-v2.md) is frozen (TA-198) but not implemented yet.
+
 The [tracking JSON v1 contract](reference/tracking-json-v1.md) has moved to the reference directory.
 
 ## Format agreement (TA-50)

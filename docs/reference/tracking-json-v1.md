@@ -1,5 +1,7 @@
 # Tracking JSON v1 contract
 
+> **Notice:** the [Tracking JSON v2 contract](tracking-json-v2.md) is frozen (TA-198) but not implemented yet. This v1 contract remains the one produced and read today.
+
 The Python pipeline and Java analytics exchange tracking data using this contract. [Bundled sample](../../tracking_sample.json) · [Java ingestion and producer export rules](../README.md#input-data)
 
 

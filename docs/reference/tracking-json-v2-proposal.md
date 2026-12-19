@@ -1,6 +1,6 @@
 # Tracking JSON v2 Contract Proposal (TA-160)
 
-**Status:** Design proposal — awaiting project owner approval (no production code changes)  
+**Status:** Superseded by the frozen [Tracking JSON v2 contract](tracking-json-v2.md) (approved 2026-12-19, TA-198). Kept for history only; the contract prevails.  
 **Authoritative v1 reference:** [Tracking JSON v1 contract](tracking-json-v1.md)  
 **Evidence base:** [TA-195 — Observed vs. Estimated Positions](../../cv_pipeline/docs/research/ta195-observed-vs-estimated.md)  
 **Related issues:** TA-160 (v2 contract), TA-181 (local inbox v1), TA-182 (rings over video), TA-183 (UI quality & coverage), TA-188 (`pitch_coverage.py`), TA-192 (time-weighted smoothing), TA-195 (observed vs. estimated audit)
