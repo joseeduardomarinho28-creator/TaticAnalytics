@@ -18,7 +18,12 @@ public record RankingEntry(
         Integer teamId,
         int frameCount,
         Status status,
-        Double distanceMeters) {
+        Double distanceMeters,
+        Integer sprintCount) {
+
+    public RankingEntry(int position, int playerId, Integer teamId, int frameCount, Status status, Double distanceMeters) {
+        this(position, playerId, teamId, frameCount, status, distanceMeters, null);
+    }
 
     /** Position of a player that takes no part in the ordering. */
     public static final int UNRANKED = 0;
@@ -44,29 +49,37 @@ public record RankingEntry(
     }
 
     static RankingEntry measured(TrackedEntitySummary player, double distanceMeters) {
+        return measured(player, distanceMeters, 0);
+    }
+
+    static RankingEntry measured(TrackedEntitySummary player, double distanceMeters, int sprintCount) {
         if (!Double.isFinite(distanceMeters) || distanceMeters <= 0.0) {
             throw new IllegalArgumentException("Measured distance must be positive: " + distanceMeters);
         }
-        return of(player, Status.MEASURED, distanceMeters);
+        return of(player, Status.MEASURED, distanceMeters, sprintCount);
     }
 
     static RankingEntry unconfirmedZero(TrackedEntitySummary player) {
-        return of(player, Status.UNCONFIRMED_ZERO, 0.0);
+        return unconfirmedZero(player, 0);
+    }
+
+    static RankingEntry unconfirmedZero(TrackedEntitySummary player, int sprintCount) {
+        return of(player, Status.UNCONFIRMED_ZERO, 0.0, sprintCount);
     }
 
     static RankingEntry insufficientData(TrackedEntitySummary player) {
-        return of(player, Status.INSUFFICIENT_DATA, null);
+        return of(player, Status.INSUFFICIENT_DATA, null, null);
     }
 
     static RankingEntry loadFailed(TrackedEntitySummary player) {
-        return of(player, Status.LOAD_FAILED, null);
+        return of(player, Status.LOAD_FAILED, null, null);
     }
 
     RankingEntry withPosition(int newPosition) {
-        return new RankingEntry(newPosition, playerId, teamId, frameCount, status, distanceMeters);
+        return new RankingEntry(newPosition, playerId, teamId, frameCount, status, distanceMeters, sprintCount);
     }
 
-    private static RankingEntry of(TrackedEntitySummary player, Status status, Double distanceMeters) {
-        return new RankingEntry(UNRANKED, player.id(), player.teamId(), player.frameCount(), status, distanceMeters);
+    private static RankingEntry of(TrackedEntitySummary player, Status status, Double distanceMeters, Integer sprintCount) {
+        return new RankingEntry(UNRANKED, player.id(), player.teamId(), player.frameCount(), status, distanceMeters, sprintCount);
     }
 }

@@ -830,4 +830,86 @@ public class AnalyticsControllerTest {
             handlerAppender.stop();
         }
     }
+
+    @Test
+    public void shouldReturnSprintCountInPlayerStatsWithCustomParameters() throws Exception {
+        List<FrameData> frames = List.of();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePlayerStats(frames, 10, 6.5, 0.8, 0.3))
+                .thenReturn(new PlayerStats(420.0, 8.2, 4));
+
+        mockMvc.perform(get("/api/v1/analytics/player/10/stats")
+                        .param("sprintSpeedThreshold", "6.5")
+                        .param("sprintMinDuration", "0.8")
+                        .param("sprintMaxGap", "0.3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalDistance").value(420.0))
+                .andExpect(jsonPath("$.maxSpeed").value(8.2))
+                .andExpect(jsonPath("$.sprintCount").value(4));
+
+        verify(analyticsService).calculatePlayerStats(frames, 10, 6.5, 0.8, 0.3);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "sprintSpeedThreshold, 0",
+            "sprintSpeedThreshold, -1",
+            "sprintSpeedThreshold, 1e-13",
+            "sprintSpeedThreshold, 0.05",
+            "sprintSpeedThreshold, 0.0999",
+            "sprintSpeedThreshold, NaN",
+            "sprintSpeedThreshold, Infinity",
+            "sprintSpeedThreshold, -Infinity",
+            "sprintMinDuration, 0",
+            "sprintMinDuration, -0.5",
+            "sprintMinDuration, 0.01",
+            "sprintMinDuration, 0.0499",
+            "sprintMinDuration, NaN",
+            "sprintMinDuration, Infinity",
+            "sprintMaxGap, -0.1",
+            "sprintMaxGap, NaN",
+            "sprintMaxGap, Infinity",
+            "sprintMaxGap, -Infinity"
+    })
+    public void shouldRejectInvalidSprintParametersWith400(String param, String value) throws Exception {
+        mockMvc.perform(get("/api/v1/analytics/player/10/stats").param(param, value))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    public void shouldAcceptHugeFiniteSprintParameters() throws Exception {
+        List<FrameData> frames = List.of();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePlayerStats(frames, 10, 1e9, 1e9, 1e9))
+                .thenReturn(new PlayerStats(100.0, 5.0, 0));
+
+        mockMvc.perform(get("/api/v1/analytics/player/10/stats")
+                        .param("sprintSpeedThreshold", "1e9")
+                        .param("sprintMinDuration", "1e9")
+                        .param("sprintMaxGap", "1e9"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sprintCount").value(0));
+
+        verify(analyticsService).calculatePlayerStats(frames, 10, 1e9, 1e9, 1e9);
+    }
+
+    @Test
+    public void shouldAcceptInclusiveMinimumSprintParameters() throws Exception {
+        List<FrameData> frames = List.of();
+        when(matches.sample()).thenReturn(frames);
+        when(analyticsService.calculatePlayerStats(frames, 10, 0.1, 0.05, 0.0))
+                .thenReturn(new PlayerStats(100.0, 5.0, 2));
+
+        mockMvc.perform(get("/api/v1/analytics/player/10/stats")
+                        .param("sprintSpeedThreshold", "0.1")
+                        .param("sprintMinDuration", "0.05")
+                        .param("sprintMaxGap", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sprintCount").value(2));
+
+        verify(analyticsService).calculatePlayerStats(frames, 10, 0.1, 0.05, 0.0);
+    }
 }

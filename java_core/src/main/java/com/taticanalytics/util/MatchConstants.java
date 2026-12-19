@@ -41,6 +41,17 @@ public final class MatchConstants {
     // the tolerance, which only applies when possession confirmation is enabled.
     public static final double POSSESSION_MISSING_BALL_TOLERANCE_SECONDS = 0.2;
 
+    // TA-159: Default sprint detection parameters.
+    // A sprint is a run with smoothed speed >= SPRINT_SPEED_THRESHOLD_MPS sustained for at least
+    // SPRINT_MIN_DURATION_SECONDS of measured IN_PLAY frames. Gaps (missing frames or brief dips
+    // below the threshold) up to SPRINT_MAX_GAP_SECONDS are bridged without adding unmeasured time
+    // to the sprint duration; longer gaps or stoppages separate distinct efforts.
+    public static final double SPRINT_SPEED_THRESHOLD_MPS = 7.0;
+    public static final double SPRINT_MIN_DURATION_SECONDS = 1.0;
+    public static final double SPRINT_MAX_GAP_SECONDS = 0.5;
+    public static final double SPRINT_MIN_SPEED_THRESHOLD_MPS = 0.1;
+    public static final double SPRINT_MIN_DURATION_LIMIT_SECONDS = 0.05;
+
     // Default resolution/granularity for spatial heatmaps (10 rows, 15 columns of grid cells)
     public static final int DEFAULT_GRID_ROWS = 10;
     public static final int DEFAULT_GRID_COLS = 15;

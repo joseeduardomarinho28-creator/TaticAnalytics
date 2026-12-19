@@ -17,14 +17,20 @@ public class PlayerStats {
     // should be allowed to accidentally (or maliciously) change that statistic to 12km.
     private final double totalDistance;
     private final Double maxSpeed;
+    private final int sprintCount;
 
     // OOP CONCEPT: Constructor and Final Field Initialization
     // When fields are marked as `final` without an initial value (like `= 0.0`), 
     // Java strictly requires that they are assigned a value EXACTLY ONCE inside the constructor.
     // If you forget to assign one of them here, the code will not compile.
     public PlayerStats(double totalDistance, Double maxSpeed) {
+        this(totalDistance, maxSpeed, 0);
+    }
+
+    public PlayerStats(double totalDistance, Double maxSpeed, int sprintCount) {
         this.totalDistance = totalDistance;
         this.maxSpeed = maxSpeed;
+        this.sprintCount = sprintCount;
     }
 
     // OOP CONCEPT: Getters (Read-Only Access)
@@ -38,6 +44,11 @@ public class PlayerStats {
     /** Maximum speed in m/s, or null when there is no complete window. */
     public Double getMaxSpeed() {
         return this.maxSpeed;
+    }
+
+    /** Number of qualifying sprints (TA-159). */
+    public int getSprintCount() {
+        return this.sprintCount;
     }
 
     // OOP CONCEPT: Calculated Properties (Derived Data)

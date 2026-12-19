@@ -31,9 +31,13 @@ public class PlayerStatsController {
     @FXML
     private VBox speedCard;
     @FXML
+    private VBox sprintsCard;
+    @FXML
     private Label distanceValue;
     @FXML
     private Label speedValue;
+    @FXML
+    private Label sprintsValue;
     @FXML
     private Label statsNote;
 
@@ -49,6 +53,7 @@ public class PlayerStatsController {
         statsNote.managedProperty().bind(statsNote.textProperty().isNotEmpty());
         distanceCard.getChildren().add(0, StatCard.heading(Icon.PERSON_SIMPLE_RUN, text("stats.distance")));
         speedCard.getChildren().add(0, StatCard.heading(Icon.LIGHTNING, text("stats.speed")));
+        sprintsCard.getChildren().add(0, StatCard.heading(Icon.TIMER, text("stats.sprints")));
         showing = statsState.sceneProperty()
                 .flatMap(Scene::windowProperty)
                 .flatMap(Window::showingProperty)
@@ -80,6 +85,7 @@ public class PlayerStatsController {
 
         distanceValue.setText(text("value.unavailable"));
         speedValue.setText(text("value.unavailable"));
+        sprintsValue.setText(text("value.unavailable"));
         statsNote.setText("");
         if (frameCount != null && frameCount < 2) {
             statsState.showEmpty(text("stats.insufficient"));
@@ -106,6 +112,7 @@ public class PlayerStatsController {
         distanceValue.setText(RankingText.meters(meters));
         speedValue.setText(speedKmh == null ? text("value.unavailable")
                 : String.format(UiText.locale(), "%.1f km/h", speedKmh));
+        sprintsValue.setText(Integer.toString(stats.sprintCount()));
         statsNote.setText(speedKmh == null ? text("stats.speedUnavailable") : "");
         statsState.showContent();
     }

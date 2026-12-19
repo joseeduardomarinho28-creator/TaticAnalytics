@@ -212,8 +212,8 @@ public final class RankingLoader {
                 return;
             }
             RankingEntry entry = distance == 0.0
-                    ? RankingEntry.unconfirmedZero(player)
-                    : RankingEntry.measured(player, distance);
+                    ? RankingEntry.unconfirmedZero(player, stats.sprintCount())
+                    : RankingEntry.measured(player, distance, stats.sprintCount());
             settle(player, entry);
         }
 

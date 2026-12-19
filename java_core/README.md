@@ -81,13 +81,22 @@ The JavaFX client accepts `.json` files up to 640 MiB. Your progress counts the 
 
 ### Statistics per player
 
-`GET /api/v1/analytics/player/{id}/stats` returns `totalDistance` in meters, `maxSpeed` in m/s and `maxSpeedKmh` in km/h.
+`GET /api/v1/analytics/player/{id}/stats` returns `totalDistance` in meters, `maxSpeed` in m/s, `maxSpeedKmh` in km/h and `sprintCount`.
 
-The distance is approximate. Before adding the steps, each position turns the average of the positions to 0.1 s before and after it (7 frames to 30 fps). The window does not cross `frame_id` gaps or stops and shrinks at the edges of each stretch. Speed, possession and heat map use the observed positions.
+The distance is approximate. Before adding the steps, each position turns the average of the positions to 0.1 s before and after it (7 frames to 30 fps). The window does not cross `frame_id` gaps or stops and shrinks at the edges of each stretch. Maximum speed, possession and heat map use the observed positions.
 
 The maximum sustained speed is the highest straight-line offset value divided by the time between the timestamps. For each initial frame, the first observation that reaches 0.5 s closes the window. The 1 ms tolerance compensates for the rounding of the tracking timestamps. All frames in the window need to have consecutive IDs, be `IN_PLAY` and contain the same player.
 
 When there is no full window, the two speed fields come as `null` and the distance remains available. A full window with zero offset can result in `0` speed. CSV leaves the `maxSpeed` cell empty when the measurement is unavailable, and the console displays `unavailable`.
+
+#### Sprint count (TA-159)
+
+A sprint is a run where the player's smoothed speed (computed in a single pass by `PlayerSpeedSeries` using the same centered 0.2 s window, reusable by downstream metrics such as acceleration) is at least `sprintSpeedThreshold` (default `7.0` m/s) for at least `sprintMinDuration` (default `1.0` s) of **measured** `IN_PLAY` frames.
+
+- **Optional query parameters:** `GET /api/v1/analytics/player/{id}/stats` accepts `sprintSpeedThreshold` (finite, `>= 0.1` m/s, default `7.0` m/s), `sprintMinDuration` (finite, `>= 0.05` s, default `1.0` s) and `sprintMaxGap` (finite, `>= 0` s, default `0.5` s). Values below these minimums, negative, or non-finite return `400 Bad Request`.
+- **Gaps and missing frames:** Interruptions between two high-speed segments (missing frames or brief dips below the speed threshold) are bridged into one sprint effort when the gap is at most `sprintMaxGap`. Unmeasured or below-threshold time never counts toward the minimum duration. Longer gaps and stoppages (`OUT_OF_PLAY`, `HALF_TIME`) separate distinct efforts.
+- **Irregular-FPS smoothing limit:** `PlayerSpeedSeries` uses an equal-weight moving average over samples within the centered 0.2 s window (matching the distance smoothing). For all normal frame rates (windows up to 64 samples), the window is summed left-to-right from scratch so smoothed speeds are bit-identical to the previous per-center window loop of `PlayerSpeedSeries`; only abnormally dense timestamps (windows above 64 samples in 0.2 s) switch to the O(n) compensated prefix-sum path, whose small floating-point differences can change a sprint count when a sample sits exactly at the speed threshold. `maxSpeed` is still computed by `DistanceSpeedStrategy` (0.5 s sustained window, TA-140) and passed through unchanged. With strongly irregular frame intervals, sample-count averaging can distort constant-speed segments; time-weighted smoothing is tracked separately.
+- **Tracking quality limit:** Sprint count is computed per tracked player ID. When the CV pipeline fragments a player's track into multiple IDs during a run, a single real sprint can be split across IDs and undercounted (or missed if neither fragment reaches `sprintMinDuration`).
 
 <a name="limites-de-upload-e-clientes-http11-java-17"></a>
 
