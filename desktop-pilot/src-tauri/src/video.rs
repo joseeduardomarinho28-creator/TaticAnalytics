@@ -124,7 +124,23 @@ fn open_local_file(path: &Path, reject_reparse: bool) -> std::io::Result<File> {
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = options.open(path)?;
+    validate_opened_file(&file, path, reject_reparse)?;
+    Ok(file)
+}
+
+pub(crate) fn validate_opened_file(
+    file: &File,
+    path: &Path,
+    reject_reparse: bool,
+) -> std::io::Result<()> {
     // Recheck the opened handle so a replaced junction cannot redirect a range read.
+    let metadata = file.metadata()?;
+    if reject_reparse && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Reparse point",
+        ));
+    }
     let mut resolved = vec![0; 32768];
     let count = unsafe {
         GetFinalPathNameByHandleW(
@@ -137,16 +153,14 @@ fn open_local_file(path: &Path, reject_reparse: bool) -> std::io::Result<File> {
     if count == 0
         || count >= resolved.len()
         || PathBuf::from(std::ffi::OsString::from_wide(&resolved[..count])) != path
-        || !file.metadata()?.is_file()
-        || (reject_reparse
-            && file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+        || !metadata.is_file()
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "Video path changed",
         ));
     }
-    Ok(file)
+    Ok(())
 }
 
 pub(crate) fn link_confirmed(

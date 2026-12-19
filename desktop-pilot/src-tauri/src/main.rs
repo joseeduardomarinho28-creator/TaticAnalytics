@@ -538,14 +538,25 @@ async fn library_list(app: tauri::AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn library_calibration(app: tauri::AppHandle, id: String) -> Result<Value, String> {
-    validate_library_id(&id)?;
+async fn library_calibration(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<calibration::LibraryResponse, String> {
+    if validate_library_id(&id).is_err() {
+        return Ok(calibration::LibraryResponse::Disabled {
+            reason: "unknownMatch",
+        });
+    }
     let entries = library_list(app.clone()).await?;
-    let entry = entries
+    let Some(entry) = entries
         .as_array()
         .and_then(|entries| entries.iter().find(|entry| entry["id"] == id))
         .cloned()
-        .ok_or("Library entry not found")?;
+    else {
+        return Ok(calibration::LibraryResponse::Disabled {
+            reason: "unknownMatch",
+        });
+    };
     tauri::async_runtime::spawn_blocking(move || calibration::library_response(&app, &id, &entry))
         .await
         .map_err(|error| error.to_string())

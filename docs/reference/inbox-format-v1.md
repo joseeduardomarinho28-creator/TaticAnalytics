@@ -21,7 +21,7 @@ Each completed run folder contains:
 
 `match.json` is written **last** via a temporary file in the same directory (`flush` + `fsync` + atomic `os.replace`). Any in-run annotated video (`annotated.mp4`) is rendered via a temporary staging directory and moved into place **before** `match.json` is written.
 
-When the run has a `camera_calibration.json`, the publisher writes the trimmed sidecar atomically before the descriptor. The standalone publisher accepts `--camera-calibration` and otherwise looks beside the tracking file and in its sibling `work/camera_motion/` directory. Runs without a camera report omit the sidecar and its reference.
+When the run has a matching `camera_calibration.json`, the publisher writes the trimmed sidecar atomically before the descriptor. The standalone publisher accepts `--camera-calibration` and otherwise looks beside the tracking file and in its sibling `work/camera_motion/` directory. The pipeline publisher uses the camera report selected for that run. Runs without a camera report omit the sidecar and its reference. A missing explicit report, invalid report, or failed verification against the tracking and original video emits a warning and publishes the match without calibration.
 
 - Consumers must treat a run folder as **complete** only when `match.json` exists, parses as valid JSON, its referenced `tracking_file` is present inside the run folder, **and** the actual SHA-256 of `tracking_file` matches the declared `tracking_sha256`. Staged or downloaded runs whose `tracking.json` is truncated or modified must not be recognised as complete.
 - A run folder without `match.json` is **incomplete** (still publishing, still annotating, or interrupted mid-way) and must be ignored.

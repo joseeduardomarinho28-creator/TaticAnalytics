@@ -350,7 +350,7 @@ def _atomic_write_json(dst: Path, payload: dict[str, Any], *, compact: bool = Fa
         raise
 
 
-def _verify_tracking_json_readable(tracking_path: Path) -> None:
+def _verify_tracking_json_readable(tracking_path: Path) -> dict[str, Any]:
     if not tracking_path.is_file():
         raise InboxPublishError(f"Tracking JSON not found: {tracking_path}")
     try:
@@ -363,10 +363,31 @@ def _verify_tracking_json_readable(tracking_path: Path) -> None:
         raise InboxPublishError(
             f"Tracking JSON does not look like a contract-v1 document: {tracking_path}"
         )
+    return payload
 
 
-def _publish_calibration(source: Path, destination: Path) -> None:
+def _publish_calibration(
+    source: Path, destination: Path, tracking: dict[str, Any], source_video: Path
+) -> None:
     report = json.loads(source.read_text(encoding="utf-8"))
+    video = report["video"]
+    tracking_info = tracking["match_info"]
+    frame_count = len(tracking["frames"])
+    if (
+        video["frame_count"] != frame_count
+        or len(report["frames"]) != frame_count
+        or not all(
+            calibration["frame_index"] == frame["frame_id"] == index
+            for index, (calibration, frame) in enumerate(
+                zip(report["frames"], tracking["frames"], strict=True), start=1
+            )
+        )
+        or any(video[key] != tracking_info["resolution"][key] for key in ("width", "height"))
+        or not abs(video["fps"] - tracking_info["frame_rate"]) <= 0.001
+    ):
+        raise ValueError("camera report does not match the tracking frames, FPS or resolution")
+    if compute_sha256(source_video) != report["video_sha256"]:
+        raise ValueError("camera report does not match the original video digest")
     _atomic_write_json(
         destination,
         {
@@ -393,6 +414,7 @@ def publish_run(
     tracking_path: str | Path,
     source_video: str | Path,
     camera_calibration: str | Path | None = None,
+    discover_camera_calibration: bool = True,
     inbox_dir: str | Path | None = None,
     run_id: str | None = None,
     annotated_video: str | Path | None = None,
@@ -476,7 +498,7 @@ def publish_run(
     try:
         tracking_sha256 = _atomic_copy_file(src_tracking, dst_tracking)
         # Validate the copied bytes (not the source) to eliminate TOCTOU races.
-        _verify_tracking_json_readable(dst_tracking)
+        tracking = _verify_tracking_json_readable(dst_tracking)
 
         source_descriptor = _describe_source_video(source_video, run_dir)
         annotated_ref: str | None = annotated_rel_normalized
@@ -510,18 +532,22 @@ def publish_run(
             "competition": _normalize_optional_text(competition),
             "home_team_id": validated_home_team_id,
         }
-        calibration = (
-            Path(camera_calibration).expanduser()
-            if camera_calibration is not None
-            else src_tracking.with_name("camera_calibration.json")
-        )
-        if not calibration.is_file() and camera_calibration is None:
-            calibration = src_tracking.parent / "work/camera_motion/camera_calibration.json"
-        if calibration.is_file():
+        calibration = None
+        if camera_calibration is not None:
+            calibration = Path(camera_calibration).expanduser()
+        elif discover_camera_calibration:
+            candidates = (
+                src_tracking.with_name("camera_calibration.json"),
+                src_tracking.parent / "work/camera_motion/camera_calibration.json",
+            )
+            calibration = next((candidate for candidate in candidates if candidate.is_file()), None)
+        if calibration is not None:
             try:
-                _publish_calibration(calibration, dst_calibration)
-            except (OSError, ValueError, KeyError, TypeError):
-                print("WARNING: Could not publish calibration sidecar.", file=sys.stderr)
+                _publish_calibration(
+                    calibration, dst_calibration, tracking, Path(source_video).expanduser()
+                )
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                print(f"WARNING: Could not publish calibration sidecar: {error}", file=sys.stderr)
             else:
                 descriptor["calibration_file"] = CALIBRATION_FILENAME
         _atomic_write_json(dst_descriptor, descriptor)

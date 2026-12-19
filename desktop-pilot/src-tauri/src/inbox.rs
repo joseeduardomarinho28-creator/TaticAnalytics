@@ -717,6 +717,11 @@ pub async fn inbox_import(
             .ok_or("Missing saved entry")?;
         let mut link_failed = false;
         let replaced = result["replaced"] == true;
+        if replaced {
+            if let Some(old_hash) = replace_hash.as_deref().filter(|old| *old != tracking_hash) {
+                crate::calibration::remove_revision(&app, saved, old_hash);
+            }
+        }
         if result["created"] == true || replaced {
             if let Some(path) = suggestion.as_deref() {
                 link_failed = link_suggestion(&app, &current, saved, Path::new(path)).is_none();
