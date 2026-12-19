@@ -270,7 +270,7 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
 
 
 def _analyze_frames(
-    frame_items: Sequence[tuple[int, float, bool, Sequence[EntityObservation]]],
+    frame_items: Sequence[tuple[int, float, bool | None, Sequence[EntityObservation]]],
     *,
     fps: float,
     source_label: str,
@@ -281,7 +281,14 @@ def _analyze_frames(
 ) -> dict[str, Any]:
     grid = PitchGrid()
     total_frames = len(frame_items)
-    calibrated_frames = sum(1 for _, _, cal, _ in frame_items if cal)
+    known_cal = [cal for _, _, cal, _ in frame_items if cal is not None]
+    unknown_calibration_frames = total_frames - len(known_cal)
+    calibrated_frames: int | None = (
+        sum(1 for cal in known_cal if cal) if unknown_calibration_frames == 0 else None
+    )
+    uncalibrated_frames: int | None = (
+        sum(1 for cal in known_cal if not cal) if unknown_calibration_frames == 0 else None
+    )
 
     player_obs = 0
     player_clamped = 0
@@ -416,7 +423,8 @@ def _analyze_frames(
         "source": source_label,
         "total_frames": total_frames,
         "calibrated_frames": calibrated_frames,
-        "uncalibrated_frames": total_frames - calibrated_frames,
+        "uncalibrated_frames": uncalibrated_frames,
+        "unknown_calibration_frames": unknown_calibration_frames,
         "fps": fps,
         "calibration_provenance_frames": calib_counts,
         "exported_positions": {
@@ -503,7 +511,7 @@ def analyze_tracking_json(
         if camera_calibration_path is not None and camera_calibration_path.is_file()
         else {}
     )
-    frame_items: list[tuple[int, float, bool, list[EntityObservation]]] = []
+    frame_items: list[tuple[int, float, bool | None, list[EntityObservation]]] = []
     for raw_frame in payload.get("frames", []):
         fidx = int(raw_frame["frame_index" if "frame_index" in raw_frame else "frame_id"])
         ts = float(raw_frame["timestamp"])
@@ -517,7 +525,8 @@ def analyze_tracking_json(
             )
             for e in raw_frame.get("entities", [])
         ]
-        cal = calib_prov.get(fidx) != "uncalibrated" if calib_prov else bool(entities)
+        prov = calib_prov.get(fidx)
+        cal: bool | None = None if prov is None else (prov != "uncalibrated")
         frame_items.append((fidx, ts, cal, entities))
 
     return _analyze_frames(

@@ -10,7 +10,7 @@
    - **Presence (in-frame association):** Every exported player, referee, and ball position in `tracking.json` v1 is tied to a detection associated in that exact frame. Lost/unmatched tracker states, missed ball frames, and uncalibrated frames are **omitted** — never interpolated, carried over, or emitted as unmatched coasting predictions (`0` interpolated/carried-over positions on both clips).
    - **Coordinate provenance (filtered & projected):** In Ultralytics BoT-SORT (`BOTrack`, pinned `ultralytics==8.4.163`), the emitted box for a matched person track is the **Kalman-corrected** box (not the raw YOLO box). Furthermore, on moving-camera clips (`noruega`), **98.22%** of exported player positions are projected through an **estimated/propagated homography** rather than a direct hand-clicked keyframe, while **65.0%** of `noruega` frames (`1,149 / 1,767`) have no reliable calibration and are omitted.
    - **Boundary clamping (approximate proxy):** Detections projected within `margin_metres` (`1.0 m`) outside `[0, 105] x [0, 68]` are snapped to the pitch edge by `pitch_filter.py`. Using the exact-edge coordinate proxy on production `tracking.json`, this affects **0.75%** of player positions on `teste_partida` (`181 / 24,065`) and **0.54%** on `noruega` (`73 / 13,436`; **10.33%** of ball positions, `44 / 426`).
-2. **No reprocessing is needed** to know that all v1 exported entities have observed presence, or to re-export from existing `work/batches/` (`~0.9–1.5 s` in the recorded `summary.json` runs vs. `20–29 min` for tracking on Kaggle T4 GPU).
+2. **No reprocessing is needed** to know that all v1 exported entities have observed presence, or to re-export from existing `work/batches/` (`~0.9–1.5 s` in the recorded `summary.json` runs vs. `20–29 min` for tracking on Kaggle GPU).
 3. **Recommendation: (c) holds only for a strict presence boolean (`observed` yes/no per frame).**
    - For the narrow question *"are there any interpolated, carried-over, or unmatched-prediction positions in `tracking.json` v1?"*, the answer is **no** (`0%`). Shipping a breaking v2 `observed` boolean today would emit `observed: true` on 100% of entities; for TA-183, the light version (general notice + TA-188 coverage report) is enough for presence/coverage transparency.
    - **Important caveats before deciding on TA-183 / TA-160:** Recommendation (c) does **not** cover **coordinate quality** (Kalman tracker filtering, propagated homography on 98.22% of `noruega` player positions, or calibration confidence). Exposing a quality/confidence signal (e.g., `calibration_source` or calibration/detection confidence) is a separate design question from `observed` vs. `estimated` presence and may still be worth considering in TA-160.
@@ -39,7 +39,7 @@ Every stage in `cv_pipeline/src/` that touches entity positions or frame presenc
 
 | Artifact | Location / producer | Fields carried per entity/frame | What is lost here | Cost to keep |
 | --- | --- | --- | --- | --- |
-| Checkpoint batches (`batch_*.json`, schema v3) | `pipeline_checkpoint.py:28, 315-322`, `pipeline.py:368-388` | Per frame: `frame_index`, `calibrated`, `lifecycle` (`observed`, `expired`, `reopened`), `tracks[]`. Per track: `track_id`, `class_name`, `confidence`, `confirmed`, `x_metres`, `y_metres`, `color_feature`. | `ProjectedPosition.raw_x_metres`, `raw_y_metres`, `clamped`, and `anchor_px` (`pitch_filter.py:64-73`) are discarded before writing `batch_*.json`. That is why `summary.json` reports `export.clamped_coordinates: 0` even when `pitch_filter.py` clamped edge detections. | Negligible (4 extra fields in `pipeline.py:368-378`, ~5% batch file size). |
+| Checkpoint batches (`batch_*.json`, schema v3) | `pipeline_checkpoint.py:28, 315-322`, `pipeline.py:368-388` | Per frame: `frame_index`, `calibrated`, `lifecycle` (`observed`, `expired`, `reopened`), `tracks[]`. Per track: `track_id`, `class_name`, `confidence`, `confirmed`, `x_metres`, `y_metres`, `color_feature`. | `ProjectedPosition.raw_x_metres`, `raw_y_metres`, `clamped`, and `anchor_px` (`pitch_filter.py:64-73`) are discarded before writing `batch_*.json`. That is why `summary.json` reports `export.clamped_coordinates: 0` even when `pitch_filter.py` clamped edge detections. | Negligible (4 extra scalar/pair fields per track in `pipeline.py:368-378`). |
 | Camera calibration (`camera_calibration.json`) | `camera_motion.py:55`, `pipeline_checkpoint.py:130-149` | Per frame: `matrix_undistorted_pixel_to_metre`, `sources` (keyframe index, `matches`, `inliers`), `next_keyframe_weight`, `disagreement_metres`, `reason`. Present in `noruega/work/camera_motion/`, absent in `teste_partida/work/` (precomputed calibration input). | Nothing lost when cached in `work/camera_motion/`. | Already saved when running from keyframes. |
 | Exported `tracking.json` (v1) | `exporter.py:225-232, 304-310` | Per frame: `frame_id`, `timestamp`, `entities[]`. Per entity: `id`, `type`, `team_id`, `x`, `y`. | `confidence`, `lifecycle`, `clamped`, `calibration` provenance, and original `tracker_id` (renumbered densely by `export_rules.py`). | Requires contract v2 (TA-160). |
 
@@ -57,13 +57,13 @@ python cv_pipeline\scripts\measure_observed_vs_estimated.py --tracking-json "$en
 python cv_pipeline\scripts\measure_observed_vs_estimated.py --tracking-json "$env:USERPROFILE\.taticanalytics\outputs\noruega\analise\base\tracking.json" --camera-calibration "$env:USERPROFILE\.taticanalytics\outputs\noruega\analise\base\work\camera_motion\camera_calibration.json"
 ```
 
-**2. Compiled `java_core` on both production `tracking.json` files:**
+**2. Compiled `java_core` on both production `tracking.json` files (from repository root):**
 ```powershell
-mvn -q -B -f java_core/pom.xml compile dependency:build-classpath "-Dmdep.outputFile=cp.txt"
-$cp = "java_core\target\classes;" + (Get-Content -Raw cp.txt).Trim()
-java -cp $cp JavaCoreMetrics.java "$env:USERPROFILE\.taticanalytics\outputs\ta130\kaggle-run\agnostic\tracking.json" "$env:USERPROFILE\.taticanalytics\outputs\noruega\analise\base\tracking.json"
+mvn -q -B -f java_core/pom.xml compile dependency:build-classpath "-Dmdep.outputFile=target/cp.txt"
+$cp = "java_core\target\classes;" + (Get-Content -Raw java_core\target\cp.txt).Trim()
+java -cp $cp cv_pipeline/java/JavaCoreMetrics.java "$env:USERPROFILE\.taticanalytics\outputs\ta130\kaggle-run\agnostic\tracking.json" "$env:USERPROFILE\.taticanalytics\outputs\noruega\analise\base\tracking.json"
 ```
-(Where `JavaCoreMetrics.java` loads each file via `JsonFrameParser.parseUpload`, iterates all `Player` IDs, and sums `AnalyticsService.calculatePlayerStats` and `AnalyticsService.generatePlayerHeatmap`.)
+(Uses the committed harness [`cv_pipeline/java/JavaCoreMetrics.java`](../../java/JavaCoreMetrics.java), which loads each file via `JsonFrameParser.parseUpload`, iterates all `Player` IDs, and sums `AnalyticsService.calculatePlayerStats` and `AnalyticsService.generatePlayerHeatmap`.)
 
 ### Proxy definitions (explicitly labelled as proxies, never ground truth)
 
@@ -76,7 +76,7 @@ java -cp $cp JavaCoreMetrics.java "$env:USERPROFILE\.taticanalytics\outputs\ta13
 | Metric | `teste_partida` (30.0 fps) | `noruega` (29.075 fps) |
 | --- | ---: | ---: |
 | Total frames | 1,248 (41.6 s) | 1,767 (60.8 s) |
-| Calibrated / uncalibrated frames | 1,248 / 0 (0.0% uncal) | 618 / 1,149 (65.0% uncal) |
+| Calibrated / uncalibrated frames (from `summary.json`; `unknown` in script without `camera_calibration.json`) | 1,248 / 0 (0.0% uncal) | 618 / 1,149 (65.0% uncal) |
 | Exported player positions (associated in-frame, Kalman-corrected) | **24,065 (100.0%)** | **13,436 (100.0%)** |
 | Exported player positions (interpolated / carried over) | **0 (0.0%)** | **0 (0.0%)** |
 | Exported ball positions (associated in-frame) | **774 (100.0%)** | **426 (100.0%)** |
@@ -135,12 +135,12 @@ Authoritative clip totals below come from running the **compiled `java_core`** (
 
 Separating measured vs. estimated vs. unmeasured costs:
 
-1. **Measured in Kaggle T4 GPU `summary.json` runs (remote Kaggle environment):**
+1. **Measured in remote Kaggle GPU `summary.json` runs (GPU SKU not recorded in `summary.json`; prior project benchmark [`custo-de-processamento.md:16`](custo-de-processamento.md#L16) reports ~28 min on a Kaggle T4 for the 41.6 s clip):**
    - `teste_partida` (1,248 frames, precomputed calibration): `calibration_seconds = 0.331 s`, `tracking_seconds = 1,744.118 s` (~29.1 min), `export_seconds = 1.533 s`.
    - `noruega` (1,767 frames, keyframe calibration): `calibration_seconds = 3,308.488 s` (~55.1 min), `tracking_seconds = 1,213.661 s` (~20.2 min), `export_seconds = 0.876 s`.
    - Note: `export_seconds` (`0.88–1.53 s`) was measured on the Kaggle runtime in `summary.json`, not benchmarked on a local workstation CPU.
-2. **Detector-only CPU estimate (~8 s/frame):**
-   - Covers detector inference only (from prior CPU benchmarking), excluding camera calibration, BoT-SORT tracking overhead, and export.
+2. **Detector-only CPU estimate (~8 s/frame, [`custo-de-processamento.md:15`](custo-de-processamento.md#L15)):**
+   - Measured on Ryzen 7 7735HS for person and ball detectors only, excluding camera calibration, BoT-SORT tracking overhead, and export.
 3. **Unmeasured:**
    - Full end-to-end local CPU runtime (calibration + detection + tracking + export) and local CPU re-export runtime were not measured in this investigation.
 
@@ -170,13 +170,14 @@ If TA-160 (tracking JSON v2) introduces a presence flag (`observed`) or a coordi
 **Justification from the numbers:**
 - **0.0%** of exported player and ball positions in both production `tracking.json` files are interpolated, carried over, or unmatched tracker predictions.
 - **0.0%** of real `java_core` distance (`1,746.19 m` / `914.61 m`), heatmap dwell time (`781.407 s` / `430.745 s`), max-speed players (`55` / `30`), and sprints (`0` / `0`) comes from interpolated or carried-over positions.
-- Boundary clamping (**proxy**) affects `< 0.76%` of player positions and `< 0.76%` of distance/heatmap time.
+- Boundary clamping (**proxy**) affects `0.75%` / `0.54%` of player positions (`teste_partida` / `noruega`), `0.74%` / `0.12%` of distance (Python approx), and `0.76%` / `0.58%` of heatmap dwell time (Python approx).
 - Adding a breaking JSON v2 `observed` boolean right now would emit `observed: true` on **100% of entities** across exporter, validator, `JsonFrameParser`, DTOs, API, and UI for zero differentiation on presence.
 
 **Caveats the user must weigh before deciding on TA-183 / TA-160:**
 1. **Coordinate quality is NOT covered by a presence boolean:** Every exported player coordinate is **Kalman-corrected** by BoT-SORT (`BOTrack`), and on moving-camera clips (`noruega`) **98.22%** of player positions are projected through a **propagated/blended homography** (with **65.0%** of frames uncalibrated and omitted).
 2. **Quality/confidence signals are a separate question:** Exposing a per-frame `calibration_source` (keyframe vs. propagated) or calibration/detection confidence in TA-160 may still be valuable for transparency, even though `observed` (presence) is redundant until the pipeline adds gap-filling or tracker coasting.
 3. **Coverage gaps are the main current limitation:** Showing missing stretches and per-region coverage (TA-188 `pitch_coverage.py`) plus a general notice directly addresses what is actually missing in the current data.
+4. **Missing homography provenance on `teste_partida`:** `work/camera_motion/camera_calibration.json` was not saved for `teste_partida`, so the direct-keyframe vs. propagated-homography split is known only for `noruega`.
 
 ---
 

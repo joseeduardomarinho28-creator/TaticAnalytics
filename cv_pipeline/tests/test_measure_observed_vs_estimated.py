@@ -202,6 +202,10 @@ def test_analyze_tracking_json_regions_windows_gaps_and_empty(tmp_path: Path) ->
         encoding="utf-8",
     )
     report = analyze_tracking_json(tracking_path, stretch_seconds=10.0)
+    assert report["calibrated_frames"] is None
+    assert report["uncalibrated_frames"] is None
+    assert report["unknown_calibration_frames"] == 4
+    assert report["calibration_provenance_frames"] is None
     exp = report["exported_positions"]
     assert exp["player_associated_in_frame"] == 3
     assert exp["player_boundary_clamped_proxy"] == 1
