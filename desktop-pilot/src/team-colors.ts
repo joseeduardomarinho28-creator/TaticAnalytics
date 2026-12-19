@@ -282,20 +282,27 @@ export function liftForPitchContrast(
   return best
 }
 
-const CHROMATIC_ATTEMPTS: ReadonlyArray<readonly [hueShift: number, lightShift: number]> = [
-  [30, 0],
-  [-30, 0],
-  [30, 0.12],
-  [-30, -0.12],
-  [55, 0],
-  [-55, 0],
-  [80, 0],
-  [-80, 0],
-  [110, 0],
-  [-110, 0],
-  [145, 0],
-  [-145, 0],
-  [180, 0],
+const CHROMATIC_ATTEMPTS: ReadonlyArray<readonly [hueShift: number, lightShift: number, satBoost?: number]> = [
+  // Prefer preserving team hue first (chroma / lightness adjustments in the same hue).
+  [0, 0, 0.35],
+  [0, -0.05, 0.45],
+  [0, 0.08, 0.35],
+  [0, 0.16, 0.25],
+  [0, 0.24, 0.20],
+  // Only shift hue if same-hue adjustments cannot reach ΔE00 >= 25.
+  [25, 0, 0],
+  [-25, 0, 0],
+  [35, 0.10, 0],
+  [-35, -0.10, 0],
+  [55, 0, 0],
+  [-55, 0, 0],
+  [80, 0, 0],
+  [-80, 0, 0],
+  [110, 0, 0],
+  [-110, 0, 0],
+  [145, 0, 0],
+  [-145, 0, 0],
+  [180, 0, 0],
 ]
 
 const ACHROMATIC_LIGHTNESS_ATTEMPTS: readonly number[] = [0.64, 0.72, 0.82, 0.92, 1.0]
@@ -335,25 +342,46 @@ export function resolveTeamColors(
   const orig1 = parseCssColor(rawTeam1)
   const orig2 = parseCssColor(rawTeam2)
 
-  const display1 = liftForPitchContrast(orig1 ?? DEFAULT_TEAM_COLORS[1], pitchColor)
+  let display1 = liftForPitchContrast(orig1 ?? DEFAULT_TEAM_COLORS[1], pitchColor)
   let display2 = liftForPitchContrast(orig2 ?? DEFAULT_TEAM_COLORS[2], pitchColor)
   let currentDeltaE = deltaE2000(display1, display2)
   let planB = false
 
   if (currentDeltaE < MIN_TEAM_DELTA_E) {
+    const hsl1 = rgbToHsl(hexToRgb(display1))
     const hsl2 = rgbToHsl(hexToRgb(display2))
     const maxAttempts = options?.maxAttempts ?? Number.POSITIVE_INFINITY
     let bestDisplay = display2
     let bestDeltaE = currentDeltaE
     let separated = false
 
-    if (hsl2.s >= ACHROMATIC_SATURATION_THRESHOLD) {
+    // If team 1 is achromatic (e.g. lifted black/grey) and team 2 is chromatic (e.g. lifted navy),
+    // try lightening team 1 first so team 2 keeps its original hue instead of shifting to another color.
+    if (hsl1.s < ACHROMATIC_SATURATION_THRESHOLD && hsl2.s >= ACHROMATIC_SATURATION_THRESHOLD && maxAttempts > 0) {
+      const boosted2 = liftForPitchContrast(
+        rgbToHex(hslToRgb({ h: hsl2.h, s: Math.min(1, hsl2.s + 0.35), l: hsl2.l })),
+        pitchColor,
+      )
+      for (const l1 of [0.82, 0.90, 0.96]) {
+        const cand1 = liftForPitchContrast(rgbToHex(hslToRgb({ h: 0, s: 0, l: l1 })), pitchColor)
+        const dE = deltaE2000(cand1, boosted2)
+        if (dE >= MIN_TEAM_DELTA_E) {
+          display1 = cand1
+          bestDisplay = boosted2
+          bestDeltaE = dE
+          separated = true
+          break
+        }
+      }
+    }
+
+    if (!separated && hsl2.s >= ACHROMATIC_SATURATION_THRESHOLD) {
       const limit = Math.min(CHROMATIC_ATTEMPTS.length, Math.max(0, maxAttempts))
       for (let i = 0; i < limit; i++) {
-        const [hueShift, lightShift] = CHROMATIC_ATTEMPTS[i]
+        const [hueShift, lightShift, satBoost = 0] = CHROMATIC_ATTEMPTS[i]
         const rawCandidate = rgbToHex(hslToRgb({
           h: hsl2.h + hueShift,
-          s: hsl2.s,
+          s: Math.max(0, Math.min(1, hsl2.s + satBoost)),
           l: Math.max(0, Math.min(1, hsl2.l + lightShift)),
         }))
         const candidate = liftForPitchContrast(rawCandidate, pitchColor)
