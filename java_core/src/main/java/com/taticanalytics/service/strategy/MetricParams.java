@@ -33,13 +33,31 @@ public record MetricParams(
     double fieldHeight,
     double sprintSpeedThresholdMps,
     double sprintMinDurationSeconds,
-    double sprintMaxGapSeconds
+    double sprintMaxGapSeconds,
+    double accelerationThresholdMps2,
+    double decelerationThresholdMps2,
+    double accelerationMinDurationSeconds,
+    double accelerationMaxGapSeconds,
+    double highIntensitySpeedThresholdMps
 ) {
 
     // The entity id is irrelevant for possession: the value -1 is never a real id (ids are 0 or more).
     private static final int NO_ENTITY = -1;
 
-    // Compatibility constructor for callers that omit sprint parameters.
+    // Compatibility constructor for callers that omit acceleration and high-intensity parameters.
+    public MetricParams(int entityId, double radiusMeters, double confirmationSeconds,
+                        int rows, int cols, double fieldWidth, double fieldHeight,
+                        double sprintSpeedThresholdMps, double sprintMinDurationSeconds, double sprintMaxGapSeconds) {
+        this(entityId, radiusMeters, confirmationSeconds, rows, cols, fieldWidth, fieldHeight,
+            sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds,
+            MatchConstants.ACCELERATION_THRESHOLD_MPS2,
+            MatchConstants.DECELERATION_THRESHOLD_MPS2,
+            MatchConstants.ACCELERATION_MIN_DURATION_SECONDS,
+            MatchConstants.ACCELERATION_MAX_GAP_SECONDS,
+            MatchConstants.HIGH_INTENSITY_SPEED_THRESHOLD_MPS);
+    }
+
+    // Compatibility constructor for callers that omit sprint, acceleration and high-intensity parameters.
     public MetricParams(int entityId, double radiusMeters, double confirmationSeconds,
                         int rows, int cols, double fieldWidth, double fieldHeight) {
         this(entityId, radiusMeters, confirmationSeconds, rows, cols, fieldWidth, fieldHeight,
@@ -96,5 +114,52 @@ public record MetricParams(
     public static MetricParams forHeatmap(int entityId, int rows, int cols, double fieldWidth, double fieldHeight) {
         return new MetricParams(entityId, MatchConstants.BALL_CONTROL_RADIUS,
             MatchConstants.POSSESSION_CONFIRMATION_SECONDS, rows, cols, fieldWidth, fieldHeight);
+    }
+
+    // Parameters for acceleration/deceleration calculation with defaults.
+    public static MetricParams forAcceleration(int entityId) {
+        return forAcceleration(entityId,
+            MatchConstants.ACCELERATION_THRESHOLD_MPS2,
+            MatchConstants.DECELERATION_THRESHOLD_MPS2,
+            MatchConstants.ACCELERATION_MIN_DURATION_SECONDS,
+            MatchConstants.ACCELERATION_MAX_GAP_SECONDS);
+    }
+
+    // Parameters for acceleration/deceleration calculation with custom thresholds, duration and gap limit.
+    public static MetricParams forAcceleration(int entityId, double accelerationThresholdMps2,
+                                               double decelerationThresholdMps2,
+                                               double accelerationMinDurationSeconds,
+                                               double accelerationMaxGapSeconds) {
+        return new MetricParams(entityId, MatchConstants.BALL_CONTROL_RADIUS,
+            MatchConstants.POSSESSION_CONFIRMATION_SECONDS,
+            MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
+            MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH,
+            MatchConstants.SPRINT_SPEED_THRESHOLD_MPS,
+            MatchConstants.SPRINT_MIN_DURATION_SECONDS,
+            MatchConstants.SPRINT_MAX_GAP_SECONDS,
+            accelerationThresholdMps2, decelerationThresholdMps2,
+            accelerationMinDurationSeconds, accelerationMaxGapSeconds,
+            MatchConstants.HIGH_INTENSITY_SPEED_THRESHOLD_MPS);
+    }
+
+    // Parameters for high-intensity distance calculation with default threshold.
+    public static MetricParams forHighIntensityDistance(int entityId) {
+        return forHighIntensityDistance(entityId, MatchConstants.HIGH_INTENSITY_SPEED_THRESHOLD_MPS);
+    }
+
+    // Parameters for high-intensity distance calculation with custom threshold.
+    public static MetricParams forHighIntensityDistance(int entityId, double highIntensitySpeedThresholdMps) {
+        return new MetricParams(entityId, MatchConstants.BALL_CONTROL_RADIUS,
+            MatchConstants.POSSESSION_CONFIRMATION_SECONDS,
+            MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
+            MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH,
+            MatchConstants.SPRINT_SPEED_THRESHOLD_MPS,
+            MatchConstants.SPRINT_MIN_DURATION_SECONDS,
+            MatchConstants.SPRINT_MAX_GAP_SECONDS,
+            MatchConstants.ACCELERATION_THRESHOLD_MPS2,
+            MatchConstants.DECELERATION_THRESHOLD_MPS2,
+            MatchConstants.ACCELERATION_MIN_DURATION_SECONDS,
+            MatchConstants.ACCELERATION_MAX_GAP_SECONDS,
+            highIntensitySpeedThresholdMps);
     }
 }

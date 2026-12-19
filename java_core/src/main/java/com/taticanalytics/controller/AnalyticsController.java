@@ -78,14 +78,81 @@ public class AnalyticsController {
             @RequestParam(name = "sprintSpeedThreshold", required = false) Double sprintSpeedThreshold,
             @RequestParam(name = "sprintMinDuration", required = false) Double sprintMinDuration,
             @RequestParam(name = "sprintMaxGap", required = false) Double sprintMaxGap,
+            @RequestParam(name = "accelerationThreshold", required = false) Double accelerationThreshold,
+            @RequestParam(name = "decelerationThreshold", required = false) Double decelerationThreshold,
+            @RequestParam(name = "accelerationMinDuration", required = false) Double accelerationMinDuration,
+            @RequestParam(name = "accelerationMaxGap", required = false) Double accelerationMaxGap,
+            @RequestParam(name = "highIntensitySpeedThreshold", required = false) Double highIntensitySpeedThreshold,
             @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
         validateMinFinite("sprintSpeedThreshold", sprintSpeedThreshold, MatchConstants.SPRINT_MIN_SPEED_THRESHOLD_MPS);
         validateMinFinite("sprintMinDuration", sprintMinDuration, MatchConstants.SPRINT_MIN_DURATION_LIMIT_SECONDS);
         validateNonNegativeFinite("sprintMaxGap", sprintMaxGap);
+        validateBoundedFinite(
+                "accelerationThreshold",
+                accelerationThreshold,
+                MatchConstants.ACCELERATION_MIN_THRESHOLD_MPS2,
+                MatchConstants.ACCELERATION_MAX_THRESHOLD_MPS2);
+        validateBoundedFinite(
+                "decelerationThreshold",
+                decelerationThreshold,
+                MatchConstants.ACCELERATION_MIN_THRESHOLD_MPS2,
+                MatchConstants.ACCELERATION_MAX_THRESHOLD_MPS2);
+        validateBoundedFinite(
+                "accelerationMinDuration",
+                accelerationMinDuration,
+                MatchConstants.ACCELERATION_MIN_DURATION_LIMIT_SECONDS,
+                MatchConstants.ACCELERATION_MAX_DURATION_LIMIT_SECONDS);
+        validateBoundedFinite(
+                "accelerationMaxGap",
+                accelerationMaxGap,
+                0.0,
+                MatchConstants.ACCELERATION_MAX_GAP_LIMIT_SECONDS);
+        validateBoundedFinite(
+                "highIntensitySpeedThreshold",
+                highIntensitySpeedThreshold,
+                MatchConstants.HIGH_INTENSITY_MIN_SPEED_THRESHOLD_MPS,
+                MatchConstants.HIGH_INTENSITY_MAX_SPEED_THRESHOLD_MPS);
 
         List<FrameData> frames = framesFor(matchId);
-        if (sprintSpeedThreshold != null || sprintMinDuration != null || sprintMaxGap != null) {
+        boolean hasAccelOrHighIntensityParams = accelerationThreshold != null
+                || decelerationThreshold != null
+                || accelerationMinDuration != null
+                || accelerationMaxGap != null
+                || highIntensitySpeedThreshold != null;
+        boolean hasSprintParams = sprintSpeedThreshold != null
+                || sprintMinDuration != null
+                || sprintMaxGap != null;
+        if (hasAccelOrHighIntensityParams) {
+            double threshold = sprintSpeedThreshold != null
+                    ? sprintSpeedThreshold : MatchConstants.SPRINT_SPEED_THRESHOLD_MPS;
+            double minDuration = sprintMinDuration != null
+                    ? sprintMinDuration : MatchConstants.SPRINT_MIN_DURATION_SECONDS;
+            double maxGap = sprintMaxGap != null
+                    ? sprintMaxGap : MatchConstants.SPRINT_MAX_GAP_SECONDS;
+            double accelThreshold = accelerationThreshold != null
+                    ? accelerationThreshold : MatchConstants.ACCELERATION_THRESHOLD_MPS2;
+            double decelThreshold = decelerationThreshold != null
+                    ? decelerationThreshold : MatchConstants.DECELERATION_THRESHOLD_MPS2;
+            double accelMinDuration = accelerationMinDuration != null
+                    ? accelerationMinDuration : MatchConstants.ACCELERATION_MIN_DURATION_SECONDS;
+            double accelMaxGap = accelerationMaxGap != null
+                    ? accelerationMaxGap : MatchConstants.ACCELERATION_MAX_GAP_SECONDS;
+            double highIntensityThreshold = highIntensitySpeedThreshold != null
+                    ? highIntensitySpeedThreshold : MatchConstants.HIGH_INTENSITY_SPEED_THRESHOLD_MPS;
+            return analyticsService.calculatePlayerStats(
+                    frames,
+                    id,
+                    threshold,
+                    minDuration,
+                    maxGap,
+                    accelThreshold,
+                    decelThreshold,
+                    accelMinDuration,
+                    accelMaxGap,
+                    highIntensityThreshold);
+        }
+        if (hasSprintParams) {
             double threshold = sprintSpeedThreshold != null
                     ? sprintSpeedThreshold : MatchConstants.SPRINT_SPEED_THRESHOLD_MPS;
             double minDuration = sprintMinDuration != null
@@ -232,6 +299,14 @@ public class AnalyticsController {
         if (value != null && (!Double.isFinite(value) || value < 0)) {
             throw new IllegalArgumentException(
                     "Parameter '" + parameter + "' must be a finite number greater than or equal to 0");
+        }
+    }
+
+    private static void validateBoundedFinite(String parameter, Double value, double minInclusive, double maxInclusive) {
+        if (value != null && (!Double.isFinite(value) || value < minInclusive || value > maxInclusive)) {
+            throw new IllegalArgumentException(
+                    "Parameter '" + parameter + "' must be a finite number between "
+                            + minInclusive + " and " + maxInclusive + " inclusive");
         }
     }
 }

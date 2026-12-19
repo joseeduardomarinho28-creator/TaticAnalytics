@@ -52,6 +52,28 @@ public final class MatchConstants {
     public static final double SPRINT_MIN_SPEED_THRESHOLD_MPS = 0.1;
     public static final double SPRINT_MIN_DURATION_LIMIT_SECONDS = 0.05;
 
+    // TA-190: Default acceleration, deceleration and high-intensity running parameters.
+    // 3.0 m/s^2 for intense accelerations/decelerations follows Harper et al. (2019) and Osgnach et al. (2010).
+    // 5.5 m/s (19.8 km/h) for high-speed running follows Bradley et al. (2009) and Rampinini et al. (2007).
+    // Derivative half-window (0.1 s -> 0.2 s centered span), minimum effort duration (0.5 s), max gap (0.3 s)
+    // and plausibility limit (12.0 m/s^2) are engineering defaults documented in java_core/README.md.
+    public static final double ACCELERATION_THRESHOLD_MPS2 = 3.0;
+    public static final double DECELERATION_THRESHOLD_MPS2 = 3.0;
+    public static final double ACCELERATION_MIN_DURATION_SECONDS = 0.5;
+    public static final double ACCELERATION_MAX_GAP_SECONDS = 0.3;
+    public static final double ACCELERATION_DERIVATIVE_HALF_WINDOW_SECONDS = 0.1;
+    public static final double MAX_PLAUSIBLE_ACCELERATION_MPS2 = 12.0;
+    public static final double HIGH_INTENSITY_SPEED_THRESHOLD_MPS = 5.5;
+
+    // TA-190: Validation bounds for REST API parameters.
+    public static final double ACCELERATION_MIN_THRESHOLD_MPS2 = 0.1;
+    public static final double ACCELERATION_MAX_THRESHOLD_MPS2 = 12.0;
+    public static final double ACCELERATION_MIN_DURATION_LIMIT_SECONDS = 0.05;
+    public static final double ACCELERATION_MAX_DURATION_LIMIT_SECONDS = 60.0;
+    public static final double ACCELERATION_MAX_GAP_LIMIT_SECONDS = 10.0;
+    public static final double HIGH_INTENSITY_MIN_SPEED_THRESHOLD_MPS = 0.1;
+    public static final double HIGH_INTENSITY_MAX_SPEED_THRESHOLD_MPS = 20.0;
+
     // Default resolution/granularity for spatial heatmaps (10 rows, 15 columns of grid cells)
     public static final int DEFAULT_GRID_ROWS = 10;
     public static final int DEFAULT_GRID_COLS = 15;
