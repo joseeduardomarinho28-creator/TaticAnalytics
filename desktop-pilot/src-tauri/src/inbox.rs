@@ -99,6 +99,85 @@ fn hex_hash(value: &Value) -> bool {
     })
 }
 
+const INVALID_TEAM_COLOR: &str = "Invalid team color";
+
+fn normalize_css_color(input: &str) -> Result<String, String> {
+    if input.len() > 64 || input.bytes().any(|b| (b < 0x20 && b != b'\t') || b >= 0x7f) {
+        return Err(INVALID_TEAM_COLOR.into());
+    }
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return Err(INVALID_TEAM_COLOR.into());
+    }
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let b = hex.to_ascii_lowercase();
+            let bytes = b.as_bytes();
+            return Ok(format!(
+                "#{}{}{}{}{}{}",
+                bytes[0] as char,
+                bytes[0] as char,
+                bytes[1] as char,
+                bytes[1] as char,
+                bytes[2] as char,
+                bytes[2] as char,
+            ));
+        }
+        if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(format!("#{}", hex.to_ascii_lowercase()));
+        }
+        return Err(INVALID_TEAM_COLOR.into());
+    }
+    if trimmed.len() >= 5 && trimmed[..4].eq_ignore_ascii_case("rgb(") && trimmed.ends_with(')') {
+        let inner = trimmed[4..trimmed.len() - 1].trim();
+        let parts: Vec<&str> = if inner.contains(',') {
+            inner.split(',').map(str::trim).collect()
+        } else {
+            inner.split_ascii_whitespace().collect()
+        };
+        if parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+        {
+            if let (Ok(r), Ok(g), Ok(b)) = (
+                parts[0].parse::<u8>(),
+                parts[1].parse::<u8>(),
+                parts[2].parse::<u8>(),
+            ) {
+                return Ok(format!("#{r:02x}{g:02x}{b:02x}"));
+            }
+        }
+    }
+    Err(INVALID_TEAM_COLOR.into())
+}
+
+pub fn normalize_metadata_colors(metadata: &mut Value) -> Result<(), String> {
+    normalize_color_fields(metadata, ["homeTeamColor", "awayTeamColor"])
+}
+
+fn normalize_color_fields(metadata: &mut Value, fields: [&str; 2]) -> Result<(), String> {
+    if let Some(obj) = metadata.as_object_mut() {
+        for key in fields {
+            if let Some(val) = obj.get_mut(key) {
+                match val {
+                    Value::Null => {}
+                    Value::String(raw)
+                        if raw.len() <= 64 && raw.bytes().all(|b| matches!(b, b' ' | b'\t')) =>
+                    {
+                        *val = Value::Null;
+                    }
+                    Value::String(raw) => {
+                        *val = Value::String(normalize_css_color(raw)?);
+                    }
+                    _ => return Err(INVALID_TEAM_COLOR.into()),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn descriptor(run: &Path, id: &str) -> Result<Option<Value>, String> {
     let path = run.join("match.json");
     match fs::symlink_metadata(&path) {
@@ -114,7 +193,7 @@ fn descriptor(run: &Path, id: &str) -> Result<Option<Value>, String> {
     if bytes.len() as u64 > DESCRIPTOR_MAX {
         return Err("Descriptor too large".into());
     }
-    let descriptor: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let mut descriptor: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let source = &descriptor["source_video"];
     if descriptor["format_version"].as_u64() != Some(1)
         || descriptor["run_id"] != id
@@ -141,6 +220,7 @@ fn descriptor(run: &Path, id: &str) -> Result<Option<Value>, String> {
     {
         return Err("Invalid inbox descriptor".into());
     }
+    normalize_color_fields(&mut descriptor, ["home_team_color", "away_team_color"])?;
     Ok(Some(descriptor))
 }
 
@@ -198,6 +278,9 @@ fn media_path(run: &Path, raw: &str) -> Option<PathBuf> {
 fn entry(run: &Path, id: &str) -> Value {
     match inspect(run, id) {
         Ok(None) => json!({ "id": id, "state": "pending" }),
+        Err(error) if error == INVALID_TEAM_COLOR => {
+            json!({ "id": id, "state": "invalid", "reason": "invalidTeamColor" })
+        }
         Err(_) => json!({ "id": id, "state": "invalid" }),
         Ok(Some((doc, _, _))) => ready_entry(run, id, &doc),
     }
@@ -220,7 +303,8 @@ fn ready_entry(run: &Path, id: &str, doc: &Value) -> Value {
     json!({
         "id": id, "state": "ready", "hash": doc["tracking_sha256"], "createdAt": doc["created_at"],
         "metadata": { "homeTeam": doc["home_team"].as_str().unwrap_or(""), "awayTeam": doc["away_team"].as_str().unwrap_or(""),
-            "competition": doc["competition"], "homeTeamId": doc["home_team_id"] },
+            "competition": doc["competition"], "homeTeamId": doc["home_team_id"],
+            "homeTeamColor": doc["home_team_color"], "awayTeamColor": doc["away_team_color"] },
         "sourceVideo": { "fileName": source["file_name"], "fileSizeBytes": source["file_size_bytes"].as_i64(),
             "fingerprintSha256": fingerprint },
         "originalInRun": original.as_ref().is_some_and(|path| path.starts_with(run)),
@@ -526,6 +610,8 @@ pub async fn inbox_import(
     links: Value,
     suggestion: Option<String>,
 ) -> Result<Value, String> {
+    let mut metadata = metadata;
+    normalize_metadata_colors(&mut metadata)?;
     tauri::async_runtime::spawn_blocking(move || {
         let root = safe_path(&folder(&app)?).map_err(|e| e.to_string())?;
         let run = run_path(&root, &id)?;
@@ -761,5 +847,90 @@ mod tests {
         ] {
             assert!(media_path(&dir, path).is_none(), "{path}");
         }
+    }
+
+    #[test]
+    fn normalizes_and_rejects_untrusted_css_colors() {
+        assert_eq!(normalize_css_color("#AbC").unwrap(), "#aabbcc");
+        assert_eq!(normalize_css_color(" #0F1e2D ").unwrap(), "#0f1e2d");
+        assert_eq!(normalize_css_color("rgb(10, 20, 30)").unwrap(), "#0a141e");
+        assert_eq!(
+            normalize_css_color("RGB( 255   0   128 )").unwrap(),
+            "#ff0080"
+        );
+
+        let long_color = format!("#ffffff{}", "0".repeat(40));
+        for bad in [
+            "",
+            "   ",
+            "red",
+            "#12345",
+            "#gggggg",
+            "rgb(256, 0, 0)",
+            "rgb(-1, 0, 0)",
+            "rgba(10, 20, 30, 0.5)",
+            "red; background:url(x)",
+            "javascript:alert(1)",
+            "#fff\0",
+            "#ff00ff\u{202e}",
+            &long_color,
+        ] {
+            assert!(normalize_css_color(bad).is_err(), "Should reject {bad:?}");
+        }
+
+        let mut meta = json!({
+            "homeTeam": "A",
+            "awayTeam": "B",
+            "homeTeamColor": "#F0a",
+            "awayTeamColor": null
+        });
+        normalize_metadata_colors(&mut meta).unwrap();
+        assert_eq!(meta["homeTeamColor"], "#ff00aa");
+        assert!(meta["awayTeamColor"].is_null());
+
+        let mut bad_meta = json!({ "homeTeamColor": 123 });
+        assert!(normalize_metadata_colors(&mut bad_meta).is_err());
+    }
+
+    #[test]
+    fn passes_through_valid_inbox_colors_and_rejects_invalid_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let run = temp.path().canonicalize().unwrap();
+        let id = run.file_name().unwrap().to_str().unwrap();
+        let tracking = b"{\"frames\":[]}";
+        fs::write(run.join("tracking.json"), tracking).unwrap();
+        let mut doc = json!({
+            "format_version": 1, "run_id": id, "created_at": "2026-12-17T15:30:00Z",
+            "tracking_file": "tracking.json",
+            "tracking_sha256": format!("{:x}", Sha256::digest(tracking)),
+            "source_video": { "path": "/linux/video.mp4", "file_name": "video.mp4",
+                "file_size_bytes": null, "fingerprint_sha256": null, "fingerprint_algorithm": null },
+            "home_team": "Home", "away_team": "Away", "home_team_id": 1,
+            "home_team_color": "#C8102E", "away_team_color": "rgb(0, 70, 173)",
+            "competition": null, "annotated_video_path": null
+        });
+        let descriptor = run.join("match.json");
+        fs::write(&descriptor, doc.to_string()).unwrap();
+        let verified = entry(&run, id);
+        assert_eq!(verified["state"], "ready");
+        assert_eq!(verified["metadata"]["homeTeamColor"], "#c8102e");
+        assert_eq!(verified["metadata"]["awayTeamColor"], "#0046ad");
+
+        for blank in [Value::Null, json!(""), json!(" \t ")] {
+            doc["home_team_color"] = blank;
+            fs::write(&descriptor, doc.to_string()).unwrap();
+            let verified = entry(&run, id);
+            assert_eq!(verified["state"], "ready");
+            assert!(verified["metadata"]["homeTeamColor"].is_null());
+        }
+        doc["home_team_color"] = json!(123);
+        fs::write(&descriptor, doc.to_string()).unwrap();
+        assert_eq!(entry(&run, id)["reason"], "invalidTeamColor");
+
+        doc["home_team_color"] = json!("red; background:url(x)");
+        fs::write(&descriptor, doc.to_string()).unwrap();
+        let invalid = entry(&run, id);
+        assert_eq!(invalid["state"], "invalid");
+        assert_eq!(invalid["reason"], "invalidTeamColor");
     }
 }

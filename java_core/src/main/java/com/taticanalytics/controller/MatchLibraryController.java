@@ -81,7 +81,7 @@ public class MatchLibraryController {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, String>> invalidMetadata() {
         return ResponseEntity.badRequest().body(Map.of("message",
-                "Provide homeTeam and awayTeam, and optionally competition, each with 1 to 120 characters"));
+                "Provide homeTeam and awayTeam (1 to 120 characters), optional competition, and valid hex/rgb() team colors"));
     }
 
     private static ResponseStatusException notFound() {

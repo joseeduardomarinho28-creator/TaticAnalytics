@@ -35,6 +35,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 @Service
 public class FileMatchLibrary implements MatchLibrary {
     private static final String TRACKING = "tracking.json";
+    private static final String COLORS = "team-colors.json";
     private static final String METADATA = "metadata.json";
     private static final Pattern ID = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
@@ -58,6 +59,10 @@ public class FileMatchLibrary implements MatchLibrary {
                                UUID revision, List<String> supersededHashes) {
         StoredEntry {
             supersededHashes = supersededHashes == null ? List.of() : List.copyOf(supersededHashes);
+        }
+
+        StoredEntry withMetadata(Metadata value) {
+            return new StoredEntry(value, sha256, size, savedAt, sourceVideo, revision, supersededHashes);
         }
 
         Path tracking(Path folder) {
@@ -107,7 +112,7 @@ public class FileMatchLibrary implements MatchLibrary {
                     Files.move(file, revision, ATOMIC_MOVE);
                     boolean published = false;
                     try {
-                        mapper.writeValue(staged.resolve(METADATA).toFile(), updated);
+                        mapper.writeValue(staged.resolve(METADATA).toFile(), updated.withMetadata(withoutColors(updated.metadata())));
                         Files.move(staged.resolve(METADATA), folder.resolve(METADATA), ATOMIC_MOVE, REPLACE_EXISTING);
                         published = true;
                     } finally {
@@ -125,7 +130,10 @@ public class FileMatchLibrary implements MatchLibrary {
                 }
                 String id = UUID.randomUUID().toString();
                 StoredEntry stored = new StoredEntry(metadata, hash, size, Instant.now(), sourceVideo, null, List.of());
-                mapper.writeValue(staged.resolve(METADATA).toFile(), stored);
+                mapper.writeValue(staged.resolve(METADATA).toFile(), stored.withMetadata(withoutColors(metadata)));
+                if (hasColors(metadata)) {
+                    mapper.writeValue(staged.resolve(COLORS).toFile(), new ColorSnapshots(null, metadata));
+                }
                 Files.move(staged, root.resolve(id), ATOMIC_MOVE);
                 return new SaveResult(stored.toEntry(id), true);
             } finally {
@@ -147,11 +155,22 @@ public class FileMatchLibrary implements MatchLibrary {
                 return Optional.empty();
             }
             Path folder = root.resolve(id);
+            if (withoutColors(current.get().metadata()).equals(withoutColors(metadata))) {
+                if (!current.get().metadata().equals(metadata)) {
+                    writeColors(folder, new ColorSnapshots(null, metadata));
+                }
+                return Optional.of(current.get().withMetadata(metadata).toEntry(id));
+            }
             Path staged = Files.createTempFile(folder, ".metadata-", ".tmp");
             StoredEntry updated = new StoredEntry(metadata, current.get().sha256(), current.get().size(),
                     current.get().savedAt(), current.get().sourceVideo(), current.get().revision(), current.get().supersededHashes());
             try {
-                mapper.writeValue(staged.toFile(), updated);
+                mapper.writeValue(staged.toFile(), updated.withMetadata(withoutColors(metadata)));
+                if (hasColors(current.get().metadata()) || hasColors(metadata)
+                        || Files.exists(folder.resolve(COLORS), NOFOLLOW_LINKS)) {
+                    // Both snapshots keep colors available on either side of the metadata commit.
+                    writeColors(folder, new ColorSnapshots(current.get().metadata(), metadata));
+                }
                 Files.move(staged, folder.resolve(METADATA), ATOMIC_MOVE, REPLACE_EXISTING);
                 return Optional.of(updated.toEntry(id));
             } finally {
@@ -222,10 +241,54 @@ public class FileMatchLibrary implements MatchLibrary {
                     || stored.size() != Files.size(stored.tracking(folder))) {
                 return Optional.empty();
             }
-            return Optional.of(stored);
+            return Optional.of(stored.withMetadata(readColors(folder, stored.metadata())));
         } catch (IOException ex) {
             return Optional.empty();
         }
+    }
+
+    private record ColorSnapshots(Metadata previous, Metadata next) {}
+
+    private static boolean hasColors(Metadata metadata) {
+        return metadata.homeTeamColor() != null || metadata.awayTeamColor() != null;
+    }
+
+    private static Metadata withoutColors(Metadata metadata) {
+        return new Metadata(metadata.homeTeam(), metadata.awayTeam(), metadata.competition(), metadata.homeTeamId());
+    }
+
+    private void writeColors(Path folder, ColorSnapshots snapshots) throws IOException {
+        Path staged = Files.createTempFile(folder, ".colors-", ".tmp");
+        try {
+            mapper.writeValue(staged.toFile(), snapshots);
+            Files.move(staged, folder.resolve(COLORS), ATOMIC_MOVE, REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(staged);
+        }
+    }
+
+    private Metadata readColors(Path folder, Metadata metadata) {
+        Path colors = folder.resolve(COLORS);
+        if (!Files.isRegularFile(colors, NOFOLLOW_LINKS)) {
+            return metadata;
+        }
+        try (InputStream input = Files.newInputStream(colors, NOFOLLOW_LINKS)) {
+            if (Files.size(colors) > 8192) {
+                return metadata;
+            }
+            ColorSnapshots snapshots = mapper.readValue(input, ColorSnapshots.class);
+            if (snapshots != null) {
+                if (snapshots.next() != null && withoutColors(snapshots.next()).equals(metadata)) {
+                    return snapshots.next();
+                }
+                if (snapshots.previous() != null && withoutColors(snapshots.previous()).equals(metadata)) {
+                    return snapshots.previous();
+                }
+            }
+        } catch (IOException ignored) {
+            // The match still opens when the optional color data is unreadable.
+        }
+        return metadata;
     }
 
     private static void removeFiles(Path folder) throws IOException {
