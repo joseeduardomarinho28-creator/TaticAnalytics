@@ -1,0 +1,34 @@
+{
+  "match_info": {
+    "video_name": "synthetic_clip.mp4",
+    "frame_rate": 30,
+    "resolution": { "width": 1920, "height": 1080 }
+  },
+  "frames": [
+    {
+      "frame_id": 1,
+      "timestamp": 0.033,
+      "entities": [
+        { "id": 0, "type": "ball", "team_id": null, "x": 52.5, "y": 34.0 },
+        { "id": 1, "type": "player", "team_id": 1, "x": 45.2, "y": 28.4 },
+        { "id": 2, "type": "player", "team_id": 2, "x": 58.1, "y": 68.0 },
+        { "id": 1000000, "type": "referee", "team_id": null, "x": 49.0, "y": 40.5 }
+      ]
+    },
+    {
+      "frame_id": 2,
+      "timestamp": 0.067,
+      "entities": [
+        { "id": 0, "type": "ball", "team_id": null, "x": 52.8, "y": 34.1 },
+        { "id": 1, "type": "player", "team_id": 1, "x": 45.35, "y": 28.45 },
+        { "id": 2, "type": "player", "team_id": 2, "x": 58.2, "y": 68.0 },
+        { "id": 1000000, "type": "referee", "team_id": null, "x": 49.05, "y": 40.5 }
+      ]
+    },
+    {
+      "frame_id": 3,
+      "timestamp": 0.1,
+      "entities": []
+    }
+  ]
+}

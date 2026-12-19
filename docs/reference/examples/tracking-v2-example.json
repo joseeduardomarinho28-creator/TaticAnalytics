@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "match_info": {
+    "video_name": "synthetic_clip.mp4",
+    "frame_rate": 30,
+    "resolution": { "width": 1920, "height": 1080 },
+    "calibration_file": "calibration.json"
+  },
+  "segments": [
+    { "start_frame": 1, "end_frame": 2, "usable": true, "reason": null },
+    { "start_frame": 3, "end_frame": 3, "usable": false, "reason": "mapping" }
+  ],
+  "frames": [
+    {
+      "frame_id": 1,
+      "timestamp": 0.033,
+      "calibration": {
+        "source": "keyframe",
+        "disagreement_metres": null
+      },
+      "entities": [
+        { "id": 0, "type": "ball", "team_id": null, "x": 52.5, "y": 34.0, "confidence": 0.812, "clamped": false },
+        { "id": 1, "type": "player", "team_id": 1, "x": 45.2, "y": 28.4, "confidence": 0.914, "clamped": false },
+        { "id": 2, "type": "player", "team_id": 2, "x": 58.1, "y": 68.0, "confidence": 0.876, "clamped": true },
+        { "id": 1000000, "type": "referee", "team_id": null, "x": 49.0, "y": 40.5, "confidence": 0.891, "clamped": false }
+      ]
+    },
+    {
+      "frame_id": 2,
+      "timestamp": 0.067,
+      "calibration": {
+        "source": "propagated_blended",
+        "disagreement_metres": 0.34
+      },
+      "entities": [
+        { "id": 0, "type": "ball", "team_id": null, "x": 52.8, "y": 34.1, "confidence": 0.795, "clamped": false },
+        { "id": 1, "type": "player", "team_id": 1, "x": 45.35, "y": 28.45, "confidence": 0.908, "clamped": false },
+        { "id": 2, "type": "player", "team_id": 2, "x": 58.2, "y": 68.0, "confidence": 0.861, "clamped": true },
+        { "id": 1000000, "type": "referee", "team_id": null, "x": 49.05, "y": 40.5, "confidence": 0.885, "clamped": false }
+      ]
+    },
+    {
+      "frame_id": 3,
+      "timestamp": 0.1,
+      "calibration": null,
+      "entities": []
+    }
+  ]
+}
