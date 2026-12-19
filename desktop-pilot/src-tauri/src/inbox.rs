@@ -162,6 +162,11 @@ fn normalize_color_fields(metadata: &mut Value, fields: [&str; 2]) -> Result<(),
             if let Some(val) = obj.get_mut(key) {
                 match val {
                     Value::Null => {}
+                    Value::String(raw)
+                        if raw.len() <= 64 && raw.bytes().all(|b| matches!(b, b' ' | b'\t')) =>
+                    {
+                        *val = Value::Null;
+                    }
                     Value::String(raw) => {
                         *val = Value::String(normalize_css_color(raw)?);
                     }
@@ -910,6 +915,17 @@ mod tests {
         assert_eq!(verified["state"], "ready");
         assert_eq!(verified["metadata"]["homeTeamColor"], "#c8102e");
         assert_eq!(verified["metadata"]["awayTeamColor"], "#0046ad");
+
+        for blank in [Value::Null, json!(""), json!(" \t ")] {
+            doc["home_team_color"] = blank;
+            fs::write(&descriptor, doc.to_string()).unwrap();
+            let verified = entry(&run, id);
+            assert_eq!(verified["state"], "ready");
+            assert!(verified["metadata"]["homeTeamColor"].is_null());
+        }
+        doc["home_team_color"] = json!(123);
+        fs::write(&descriptor, doc.to_string()).unwrap();
+        assert_eq!(entry(&run, id)["reason"], "invalidTeamColor");
 
         doc["home_team_color"] = json!("red; background:url(x)");
         fs::write(&descriptor, doc.to_string()).unwrap();

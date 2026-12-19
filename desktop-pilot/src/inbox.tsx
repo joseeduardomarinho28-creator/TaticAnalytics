@@ -15,7 +15,7 @@ export const inboxCopy = {
     reconnectHelp: 'Reconecte a pasta ou faça a importação manual.', empty: 'Nenhuma exportação nesta pasta.',
     detected: 'Detectado', pending: 'Pendente', ready: 'Pronto', invalid: 'Inválido', imported: 'Já importado',
     detectedInfo: 'Verificando exportação', pendingInfo: 'Aguardando match.json', readyInfo: 'Rastreamento verificado',
-    invalidTeamColor: 'O descritor cont?m uma cor de time inv?lida.',
+    invalidTeamColor: 'O descritor contém uma cor de time inválida.',
     invalidInfo: 'Descritor ou rastreamento inválido', importedInfo: 'Rastreamento já salvo na biblioteca',
     review: 'Revisar importação', cancel: 'Cancelar', submit: 'Importar partida', done: 'Partida salva na biblioteca.',
     failed: 'Não foi possível concluir a operação. Atualize a pasta e tente novamente.',

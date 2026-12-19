@@ -626,11 +626,14 @@ function MetadataFields({ value, change, disabled, showMappingHint }: {
               aria-label={`${t.clearColor} ${t[field]}`}
             >{t.clearColor}</button>}
           </div>
-          {invalid && <span id={errorId} className="field-error" role="alert">{t.invalidColor}</span>}
+          <span id={errorId} className="field-error" aria-live="polite">
+            {invalid && `${t.invalidColor} ${t.invalidColorSwatch}`}
+          </span>
           <small id={hintId} className="field-hint">{t.colorHint}</small>
         </div>
       })}
     </div>
+    {value.homeTeamId == null && <p className="field-hint">{t.colorMappingHint}</p>}
     {showMappingHint && <p>{t.mappingHint}</p>}
   </fieldset>
 }

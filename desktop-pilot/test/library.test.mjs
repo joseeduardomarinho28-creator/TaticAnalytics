@@ -111,7 +111,7 @@ test('validates and normalizes optional team colors in metadata', () => {
 
 test('provides team color form copy in PT-BR and EN and never passes raw text to style helpers', () => {
   for (const lang of ['pt-BR', 'en']) {
-    for (const key of ['homeTeamColor', 'awayTeamColor', 'colorPicker', 'colorPlaceholder', 'colorHint', 'invalidColor', 'clearColor']) {
+    for (const key of ['homeTeamColor', 'awayTeamColor', 'colorPicker', 'colorPlaceholder', 'colorHint', 'colorMappingHint', 'invalidColorSwatch', 'invalidColor', 'clearColor']) {
       assert.equal(typeof libraryCopy[lang][key], 'string')
       assert.ok(libraryCopy[lang][key].length > 0, `Missing ${lang}.${key}`)
     }

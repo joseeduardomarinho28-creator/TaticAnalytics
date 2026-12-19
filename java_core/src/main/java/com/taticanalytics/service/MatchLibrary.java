@@ -68,7 +68,10 @@ public interface MatchLibrary {
                 }
             }
             String trimmed = value.trim();
-            if (trimmed.isEmpty() || trimmed.length() > 32) {
+            if (trimmed.isEmpty()) {
+                return null;
+            }
+            if (trimmed.length() > 32) {
                 throw new IllegalArgumentException(field + " must be a valid hex or rgb() color");
             }
             Matcher shortMatch = HEX_SHORT.matcher(trimmed);

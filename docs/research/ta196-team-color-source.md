@@ -4,9 +4,9 @@ Stage 1 accepts colors from the user during import and metadata editing. Manual 
 
 ## Compatibility
 
-Stage 1 reads optional home_team_color and away_team_color in an inbox descriptor. The publisher and the v1 format specification remain unchanged. Old inbox readers inspect known fields and ignore extra keys. New readers accept descriptors without either field.
+Stage 1 reads optional home_team_color and away_team_color in an inbox descriptor. The publisher and the descriptor version remain unchanged. Old inbox readers inspect known fields and ignore extra keys. New readers accept descriptors without either field.
 
-The Java library keeps metadata.json compatible with old versions of the strict Jackson reader. Optional colors live in team-colors.json alongside it, which old versions ignore. The sidecar snapshots match the home and away names, competition, and team assignment in metadata.json. During an edit, the sidecar holds the previous and next snapshots so either version of the main metadata can be read around the atomic commit. A changed assignment from an older app with no matching snapshot opens with neutral colors. Matches without a sidecar open normally. Older apps display neutral colors even when the sidecar exists.
+The Java library keeps metadata.json compatible with old versions of the strict Jackson reader. Optional colors live in team-colors.json alongside it, which old versions ignore. The sidecar snapshots match the home and away names, competition, and team assignment in metadata.json. During an edit, the sidecar holds the previous and next snapshots so either version of the main metadata can be read around the atomic commit. A changed assignment from an older app with no matching snapshot opens with neutral colors. If an older app renames A to B and then back to A, colors can reappear because the stored snapshot matches again. Matches without a sidecar open normally. Older apps display neutral colors even when the sidecar exists. The current renderer also uses neutral colors when the tracking home team is unknown. Java and Rust carry home and away values without assigning them to tracking teams.
 
 ## Stage 2 design
 

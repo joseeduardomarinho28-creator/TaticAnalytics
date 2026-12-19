@@ -383,6 +383,13 @@ class MatchLibraryIntegrationTest {
             assertEquals("#112233", uploaded.getBody().path("entry").path("metadata").path("homeTeamColor").asText());
             assertEquals("#0080ff", uploaded.getBody().path("entry").path("metadata").path("awayTeamColor").asText());
 
+            var cleared = edit(url, """
+                    {"homeTeam":"Home","awayTeam":"Away","homeTeamColor":"","awayTeamColor":"  \t "}
+                    """.replace("\t", "\\t"));
+            assertEquals(HttpStatus.OK, cleared.getStatusCode());
+            assertFalse(cleared.getBody().path("metadata").has("homeTeamColor"));
+            assertFalse(cleared.getBody().path("metadata").has("awayTeamColor"));
+
             for (String bad : List.of(
                     "123",
                     "{}",
@@ -391,7 +398,6 @@ class MatchLibraryIntegrationTest {
                     "\"rgb(256, 0, 0)\"",
                     "\"red; background:url(x)\"",
                     "\"javascript:alert(1)\"",
-                    "\"\"",
                     "\"#fff\\u0000\"",
                     "\"#ffffff" + "0".repeat(40) + "\"",
                     "\"#ff00ff\\u202e\"")) {
@@ -404,6 +410,53 @@ class MatchLibraryIntegrationTest {
         } finally {
             http.delete(url);
         }
+    }
+
+    @Test
+    void optionalSidecarFailuresLeaveTheMatchReadable(@TempDir Path root) throws IOException {
+        var storage = new FileMatchLibrary(root, parser);
+        var metadata = new Metadata("Home", "Away", null, 2, "#abc", "#123");
+        var saved = storage.save(new ByteArrayInputStream(TRACKING.getBytes(StandardCharsets.UTF_8)), metadata).entry();
+        Path sidecar = root.resolve(saved.id()).resolve("team-colors.json");
+        String good = Files.readString(sidecar);
+
+        for (String invalid : List.of("{", good + " ".repeat(8192), good.replace("#aabbcc", "invalid"))) {
+            Files.writeString(sidecar, invalid);
+            var entry = storage.list().get(0);
+            assertEquals(saved.id(), entry.id());
+            assertEquals(new Metadata("Home", "Away", null, 2), entry.metadata());
+        }
+
+        Files.delete(sidecar);
+        Path external = root.resolve("external-colors.json");
+        Files.writeString(external, good);
+        try {
+            Files.createSymbolicLink(sidecar, external);
+        } catch (IOException | UnsupportedOperationException unavailable) {
+            return;
+        }
+        assertNull(storage.list().get(0).metadata().homeTeamColor());
+    }
+
+    @Test
+    void colorOnlyEditsPreserveTheLegacyFileAndSurviveTrackingReplacement(@TempDir Path root) throws IOException {
+        var storage = new FileMatchLibrary(root, parser);
+        var metadata = new Metadata("Home", "Away", null, 2);
+        var saved = storage.save(new ByteArrayInputStream(TRACKING.getBytes(StandardCharsets.UTF_8)), metadata).entry();
+        Path folder = root.resolve(saved.id());
+        byte[] legacy = Files.readAllBytes(folder.resolve("metadata.json"));
+        var colors = new Metadata("Home", "Away", null, 2, "#abc", "#123");
+
+        storage.edit(saved.id(), colors).orElseThrow();
+        assertArrayEquals(legacy, Files.readAllBytes(folder.resolve("metadata.json")));
+        assertEquals(colors, storage.list().get(0).metadata());
+
+        var replacement = new ByteArrayInputStream((TRACKING + " ").getBytes(StandardCharsets.UTF_8));
+        assertTrue(storage.save(replacement, metadata, null, null, saved.id(), saved.trackingSha256()).replaced());
+        assertEquals(colors, storage.list().get(0).metadata());
+
+        assertTrue(storage.delete(saved.id()));
+        assertFalse(Files.exists(folder.resolve("team-colors.json")));
     }
 
     private ResponseEntity<JsonNode> upload(String url, String content, String metadata) {
