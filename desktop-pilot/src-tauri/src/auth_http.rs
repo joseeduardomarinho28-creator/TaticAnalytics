@@ -5,7 +5,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     sync::atomic::{compiler_fence, AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
@@ -30,8 +30,17 @@ impl Secret {
         Self(bytes)
     }
 
-    pub fn to_hex(&self) -> String {
-        encode_hex(&self.0)
+    pub fn write_hex_line<W: Write>(&self, writer: &mut W) -> io::Result<()> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut line = [0u8; 65];
+        for (i, &b) in self.0.iter().enumerate() {
+            line[2 * i] = HEX[(b >> 4) as usize];
+            line[2 * i + 1] = HEX[(b & 0x0f) as usize];
+        }
+        line[64] = b'\n';
+        let res = writer.write_all(&line).and_then(|_| writer.flush());
+        zeroize(&mut line);
+        res
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
@@ -148,6 +157,74 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+fn validate_http_token(value: &str, field: &str) -> Result<(), String> {
+    if value.is_empty() || value.bytes().any(|b| b < 0x21 || b == 0x7f) {
+        return Err(format!("Valor HTTP inválido em {field}"));
+    }
+    Ok(())
+}
+
+fn validate_filename(value: &str) -> Result<(), String> {
+    if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+        return Err("Nome de arquivo inválido no envio multipart".into());
+    }
+    Ok(())
+}
+
+struct DeadlineReader {
+    inner: BufReader<TcpStream>,
+    deadline: Instant,
+}
+
+impl DeadlineReader {
+    fn new(inner: BufReader<TcpStream>, timeout: Duration) -> Self {
+        Self {
+            inner,
+            deadline: Instant::now() + timeout,
+        }
+    }
+
+    fn set_deadline(&mut self, timeout: Duration) {
+        self.deadline = Instant::now() + timeout;
+    }
+
+    fn update_socket_timeout(&mut self) -> io::Result<()> {
+        let now = Instant::now();
+        if now >= self.deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Prazo total de leitura excedido",
+            ));
+        }
+        let rem = self.deadline.saturating_duration_since(now);
+        self.inner.get_mut().set_read_timeout(Some(rem))
+    }
+
+    fn get_mut(&mut self) -> &mut TcpStream {
+        self.inner.get_mut()
+    }
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.update_socket_timeout()?;
+        self.inner.read(buf)
+    }
+}
+
+impl BufRead for DeadlineReader {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.inner.buffer().is_empty() {
+            self.update_socket_timeout()?;
+        }
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.inner.consume(amt);
+    }
+}
+
 pub struct HttpResponse {
     pub status: u16,
     pub body: Vec<u8>,
@@ -165,15 +242,19 @@ pub enum MultipartContent<'a> {
     Stream { reader: &'a mut dyn Read, len: u64 },
 }
 
-fn connect_and_authenticate(port: u16, secret: &Secret) -> Result<BufReader<TcpStream>, String> {
+fn connect_and_authenticate_with_timeout(
+    port: u16,
+    secret: &Secret,
+    handshake_timeout: Duration,
+) -> Result<DeadlineReader, String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+    let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT.min(handshake_timeout))
         .map_err(|e| format!("AUTH_FAILED: falha ao conectar ao servidor local: {e}"))?;
     stream
-        .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
+        .set_read_timeout(Some(handshake_timeout))
         .map_err(|e| format!("AUTH_FAILED: {e}"))?;
     stream
-        .set_write_timeout(Some(HANDSHAKE_TIMEOUT))
+        .set_write_timeout(Some(handshake_timeout))
         .map_err(|e| format!("AUTH_FAILED: {e}"))?;
 
     let nonce_bytes = random_bytes_32()?;
@@ -186,7 +267,7 @@ fn connect_and_authenticate(port: u16, secret: &Secret) -> Result<BufReader<TcpS
         .and_then(|_| stream.flush())
         .map_err(|e| format!("AUTH_FAILED: falha ao enviar desafio de autenticação: {e}"))?;
 
-    let mut reader = BufReader::new(stream);
+    let mut reader = DeadlineReader::new(BufReader::new(stream), handshake_timeout);
     let (status, headers, body) = read_http_response(&mut reader, MAX_HANDSHAKE_BODY_BYTES)
         .map_err(|e| format!("AUTH_FAILED: falha ao ler resposta de autenticação: {e}"))?;
 
@@ -236,10 +317,17 @@ pub fn send_request(
     body: &[u8],
     timeout: Duration,
 ) -> Result<HttpResponse, String> {
+    validate_http_token(method, "method")?;
+    validate_http_token(path_and_query, "path_and_query")?;
     if !path_and_query.starts_with('/') {
         return Err("Caminho HTTP inválido".into());
     }
-    let mut reader = connect_and_authenticate(port, secret)?;
+    if let Some(ct) = content_type {
+        validate_http_token(ct, "content_type")?;
+    }
+
+    let mut reader = connect_and_authenticate_with_timeout(port, secret, HANDSHAKE_TIMEOUT)?;
+    reader.set_deadline(timeout);
     {
         let stream = reader.get_mut();
         stream
@@ -290,6 +378,7 @@ pub fn send_multipart(
     timeout: Duration,
     cancelled: Option<&AtomicBool>,
 ) -> Result<HttpResponse, String> {
+    validate_http_token(path_and_query, "path_and_query")?;
     if !path_and_query.starts_with('/') {
         return Err("Caminho HTTP inválido".into());
     }
@@ -305,12 +394,17 @@ pub fn send_multipart(
     let mut part_headers = Vec::with_capacity(parts.len());
     let mut total_len: u64 = 0;
     for part in parts.iter() {
+        validate_http_token(part.name, "part.name")?;
+        if let Some(ct) = part.content_type {
+            validate_http_token(ct, "part.content_type")?;
+        }
         let mut h = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"",
             part.name
         );
         if let Some(filename) = part.filename {
-            let safe_name = filename.replace(['"', '\r', '\n'], "_");
+            validate_filename(filename)?;
+            let safe_name = filename.replace('"', "_");
             h.push_str(&format!("; filename=\"{safe_name}\""));
         }
         h.push_str("\r\n");
@@ -334,7 +428,8 @@ pub fn send_multipart(
         .checked_add(epilogue.len() as u64)
         .ok_or("Tamanho do envio multipart excede o limite")?;
 
-    let mut reader = connect_and_authenticate(port, secret)?;
+    let mut reader = connect_and_authenticate_with_timeout(port, secret, HANDSHAKE_TIMEOUT)?;
+    reader.set_deadline(timeout);
     {
         let stream = reader.get_mut();
         stream
@@ -353,6 +448,9 @@ pub fn send_multipart(
 
         let mut buf = [0u8; 64 * 1024];
         for (idx, part) in parts.iter_mut().enumerate() {
+            if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err("CANCELLED".into());
+            }
             stream
                 .write_all(part_headers[idx].as_bytes())
                 .map_err(|e| format!("Falha ao enviar parte multipart: {e}"))?;
@@ -442,6 +540,17 @@ fn read_line_limited<R: BufRead>(reader: &mut R, remaining: &mut usize) -> io::R
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Cabeçalho HTTP não UTF-8"))
 }
 
+fn parse_strict_usize(val: &str) -> io::Result<usize> {
+    if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Content-Length inválido",
+        ));
+    }
+    val.parse::<usize>()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Content-Length inválido"))
+}
+
 fn read_http_response<R: BufRead>(
     reader: &mut R,
     max_body: usize,
@@ -460,6 +569,12 @@ fn read_http_response<R: BufRead>(
         .next()
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Status HTTP inválido"))?;
+    if (100..200).contains(&status) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Resposta informacional 1xx não suportada",
+        ));
+    }
 
     let mut headers = Vec::new();
     let mut content_length: Option<usize> = None;
@@ -470,20 +585,39 @@ fn read_http_response<R: BufRead>(
         if trimmed.is_empty() {
             break;
         }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            let key = k.trim().to_string();
-            let val = v.trim().to_string();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_length = Some(val.parse::<usize>().map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "Content-Length inválido")
-                })?);
-            } else if key.eq_ignore_ascii_case("transfer-encoding")
-                && val.to_ascii_lowercase().contains("chunked")
-            {
-                chunked = true;
-            }
-            headers.push((key, val));
+        let (k, v) = trimmed.split_once(':').ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "Cabeçalho HTTP malformado")
+        })?;
+        if k.is_empty() || k.bytes().any(|b| b < 0x21 || b == 0x7f) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Nome de cabeçalho HTTP inválido",
+            ));
         }
+        let key = k.to_string();
+        let val = v.trim().to_string();
+        if key.eq_ignore_ascii_case("content-length") {
+            let parsed = parse_strict_usize(&val)?;
+            if content_length.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Cabeçalho Content-Length duplicado",
+                ));
+            }
+            content_length = Some(parsed);
+        } else if key.eq_ignore_ascii_case("transfer-encoding")
+            && val.to_ascii_lowercase().contains("chunked")
+        {
+            chunked = true;
+        }
+        headers.push((key, val));
+    }
+
+    if chunked && content_length.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Cabeçalhos Transfer-Encoding e Content-Length conflitantes",
+        ));
     }
 
     let body = if status == 204 || status == 304 {
@@ -527,10 +661,15 @@ fn read_chunked_body<R: BufRead>(reader: &mut R, max_body: usize) -> io::Result<
             .next()
             .unwrap_or("")
             .trim();
+        if size_str.is_empty() || !size_str.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Tamanho de chunk inválido",
+            ));
+        }
         let size = usize::from_str_radix(size_str, 16)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Tamanho de chunk inválido"))?;
         if size == 0 {
-            // Drain trailing headers until empty line
             loop {
                 let trailer = read_line_limited(reader, &mut line_budget)?;
                 if trailer.trim_end_matches(['\r', '\n']).is_empty() {
@@ -564,6 +703,7 @@ fn read_chunked_body<R: BufRead>(reader: &mut R, max_body: usize) -> io::Result<
 mod tests {
     use super::*;
     use std::{
+        io::Cursor,
         net::TcpListener,
         sync::{
             atomic::{AtomicUsize, Ordering},
@@ -599,6 +739,30 @@ mod tests {
         Some((req_line, body))
     }
 
+    fn answer_valid_handshake(reader: &mut BufReader<TcpStream>, secret_bytes: &[u8; 32]) {
+        let (first_line, _) = read_single_http_request(reader).unwrap();
+        let nonce = first_line
+            .split("nonce=")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_string();
+        let mut msg = Vec::new();
+        msg.extend_from_slice(HANDSHAKE_PREFIX);
+        msg.extend_from_slice(nonce.as_bytes());
+        let proof = encode_hex(&hmac_sha256(secret_bytes, &msg));
+        let hs_body = format!("{{\"hmac\":\"{proof}\"}}");
+        let hs_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
+            hs_body.len(),
+            hs_body
+        );
+        reader.get_mut().write_all(hs_resp.as_bytes()).unwrap();
+        reader.get_mut().flush().unwrap();
+    }
+
     #[test]
     fn secret_debug_redacts_bytes() {
         let secret = Secret::from_bytes([0xAB; 32]);
@@ -608,13 +772,116 @@ mod tests {
     }
 
     #[test]
-    fn hmac_and_constant_time_eq_work() {
-        let key = [0x0bu8; 32];
-        let a = hmac_sha256(&key, b"ta-handshake-v1abcd");
-        let b = hmac_sha256(&key, b"ta-handshake-v1abcd");
-        let c = hmac_sha256(&key, b"ta-handshake-v1abce");
-        assert!(constant_time_eq(&a, &b));
-        assert!(!constant_time_eq(&a, &c));
+    fn hmac_matches_known_answer_vector_shared_with_java() {
+        let secret =
+            decode_hex_32("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+                .unwrap();
+        let nonce = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        let mut msg = Vec::new();
+        msg.extend_from_slice(HANDSHAKE_PREFIX);
+        msg.extend_from_slice(nonce.as_bytes());
+        let mac = hmac_sha256(&secret, &msg);
+        assert_eq!(
+            encode_hex(&mac),
+            "5f509fc1038f3d15e424e4dee7a6341fc18edd188504b423989b40dd1821e3de"
+        );
+        assert!(constant_time_eq(&mac, &mac));
+        let mut altered = mac;
+        altered[0] ^= 1;
+        assert!(!constant_time_eq(&mac, &altered));
+    }
+
+    #[test]
+    fn rejects_crlf_and_control_bytes_in_request_fields() {
+        let secret = Secret::from_bytes([0x11; 32]);
+        assert!(send_request(
+            18780,
+            &secret,
+            "GET\r\nX: 1",
+            "/",
+            None,
+            &[],
+            Duration::from_secs(1)
+        )
+        .is_err());
+        assert!(send_request(
+            18780,
+            &secret,
+            "GET",
+            "/ok\r\nEvil: 1",
+            None,
+            &[],
+            Duration::from_secs(1)
+        )
+        .is_err());
+        assert!(send_request(
+            18780,
+            &secret,
+            "GET",
+            "/has space",
+            None,
+            &[],
+            Duration::from_secs(1)
+        )
+        .is_err());
+        assert!(send_request(
+            18780,
+            &secret,
+            "GET",
+            "/ok",
+            Some("application/json\r\nX: 1"),
+            &[],
+            Duration::from_secs(1)
+        )
+        .is_err());
+
+        let mut bad_name = [MultipartPart {
+            name: "file\r\nX: 1",
+            filename: None,
+            content_type: None,
+            content: MultipartContent::Bytes(b"a"),
+        }];
+        assert!(send_multipart(
+            18780,
+            &secret,
+            "/ok",
+            &mut bad_name,
+            Duration::from_secs(1),
+            None
+        )
+        .is_err());
+
+        let mut bad_ct = [MultipartPart {
+            name: "file",
+            filename: Some("a.json"),
+            content_type: Some("application/json\nEvil: 1"),
+            content: MultipartContent::Bytes(b"a"),
+        }];
+        assert!(send_multipart(
+            18780,
+            &secret,
+            "/ok",
+            &mut bad_ct,
+            Duration::from_secs(1),
+            None
+        )
+        .is_err());
+
+        let mut bad_fn = [MultipartPart {
+            name: "file",
+            filename: Some("a.json\r\nX: 1"),
+            content_type: Some("application/json"),
+            content: MultipartContent::Bytes(b"a"),
+        }];
+        assert!(send_multipart(
+            18780,
+            &secret,
+            "/ok",
+            &mut bad_fn,
+            Duration::from_secs(1),
+            None
+        )
+        .is_err());
     }
 
     #[test]
@@ -627,27 +894,7 @@ mod tests {
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream);
-            let (first_line, _) = read_single_http_request(&mut reader).unwrap();
-            let nonce = first_line
-                .split("nonce=")
-                .nth(1)
-                .unwrap()
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .to_string();
-            let mut msg = Vec::new();
-            msg.extend_from_slice(HANDSHAKE_PREFIX);
-            msg.extend_from_slice(nonce.as_bytes());
-            let proof = encode_hex(&hmac_sha256(&secret_bytes, &msg));
-            let hs_body = format!("{{\"hmac\":\"{proof}\"}}");
-            let hs_resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
-                hs_body.len(),
-                hs_body
-            );
-            reader.get_mut().write_all(hs_resp.as_bytes()).unwrap();
-            reader.get_mut().flush().unwrap();
+            answer_valid_handshake(&mut reader, &secret_bytes);
 
             let (second_line, second_body) = read_single_http_request(&mut reader).unwrap();
             assert!(second_line.starts_with("PUT /api/v1/analytics/library/m1 HTTP/1.1"));
@@ -673,6 +920,67 @@ mod tests {
         .unwrap();
         assert_eq!(response.status, 200);
         assert_eq!(response.body, br#"{"id":"m1"}"#);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn send_multipart_succeeds_and_matches_content_length_and_framing() {
+        let secret_bytes = [0x55u8; 32];
+        let secret = Secret::from_bytes(secret_bytes);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            answer_valid_handshake(&mut reader, &secret_bytes);
+
+            let (line, body) = read_single_http_request(&mut reader).unwrap();
+            assert!(line.starts_with("POST /api/v1/analytics/library HTTP/1.1"));
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains("name=\"file\"; filename=\"match.json\""));
+            assert!(text.contains("{\"frames\":[]}"));
+            assert!(text.contains("name=\"metadata\""));
+            assert!(text.contains("{\"homeTeam\":\"A\"}"));
+
+            let resp_body = r#"{"created":true}"#;
+            let resp = format!(
+                "HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            reader.get_mut().write_all(resp.as_bytes()).unwrap();
+        });
+
+        let mut file_bytes = b"{\"frames\":[]}".as_slice();
+        let mut parts = [
+            MultipartPart {
+                name: "file",
+                filename: Some("match.json"),
+                content_type: Some("application/json"),
+                content: MultipartContent::Stream {
+                    reader: &mut file_bytes,
+                    len: 13,
+                },
+            },
+            MultipartPart {
+                name: "metadata",
+                filename: None,
+                content_type: Some("application/json"),
+                content: MultipartContent::Bytes(br#"{"homeTeam":"A"}"#),
+            },
+        ];
+        let resp = send_multipart(
+            port,
+            &secret,
+            "/api/v1/analytics/library",
+            &mut parts,
+            Duration::from_secs(5),
+            None,
+        )
+        .unwrap();
+        assert_eq!(resp.status, 201);
+        assert_eq!(resp.body, br#"{"created":true}"#);
         server.join().unwrap();
     }
 
@@ -740,17 +1048,24 @@ mod tests {
         let secret = Secret::from_bytes([0x22u8; 32]);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let leaked_bytes = Arc::new(AtomicUsize::new(0));
+        let leaked_bytes = Arc::new(AtomicUsize::new(usize::MAX));
         let leaked_clone = Arc::clone(&leaked_bytes);
 
         let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 256];
-            let _ = stream.read(&mut buf);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"hmac\":\"");
-            let _ = stream.flush();
-            drop(stream);
-            leaked_clone.store(0, Ordering::SeqCst);
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let _ = read_single_http_request(&mut reader).unwrap();
+            let _ = reader
+                .get_mut()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"hmac\":\"");
+            let _ = reader.get_mut().flush();
+            let _ = reader.get_mut().shutdown(std::net::Shutdown::Write);
+            let mut extra = Vec::new();
+            let _ = reader.read_to_end(&mut extra);
+            leaked_clone.store(extra.len(), Ordering::SeqCst);
         });
 
         let err = send_request(
@@ -785,7 +1100,6 @@ mod tests {
                 .unwrap();
             let mut reader = BufReader::new(stream);
             let _ = read_single_http_request(&mut reader).unwrap();
-            // Compute valid HMAC for a STALE nonce instead of the client's fresh nonce.
             let stale_nonce = "a".repeat(64);
             let mut msg = Vec::new();
             msg.extend_from_slice(HANDSHAKE_PREFIX);
@@ -819,5 +1133,81 @@ mod tests {
         assert!(err.contains("AUTH_FAILED:"), "unexpected error: {err}");
         server.join().unwrap();
         assert_eq!(leaked_bytes.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn rejects_redirect_and_strict_http_parser_edge_cases() {
+        let secret = Secret::from_bytes([0x11; 32]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let _ = read_single_http_request(&mut reader).unwrap();
+            let _ = reader.get_mut().write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: http://example.com\r\nContent-Length: 0\r\n\r\n",
+            );
+        });
+        let err = send_request(
+            port,
+            &secret,
+            "GET",
+            "/ok",
+            None,
+            &[],
+            Duration::from_secs(5),
+        )
+        .err()
+        .unwrap();
+        assert!(err.contains("AUTH_FAILED:"));
+        server.join().unwrap();
+
+        // Headers > 16 KiB rejected
+        let huge = format!(
+            "HTTP/1.1 200 OK\r\nX-Big: {}\r\n\r\n",
+            "a".repeat(MAX_HEADER_BYTES + 10)
+        );
+        assert!(read_http_response(&mut Cursor::new(huge.as_bytes()), 1024).is_err());
+
+        // Chunked response parsed
+        let chunked =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        let (status, _, body) = read_http_response(&mut Cursor::new(&chunked[..]), 1024).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(body, b"hello");
+
+        // Transfer-Encoding + Content-Length rejected
+        let both = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        assert!(read_http_response(&mut Cursor::new(&both[..]), 1024).is_err());
+
+        // Duplicate Content-Length rejected
+        let dup = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello";
+        assert!(read_http_response(&mut Cursor::new(&dup[..]), 1024).is_err());
+    }
+
+    #[test]
+    fn slow_drip_handshake_hits_overall_deadline() {
+        let secret = Secret::from_bytes([0x66; 32]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 256];
+            let _ = stream.read(&mut buf);
+            for b in b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n" {
+                if stream.write_all(&[*b]).is_err() {
+                    break;
+                }
+                let _ = stream.flush();
+                thread::sleep(Duration::from_millis(60));
+            }
+        });
+        let start = Instant::now();
+        let err = connect_and_authenticate_with_timeout(port, &secret, Duration::from_millis(300))
+            .err()
+            .expect("slow drip must time out");
+        assert!(err.contains("AUTH_FAILED:"), "unexpected error: {err}");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        server.join().unwrap();
     }
 }

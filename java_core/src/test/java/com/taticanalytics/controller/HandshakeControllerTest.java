@@ -43,6 +43,7 @@ class HandshakeControllerTest {
         assertEquals("no-store", response.getHeaders().getCacheControl());
         String hmac = response.getBody().get("hmac");
         assertEquals(64, hmac.length());
+        assertEquals("5f509fc1038f3d15e424e4dee7a6341fc18edd188504b423989b40dd1821e3de", hmac);
         assertEquals(service.computeProof(NONCE_A.toUpperCase()), hmac);
     }
 
@@ -85,8 +86,22 @@ class HandshakeControllerTest {
 
     @Test
     void rejectsInvalidSecretFromStdin() {
-        assertThrows(IllegalArgumentException.class, () ->
-                HandshakeService.configureSecretFromStdin(
-                        new ByteArrayInputStream("not-hex\n".getBytes(StandardCharsets.US_ASCII))));
+        for (String bad : new String[]{"", "not-hex\n", "a".repeat(63) + "\n", "a".repeat(65) + "\n", "a".repeat(300) + "\n"}) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    HandshakeService.configureSecretFromStdin(
+                            new ByteArrayInputStream(bad.getBytes(StandardCharsets.US_ASCII))));
+        }
+    }
+
+    @Test
+    void ignoresExtraBytesAfterSecretLine() throws Exception {
+        String input = SECRET_HEX + "\nextra-ignored-bytes\n";
+        HandshakeService.configureSecretFromStdin(
+                new ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)));
+        HandshakeService service = new HandshakeService();
+        assertTrue(service.isEnabled());
+        assertEquals(
+                "5f509fc1038f3d15e424e4dee7a6341fc18edd188504b423989b40dd1821e3de",
+                service.computeProof(NONCE_A));
     }
 }

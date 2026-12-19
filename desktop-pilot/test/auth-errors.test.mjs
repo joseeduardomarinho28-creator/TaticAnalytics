@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { isServerAuthError, LibraryError, rethrowInvokeError, ServerAuthError } from '../src/library.ts'
+import { uploadMatch } from '../src/import-match.ts'
+
+test('rethrowInvokeError maps AUTH_FAILED to ServerAuthError and HTTP status to LibraryError', () => {
+  assert.throws(
+    () => rethrowInvokeError('AUTH_FAILED: identidade do servidor local não pôde ser verificada'),
+    error => error instanceof ServerAuthError && isServerAuthError(error),
+  )
+  assert.throws(
+    () => rethrowInvokeError(new Error('HTTP 404')),
+    error => error instanceof LibraryError && error.status === 404 && !isServerAuthError(error),
+  )
+  assert.equal(isServerAuthError('AUTH_FAILED: Porta 18780 ocupada'), true)
+  assert.equal(isServerAuthError(new Error('network error')), false)
+})
+
+test('uploadMatch in Tauri mode streams chunks, calls upload_finish, and honours abort during finish', async () => {
+  const calls = []
+  let resolveFinish
+  const prevIsTauri = globalThis.isTauri
+  const prevWindow = globalThis.window
+  globalThis.isTauri = true
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      invoke: (cmd, args, options) => {
+        calls.push({ cmd, args, options })
+        if (cmd === 'upload_begin') return Promise.resolve('up-1')
+        if (cmd === 'upload_chunk') return Promise.resolve(null)
+        if (cmd === 'upload_cancel') return Promise.resolve(null)
+        if (cmd === 'upload_finish') {
+          return new Promise(resolve => { resolveFinish = resolve })
+        }
+        return Promise.reject(new Error(`Unexpected command ${cmd}`))
+      },
+    },
+  }
+  try {
+    const file = new File(['{"frames":[]}'], 'match.json', { type: 'application/json' })
+    const controller = new AbortController()
+    const progress = []
+    const promise = uploadMatch(file, { homeTeam: 'A', awayTeam: 'B' }, controller.signal, value => progress.push(value))
+
+    // Wait until upload_finish has been invoked
+    for (let i = 0; i < 20 && !resolveFinish; i++) {
+      await new Promise(r => setTimeout(r, 10))
+    }
+    assert.ok(resolveFinish, 'upload_finish should have been called')
+    assert.deepEqual(calls.map(c => c.cmd), ['upload_begin', 'upload_chunk', 'upload_finish'])
+    assert.equal(calls[1].options?.headers?.['x-upload-id'], 'up-1')
+    assert.equal(progress.at(-1), 1)
+
+    // Cancel while upload_finish is in flight
+    controller.abort(new DOMException('Cancelled', 'AbortError'))
+    resolveFinish({ status: 201, body: { created: true, entry: { id: 'm1', metadata: { homeTeam: 'A', awayTeam: 'B' } } } })
+
+    await assert.rejects(promise, error => error?.name === 'AbortError')
+    assert.ok(calls.some(c => c.cmd === 'upload_cancel' && c.args?.uploadId === 'up-1'))
+  } finally {
+    globalThis.isTauri = prevIsTauri
+    globalThis.window = prevWindow
+  }
+})
