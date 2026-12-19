@@ -77,6 +77,44 @@ class InboxPublishTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def test_calibration_is_trimmed_deterministic_and_published_before_descriptor(self) -> None:
+        tracking = _write_tracking(self.tmp_path / "tracking.json")
+        example = _ROOT.parent / "docs/reference/examples/calibration-sidecar-v1.json"
+        expected = json.loads(example.read_text(encoding="utf-8"))
+        report = {
+            **expected,
+            "schema_version": 99,
+            "video": {**expected["video"], "path": "private.mp4"},
+            "frames": [{**frame, "diagnostic": "discard"} for frame in expected["frames"]],
+        }
+        tracking.with_name("camera_calibration.json").write_text(
+            json.dumps(report), encoding="utf-8"
+        )
+        write_json = inbox_publish._atomic_write_json
+        writes = []
+
+        def observed_write(path, payload, **kwargs):
+            writes.append(path.name)
+            if path.name == "match.json":
+                self.assertTrue(path.with_name("calibration.json").is_file())
+                self.assertEqual(payload["calibration_file"], "calibration.json")
+            write_json(path, payload, **kwargs)
+
+        with mock.patch.object(inbox_publish, "_atomic_write_json", side_effect=observed_write):
+            runs = [
+                publish_run(
+                    tracking_path=tracking,
+                    source_video=self.tmp_path / "video.mp4",
+                    inbox_dir=self.tmp_path / "inbox",
+                    run_id=run_id,
+                )
+                for run_id in ("first", "second")
+            ]
+        self.assertEqual(writes, ["calibration.json", "match.json"] * 2)
+        first, second = [(run.run_dir / "calibration.json").read_bytes() for run in runs]
+        self.assertEqual(first, second)
+        self.assertEqual(json.loads(first), expected)
+
     def test_default_inbox_dir_uses_home_and_env_override(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(DEFAULT_INBOX_ENV_VAR, None)
@@ -116,6 +154,8 @@ class InboxPublishTests(unittest.TestCase):
 
         descriptor = json.loads(result.descriptor_path.read_text(encoding="utf-8"))
         self.assertEqual(descriptor["format_version"], INBOX_FORMAT_VERSION)
+        self.assertNotIn("calibration_file", descriptor)
+        self.assertFalse((result.run_dir / "calibration.json").exists())
         self.assertEqual(descriptor["run_id"], result.run_id)
         self.assertEqual(descriptor["created_at"], "2026-12-17T15:30:00Z")
         self.assertEqual(descriptor["tracking_file"], TRACKING_FILENAME)

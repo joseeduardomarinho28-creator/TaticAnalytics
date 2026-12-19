@@ -3,7 +3,11 @@ use serde_json::{json, Value};
 use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
-    os::windows::{ffi::OsStringExt, io::AsRawHandle},
+    os::windows::{
+        ffi::OsStringExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
     path::{Component, Path, PathBuf, Prefix},
     sync::Mutex,
 };
@@ -13,7 +17,10 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 use windows_sys::Win32::{
-    Storage::FileSystem::{GetDriveTypeW, GetFinalPathNameByHandleW},
+    Storage::FileSystem::{
+        GetDriveTypeW, GetFinalPathNameByHandleW, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_OPEN_REPARSE_POINT,
+    },
     System::WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
 };
 
@@ -96,6 +103,14 @@ pub(crate) fn require_local_drive(path: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn open_video(path: &Path) -> std::io::Result<File> {
+    open_local_file(path, false)
+}
+
+pub(crate) fn open_plain_file(path: &Path) -> std::io::Result<File> {
+    open_local_file(path, true)
+}
+
+fn open_local_file(path: &Path, reject_reparse: bool) -> std::io::Result<File> {
     require_local_drive(path)?;
     if path.canonicalize()? != path || !path.metadata()?.is_file() {
         return Err(std::io::Error::new(
@@ -103,7 +118,12 @@ pub(crate) fn open_video(path: &Path) -> std::io::Result<File> {
             "Video path changed",
         ));
     }
-    let file = File::open(path)?;
+    let mut options = File::options();
+    options.read(true);
+    if reject_reparse {
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
     // Recheck the opened handle so a replaced junction cannot redirect a range read.
     let mut resolved = vec![0; 32768];
     let count = unsafe {
@@ -118,6 +138,8 @@ pub(crate) fn open_video(path: &Path) -> std::io::Result<File> {
         || count >= resolved.len()
         || PathBuf::from(std::ffi::OsString::from_wide(&resolved[..count])) != path
         || !file.metadata()?.is_file()
+        || (reject_reparse
+            && file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -158,6 +180,21 @@ pub fn video_info(app: AppHandle, id: String) -> Result<Value, String> {
         }
     }
     Ok(info)
+}
+
+pub(crate) fn open_linked_original(app: &AppHandle, id: &str) -> Result<Option<File>, String> {
+    let path = record_path(app, id)?;
+    let file = match crate::inbox::safe_path(&path).and_then(|path| open_plain_file(&path)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let record: Value =
+        serde_json::from_reader(file.take(128 * 1024)).map_err(|error| error.to_string())?;
+    record["original"]
+        .as_str()
+        .map(|path| open_video(Path::new(path)).map_err(|error| error.to_string()))
+        .transpose()
 }
 
 #[tauri::command]

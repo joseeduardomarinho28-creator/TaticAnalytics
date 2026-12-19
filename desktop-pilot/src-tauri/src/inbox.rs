@@ -18,7 +18,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 const DESCRIPTOR_MAX: u64 = 64 * 1024;
-const TRACKING_MAX: u64 = 640 * 1024 * 1024;
+pub(crate) const TRACKING_MAX: u64 = 640 * 1024 * 1024;
 
 fn settings(app: &AppHandle) -> Result<PathBuf, String> {
     let base = std::env::var_os("TATICANALYTICS_LIBRARY_DIRECTORY")
@@ -46,7 +46,7 @@ fn folder(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
-fn safe_path(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn safe_path(path: &Path) -> io::Result<PathBuf> {
     video::require_local_drive(path)?;
     let ancestors = path.ancestors().collect::<Vec<_>>();
     for part in ancestors.into_iter().rev() {
@@ -63,17 +63,17 @@ fn safe_path(path: &Path) -> io::Result<PathBuf> {
     Ok(canonical)
 }
 
-fn plain_file(path: &Path) -> io::Result<File> {
+pub(crate) fn plain_file(path: &Path) -> io::Result<File> {
     if safe_path(path)? != path {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Path changed",
         ));
     }
-    video::open_video(path)
+    video::open_plain_file(path)
 }
 
-fn run_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn run_path(root: &Path, id: &str) -> Result<PathBuf, String> {
     if id.is_empty()
         || id.len() > 255
         || id.contains([':', '/', '\\'])
@@ -615,13 +615,20 @@ pub async fn inbox_import(
     tauri::async_runtime::spawn_blocking(move || {
         let root = safe_path(&folder(&app)?).map_err(|e| e.to_string())?;
         let run = run_path(&root, &id)?;
-        let Some((doc, tracking, size)) = inspect(&run, &id)? else {
+        let Some((doc, mut tracking, size)) = inspect(&run, &id)? else {
             return Err("Export changed".into());
         };
         let current = ready_entry(&run, &id, &doc);
         if current != reviewed || current["state"] != "ready" {
             return Err("Export changed".into());
         }
+        let calibration = crate::calibration::prepare(
+            &run,
+            &doc,
+            &tracking,
+            current["original"].as_str().map(Path::new),
+        );
+        tracking.rewind().map_err(|e| e.to_string())?;
         let confirmed_links = ["original", "annotated"]
             .into_iter()
             .filter_map(|variant| {
@@ -720,7 +727,21 @@ pub async fn inbox_import(
                 }
             }
         }
-        Ok(json!({ "id": saved, "linkFailed": link_failed, "replaced": replaced }))
+        let calibration_status = match calibration {
+            Ok(data)
+                if (result["created"] == true || replaced)
+                    && result["entry"]["trackingSha256"] == tracking_hash =>
+            {
+                crate::calibration::save(&app, saved, &tracking_hash, &data)
+            }
+            Ok(_) => Err("existingMatch"),
+            Err(reason) => Err(reason),
+        };
+        let calibration = match calibration_status {
+            Ok(()) => json!({ "status": "available" }),
+            Err(reason) => json!({ "status": "disabled", "reason": reason }),
+        };
+        Ok(json!({ "id": saved, "linkFailed": link_failed, "replaced": replaced, "calibration": calibration }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -818,6 +839,16 @@ mod tests {
         assert_eq!(verified["state"], "ready");
         assert_eq!(verified["metadata"]["homeTeam"], "Home");
         assert!(verified["original"].is_null());
+
+        doc["calibration_file"] = json!("calibration.json");
+        fs::write(run.join("calibration.json"), b"invalid").unwrap();
+        fs::write(&descriptor, doc.to_string()).unwrap();
+        let (inspected, tracking_file, _) = inspect(&run, id).unwrap().unwrap();
+        assert_eq!(
+            crate::calibration::prepare(&run, &inspected, &tracking_file, None).err(),
+            Some("invalidCalibration")
+        );
+        assert_eq!(entry(&run, id), verified);
 
         fs::write(run.join("tracking.json"), b"modified").unwrap();
         assert_eq!(entry(&run, id)["state"], "invalid");

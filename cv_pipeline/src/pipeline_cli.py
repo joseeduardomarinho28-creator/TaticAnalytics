@@ -294,6 +294,13 @@ def run_from_args(
             return 2
         print(summary.format())
         if args.publish_inbox or args.inbox_dir is not None or args.annotate:
+            camera_report = _resolve_annotation_calibration(args, summary, effective_work_dir)
+            if (
+                camera_report is not None
+                and camera_report.name != "camera_calibration.json"
+                and getattr(summary, "calibration_kind", None) != "camera_calibration"
+            ):
+                camera_report = None
             annotate_fn: Callable[[Path, Path], Any] | None = None
             if args.annotate:
                 calibration_for_annotation = _resolve_annotation_calibration(
@@ -319,6 +326,7 @@ def run_from_args(
                 publish_result = publish_run(
                     tracking_path=args.output,
                     source_video=args.video,
+                    camera_calibration=camera_report,
                     inbox_dir=args.inbox_dir,
                     run_id=args.run_id,
                     annotated_video=args.annotated_video,

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod auth_http;
+mod calibration;
 mod inbox;
 mod video;
 use serde_json::{json, Value};
@@ -537,6 +538,20 @@ async fn library_list(app: tauri::AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn library_calibration(app: tauri::AppHandle, id: String) -> Result<Value, String> {
+    validate_library_id(&id)?;
+    let entries = library_list(app.clone()).await?;
+    let entry = entries
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["id"] == id))
+        .cloned()
+        .ok_or("Library entry not found")?;
+    tauri::async_runtime::spawn_blocking(move || calibration::library_response(&app, &id, &entry))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn library_edit(
     app: tauri::AppHandle,
     id: String,
@@ -790,6 +805,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             analytics,
             library_list,
+            library_calibration,
             library_edit,
             library_delete,
             library_open,

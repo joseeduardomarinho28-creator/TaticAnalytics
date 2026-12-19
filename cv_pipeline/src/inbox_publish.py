@@ -36,6 +36,7 @@ from typing import Any
 INBOX_FORMAT_VERSION = 1
 DEFAULT_INBOX_ENV_VAR = "TATIC_INBOX_DIR"
 TRACKING_FILENAME = "tracking.json"
+CALIBRATION_FILENAME = "calibration.json"
 DESCRIPTOR_FILENAME = "match.json"
 DEFAULT_ANNOTATED_FILENAME = "annotated.mp4"
 _PROTOCOL_FILENAMES = frozenset({TRACKING_FILENAME.lower(), DESCRIPTOR_FILENAME.lower()})
@@ -329,9 +330,13 @@ def _atomic_copy_file(src: Path, dst: Path) -> str:
         raise
 
 
-def _atomic_write_json(dst: Path, payload: dict[str, Any]) -> None:
+def _atomic_write_json(dst: Path, payload: dict[str, Any], *, compact: bool = False) -> None:
     """Write ``payload`` as UTF-8 JSON without BOM atomically via temp file + ``os.replace``."""
-    serialized = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    serialized = (
+        json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if compact
+        else json.dumps(payload, ensure_ascii=False, indent=2)
+    ) + "\n"
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=dst.parent)
     tmp_path = Path(tmp_name)
     try:
@@ -360,10 +365,34 @@ def _verify_tracking_json_readable(tracking_path: Path) -> None:
         )
 
 
+def _publish_calibration(source: Path, destination: Path) -> None:
+    report = json.loads(source.read_text(encoding="utf-8"))
+    _atomic_write_json(
+        destination,
+        {
+            "schema_version": 1,
+            "video_sha256": report["video_sha256"],
+            "video": {
+                key: report["video"][key] for key in ("width", "height", "fps", "frame_count")
+            },
+            "lens": {key: report["lens"][key] for key in ("width", "height", "k1")},
+            "frames": [
+                {
+                    "frame_index": frame["frame_index"],
+                    "matrix_undistorted_pixel_to_metre": frame["matrix_undistorted_pixel_to_metre"],
+                }
+                for frame in report["frames"]
+            ],
+        },
+        compact=True,
+    )
+
+
 def publish_run(
     *,
     tracking_path: str | Path,
     source_video: str | Path,
+    camera_calibration: str | Path | None = None,
     inbox_dir: str | Path | None = None,
     run_id: str | None = None,
     annotated_video: str | Path | None = None,
@@ -438,6 +467,7 @@ def publish_run(
 
     dst_tracking = run_dir / TRACKING_FILENAME
     dst_descriptor = run_dir / DESCRIPTOR_FILENAME
+    dst_calibration = run_dir / CALIBRATION_FILENAME
     dst_annotated: Path | None = (
         run_dir / generated_annotated_rel if generated_annotated_rel is not None else None
     )
@@ -480,10 +510,25 @@ def publish_run(
             "competition": _normalize_optional_text(competition),
             "home_team_id": validated_home_team_id,
         }
+        calibration = (
+            Path(camera_calibration).expanduser()
+            if camera_calibration is not None
+            else src_tracking.with_name("camera_calibration.json")
+        )
+        if not calibration.is_file() and camera_calibration is None:
+            calibration = src_tracking.parent / "work/camera_motion/camera_calibration.json"
+        if calibration.is_file():
+            try:
+                _publish_calibration(calibration, dst_calibration)
+            except (OSError, ValueError, KeyError, TypeError):
+                print("WARNING: Could not publish calibration sidecar.", file=sys.stderr)
+            else:
+                descriptor["calibration_file"] = CALIBRATION_FILENAME
         _atomic_write_json(dst_descriptor, descriptor)
     except BaseException:
         # Ensure match.json is never left behind on a failed or interrupted publish.
         dst_descriptor.unlink(missing_ok=True)
+        dst_calibration.unlink(missing_ok=True)
         if dst_annotated is not None:
             dst_annotated.unlink(missing_ok=True)
         # If tracking validation failed on the copied file, remove the invalid copy too.
