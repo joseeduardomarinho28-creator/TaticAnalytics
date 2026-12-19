@@ -46,31 +46,37 @@ The root MUST contain no other key.
 | `timestamp` | Number | Yes | Finite, `>= 0`, strictly increasing; `round(frame_id / frame_rate, 3)` | Exporter | As v1. |
 | `calibration` | Object or `null` | Yes (key MUST be present) | Object when the frame has a calibration matrix; `null` otherwise | Exporter | `null` means the mapping is unavailable. `entities` MUST then be `[]`. |
 | `calibration.source` | String | Yes, when `calibration` is an object | Enumeration in [§4](#4-enumerations) | Exporter | See [§4](#4-enumerations) for unknown values. |
-| `calibration.disagreement_metres` | Number or `null` | Yes, when `calibration` is an object | Finite, `[0, 1000]`, two decimals, or `null` | Exporter | `null` when unavailable or not applicable. Only `propagated_blended` MAY carry a number. |
+| `calibration.disagreement_metres` | Number or `null` | Yes, when `calibration` is an object | Finite, `[0, 1000]`, rounded to two decimal places, or `null` | Exporter | `null` when unavailable or not applicable. Only `propagated_blended` MAY carry a number. |
 | `entities` | Array of objects | Yes | At most 256 entities, of which at most 22 players and 1 ball; referees count toward the 256 | Exporter | Enforce the cap ([§8](#8-security-and-robustness)). |
 
 `calibration.disagreement_metres` is the divergence, in metres, between the projections of common image samples through the two candidate homographies of a blend. It is **not** a measured spatial error.
 
-A frame with a non-null `calibration` and `entities: []` (calibrated, nothing detected) is distinct from a frame with `calibration: null` (no mapping). v1 cannot tell them apart.
+A frame with a non-null `calibration` and `entities: []` (calibrated, nothing detected) is distinct from a frame with `calibration: null` (no mapping). The pipeline retains uncalibrated frames with empty entities (pipeline.py:454-456). v1 cannot tell them apart.
 
 ### 3.3 Entity (`frames[].entities[]`)
 
 | Field | JSON type | Required | Range / enum | Producer | Consumer behaviour |
 | --- | --- | --- | --- | --- | --- |
 | `id`, `type`, `team_id`, `x`, `y` | As v1 | Yes | As v1 | Exporter | Identical to v1. |
-| `confidence` | Number or `null` | Yes (key MUST be present) | Finite, `[0, 1]`, three decimals, or `null` | Exporter | Score of the detection associated with this entity in this frame. `null` when unavailable. |
+| `confidence` | Number or `null` | Yes (key MUST be present) | Finite, `[0, 1]`, rounded to three decimal places, or `null` | Exporter | Score of the detection associated with this entity in this frame. `null` when unavailable. |
 | `clamped` | Boolean or `null` | Yes (key MUST be present) | `true`, `false` or `null` | Exporter | `true`: the pitch filter or the exporter moved the position to the pitch boundary. `false`: neither changed it. `null`: evidence is insufficient (historic checkpoints). Rounding alone never sets the flag. |
 | `observed` | — | **Forbidden in v2.0** | Omit | — | See [§7](#7-meaning-of-observed). |
 
 `confidence` is the detector score. People are projected from tracker-corrected (Kalman) boxes and the ball score comes from a dedicated detector; scores from different detectors or configurations are not calibrated against each other. `confidence` does not measure tracker uncertainty or spatial error.
 
+The exporter rounds disagreement and confidence as specified above. Readers evaluate the numeric value regardless of decimal spelling, so `0.42`, `0.420` and `4.2e-1` are equivalent.
+
+On backfill, preserve the associated detector score, including the ball score, and emit `null` if unavailable. Persist the effective pitch-filter adjustment in future checkpoints and combine it with the effective exporter adjustment. Old batches lost the original coordinates and the first flag. An effective exporter adjustment can still prove `true`. Without it, the old batch alone proves neither boolean. Emit `null` for unrecoverable clamping or reprocess to recover the boolean. A boundary coordinate alone provides insufficient evidence.
+
 ### 3.4 Mandatory keys and nullable rules
 
-In v2, `calibration` on every frame, `confidence` and `clamped` on every entity, and both children of a `calibration` object are mandatory **keys**. A missing key is an error. `null` is allowed only where the tables above say so. Legacy defaults ([§10](#10-compatibility)) apply only when reading v1.
+In v2, `calibration` on every frame, `confidence` and `clamped` on every entity, and both children of a `calibration` object are mandatory **keys**. A missing key is an error. `null` is allowed where specified, including the inherited v1 rule for required `team_id`. Ball and referee entities MUST use `null`. Players MUST use integer `1` or `2`. The v1-reader defaults for quality and segments preserve the original team assignments, including null team IDs. Legacy defaults ([§10](#10-compatibility)) apply only when reading v1.
 
 ### 3.5 Segments
 
 `segments[]` is optional and **not emitted by producers in v2.0** (no shot-change or replay detector exists). The slot is defined now so a later producer can emit it without a v3 bump. Uncalibrated stretches are already visible as `calibration: null`.
+
+The linked v2 example fixture includes `segments` solely to test reader acceptance.
 
 Each item has four required keys:
 
@@ -96,20 +102,24 @@ Rules:
 
 | Value | Meaning |
 | --- | --- |
-| `keyframe` | Directly hand-clicked matrix for this frame. |
-| `propagated_blended` | Valid scenery-matched matrix with a recorded blend between two keyframe sides. The only value that MAY carry a numeric `disagreement_metres`. |
-| `propagated_single` | Accepted scenery-matched matrix using one viable neighbouring keyframe, with or without a fade correction. |
-| `precomputed` | Matrix ingested from an external source with no more specific verified method. Implies no quality ranking. |
+| `keyframe` | Directly hand-clicked matrix for this frame (self-keyframe entry with zero matches). |
+| `propagated_blended` | Valid scenery-matched matrix with a recorded `next_keyframe_weight` between two keyframe sides. A weight on an unsuccessful calibration does not qualify. The only value that MAY carry a numeric `disagreement_metres`. |
+| `propagated_single` | Accepted scenery-matched matrix using one viable neighbouring keyframe, with or without a fade correction. The report can list two attempts because `sources` also includes failed sides. |
+| `precomputed` | Explicitly recorded external matrix ingestion origin with no more specific verified method. Implies no quality ranking. |
 | `unknown` | A matrix exists but its provenance is unresolved (including experimental ground-flow output and v1 defaults). A missing cache or discarded report is not enough to infer `precomputed`. |
+
+Apply this mapping to verified provenance after checking whether the matrix is absent (`calibration: null`). The calibration report serializes `FrameCalibration.sides` and `next_weight` as `sources` and `next_keyframe_weight` (camera_motion.py:1056-1061). Retain verified frame-aligned provenance across ingestion, caching and re-export, capturing it before a report is discarded. On re-export, use `unknown` for an existing matrix whose provenance remains unverified.
 
 A verified report method takes precedence over `precomputed`. Producers MUST NOT emit values outside this list. Readers: the Python validator MUST reject an unknown `source`. The Java reader maps it to `unknown` and logs at most ten sanitized WARN entries per parse (each capped at 256 characters). The same rule applies to an unusable segment's `reason`. This is the **only** field-validation exception in v2.
 
 ## 5. Ranges, limits and rejection rules
 
-- Readers MUST reject duplicate keys, unknown fields, wrong scalar types, scalar coercions (for example `"7"` or `1.7` for an integer), non-finite numbers and out-of-range values, in both Python and Java. The only exception is the enumeration rule in [§4](#4-enumerations). v1 files keep the historical v1 semantics.
+These hardening requirements apply to v2 tracking. Preserve historical v1 reader behavior.
+
+- Readers MUST reject duplicate keys, unknown fields, wrong scalar types, scalar coercions (for example `"7"` or `1.7` for an integer), non-finite numbers and out-of-range values, in both Python and Java. The only exception is the enumeration rule in [§4](#4-enumerations).
 - Readers MUST reject malformed `segments` and omitted required keys, and MUST reject a UTF-8 BOM in v2 files.
 - Maximum tracking file size: 640 MiB (or the lower applicable multipart limit).
-- Structural limits: JSON depth 16; string length 4,096 characters; 1,000,000 frames; 256 entities per frame (with the v1 player and ball limits).
+- Normative v2 tracking limits are JSON depth 16, string length 4,096 characters, 1,000,000 frames and 256 entities per frame, including the v1 player and ball caps. Segments cannot outnumber frames. TA-197 owns sidecar-specific limits.
 - Readers MUST enforce byte and structure limits while reading, before building unbounded arrays or strings.
 - Diagnostics MUST be capped and sanitized; they MUST NOT dump raw payloads.
 
@@ -131,7 +141,7 @@ Quality fields feed additive summaries and indicators only. Default metrics (dis
 ## 8. Security and robustness
 
 - Rejection and limit rules: [§5](#5-ranges-limits-and-rejection-rules).
-- Readers MUST NOT follow symlinks or reparse points when opening a tracking file or sidecar, MUST confine them to the run directory, and MUST apply bounded reads.
+- Readers MUST NOT follow symlinks or reparse points when opening an inbox tracking file or its sidecar, MUST confine them to the run directory, and MUST apply bounded reads.
 - A reference to a sidecar MUST be a single ASCII basename matching `[A-Za-z0-9_-]{1,64}\.json`, excluding Windows reserved device names; separators, alternate data streams, alternate paths, trailing dots and trailing spaces MUST be rejected.
 - A malformed, unsupported or mismatched sidecar disables the video overlay and surfaces a bounded diagnostic. It MUST NOT affect analytics or playback.
 
@@ -141,20 +151,25 @@ TA-182 (tactical rings over video) needs pitch-to-pixel matrices. v2 does **not*
 
 - Reference: in an inbox run, `match.json.calibration_file` is canonical; `match_info.calibration_file` is a fallback when the descriptor has none. If both exist they MUST agree, otherwise the overlay is disabled. Neither is required. The published basename is `calibration.json`.
 - Frame alignment: sidecar `frame_index` equals tracking `frame_id` (1-based, decoded). A `null` matrix, an omitted index, or `calibration: null` in the tracking frame disables the overlay for that frame. Neighbouring geometry MUST NOT be reused.
-- The sidecar format, its validation limits and the projection procedure are specified in the sidecar document, **to be added by TA-197**. This contract does not duplicate them. For the inbox layout see [Local inbox format v1](inbox-format-v1.md).
+TA-197 owns the sidecar specification and publishing. The delegated requirements come from the [v2 proposal](tracking-json-v2-proposal.md):
+
+- Proposal §5 covers version and layout, original-video binding (SHA-256, dimensions, frame count, orientation and timestamp time base), lens and per-frame matrices, PTS-to-decoded-frame mapping, the player's crop, rotation, scale and letterbox transform, and safe inverse projection, lens distortion and ring clipping.
+- Proposal §8 covers safe local opening and replacement checks, the 64 MiB bounded read ceiling, validation of version, indexes, dimensions, lens and matrix data, matrix normalization and inversion, and safe overlay failure. TA-197 verifies the proposed numerical admission limits for dimensions, `k1`, matrix conditioning and projection denominators with representative calibrations.
+
+For the inbox layout see [Local inbox format v1](inbox-format-v1.md).
 
 ## 10. Compatibility
 
 | Reader \ File | v1 file (no `schema_version`) | v2 file (`schema_version: 2`) |
 | --- | --- | --- |
-| **v1 reader** (current `JsonFrameParser`, current `validate_output.py`) | Valid (existing behaviour). | **Rejected.** Both readers fail on the first unknown field (Java: `IOException`; Python: `unexpected fields`). No version diagnostic is guaranteed. |
+| **v1 reader** (current `JsonFrameParser`, current `validate_output.py`) | Valid (existing behaviour). | **Rejected.** Java throws an `IOException` with `unexpected field`. Python accumulates `unexpected fields` errors in its validation report. No version diagnostic is guaranteed. |
 | **v2 reader** | Valid. Defaults: `calibration = {source: "unknown", disagreement_metres: null}`, `confidence = null`, `clamped = null`, `segments = []`. | Valid. Full v2 validation. |
 
 Consequences:
 
 - Producers MUST NOT hand a v2 file to a v1 consumer. The exporter keeps v1 as default until the readers ship ([§12](#12-implementation-status)); `--contract-version {1, 2}` is planned for the exporter and does not exist yet. With `1` it strips v2 fields and validates against v1 rules.
 - v2 readers keep `FAIL_ON_UNKNOWN_PROPERTIES = true` for both versions. The Java reader MUST NOT silently swallow typos.
-- The v1 defaults are semantic placeholders, not data: a v1 frame with empty entities reads as `calibration: unknown` even if it was uncalibrated. Consumers MUST NOT treat v1-defaulted `unknown` as evidence about the calibration.
+- Readers MUST preserve the source schema version when applying v1 defaults. Count those frames under unknown calibration and exclude defaulted calibration from calibrated coverage and overlay eligibility. Empty v1 frames receive the same default regardless of whether calibration was available. Historical default metrics MUST remain bit-identical.
 - `match.json` (`format_version: 1`) needs no bump: [inbox format v1](inbox-format-v1.md) requires consumers to ignore unknown fields.
 
 ## 11. Size note
@@ -167,19 +182,31 @@ With the exporter's current `indent=2` serialization, a v2 file is **about 45% l
 
 | Step | Issue | Scope |
 | --- | --- | --- |
-| Contract freeze | TA-198 | This document. |
 | Sidecar | TA-197 | `calibration.json` format and publishing. |
+| Contract freeze | TA-198 | This document. |
 | Java reader | TA-199 | Read v1 and v2, keep metrics bit-identical. |
 | Python validator | TA-200 | Auto-detect version; strict v1 and v2. |
 | Exporter | TA-201 | `--contract-version`, checkpoint provenance and `clamped`. Default stays v1. |
 | API and UI | TA-202 | Additive quality summaries and indicators. |
 | Default flip | TA-203 | Exporter default becomes v2 only after the rollout gate (all consumers read v2, rollback to v1 verified). |
 
+### Rollout gate
+
+Keep v1 as the initial exporter default. Before flipping to v2, verify the direct exporter and pipeline CLI, checkpoint re-exports, validation and inbox publication, Rust multipart transport, Java annotation and metrics, JavaFX preflight and upload, Tauri flows and deployed reader versions. Exercise explicit rollback to v1 through each producer path and confirm that deployed legacy readers accept the resulting payloads.
+
+The [proposal test plan](tracking-json-v2-proposal.md#10-test-plan) gates rollout:
+
+1. Validate both fixtures with upgraded readers. Cover v1 rejection of v2 additions, required v2 keys, incoherent segments, forbidden `observed`, calibrated empty and uncalibrated frames, and all allowed nulls.
+2. Compare same-observation exports byte for byte after stripping v2 additions, including `match_info.calibration_file`, with the same serializer settings. For arbitrary v1 input, verify semantic equivalence and numeric value preservation.
+3. Compare old and new readers on v1, then equivalent v1 and v2 inputs on the new reader. Require bit-identical metrics, covering gaps and non-null distance, speed, sprints, acceleration/deceleration, possession and heatmaps.
+4. Exercise invalid version and numeric tokens, duplicate keys, coercion, BOM rejection in v2 and the existing Python validator, structural limits, wrong enum types and the bounded unknown-enum exception.
+5. Exercise JavaFX preflight and upload, annotation and metrics, inbox publication and multipart upload, the rollout and rollback paths, and hostile sidecar inputs including traversal, device names, streams, links, size limits, video mismatch, malformed or ill-conditioned matrices and unsafe projection. Verify safe overlay failure.
+
 ## 13. Decisions
 
 Approved by the project owner on **2026-12-19**, all as recommended in the proposal:
 
-1. **`--contract-version`:** the exporter stays on v1 until the Java reader and the UI read v2; only then does the default become v2.
+1. **`--contract-version`:** the exporter stays on v1 until the rollout gate in [§12](#12-implementation-status) passes.
 2. **Quality thresholds:** configurable in the consumer, not written to the file.
 3. **Overlay calibration:** separate `calibration.json` sidecar (option d), not matrices in `tracking.json`.
 4. **`segments`:** optional in v2.0, producer emission deferred.
