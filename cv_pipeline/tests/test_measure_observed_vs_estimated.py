@@ -13,6 +13,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 from measure_observed_vs_estimated import (
     SamplePoint,
     analyze_clip,
+    analyze_tracking_json,
     compute_player_metrics,
     is_boundary_clamped,
     load_camera_calibration_provenance,
@@ -72,7 +73,6 @@ def test_load_camera_calibration_provenance(tmp_path: Path) -> None:
 
 
 def test_compute_player_metrics_distance_and_clamping() -> None:
-    # 10 frames at 10 fps (0.1 s step), moving 0.5 m per frame along x (5 m/s)
     samples = [
         SamplePoint(
             frame_index=i,
@@ -94,7 +94,7 @@ def test_compute_player_metrics_distance_and_clamping() -> None:
     assert metrics["sprint_count"] == 0
 
 
-def test_analyze_clip_end_to_end(tmp_path: Path) -> None:
+def test_analyze_clip_end_to_end_and_missing_calibration(tmp_path: Path) -> None:
     batches_dir = tmp_path / "batches"
     batches_dir.mkdir()
     frames = []
@@ -122,11 +122,93 @@ def test_analyze_clip_end_to_end(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    report = analyze_clip(batches_dir, fps=30.0, min_player_trail_frames=5)
+    report = analyze_clip(
+        batches_dir,
+        fps=30.0,
+        camera_calibration_path=tmp_path / "nonexistent_calib.json",
+        min_player_trail_frames=5,
+    )
+    assert report["source"] == "batch_reconstruction"
+    assert report["calibration_provenance_frames"] is None
     assert report["total_frames"] == 20
-    assert report["calibrated_frames"] == 20
     exp = report["exported_positions"]
-    assert exp["player_observed_in_frame"] == 20
-    assert exp["player_estimated_interpolated_or_predicted"] == 0
+    assert exp["player_associated_in_frame"] == 20
+    assert exp["player_interpolated_or_carried_over"] == 0
     assert exp["player_boundary_clamped_proxy"] == 3
     assert exp["player_low_conf_proxy"] == 2
+    assert report["by_region"]["left_third_near"]["player_obs"] == 20
+    assert report["by_region"]["left_third_near"]["player_clamped_proxy"] == 3
+    assert "0-10s" in report["by_stretch_10s"]
+
+
+def test_analyze_tracking_json_regions_windows_gaps_and_empty(tmp_path: Path) -> None:
+    # Empty clip
+    empty_path = tmp_path / "empty.json"
+    empty_path.write_text(
+        json.dumps(
+            {
+                "match_info": {
+                    "video_name": "empty.mp4",
+                    "frame_rate": 10,
+                    "resolution": {"width": 1920, "height": 1080},
+                },
+                "frames": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    empty_report = analyze_tracking_json(empty_path)
+    assert empty_report["source"] == "production_tracking_json"
+    assert empty_report["total_frames"] == 0
+    assert empty_report["exported_positions"]["player_associated_in_frame"] == 0
+
+    # Clip with gap (frame 2 omitted for player 1), two regions, two 10s stretches
+    tracking_path = tmp_path / "tracking.json"
+    tracking_path.write_text(
+        json.dumps(
+            {
+                "match_info": {
+                    "video_name": "clip.mp4",
+                    "frame_rate": 1,
+                    "resolution": {"width": 1920, "height": 1080},
+                },
+                "frames": [
+                    {
+                        "frame_id": 1,
+                        "timestamp": 1.0,
+                        "entities": [
+                            {"id": 1, "type": "player", "team_id": 1, "x": 10.0, "y": 68.0},
+                            {"id": 0, "type": "ball", "team_id": None, "x": 90.0, "y": 0.0},
+                        ],
+                    },
+                    {"frame_id": 2, "timestamp": 2.0, "entities": []},
+                    {
+                        "frame_id": 3,
+                        "timestamp": 3.0,
+                        "entities": [
+                            {"id": 1, "type": "player", "team_id": 1, "x": 11.0, "y": 60.0},
+                        ],
+                    },
+                    {
+                        "frame_id": 12,
+                        "timestamp": 12.0,
+                        "entities": [
+                            {"id": 1, "type": "player", "team_id": 1, "x": 90.0, "y": 10.0},
+                        ],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = analyze_tracking_json(tracking_path, stretch_seconds=10.0)
+    exp = report["exported_positions"]
+    assert exp["player_associated_in_frame"] == 3
+    assert exp["player_boundary_clamped_proxy"] == 1
+    assert exp["player_post_gap_proxy"] == 2
+    assert exp["ball_associated_in_frame"] == 1
+    assert exp["ball_boundary_clamped_proxy"] == 1
+    assert report["by_region"]["left_third_near"]["player_obs"] == 2
+    assert report["by_region"]["right_third_far"]["player_obs"] == 1
+    assert report["by_region"]["right_third_far"]["ball_clamped_proxy"] == 1
+    assert set(report["by_stretch_10s"].keys()) == {"0-10s", "10-20s"}

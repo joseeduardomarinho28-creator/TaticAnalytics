@@ -1,20 +1,16 @@
-"""Measure observed vs estimated position provenance on saved CV pipeline batches (TA-195).
+"""Measure observed vs estimated position provenance on CV pipeline outputs (TA-195).
 
-Reads saved ``work/batches/batch_*.json`` checkpoints (and optional
-``work/camera_motion/camera_calibration.json``), runs ``apply_export_rules`` to
-reproduce the exported tracking sequence, and reports:
+Supports two input modes:
+1. Production ``tracking.json`` (``--tracking-json``): reads the exact exported
+   entities without reconstructing export rules.
+2. Checkpoint ``work/batches/batch_*.json`` (``--batches``): reconstructs the
+   exported sequence via ``apply_export_rules`` (labelled as
+   ``"batch_reconstruction"`` in output; may differ from production if export
+   config such as ``stationary_ball_min_seconds`` or team filtering differed).
 
-1. Direct architectural provenance: exported positions that come from a
-   detector observation in that frame (100% in the current observation-only
-   pipeline) vs omitted/uncalibrated frames.
-2. Boundary-clamped positions (proxy for ``pitch_filter.ProjectedPosition.clamped``
-   via exact pitch-edge coordinates ``x in {0.0, 105.0}`` or ``y in {0.0, 68.0}``).
-3. Calibration provenance when ``camera_calibration.json`` is available
-   (direct manual keyframe vs propagated/blended homography vs uncalibrated).
-4. Low-confidence and post-gap re-acquisition proxies (explicitly labelled as
-   proxies, never ground truth).
-5. Impact on Java-core-equivalent metrics (distance, max sustained speed,
-   sprints, heatmap dwell time) implemented from ``java_core/README.md``.
+In both modes, optional ``work/camera_motion/camera_calibration.json``
+(``--camera-calibration``) classifies each frame's homography provenance
+(direct keyframe vs propagated/blended vs uncalibrated).
 """
 
 from __future__ import annotations
@@ -35,12 +31,12 @@ if str(SRC_DIR) not in sys.path:
 
 from config import ExportConfig  # noqa: E402
 from export_rules import apply_export_rules  # noqa: E402
+from exporter import EntityObservation  # noqa: E402
 from field_model import FIELD_LENGTH, FIELD_WIDTH  # noqa: E402
 from pitch_coverage import PitchGrid, load_batch_frames  # noqa: E402
 
 CLAMP_EPS = 1e-9
 LOW_PLAYER_CONF_THRESHOLD = 0.50
-LOW_BALL_CONF_THRESHOLD = 0.30
 DISTANCE_SMOOTH_HALF_WINDOW_S = 0.1
 MAX_SPEED_WINDOW_S = 0.5
 TIMESTAMP_TOLERANCE_S = 0.001
@@ -57,7 +53,7 @@ def is_boundary_clamped(
     field_width: float = FIELD_WIDTH,
     eps: float = CLAMP_EPS,
 ) -> bool:
-    """Proxy for ``ProjectedPosition.clamped`` using exact pitch-edge coordinates."""
+    """Approximate proxy for ``ProjectedPosition.clamped`` via pitch-edge coordinates."""
     return (
         abs(x_metres) <= eps
         or abs(x_metres - field_length) <= eps
@@ -120,7 +116,7 @@ def _contiguous_runs(samples: Sequence[SamplePoint]) -> list[list[SamplePoint]]:
 
 
 def _smooth_run(run: Sequence[SamplePoint]) -> list[tuple[float, float]]:
-    """Centered 0.2 s equal-weight moving average (matching ``java_core/README.md``)."""
+    """Centered 0.2 s equal-weight moving average (approximation of ``java_core``)."""
     n = len(run)
     smoothed: list[tuple[float, float]] = []
     left = 0
@@ -148,8 +144,8 @@ def _smooth_run(run: Sequence[SamplePoint]) -> list[tuple[float, float]]:
 def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
     """Compute distance, max sustained speed, sprints, and heatmap dwell time.
 
-    Faithful lightweight reimplementation of ``java_core/README.md`` definitions,
-    also tracking the share touching boundary-clamped or propagated-homography samples.
+    Lightweight Python approximation used only for proxy-share attribution;
+    authoritative clip totals must come from running the compiled ``java_core``.
     """
     runs = _contiguous_runs(samples)
     total_distance = 0.0
@@ -164,7 +160,6 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
     max_speed_touches_clamped = False
     max_speed_touches_propagated = False
 
-    # Build smoothed speed series for sprint detection
     sprint_count = 0
     clamped_sprints = 0
     propagated_sprints = 0
@@ -173,15 +168,14 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
         if len(run) < 2:
             continue
         smoothed = _smooth_run(run)
-        speeds: list[
-            tuple[float, float, bool, bool]
-        ] = []  # (timestamp, speed_ms, clamped, propagated)
+        speeds: list[tuple[float, float, bool, bool]] = []
         for i in range(1, len(run)):
             dt = run[i].timestamp - run[i - 1].timestamp
             if dt <= 0:
                 continue
             step = math.hypot(
-                smoothed[i][0] - smoothed[i - 1][0], smoothed[i][1] - smoothed[i - 1][1]
+                smoothed[i][0] - smoothed[i - 1][0],
+                smoothed[i][1] - smoothed[i - 1][1],
             )
             step_clamped = run[i].clamped or run[i - 1].clamped
             step_prop = run[i].propagated or run[i - 1].propagated
@@ -199,7 +193,6 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
 
             speeds.append((run[i].timestamp, step / dt, step_clamped, step_prop))
 
-        # Max sustained speed over shortest window reaching 0.5 s (1 ms tolerance)
         j = 0
         for i in range(len(run)):
             while (
@@ -220,7 +213,6 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
                 max_speed_touches_clamped = any(run[k].clamped for k in range(i, j + 1))
                 max_speed_touches_propagated = any(run[k].propagated for k in range(i, j + 1))
 
-        # Sprint efforts within this run (gaps <= SPRINT_MAX_GAP_S bridged without adding time)
         in_effort = False
         effort_duration = 0.0
         gap_duration = 0.0
@@ -277,36 +269,19 @@ def compute_player_metrics(samples: Sequence[SamplePoint]) -> dict[str, Any]:
     }
 
 
-def analyze_clip(
-    batches_dir: Path,
+def _analyze_frames(
+    frame_items: Sequence[tuple[int, float, bool, Sequence[EntityObservation]]],
     *,
     fps: float,
-    camera_calibration_path: Path | None = None,
-    clamp_tolerance_metres: float = 1.0,
-    min_player_trail_frames: int = ExportConfig().min_player_trail_frames,
+    source_label: str,
+    calib_prov: dict[int, str],
+    confidence: dict[tuple[int, int], float] | None = None,
+    inv_player_ids: dict[int, int] | None = None,
     stretch_seconds: float = 10.0,
 ) -> dict[str, Any]:
-    """Analyze exported position provenance and metric impact on a clip's batches."""
-    frames, confidence = load_batch_frames(batches_dir)
-    ruled_frames, rules_report = apply_export_rules(
-        frames,
-        frame_rate=fps,
-        player_confidence=confidence,
-        clamp_tolerance_metres=clamp_tolerance_metres,
-        min_player_trail_frames=min_player_trail_frames,
-        require_player_teams=False,
-    )
-    calib_prov = (
-        load_camera_calibration_provenance(camera_calibration_path)
-        if camera_calibration_path is not None and camera_calibration_path.is_file()
-        else {}
-    )
-    # Reverse map exported player_id -> original tracker_id for confidence lookup
-    inv_player_ids = {exp_id: orig_id for orig_id, exp_id in rules_report.player_ids.items()}
     grid = PitchGrid()
-
-    total_frames = len(ruled_frames)
-    calibrated_frames = sum(1 for fr in ruled_frames if fr.calibration_reliable)
+    total_frames = len(frame_items)
+    calibrated_frames = sum(1 for _, _, cal, _ in frame_items if cal)
 
     player_obs = 0
     player_clamped = 0
@@ -322,21 +297,25 @@ def analyze_clip(
     player_samples: dict[int, list[SamplePoint]] = defaultdict(list)
     last_seen_player: dict[int, int] = {}
 
-    for fr in ruled_frames:
-        fidx = fr.frame_index
-        ts = round(fidx / fps, 3)
+    for fidx, ts, _cal, entities in frame_items:
         stretch_idx = int((fidx - 1) / (fps * stretch_seconds))
         prov = calib_prov.get(fidx, "unknown")
         is_prop = prov in ("propagated_single", "propagated_blended")
 
-        for ent in fr.entities:
+        for ent in entities:
             clamped = is_boundary_clamped(ent.x_metres, ent.y_metres)
             region = grid.assign(ent.x_metres, ent.y_metres)
             if ent.entity_type == "player":
                 player_obs += 1
-                orig_tid = inv_player_ids.get(ent.tracker_id, ent.tracker_id)
-                conf = confidence.get((fidx, orig_tid), 1.0)
-                low_conf = conf < LOW_PLAYER_CONF_THRESHOLD
+                low_conf = False
+                if confidence is not None:
+                    orig_tid = (
+                        inv_player_ids.get(ent.tracker_id, ent.tracker_id)
+                        if inv_player_ids
+                        else ent.tracker_id
+                    )
+                    conf = confidence.get((fidx, orig_tid), 1.0)
+                    low_conf = conf < LOW_PLAYER_CONF_THRESHOLD
                 prev_f = last_seen_player.get(ent.tracker_id)
                 post_gap = prev_f is not None and fidx > prev_f + 1
                 last_seen_player[ent.tracker_id] = fidx
@@ -353,17 +332,17 @@ def analyze_clip(
                 if region in per_region:
                     per_region[region]["player_obs"] += 1
                     if clamped:
-                        per_region[region]["player_clamped"] += 1
+                        per_region[region]["player_clamped_proxy"] += 1
                     if low_conf:
-                        per_region[region]["player_low_conf"] += 1
+                        per_region[region]["player_low_conf_proxy"] += 1
                     if is_prop:
                         per_region[region]["player_propagated"] += 1
 
                 per_stretch[stretch_idx]["player_obs"] += 1
                 if clamped:
-                    per_stretch[stretch_idx]["player_clamped"] += 1
+                    per_stretch[stretch_idx]["player_clamped_proxy"] += 1
                 if low_conf:
-                    per_stretch[stretch_idx]["player_low_conf"] += 1
+                    per_stretch[stretch_idx]["player_low_conf_proxy"] += 1
                 if is_prop:
                     per_stretch[stretch_idx]["player_propagated"] += 1
 
@@ -386,9 +365,8 @@ def analyze_clip(
                 if region in per_region:
                     per_region[region]["ball_obs"] += 1
                     if clamped:
-                        per_region[region]["ball_clamped"] += 1
+                        per_region[region]["ball_clamped_proxy"] += 1
 
-    # Aggregate Java-core-equivalent metrics across all exported players
     total_dist = 0.0
     clamped_dist = 0.0
     prop_dist = 0.0
@@ -425,48 +403,51 @@ def analyze_clip(
             {
                 "player_id": pid,
                 "observations": len(samples),
-                "clamped": c_cnt,
-                "clamped_pct": round(100.0 * c_cnt / len(samples), 2),
-                "distance_m": m["total_distance_m"],
-                "clamped_distance_m": m["clamped_distance_m"],
+                "clamped_proxy": c_cnt,
+                "clamped_proxy_pct": round(100.0 * c_cnt / len(samples), 2),
+                "distance_m_approx": m["total_distance_m"],
+                "clamped_distance_m_approx": m["clamped_distance_m"],
             }
         )
 
     calib_counts = dict(Counter(calib_prov.values())) if calib_prov else None
 
     return {
+        "source": source_label,
         "total_frames": total_frames,
         "calibrated_frames": calibrated_frames,
         "uncalibrated_frames": total_frames - calibrated_frames,
         "fps": fps,
         "calibration_provenance_frames": calib_counts,
         "exported_positions": {
-            "player_observed_in_frame": player_obs,
-            "player_estimated_interpolated_or_predicted": 0,
+            "player_associated_in_frame": player_obs,
+            "player_interpolated_or_carried_over": 0,
             "player_boundary_clamped_proxy": player_clamped,
-            "player_boundary_clamped_pct": round(100.0 * player_clamped / player_obs, 2)
-            if player_obs
-            else 0.0,
-            "player_low_conf_proxy": player_low_conf,
-            "player_low_conf_pct": round(100.0 * player_low_conf / player_obs, 2)
-            if player_obs
-            else 0.0,
+            "player_boundary_clamped_proxy_pct": (
+                round(100.0 * player_clamped / player_obs, 2) if player_obs else 0.0
+            ),
+            "player_low_conf_proxy": player_low_conf if confidence is not None else None,
+            "player_low_conf_proxy_pct": (
+                round(100.0 * player_low_conf / player_obs, 2)
+                if confidence is not None and player_obs
+                else None
+            ),
             "player_post_gap_proxy": player_post_gap,
-            "player_post_gap_pct": round(100.0 * player_post_gap / player_obs, 2)
-            if player_obs
-            else 0.0,
+            "player_post_gap_proxy_pct": (
+                round(100.0 * player_post_gap / player_obs, 2) if player_obs else 0.0
+            ),
             "player_propagated_homography": player_propagated if calib_prov else None,
             "player_propagated_homography_pct": (
                 round(100.0 * player_propagated / player_obs, 2)
                 if calib_prov and player_obs
                 else None
             ),
-            "ball_observed_in_frame": ball_obs,
-            "ball_estimated_interpolated_or_predicted": 0,
+            "ball_associated_in_frame": ball_obs,
+            "ball_interpolated_or_carried_over": 0,
             "ball_boundary_clamped_proxy": ball_clamped,
-            "ball_boundary_clamped_pct": round(100.0 * ball_clamped / ball_obs, 2)
-            if ball_obs
-            else 0.0,
+            "ball_boundary_clamped_proxy_pct": (
+                round(100.0 * ball_clamped / ball_obs, 2) if ball_obs else 0.0
+            ),
             "ball_propagated_homography": ball_propagated if calib_prov else None,
         },
         "by_region": {name: dict(counts) for name, counts in per_region.items()},
@@ -474,24 +455,24 @@ def analyze_clip(
             f"{idx * int(stretch_seconds)}-{(idx + 1) * int(stretch_seconds)}s": dict(counts)
             for idx, counts in sorted(per_stretch.items())
         },
-        "metrics_impact": {
+        "metrics_impact_python_approx": {
             "total_distance_m": round(total_dist, 2),
             "clamped_distance_m": round(clamped_dist, 2),
-            "clamped_distance_pct": round(100.0 * clamped_dist / total_dist, 2)
-            if total_dist
-            else 0.0,
+            "clamped_distance_pct": (
+                round(100.0 * clamped_dist / total_dist, 2) if total_dist else 0.0
+            ),
             "propagated_distance_m": round(prop_dist, 2) if calib_prov else None,
-            "propagated_distance_pct": round(100.0 * prop_dist / total_dist, 2)
-            if calib_prov and total_dist
-            else None,
+            "propagated_distance_pct": (
+                round(100.0 * prop_dist / total_dist, 2) if calib_prov and total_dist else None
+            ),
             "heatmap_seconds": round(total_heat, 2),
             "clamped_heatmap_seconds": round(clamped_heat, 2),
-            "clamped_heatmap_pct": round(100.0 * clamped_heat / total_heat, 2)
-            if total_heat
-            else 0.0,
-            "propagated_heatmap_pct": round(100.0 * prop_heat / total_heat, 2)
-            if calib_prov and total_heat
-            else None,
+            "clamped_heatmap_pct": (
+                round(100.0 * clamped_heat / total_heat, 2) if total_heat else 0.0
+            ),
+            "propagated_heatmap_pct": (
+                round(100.0 * prop_heat / total_heat, 2) if calib_prov and total_heat else None
+            ),
             "players_with_max_speed": players_with_max_speed,
             "max_speed_touches_clamped_players": max_speed_clamped_players,
             "max_speed_touches_propagated_players": max_speed_prop_players if calib_prov else None,
@@ -499,25 +480,117 @@ def analyze_clip(
             "clamped_sprints": clamped_sprints,
             "propagated_sprints": prop_sprints if calib_prov else None,
         },
-        "top_clamped_players": sorted(
-            [p for p in per_player_summary if p["clamped"] > 0],
-            key=lambda p: p["clamped"],
+        "top_clamped_players_proxy": sorted(
+            [p for p in per_player_summary if p["clamped_proxy"] > 0],
+            key=lambda p: p["clamped_proxy"],
             reverse=True,
         )[:10],
         "exported_player_count": len(per_player_summary),
     }
 
 
+def analyze_tracking_json(
+    tracking_json_path: Path,
+    *,
+    camera_calibration_path: Path | None = None,
+    stretch_seconds: float = 10.0,
+) -> dict[str, Any]:
+    """Analyze the exact production ``tracking.json`` file."""
+    payload = json.loads(tracking_json_path.read_text(encoding="utf-8"))
+    fps = float(payload["match_info"]["frame_rate"])
+    calib_prov = (
+        load_camera_calibration_provenance(camera_calibration_path)
+        if camera_calibration_path is not None and camera_calibration_path.is_file()
+        else {}
+    )
+    frame_items: list[tuple[int, float, bool, list[EntityObservation]]] = []
+    for raw_frame in payload.get("frames", []):
+        fidx = int(raw_frame["frame_index" if "frame_index" in raw_frame else "frame_id"])
+        ts = float(raw_frame["timestamp"])
+        entities = [
+            EntityObservation(
+                tracker_id=int(e["id"]),
+                entity_type=str(e["type"]),
+                team_id=e.get("team_id"),
+                x_metres=float(e["x"]),
+                y_metres=float(e["y"]),
+            )
+            for e in raw_frame.get("entities", [])
+        ]
+        cal = calib_prov.get(fidx) != "uncalibrated" if calib_prov else bool(entities)
+        frame_items.append((fidx, ts, cal, entities))
+
+    return _analyze_frames(
+        frame_items,
+        fps=fps,
+        source_label="production_tracking_json",
+        calib_prov=calib_prov,
+        stretch_seconds=stretch_seconds,
+    )
+
+
+def analyze_clip(
+    batches_dir: Path,
+    *,
+    fps: float,
+    camera_calibration_path: Path | None = None,
+    clamp_tolerance_metres: float = 1.0,
+    min_player_trail_frames: int = ExportConfig().min_player_trail_frames,
+    stretch_seconds: float = 10.0,
+) -> dict[str, Any]:
+    """Analyze exported position provenance from checkpoint batches (reconstruction)."""
+    frames, confidence = load_batch_frames(batches_dir)
+    if not frames:
+        return _analyze_frames(
+            [],
+            fps=fps,
+            source_label="batch_reconstruction",
+            calib_prov={},
+            confidence={},
+            inv_player_ids={},
+            stretch_seconds=stretch_seconds,
+        )
+    ruled_frames, rules_report = apply_export_rules(
+        frames,
+        frame_rate=fps,
+        player_confidence=confidence,
+        clamp_tolerance_metres=clamp_tolerance_metres,
+        min_player_trail_frames=min_player_trail_frames,
+        require_player_teams=False,
+    )
+    calib_prov = (
+        load_camera_calibration_provenance(camera_calibration_path)
+        if camera_calibration_path is not None and camera_calibration_path.is_file()
+        else {}
+    )
+    inv_player_ids = {exp_id: orig_id for orig_id, exp_id in rules_report.player_ids.items()}
+    frame_items = [
+        (fr.frame_index, round(fr.frame_index / fps, 3), fr.calibration_reliable, fr.entities)
+        for fr in ruled_frames
+    ]
+    return _analyze_frames(
+        frame_items,
+        fps=fps,
+        source_label="batch_reconstruction",
+        calib_prov=calib_prov,
+        confidence=confidence,
+        inv_player_ids=inv_player_ids,
+        stretch_seconds=stretch_seconds,
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Measure observed vs estimated position provenance on saved CV batches (TA-195)."
+            "Measure observed vs estimated position provenance on CV pipeline outputs (TA-195)."
         )
     )
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--tracking-json", type=Path, help="Path to production tracking.json")
+    group.add_argument("--batches", type=Path, help="Path to work/batches directory")
     parser.add_argument(
-        "--batches", type=Path, required=True, help="Path to work/batches directory"
+        "--fps", type=float, help="Clip frame rate in fps (required with --batches)"
     )
-    parser.add_argument("--fps", type=float, required=True, help="Clip frame rate in fps")
     parser.add_argument(
         "--camera-calibration",
         type=Path,
@@ -527,11 +600,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, default=None, help="Optional JSON output path")
     args = parser.parse_args(argv)
 
-    report = analyze_clip(
-        args.batches,
-        fps=args.fps,
-        camera_calibration_path=args.camera_calibration,
-    )
+    if args.tracking_json is not None:
+        report = analyze_tracking_json(
+            args.tracking_json,
+            camera_calibration_path=args.camera_calibration,
+        )
+    else:
+        if args.fps is None:
+            parser.error("--fps is required when using --batches")
+        report = analyze_clip(
+            args.batches,
+            fps=args.fps,
+            camera_calibration_path=args.camera_calibration,
+        )
     text = json.dumps(report, indent=2, ensure_ascii=False)
     if args.output is not None:
         args.output.write_text(text + "\n", encoding="utf-8")
