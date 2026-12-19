@@ -380,4 +380,43 @@ class AccelerationStrategyTest {
         assertTrue(metrics.discardedSamples() > 0);
         assertEquals(1, metrics.accelerationCount());
     }
+
+    @Test
+    void positiveSprintBaselineRemainsUnchangedAlongsideNewMetrics() {
+        // Constant 8.0 m/s over 1.4 s (15 frames at 10 fps) -> analytical baseline:
+        // totalDistance = 11.2 m, maxSpeed = 8.0 m/s (28.8 km/h), sprintCount = 1.
+        List<FrameData> sprintFrames = new ArrayList<>();
+        for (int i = 0; i < 15; i++) {
+            double t = i * 0.1;
+            sprintFrames.add(frame(i + 1, t, 10.0 + 8.0 * t, 30.0, GameStatus.IN_PLAY));
+        }
+
+        PlayerStats stats = new AnalyticsService().calculatePlayerStats(sprintFrames, PLAYER_ID);
+
+        assertEquals(11.2, stats.getTotalDistance(), 1e-9);
+        assertEquals(8.0, stats.getMaxSpeed(), 1e-9);
+        assertEquals(28.8, stats.getMaxSpeedKmh(), 1e-9);
+        assertEquals(1, stats.getSprintCount());
+        assertEquals(11.2, stats.getHighIntensityDistance(), 1e-9);
+        assertEquals(0.0, stats.getMaxAcceleration(), 1e-9);
+        assertEquals(0.0, stats.getMaxDeceleration(), 1e-9);
+        assertEquals(0, stats.getAccelerationCount());
+        assertEquals(0, stats.getDecelerationCount());
+    }
+
+    @Test
+    void stationaryPlayerNeverCountsEffortsEvenAtTinyPositiveThreshold() {
+        List<FrameData> stationary = new ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            stationary.add(frame(i + 1, i * DT, 25.0, 30.0, GameStatus.IN_PLAY));
+        }
+
+        AccelerationMetrics metrics = accelerationStrategy.calculate(
+                stationary, MetricParams.forAcceleration(PLAYER_ID, 1e-6, 1e-6, 0.1, 0.1));
+
+        assertEquals(0.0, metrics.maxAcceleration(), 1e-12);
+        assertEquals(0.0, metrics.maxDeceleration(), 1e-12);
+        assertEquals(0, metrics.accelerationCount());
+        assertEquals(0, metrics.decelerationCount());
+    }
 }
