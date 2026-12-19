@@ -1,5 +1,6 @@
 package com.taticanalytics;
 
+import com.taticanalytics.service.HandshakeService;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -26,6 +27,9 @@ public class Application {
     // Every standalone Java application starts execution here. 
     // Spring Boot leverages this standard lifecycle to bootstrap the framework.
     public static void main(String[] args) throws IOException {
+        if (Boolean.getBoolean("taticanalytics.server.handshake-stdin")) {
+            HandshakeService.configureSecretFromStdin(System.in);
+        }
         if (Boolean.getBoolean("taticanalytics.server.parent-pipe")) {
             watchDesktopProcess();
             String lockPath = System.getProperty("taticanalytics.server.workspace-lock");

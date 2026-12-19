@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { apiBase, LibraryError, MatchSession } from './library.ts'
+import { apiBase, LibraryError, MatchSession, rethrowInvokeError } from './library.ts'
 import type { TrackingTeamId } from './library.ts'
 
 export type Player = { id: number; type: string; team_id: number | null; frame_count: number }
@@ -8,10 +8,15 @@ export type Grid = { rows: number; cols: number; grid: number[][] }
 export type RankedPlayer = Player & Stats
 
 export async function query<T>(view: 'players' | 'stats' | 'heatmap' | 'ball-in-play' | 'possession/teams' | 'possession/players', player?: number, match?: string | MatchSession, radius?: number): Promise<T> {
-  if (isTauri() && !(match instanceof MatchSession)) return invoke<T>('analytics', { view, player, matchId: match, radius })
-  if (isTauri()) await invoke('prepare_upload')
-  const path = player === undefined ? view : `player/${player}/${view}`
   async function load(matchId?: string): Promise<T> {
+    if (isTauri()) {
+      try {
+        return await invoke<T>('analytics', { view, player, matchId, radius })
+      } catch (error) {
+        rethrowInvokeError(error)
+      }
+    }
+    const path = player === undefined ? view : `player/${player}/${view}`
     const params = new URLSearchParams()
     if (matchId) params.set('matchId', matchId)
     if (radius !== undefined) params.set('radius', String(radius))

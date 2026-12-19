@@ -12,7 +12,7 @@ import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessi
   filterPlayers, loadProfileRanking, teamPossessionSides } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
-import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, LibraryError, listEntries,
+import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, isServerAuthError, LibraryError, listEntries,
   MatchSession, matchTitle, openEntry, teamLabel, trackingTeamIds, validMetadata, visibleEntries } from './library.ts'
 import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from './library.ts'
 import { libraryCopy } from './library-copy'
@@ -569,6 +569,7 @@ function EditMetadataDialog({ entry, close, onSaved }: { entry: Entry; close: ()
 }
 
 function libraryIssue(error: unknown) {
+  if (isServerAuthError(error)) return 'serverAuthFailed'
   if (error instanceof LibraryError) {
     if (error.status === 409) return 'corrupt'
     if (error.status === 404) return 'missing'
@@ -751,7 +752,8 @@ function ImportPanel({ activate, setBusy }: {
     } catch (error) {
       if (!operation.signal.aborted) {
         const response = error instanceof UploadError ? error : undefined
-        const text = response?.status === 400 ? 'invalidFile' : response?.status === 413 ? 'tooLarge'
+        const text = isServerAuthError(error) ? 'serverAuthFailed'
+          : response?.status === 400 ? 'invalidFile' : response?.status === 413 ? 'tooLarge'
           : response?.status === 415 ? 'invalidFormat' : error instanceof LibraryError ? libraryIssue(error) : 'uploadFailed'
         setNotice({ text, detail: response?.detail })
       }

@@ -1,9 +1,10 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { apiBase } from './library.ts'
+import { apiBase, rethrowInvokeError } from './library.ts'
 import type { Metadata, SaveResult } from './library.ts'
 
 // Same inclusive per-file limit as Spring and TrackingFileValidator.
 export const MAX_FILE_BYTES = 640 * 1024 * 1024
+const UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024
 
 export function fileIssue(file: Pick<File, 'name' | 'size'>) {
   if (!/\.json$/i.test(file.name)) return 'extension'
@@ -34,8 +35,40 @@ export function confirmedSave(status: number, body: unknown): SaveResult {
 }
 
 export async function uploadMatch(file: File, metadata: Metadata, signal: AbortSignal, progress: (value: number) => void) {
-  if (isTauri()) await invoke('prepare_upload')
   signal.throwIfAborted()
+  if (isTauri()) {
+    let uploadId: string | undefined
+    const cancel = () => {
+      if (uploadId) void invoke('upload_cancel', { uploadId }).catch(() => undefined)
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      uploadId = await invoke<string>('upload_begin', { fileName: file.name, metadata })
+      const total = file.size
+      if (total === 0) {
+        progress(1)
+      } else {
+        for (let offset = 0; offset < total; offset += UPLOAD_CHUNK_BYTES) {
+          signal.throwIfAborted()
+          const slice = await file.slice(offset, Math.min(offset + UPLOAD_CHUNK_BYTES, total)).arrayBuffer()
+          signal.throwIfAborted()
+          await invoke('upload_chunk', new Uint8Array(slice), { headers: { 'x-upload-id': uploadId } })
+          progress(Math.min(1, (offset + slice.byteLength) / total))
+        }
+      }
+      signal.throwIfAborted()
+      const response = await invoke<{ status: number; body: unknown }>('upload_finish', { uploadId })
+      uploadId = undefined
+      return confirmedSave(response.status, response.body)
+    } catch (error) {
+      if (uploadId) void invoke('upload_cancel', { uploadId }).catch(() => undefined)
+      if (signal.aborted) throw signal.reason
+      if (error instanceof UploadError) throw error
+      rethrowInvokeError(error)
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+  }
   return new Promise<SaveResult>((resolve, reject) => {
     const request = new XMLHttpRequest()
     const cancel = () => request.abort()
