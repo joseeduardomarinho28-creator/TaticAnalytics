@@ -15,6 +15,8 @@
   --line: #444f59;
   --focus: #a9d6ff;
   --accent: #ff4752;
+  --pitch-green: #29422e;
+  --pitch-green-dark: #243929;
   --radius: 5px;
   --space: 8px;
   --heading: Oswald, sans-serif;
@@ -267,7 +269,7 @@ dd { font-size: 30px; line-height: 1.33; margin-top: 4px; }
   display: grid;
   grid-template: repeat(var(--rows), 1fr) / repeat(var(--cols), 1fr);
   aspect-ratio: 2.05;
-  background: repeating-linear-gradient(90deg, #29422e 0 10%, #243929 10% 20%);
+  background: repeating-linear-gradient(90deg, var(--pitch-green) 0 10%, var(--pitch-green-dark) 10% 20%);
   padding: 12px;
 }
 .pitch span { border: 1px solid transparent; background-clip: padding-box; }
@@ -279,7 +281,7 @@ dd { font-size: 30px; line-height: 1.33; margin-top: 4px; }
 .markings i { left: 0; border-left: 0; }
 .markings b { right: 0; border-right: 0; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 12px; }
-.legend li { display: flex; min-width: 84px; align-items: center; gap: 5px; }
+.legend li { display: flex; min-width: 84px; align-items: center; gap: 5px; overflow-wrap: anywhere; }
 .legend i { width: 12px; height: 12px; border: 1px solid var(--line); border-radius: 2px; }
 .zone-panel, .ranking { background: var(--panel); border-radius: var(--radius); }
 .zone-panel { padding: 12px 15px; border: 1px solid var(--line); }
@@ -446,3 +448,29 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .inbox-suggestions span { min-width: 0; overflow-wrap: anywhere; }
 .inbox-suggestions .library-actions { flex-wrap: wrap; }
 .inbox-suggestions p { margin: 0.5rem 0; }
+
+:is(.legend, .possession-team, .team) i.team-marker,
+i.team-marker {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+:is(.legend, .possession-team, .team) i.team-marker.team-2,
+i.team-marker.team-2 { border-radius: 2px; }
+:is(.legend, .possession-team, .team) i.team-marker.team-marker-solid,
+i.team-marker.team-marker-solid {
+  background: var(--team-color);
+  border: 1.5px solid var(--team-outline, var(--line));
+}
+:is(.legend, .possession-team, .team) i.team-marker.team-marker-ring,
+i.team-marker.team-marker-ring {
+  background: var(--pitch-green);
+  border: 2.5px solid var(--team-color);
+  box-shadow: 0 0 0 1px var(--team-outline, var(--line));
+}
+.team-color-legend { margin-top: 8px; }
+.team-color-legend .team-legend-active { font-weight: 600; color: var(--paper); }
+.team-plan-b-note { margin: 6px 0 0; font-size: 12px; color: var(--muted); }

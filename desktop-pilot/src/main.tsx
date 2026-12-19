@@ -1,11 +1,13 @@
 import { ArrowDown, ArrowLeft, FileText, UploadSimple, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
   SquaresFour, User, Users, Warning, ArrowClockwise, SoccerBall, MagnifyingGlass, Books,
-  PencilSimple, Trash, FolderSimple } from '@phosphor-icons/react'
+  PencilSimple, Trash, FolderSimple, IdentificationCard } from '@phosphor-icons/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { InboxPanel, inboxCopy } from './inbox'
+import { PlayerCardDialog } from './player-card'
+import type { PlayerCardCached } from './player-card-model'
 import { MatchVideo } from './video'
 import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessionRadius,
   possessionDuration, loadPlayers, occupiedZones, query, rankPlayers, distancePosition,
@@ -18,6 +20,8 @@ import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from 
 import { libraryCopy } from './library-copy'
 import { copy } from './copy'
 import type { Language } from './copy'
+import { resolveMatchTeamColors } from './team-colors'
+import { TeamColorLegend, TeamMarker, teamColorCopy, teamColorVars } from './team-color-ui'
 import '@fontsource/inter/latin-400.css'
 import '@fontsource/inter/latin-600.css'
 import './style.css'
@@ -78,8 +82,10 @@ function Table({ headings, children }: { headings: ReactNode[]; children: ReactN
 
 const heatColors = ['#29422e', '#335949', '#54906f', '#d2b35b', '#f48368']
 
-function Heatmap({ data }: { data: Grid }) {
-  const { t, format } = useCopy()
+function Heatmap({ data, teamId }: { data: Grid; teamId?: number | null }) {
+  const { t, format, language } = useCopy()
+  const teamName = useTeamLabel()
+  const teamColors = useTeamColors()
   const [expanded, expand] = useState(false)
   const zones = occupiedZones(data)
   const max = zones[0]?.seconds ?? 0
@@ -96,6 +102,7 @@ function Heatmap({ data }: { data: Grid }) {
         <li key={color}><i style={{ backgroundColor: color }} />
           {index === 0 ? '0 s' : `>${format.format(max * (index - 1) / 4)}–${format.format(max * index / 4)} s`}
         </li>)}</ul>}
+      <TeamColorLegend colors={teamColors} team1Name={teamName(1)} team2Name={teamName(2)} language={language} activeTeamId={teamId} />
     </section>
     <section className="zone-panel" aria-labelledby="zones-title">
       <h2 id="zones-title">{t.zones}</h2>
@@ -173,7 +180,7 @@ function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: 
       {metrics}
     </dl>
     <div className="profile-layout">
-      <div>{result.status === 'ready' ? <Heatmap key={player.id} data={result.value[1]} />
+      <div>{result.status === 'ready' ? <Heatmap key={player.id} data={result.value[1]} teamId={player.team_id} />
         : <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} />}</div>
       {summary}
     </div>
@@ -186,6 +193,11 @@ function useTeamLabel() {
   return (id: number | null) => teamLabel(id, metadata, t)
 }
 
+function useTeamColors() {
+  const metadata = useContext(ActiveMatch)?.entry.metadata
+  return resolveMatchTeamColors(metadata)
+}
+
 async function loadRanking(players: Player[], matchId?: MatchSession) {
   const entries: RankedPlayer[] = []
   for (const player of players) {
@@ -194,9 +206,13 @@ async function loadRanking(players: Player[], matchId?: MatchSession) {
   return entries
 }
 
-function Ranking({ players, open }: { players: Player[]; open: (id: number) => void }) {
+function Ranking({ players, open, openCard }: {
+  players: Player[]; open: (id: number) => void
+  openCard: (id: number, opener?: HTMLElement | null, cached?: PlayerCardCached) => void
+}) {
   const { t, format } = useCopy()
   const teamName = useTeamLabel()
+  const teamColors = useTeamColors()
   const distance = useDistance()
   const [sort, setSort] = useState<'distance' | 'speed'>('distance')
   const matchId = useContext(ActiveMatch)?.session
@@ -217,10 +233,15 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
     ]}>
       {rankPlayers(result.value, sort).map((player, index) => <tr key={player.id}>
         <td>{String(index + 1).padStart(2, '0')}</td><th scope="row">{t.player} {player.id}</th>
-        <td><span className="team"><Users />{teamName(player.team_id)}</span></td>
+        <td><span className="team">{player.team_id === 1 || player.team_id === 2
+          ? <TeamMarker color={teamColors[player.team_id]} teamId={player.team_id} /> : <Users />}{teamName(player.team_id)}</span></td>
         <td>{distance(player.totalDistance)}</td>
         <td>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
-        <td><Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button></td>
+        <td><div className="player-card-trigger-group">
+          <Button onClick={event => openCard(player.id, event.currentTarget, { stats: player })}
+            aria-label={`${t.playerCard} · ${t.player} ${player.id}`}><IdentificationCard />{t.openCard}</Button>
+          <Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button>
+        </div></td>
       </tr>)}
     </Table>
   </div>
@@ -272,7 +293,9 @@ function PossessionRadius({ radius, apply }: { radius?: number; apply: (radius?:
 }
 
 type PossessionProps = {
-  teams?: boolean; players: Player[]; open?: (id: number) => void; radius?: number
+  teams?: boolean; players: Player[]; open?: (id: number) => void
+  openCard?: (id: number, opener?: HTMLElement | null, cached?: PlayerCardCached) => void
+  radius?: number
   playerStatus?: Result<Player[]>['status']; retryPlayers?: () => void
   compact?: boolean; selectedId?: number
   configureTeams?: () => void
@@ -285,10 +308,11 @@ function PossessionPanel(props: PossessionProps) {
   return <PossessionContent {...props} {...useQuery(load)} />
 }
 
-function PossessionContent({ teams, players, open, playerStatus, retryPlayers, radius, compact, selectedId, configureTeams,
+function PossessionContent({ teams, players, open, openCard, playerStatus, retryPlayers, radius, compact, selectedId, configureTeams,
   result, retry }: PossessionProps & { result: Result<Awaited<ReturnType<typeof loadPlayerPossession>>>; retry: () => void }) {
   const { t } = useCopy()
   const teamName = useTeamLabel()
+  const teamColors = useTeamColors()
   const language = useContext(Locale)
   const homeTeamId = useContext(ActiveMatch)?.entry.metadata.homeTeamId
   const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
@@ -328,18 +352,25 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
     {result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !rows.length ?
       <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
         <dl className="possession-scores">
-          {sides.map(({ id, row, percentage }) =>
-            <div key={id} className={`possession-team team-${id}`}>
-              <dt><i aria-hidden="true" />{teamName(id)}</dt>
+          {sides.map(({ id, row, percentage }) => {
+            const teamId = id === 2 ? 2 : 1
+            const color = teamColors[teamId]
+            return <div key={id} className={`possession-team team-${teamId}`} style={teamColorVars(color)}>
+              <dt><TeamMarker color={color} teamId={teamId} />{teamName(id)}</dt>
               <dd>{row ? share(row.seconds, percentage, true) : t.unavailable}</dd>
               {row && <dd className="possession-duration" aria-label={t.possessionTime}>
                 {possessionDuration(row.seconds, language)}
               </dd>}
-            </div>)}
+            </div>
+          })}
         </dl>
         <div className="possession-bar" aria-hidden="true">
-          {sides.map(({ id, row }) => <span key={id} className={`team-${id}`} style={{ width: `${(row?.share ?? 0) * 100}%` }} />)}
+          {sides.map(({ id, row }) => {
+            const teamId = id === 2 ? 2 : 1
+            return <span key={id} className={`team-${teamId}`} style={{ ...teamColorVars(teamColors[teamId]), width: `${(row?.share ?? 0) * 100}%` }} />
+          })}
         </div>
+        {teamColors.planB && <p className="team-plan-b-note">{teamColorCopy[language].planBNotice}</p>}
         <p>{t.totalAttributed} · {possessionDuration(rows.reduce((total, row) => total + row.seconds, 0), language)}</p>
       </> :
       <>{playerStatus && playerStatus !== 'ready' && <StatePanel state={playerStatus} retry={retryPlayers} />}
@@ -353,9 +384,15 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
           const player = players.find(entry => entry.id === row.id)
           return <tr key={row.id} aria-current={row.id === selectedId ? 'true' : undefined}>
             <th scope="row">{player && open ?
-              <Button onClick={() => open(row.id)} aria-label={`${t.open} · ${t.player} ${row.id}`}>
-                <User />{t.player} {row.id}
-              </Button> : `${t.player} ${row.id}`}</th>
+              <span className="player-card-trigger-group">
+                <Button onClick={() => open(row.id)} aria-label={`${t.open} · ${t.player} ${row.id}`}>
+                  <User />{t.player} {row.id}
+                </Button>
+                {openCard && <Button onClick={event => openCard(row.id, event.currentTarget, { possessionSeconds: row.seconds })}
+                  aria-label={`${t.playerCard} · ${t.player} ${row.id}`} title={t.playerCard}>
+                  <IdentificationCard />
+                </Button>}
+              </span> : `${t.player} ${row.id}`}</th>
             <td>{player ? teamName(player.team_id) : t.unavailable}</td>
             <td>{possessionDuration(row.seconds, language)}</td>
             <td>{share(row.seconds, row.share * 100)}</td>
@@ -386,9 +423,10 @@ function TopNav({ language, setLanguage, view, navigate, busy }: {
   </header>
 }
 
-function PlayerPicker({ players, player, select, inputRef }: {
+function PlayerPicker({ players, player, select, inputRef, openCard }: {
   players: Player[]; player: Player; select: (id: number) => void
   inputRef: React.Ref<HTMLInputElement>
+  openCard: (id: number, opener?: HTMLElement | null) => void
 }) {
   const { t } = useCopy()
   const [search, setSearch] = useState('')
@@ -411,6 +449,10 @@ function PlayerPicker({ players, player, select, inputRef }: {
       {!selectedMatches && <option value="" disabled>{t.choosePlayer}</option>}
       {matches.map(entry => <option value={entry.id} key={entry.id}>{t.player} {entry.id}</option>)}
     </select>
+    <Button onClick={event => openCard(player.id, event.currentTarget)}
+      aria-label={`${t.playerCard} · ${t.player} ${player.id}`}>
+      <IdentificationCard />{t.openCard}
+    </Button>
     {search && <span role="status" className={matches.length ? 'sr-only' : 'picker-status'}>
       {matches.length ? t.matchingPlayers(matches.length) : t.noMatchingPlayers}
     </span>}
@@ -435,6 +477,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
   const configureTeams = match ? () => setEditing({ entry: match.entry }) : undefined
   const previous = useRef<View>('match')
   const [selected, select] = useState<number>()
+  const [card, setCard] = useState<{ id: number; opener: HTMLElement | null; cached?: PlayerCardCached }>()
   const [view, setView] = useState<View>(match || sample ? 'match' : 'library')
   const [possession, setPossession] = useState<{ radius?: number; revision: number }>({ revision: 0 })
   const heading = useRef<HTMLHeadingElement>(null)
@@ -454,6 +497,10 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
   const viewTitle = { match: match ? name : t.match, ranking: t.ranking, profile: t.profile,
     import: t.importTitle, library: t.matches, inbox: inboxCopy[language].title }[view]
   const open = (id: number) => { select(id); navigate('profile') }
+  const openCard = (id: number, opener?: HTMLElement | null, cached?: PlayerCardCached) => {
+    const target = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setCard({ id, opener: target, cached })
+  }
   useEffect(() => {
     document.title = `TaticAnalytics · ${view === 'profile' ? `${viewTitle} · ${name}` : viewTitle}`
   }, [viewTitle, view, name])
@@ -473,7 +520,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
           <FileText />{inboxCopy[language].manual}</Button> : view === 'library' ? <Button disabled={busy} onClick={() => match ? showSample() : navigate('match')}><SoccerBall />{t.showSample}</Button> :
           view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
           <Button onClick={() => navigate('profile')}><ArrowLeft />{t.profile}</Button> :
-          <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} />)}
+          <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} openCard={openCard} />)}
       </div>
       {match && view !== 'import' && view !== 'library' && view !== 'inbox' && <div className="sample-action">
         <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
@@ -493,12 +540,19 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
         </div>
         <div className="possession-layout" key={possession.revision}>
           <PossessionPanel teams players={players} open={open} radius={possession.radius} configureTeams={configureTeams} />
-          <PossessionPanel players={players} open={open} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
+          <PossessionPanel players={players} open={open} openCard={openCard} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
         </div>
       </> : result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !player ?
         <StatePanel state="empty" /> : view === 'ranking' ?
-        <Ranking players={players} open={open} /> :
+        <Ranking players={players} open={open} openCard={openCard} /> :
         <Profile player={player} players={players} configureTeams={configureTeams} />}
+      {card && (() => {
+        const cardPlayer = players.find(entry => entry.id === card.id)
+        return cardPlayer ? <PlayerCardDialog player={cardPlayer} teamName={teamName(cardPlayer.team_id)}
+          language={language} matchId={match?.session} radius={possession.radius} cached={card.cached} opener={card.opener}
+          onClose={() => setCard(undefined)}
+          onOpenProfile={view === 'profile' && player?.id === cardPlayer.id ? undefined : open} /> : null
+      })()}
       {editing && <EditMetadataDialog entry={editing.entry} close={() => setEditing(undefined)} onSaved={entry => {
         updateEntry(entry)
         if (editing.refresh) {
