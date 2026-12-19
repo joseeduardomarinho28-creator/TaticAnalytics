@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { parseCssColor } from './team-colors.ts'
 
 export const trackingTeamIds = [1, 2] as const
 export type TrackingTeamId = typeof trackingTeamIds[number]
@@ -138,13 +139,32 @@ export class MatchSession {
 
 export const matchTitle = ({ homeTeam, awayTeam }: Metadata) => `${homeTeam} × ${awayTeam}`
 
-export function cleanMetadata({ homeTeam, awayTeam, competition, homeTeamId }: Metadata): Metadata {
-  return { homeTeam: homeTeam.trim(), awayTeam: awayTeam.trim(), competition: competition?.trim() || null,
-    homeTeamId: homeTeamId ?? null }
+export function isValidOptionalColor(value: string | null | undefined): boolean {
+  if (value == null || /^[ \t]{0,64}$/.test(value)) return true
+  return parseCssColor(value) !== null
+}
+
+export function cleanMetadata({ homeTeam, awayTeam, competition, homeTeamId, homeTeamColor, awayTeamColor }: Metadata): Metadata {
+  if (!isValidOptionalColor(homeTeamColor) || !isValidOptionalColor(awayTeamColor)) {
+    throw new Error('Invalid team color')
+  }
+  return {
+    homeTeam: homeTeam.trim(),
+    awayTeam: awayTeam.trim(),
+    competition: competition?.trim() || null,
+    homeTeamId: homeTeamId ?? null,
+    homeTeamColor: homeTeamColor?.trim() ? parseCssColor(homeTeamColor) : null,
+    awayTeamColor: awayTeamColor?.trim() ? parseCssColor(awayTeamColor) : null,
+  }
 }
 export function validMetadata(metadata: Metadata) {
-  const { homeTeam, awayTeam, competition } = cleanMetadata(metadata)
-  return Boolean(homeTeam && awayTeam && [homeTeam, awayTeam, competition ?? ''].every(value => value.length <= 120))
+  const { homeTeam, awayTeam, competition } = metadata
+  return Boolean(
+    homeTeam.trim() && awayTeam.trim()
+    && [homeTeam, awayTeam, competition ?? ''].every(value => value.trim().length <= 120)
+    && isValidOptionalColor(metadata.homeTeamColor)
+    && isValidOptionalColor(metadata.awayTeamColor),
+  )
 }
 
 export function dateAdded(entry: Entry) {

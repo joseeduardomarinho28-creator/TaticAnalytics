@@ -345,6 +345,67 @@ class MatchLibraryIntegrationTest {
         return http.exchange(url, HttpMethod.PUT, json(metadata), JsonNode.class);
     }
 
+    @Test
+    void roundTripsAndValidatesTeamColors(@TempDir Path root) throws IOException {
+        var storage = new FileMatchLibrary(root, parser);
+        var withColors = new Metadata("Home", "Away", "Cup", 1, "#AbC", "rgb(10, 20, 30)");
+        assertEquals("#aabbcc", withColors.homeTeamColor());
+        assertEquals("#0a141e", withColors.awayTeamColor());
+
+        var saved = storage.save(new ByteArrayInputStream(TRACKING.getBytes(StandardCharsets.UTF_8)), withColors).entry();
+        assertEquals("#aabbcc", storage.list().get(0).metadata().homeTeamColor());
+        assertEquals("#0a141e", storage.list().get(0).metadata().awayTeamColor());
+
+        var spaceRgb = new Metadata("Updated Home", "Away", "Cup", 1, "rgb(255 0 128)", null);
+        assertEquals("#ff0080", spaceRgb.homeTeamColor());
+        assertNull(spaceRgb.awayTeamColor());
+        var edited = storage.edit(saved.id(), spaceRgb).orElseThrow();
+        assertEquals("#ff0080", edited.metadata().homeTeamColor());
+        assertNull(edited.metadata().awayTeamColor());
+
+        // Old file without color fields reads cleanly
+        Path metadataFile = root.resolve(saved.id()).resolve("metadata.json");
+        var mapper = new ObjectMapper();
+        var legacy = (ObjectNode) mapper.readTree(metadataFile.toFile());
+        assertFalse(legacy.path("metadata").has("homeTeamColor"));
+        assertFalse(legacy.path("metadata").has("awayTeamColor"));
+        Files.delete(root.resolve(saved.id()).resolve("team-colors.json"));
+        assertNull(storage.list().get(0).metadata().homeTeamColor());
+        assertNull(storage.list().get(0).metadata().awayTeamColor());
+
+        // Reject invalid colors via API with 400
+        var uploaded = upload(LIBRARY, TRACKING,
+                "{\"homeTeam\":\"Home\",\"awayTeam\":\"Away\",\"homeTeamColor\":\"#112233\",\"awayTeamColor\":\"rgb(0, 128, 255)\"}");
+        assertEquals(HttpStatus.CREATED, uploaded.getStatusCode());
+        String id = uploaded.getBody().path("entry").path("id").asText();
+        String url = LIBRARY + "/" + id;
+        try {
+            assertEquals("#112233", uploaded.getBody().path("entry").path("metadata").path("homeTeamColor").asText());
+            assertEquals("#0080ff", uploaded.getBody().path("entry").path("metadata").path("awayTeamColor").asText());
+
+            for (String bad : List.of(
+                    "123",
+                    "{}",
+                    "\"red\"",
+                    "\"#12345\"",
+                    "\"rgb(256, 0, 0)\"",
+                    "\"red; background:url(x)\"",
+                    "\"javascript:alert(1)\"",
+                    "\"\"",
+                    "\"#fff\\u0000\"",
+                    "\"#ffffff" + "0".repeat(40) + "\"",
+                    "\"#ff00ff\\u202e\"")) {
+                var badEdit = edit(url, "{\"homeTeam\":\"Home\",\"awayTeam\":\"Away\",\"homeTeamColor\":" + bad + "}");
+                assertEquals(HttpStatus.BAD_REQUEST, badEdit.getStatusCode(), "Should reject " + bad);
+                var badUpload = upload(LIBRARY, TRACKING + " ",
+                        "{\"homeTeam\":\"Home\",\"awayTeam\":\"Away\",\"awayTeamColor\":" + bad + "}");
+                assertEquals(HttpStatus.BAD_REQUEST, badUpload.getStatusCode(), "Should reject upload " + bad);
+            }
+        } finally {
+            http.delete(url);
+        }
+    }
+
     private ResponseEntity<JsonNode> upload(String url, String content, String metadata) {
         var parts = new LinkedMultiValueMap<String, Object>();
         parts.add("file", new ByteArrayResource(content.getBytes(StandardCharsets.UTF_8)) {

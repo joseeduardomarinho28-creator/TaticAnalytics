@@ -15,6 +15,7 @@ export const inboxCopy = {
     reconnectHelp: 'Reconecte a pasta ou faça a importação manual.', empty: 'Nenhuma exportação nesta pasta.',
     detected: 'Detectado', pending: 'Pendente', ready: 'Pronto', invalid: 'Inválido', imported: 'Já importado',
     detectedInfo: 'Verificando exportação', pendingInfo: 'Aguardando match.json', readyInfo: 'Rastreamento verificado',
+    invalidTeamColor: 'O descritor cont?m uma cor de time inv?lida.',
     invalidInfo: 'Descritor ou rastreamento inválido', importedInfo: 'Rastreamento já salvo na biblioteca',
     review: 'Revisar importação', cancel: 'Cancelar', submit: 'Importar partida', done: 'Partida salva na biblioteca.',
     failed: 'Não foi possível concluir a operação. Atualize a pasta e tente novamente.',
@@ -42,6 +43,7 @@ export const inboxCopy = {
     reconnectHelp: 'Reconnect the folder or import manually.', empty: 'No exports in this folder.',
     detected: 'Detected', pending: 'Pending', ready: 'Ready', invalid: 'Invalid', imported: 'Already imported',
     detectedInfo: 'Checking export', pendingInfo: 'Waiting for match.json', readyInfo: 'Tracking verified',
+    invalidTeamColor: 'The descriptor contains an invalid team color.',
     invalidInfo: 'Invalid descriptor or tracking data', importedInfo: 'Tracking already saved in the library',
     review: 'Review import', cancel: 'Cancel', submit: 'Import match', done: 'Match saved to the library.',
     failed: 'The operation could not be completed. Refresh the folder and try again.',
@@ -64,7 +66,7 @@ export const inboxCopy = {
   },
 }
 
-type UnreadyRun = { id: string; state: 'detected' | 'pending' | 'invalid' }
+type UnreadyRun = { id: string; reason?: 'invalidTeamColor'; state: 'detected' | 'pending' | 'invalid' }
 type ReadyRun = { id: string; state: 'ready'; hash: string; createdAt: string; metadata: Metadata;
   sourceVideo: SourceVideo; originalInRun: boolean; annotatedInRun: boolean; original: string | null; annotated: string | null }
 type Inbox = { path: string; connected: boolean; runs: (UnreadyRun | ReadyRun)[] }
@@ -274,7 +276,7 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
         return <li key={run.id} className="inbox-run">
           <strong>{run.id}</strong>
           <span className={`inbox-status inbox-${state}`}><StatusIcon aria-hidden="true" />{t[state]}</span>
-          <div><p>{t[`${state}Info`]}</p>{Number.isFinite(createdAt) && <small>{runDateFormat.format(createdAt)}</small>}</div>
+          <div><p>{run.state === 'invalid' && run.reason === 'invalidTeamColor' ? t.invalidTeamColor : t[`${state}Info`]}</p>{Number.isFinite(createdAt) && <small>{runDateFormat.format(createdAt)}</small>}</div>
           {run.state === 'ready' && state === 'ready' && <button disabled={loading || failed} onClick={event => {
             trigger.current = event.currentTarget
             setMetadata(run.metadata)

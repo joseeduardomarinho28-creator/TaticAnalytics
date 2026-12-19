@@ -537,8 +537,13 @@ async fn library_list(app: tauri::AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn library_edit(app: tauri::AppHandle, id: String, metadata: Value) -> Result<Value, String> {
+async fn library_edit(
+    app: tauri::AppHandle,
+    id: String,
+    mut metadata: Value,
+) -> Result<Value, String> {
     validate_library_id(&id)?;
+    inbox::normalize_metadata_colors(&mut metadata)?;
     tauri::async_runtime::spawn_blocking(move || {
         let backend = app.state::<Backend>();
         let secret = ensure_spring(&app, &backend)?;
@@ -618,8 +623,9 @@ async fn library_open(app: tauri::AppHandle, id: String) -> Result<Value, String
 async fn upload_begin(
     app: tauri::AppHandle,
     file_name: String,
-    metadata: Value,
+    mut metadata: Value,
 ) -> Result<String, String> {
+    inbox::normalize_metadata_colors(&mut metadata)?;
     tauri::async_runtime::spawn_blocking(move || {
         let uploads = app.state::<PendingUploads>();
         uploads.expire_abandoned();

@@ -76,7 +76,7 @@ function hexToRgb(hex: string): Rgb {
  * Returns a canonical lowercase `#rrggbb` string or `null`. Never throws.
  */
 export function parseCssColor(input: unknown): string | null {
-  if (typeof input !== 'string') return null
+  if (typeof input !== 'string' || input.length > 64 || /[^\t -~]/.test(input)) return null
   const trimmed = input.trim()
   if (!trimmed || trimmed.length > 32) return null
 
