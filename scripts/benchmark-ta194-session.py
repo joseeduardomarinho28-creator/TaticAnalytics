@@ -145,15 +145,20 @@ def main() -> None:
         assert st == 200 and len(json.loads(data)) > 0
         print(f"E2E open sample match (/players): 200, {len(json.loads(data))} players, X-TA-Resp-Mac valid")
 
-        # Multipart upload
+        # Multipart upload (simulating accented filename "partida_são_paulo.json" sanitized to ASCII)
         with open(args.sample, "rb") as f:
             file_bytes = f.read()
+        raw_filename = "partida_são_paulo.json"
+        safe_filename = "".join(
+            c if (c.isascii() and (c.isalnum() or c in "._-")) else "_"
+            for c in raw_filename
+        ).strip(".") or "tracking.json"
         meta_bytes = json.dumps(
-            {"homeTeam": "Home FC", "awayTeam": "Away FC", "competition": "E2E"}
+            {"homeTeam": "São Paulo", "awayTeam": "João FC", "competition": "E2E"}
         ).encode("utf-8")
         h = hashlib.sha256()
         for name, fname, ct, content in [
-            (b"file", b"tracking_sample.json", b"application/json", file_bytes),
+            (b"file", safe_filename.encode("utf-8"), b"application/json", file_bytes),
             (b"metadata", b"", b"application/json", meta_bytes),
         ]:
             h.update(lp(name))
@@ -164,7 +169,7 @@ def main() -> None:
         boundary = "----TA194E2EBoundary"
         ct_hdr = f"multipart/form-data; boundary={boundary}"
         mp_body = (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="tracking_sample.json"\r\nContent-Type: application/json\r\n\r\n'.encode()
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{safe_filename}"\r\nContent-Type: application/json\r\n\r\n'.encode()
             + file_bytes
             + b"\r\n"
             + f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\nContent-Type: application/json\r\n\r\n'.encode()

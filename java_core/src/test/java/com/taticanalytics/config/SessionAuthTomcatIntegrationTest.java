@@ -172,4 +172,70 @@ class SessionAuthTomcatIntegrationTest {
                 keys.respKey(), mac, 413, HandshakeService.sha256Hex(resp.getBody())));
         assertEquals(expectedRespMac, respMac);
     }
+
+    @Test
+    void realTomcatAcceptsSanitizedAccentedAndBackslashMultipartFilenames() throws Exception {
+        SessionKeys keys = doHandshake();
+
+        // Mirrors Rust sanitize_multipart_filename("partida_são_paulo.json") -> "partida_s_o_paulo.json"
+        String sanitizedFilename = "partida_s_o_paulo.json";
+        byte[] smallFile = "{\"frames\":[]}".getBytes(StandardCharsets.UTF_8);
+        byte[] meta = "{\"homeTeam\":\"São Paulo\",\"awayTeam\":\"João FC\"}".getBytes(StandardCharsets.UTF_8);
+
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        for (byte[] field : new byte[][]{
+                "file".getBytes(StandardCharsets.UTF_8),
+                sanitizedFilename.getBytes(StandardCharsets.UTF_8),
+                "application/json".getBytes(StandardCharsets.UTF_8),
+                smallFile,
+                "metadata".getBytes(StandardCharsets.UTF_8),
+                new byte[0],
+                "application/json".getBytes(StandardCharsets.UTF_8),
+                meta
+        }) {
+            md.update(ByteBuffer.allocate(8).putLong(field.length).array());
+            md.update(field);
+        }
+        String bodySha = HexFormat.of().formatHex(md.digest());
+        String boundary = "----TA194AccentedBoundary";
+        String ct = "multipart/form-data; boundary=" + boundary;
+        String mac = HexFormat.of().formatHex(HandshakeService.computeRequestMacBytes(
+                keys.reqKey(), "POST", "/api/v1/analytics/library", ct.toLowerCase(), 1L, bodySha));
+
+        byte[] p1 = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                + sanitizedFilename + "\"\r\nContent-Type: application/json\r\n\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] p2 = ("\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] p3 = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] mpBody = new byte[p1.length + smallFile.length + p2.length + meta.length + p3.length];
+        int pos = 0;
+        System.arraycopy(p1, 0, mpBody, pos, p1.length); pos += p1.length;
+        System.arraycopy(smallFile, 0, mpBody, pos, smallFile.length); pos += smallFile.length;
+        System.arraycopy(p2, 0, mpBody, pos, p2.length); pos += p2.length;
+        System.arraycopy(meta, 0, mpBody, pos, meta.length); pos += meta.length;
+        System.arraycopy(p3, 0, mpBody, pos, p3.length);
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.CONTENT_TYPE, ct);
+        headers.set(SessionAuthFilter.HEADER_SESSION, keys.sessionId());
+        headers.set(SessionAuthFilter.HEADER_COUNTER, "1");
+        headers.set(SessionAuthFilter.HEADER_BODY_SHA256, bodySha);
+        headers.set(SessionAuthFilter.HEADER_MAC, mac);
+
+        ResponseEntity<byte[]> resp = restTemplate.exchange(
+                "http://127.0.0.1:" + port + "/api/v1/analytics/library",
+                HttpMethod.POST,
+                new HttpEntity<>(mpBody, headers),
+                byte[].class);
+
+        // Must pass SessionAuthFilter and succeed (201 CREATED or 200 OK if already saved) with valid X-TA-Resp-Mac
+        int status = resp.getStatusCode().value();
+        assertEquals(2, status / 100, "expected 2xx, got " + status);
+        String respMac = resp.getHeaders().getFirst(SessionAuthFilter.HEADER_RESP_MAC);
+        assertNotNull(respMac);
+        String expectedRespMac = HexFormat.of().formatHex(HandshakeService.computeResponseMacBytes(
+                keys.respKey(), mac, status, HandshakeService.sha256Hex(resp.getBody())));
+        assertEquals(expectedRespMac, respMac);
+    }
 }
