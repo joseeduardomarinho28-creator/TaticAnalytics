@@ -51,7 +51,7 @@ The root MUST contain no other key.
 
 `calibration.disagreement_metres` is the divergence, in metres, between the projections of common image samples through the two candidate homographies of a blend. It is **not** a measured spatial error.
 
-A frame with a non-null `calibration` and `entities: []` (calibrated, nothing detected) is distinct from a frame with `calibration: null` (no mapping). The pipeline retains uncalibrated frames with empty entities (pipeline.py:454-456). v1 cannot tell them apart.
+A frame with a non-null `calibration` and `entities: []` (calibrated, nothing detected) is distinct from a frame with `calibration: null` (no mapping). The pipeline retains uncalibrated frames with empty entities (pipeline.py:455-457). v1 cannot tell them apart.
 
 ### 3.3 Entity (`frames[].entities[]`)
 
@@ -70,7 +70,7 @@ On backfill, preserve the associated detector score, including the ball score, a
 
 ### 3.4 Mandatory keys and nullable rules
 
-In v2, `calibration` on every frame, `confidence` and `clamped` on every entity, and both children of a `calibration` object are mandatory **keys**. A missing key is an error. `null` is allowed where specified, including the inherited v1 rule for required `team_id`. Ball and referee entities MUST use `null`. Players MUST use integer `1` or `2`. The v1-reader defaults for quality and segments preserve the original team assignments, including null team IDs. Legacy defaults ([§10](#10-compatibility)) apply only when reading v1.
+In v2, `calibration` on every frame, `confidence` and `clamped` on every entity, and both children of a `calibration` object are mandatory **keys**. A missing key is an error. `null` is allowed where specified, including the inherited v1 rule for required `team_id`. Ball and referee entities MUST use `null`. Players MUST use integer `1` or `2`. When a v2 reader loads a v1 file, it applies the quality and segment defaults without changing any entity's `team_id`. Only ball and referee entities have a null `team_id` in a conforming v1 or v2 file. Legacy defaults ([§10](#10-compatibility)) apply only when reading v1.
 
 ### 3.5 Segments
 
@@ -119,7 +119,7 @@ These hardening requirements apply to v2 tracking. Preserve historical v1 reader
 - Readers MUST reject duplicate keys, unknown fields, wrong scalar types, scalar coercions (for example `"7"` or `1.7` for an integer), non-finite numbers and out-of-range values, in both Python and Java. The only exception is the enumeration rule in [§4](#4-enumerations).
 - Readers MUST reject malformed `segments` and omitted required keys, and MUST reject a UTF-8 BOM in v2 files.
 - Maximum tracking file size: 640 MiB (or the lower applicable multipart limit).
-- Normative v2 tracking limits are JSON depth 16, string length 4,096 characters, 1,000,000 frames and 256 entities per frame, including the v1 player and ball caps. Segments cannot outnumber frames. TA-197 owns sidecar-specific limits.
+- The structural limits proposed in proposal §8 become normative for v2 tracking: JSON depth 16, string length 4,096 characters, 1,000,000 frames and 256 entities per frame, including the v1 player and ball caps. Segments cannot outnumber frames. TA-197 owns sidecar-specific limits.
 - Readers MUST enforce byte and structure limits while reading, before building unbounded arrays or strings.
 - Diagnostics MUST be capped and sanitized; they MUST NOT dump raw payloads.
 
@@ -141,7 +141,7 @@ Quality fields feed additive summaries and indicators only. Default metrics (dis
 ## 8. Security and robustness
 
 - Rejection and limit rules: [§5](#5-ranges-limits-and-rejection-rules).
-- Readers MUST NOT follow symlinks or reparse points when opening an inbox tracking file or its sidecar, MUST confine them to the run directory, and MUST apply bounded reads.
+- The inbox already confines tracking files to the run directory, rejects symlinks and reparse points, and uses bounded reads. Sidecar readers MUST confine sidecar access to the same run directory, MUST NOT follow symlinks or reparse points, and MUST apply bounded reads.
 - A reference to a sidecar MUST be a single ASCII basename matching `[A-Za-z0-9_-]{1,64}\.json`, excluding Windows reserved device names; separators, alternate data streams, alternate paths, trailing dots and trailing spaces MUST be rejected.
 - A malformed, unsupported or mismatched sidecar disables the video overlay and surfaces a bounded diagnostic. It MUST NOT affect analytics or playback.
 
@@ -151,6 +151,7 @@ TA-182 (tactical rings over video) needs pitch-to-pixel matrices. v2 does **not*
 
 - Reference: in an inbox run, `match.json.calibration_file` is canonical; `match_info.calibration_file` is a fallback when the descriptor has none. If both exist they MUST agree, otherwise the overlay is disabled. Neither is required. The published basename is `calibration.json`.
 - Frame alignment: sidecar `frame_index` equals tracking `frame_id` (1-based, decoded). A `null` matrix, an omitted index, or `calibration: null` in the tracking frame disables the overlay for that frame. Neighbouring geometry MUST NOT be reused.
+
 TA-197 owns the sidecar specification and publishing. The delegated requirements come from the [v2 proposal](tracking-json-v2-proposal.md):
 
 - Proposal §5 covers version and layout, original-video binding (SHA-256, dimensions, frame count, orientation and timestamp time base), lens and per-frame matrices, PTS-to-decoded-frame mapping, the player's crop, rotation, scale and letterbox transform, and safe inverse projection, lens distortion and ring clipping.
@@ -167,7 +168,7 @@ For the inbox layout see [Local inbox format v1](inbox-format-v1.md).
 
 Consequences:
 
-- Producers MUST NOT hand a v2 file to a v1 consumer. The exporter keeps v1 as default until the readers ship ([§12](#12-implementation-status)); `--contract-version {1, 2}` is planned for the exporter and does not exist yet. With `1` it strips v2 fields and validates against v1 rules.
+- Producers MUST NOT hand a v2 file to a v1 consumer. The exporter keeps v1 as default until the rollout gate passes ([§12](#12-implementation-status)); `--contract-version {1, 2}` is planned for the exporter and does not exist yet. With `1` it strips v2 fields and validates against v1 rules.
 - v2 readers keep `FAIL_ON_UNKNOWN_PROPERTIES = true` for both versions. The Java reader MUST NOT silently swallow typos.
 - Readers MUST preserve the source schema version when applying v1 defaults. Count those frames under unknown calibration and exclude defaulted calibration from calibrated coverage and overlay eligibility. Empty v1 frames receive the same default regardless of whether calibration was available. Historical default metrics MUST remain bit-identical.
 - `match.json` (`format_version: 1`) needs no bump: [inbox format v1](inbox-format-v1.md) requires consumers to ignore unknown fields.
@@ -191,6 +192,8 @@ With the exporter's current `indent=2` serialization, a v2 file is **about 45% l
 | Default flip | TA-203 | Exporter default becomes v2 only after the rollout gate (all consumers read v2, rollback to v1 verified). |
 
 ### Rollout gate
+
+Decision 11.1 in the proposal explicitly cites the §9.3 rollout gate. The full §9.3 gate therefore supersedes the narrower rollout wording in proposal §§6.2 and 6.3.
 
 Keep v1 as the initial exporter default. Before flipping to v2, verify the direct exporter and pipeline CLI, checkpoint re-exports, validation and inbox publication, Rust multipart transport, Java annotation and metrics, JavaFX preflight and upload, Tauri flows and deployed reader versions. Exercise explicit rollback to v1 through each producer path and confirm that deployed legacy readers accept the resulting payloads.
 
