@@ -3,7 +3,17 @@ import { apiBase, isServerAuthError, LibraryError, MatchSession, rethrowInvokeEr
 import type { TrackingTeamId } from './library.ts'
 
 export type Player = { id: number; type: string; team_id: number | null; frame_count: number }
-export type Stats = { totalDistance: number; maxSpeedKmh: number | null }
+export type Stats = {
+  totalDistance: number
+  maxSpeedKmh: number | null
+  sprintCount?: number | null
+  maxAcceleration?: number | null
+  maxDeceleration?: number | null
+  accelerationCount?: number | null
+  decelerationCount?: number | null
+  highIntensityDistance?: number | null
+  discardedAccelerationSamples?: number | null
+}
 export type Grid = { rows: number; cols: number; grid: number[][] }
 export type RankedPlayer = Player & Stats
 
