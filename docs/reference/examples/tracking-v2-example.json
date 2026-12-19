@@ -44,6 +44,17 @@
       "timestamp": 0.1,
       "calibration": null,
       "entities": []
+    },
+    {
+      "frame_id": 4,
+      "timestamp": 0.133,
+      "calibration": {
+        "source": "propagated_single",
+        "disagreement_metres": null
+      },
+      "entities": [
+        { "id": 0, "type": "ball", "team_id": null, "x": 53.1, "y": 34.2, "confidence": null, "clamped": null }
+      ]
     }
   ]
 }
