@@ -595,7 +595,7 @@ pub fn send_request(
         }
         if status == 401 {
             secret.invalidate_session(&session.session_id);
-            if can_reuse && matches!(method, "GET" | "DELETE") && !retried {
+            if can_reuse && method == "GET" && !retried {
                 retried = true;
                 continue;
             }
@@ -1746,6 +1746,83 @@ mod tests {
             leaked_bytes.load(Ordering::SeqCst),
             0,
             "zero body bytes may reach a fake listener even after a prior valid session"
+        );
+    }
+
+    #[test]
+    fn forged_401_on_delete_is_not_retried() {
+        let secret_bytes = [0x62u8; 32];
+        let secret = Secret::from_bytes(secret_bytes);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let delete_count = Arc::new(AtomicUsize::new(0));
+        let delete_clone = Arc::clone(&delete_count);
+
+        let server = thread::spawn(move || {
+            let (stream1, _) = listener.accept().unwrap();
+            let mut reader1 = BufReader::new(stream1);
+            let session = answer_valid_handshake(&mut reader1, &secret_bytes);
+            let (_, headers1, _) = read_single_http_request(&mut reader1).unwrap();
+            let req_mac1 = header_val(&headers1, HEADER_MAC).unwrap().to_string();
+            write_signed_response(reader1.get_mut(), &session, &req_mac1, 200, "OK", "[]");
+
+            // DELETE reuses the cached session; answer with an unsigned 401.
+            let (stream2, _) = listener.accept().unwrap();
+            let mut reader2 = BufReader::new(stream2);
+            let (line, _, _) = read_single_http_request(&mut reader2).unwrap();
+            assert!(line.starts_with("DELETE "), "unexpected request: {line}");
+            delete_clone.fetch_add(1, Ordering::SeqCst);
+            reader2
+                .get_mut()
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            reader2.get_mut().flush().unwrap();
+
+            // A retry would open another connection within the window.
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < deadline {
+                if let Ok((stream3, _)) = listener.accept() {
+                    stream3.set_nonblocking(false).unwrap();
+                    let mut reader3 = BufReader::new(stream3);
+                    if read_single_http_request(&mut reader3).is_some() {
+                        delete_clone.fetch_add(1, Ordering::SeqCst);
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+
+        send_request(
+            port,
+            &secret,
+            "GET",
+            "/api/v1/analytics/players",
+            None,
+            &[],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let err = send_request(
+            port,
+            &secret,
+            "DELETE",
+            "/api/v1/analytics/library/m1",
+            None,
+            &[],
+            Duration::from_secs(5),
+        )
+        .err()
+        .expect("401 must be an error");
+        assert!(err.contains("AUTH_FAILED:"), "unexpected error: {err}");
+        server.join().unwrap();
+        assert_eq!(
+            delete_count.load(Ordering::SeqCst),
+            1,
+            "DELETE must not be repeated after 401"
         );
     }
 
