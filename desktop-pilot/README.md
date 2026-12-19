@@ -28,16 +28,37 @@ java -jar src-tauri/resources/spring.jar --server.address=127.0.0.1 --server.por
 
 Encerre esse Java ao terminar. Para testar pela janela do Tauri, defina a mesma variável antes de rodar `npm.cmd run tauri -- dev` e deixe a porta 18780 livre para o processo iniciado pelo app. O Vite encaminha apenas `/api/v1/analytics`. O Spring permite `PUT` e `DELETE` por CORS somente na rota de item da biblioteca. O app usa o loopback já autorizado pela CSP.
 
-O envio multipart usa o WebView para obter progresso e cancelamento sem ler o arquivo em memória no React. O comando `prepare_upload` inicia ou verifica o Spring local antes do envio. A CSP permite somente o destino loopback adicional `http://127.0.0.1:18780`. O launcher configura CORS no processo Spring que ele inicia para as origens explícitas do WebView Windows e do Vite. O seletor HTML e o arraste usam objetos File fornecidos pelo WebView, sem permissões de leitura de caminhos nem plugins Tauri.
+O envio multipart no Tauri grava os blocos do arquivo em um arquivo temporário em `%TEMP%` (removido ao concluir/cancelar; envios abandonados expiram por inatividade e arquivos órfãos antigos são limpos na inicialização) via backend nativo em Rust (`upload_begin`, `upload_chunk`, `upload_finish`, `upload_cancel`), que autentica o servidor Spring local e transmite o arquivo pela conexão verificada, mantendo progresso e cancelamento durante a leitura e transmissão sem ler o arquivo inteiro em memória no React. Depois que o corpo termina de ser enviado ao Spring, o envio não é mais cancelável: se o servidor confirmar a gravação (`201`), a interface informa que o cancelamento chegou tarde e exibe a partida como salva. A CSP não autoriza `http://127.0.0.1:18780` em `connect-src`: toda comunicação do app com o Spring passa pelos comandos Tauri autenticados em Rust. O seletor HTML e o arraste continuam usando objetos `File` fornecidos pelo WebView, sem permissões de leitura de caminhos nem plugins Tauri.
 
 ```powershell
 npm.cmd run build
 cargo fmt --check --manifest-path src-tauri/Cargo.toml
 cargo check --locked --manifest-path src-tauri/Cargo.toml
-npm.cmd run tauri -- build --no-bundle
 ```
 
-A última linha gera um executável de produção. Distribua-o com o `spring.jar` ao lado e o Java/WebView2 disponíveis. O piloto tem empacotamento de instalador desativado.
+Os comandos acima validam o frontend e o código Rust no fluxo de desenvolvimento (exigindo apenas `spring.jar`). Para gerar o executável e o instalador completo com runtime Java embutido, use o script na seção abaixo.
+
+## Instalador Windows (TA-172)
+
+Execute a partir da raiz do repositório com JDK 17 (com `jlink`), Maven, Node 22 com npm, Rust stable MSVC e Visual Studio com **Desenvolvimento para desktop com C++**:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-windows-installer.ps1
+```
+
+O script gera `desktop-pilot/src-tauri/target/release/bundle/nsis/TaticAnalytics Pilot_0.1.0_x64-setup.exe` (instalador NSIS por usuário, sem exigir elevação UAC).
+
+- **Conteúdo empacotado**: executável Tauri, bootstrapper do Microsoft Edge WebView2 (`embedBootstrapper`), `spring.jar` (18,96 MiB) e runtime mínimo Java 17 gerado com `jlink` (45,07 MiB descompactado), incluído apenas na configuração de release (`src-tauri/tauri.release.conf.json`) para que `npm run tauri dev` continue exigindo apenas `spring.jar`. Em builds de distribuição, o launcher exige o `jre/bin/java.exe` embutido (não aceita Java externo), passa o caminho absoluto do `spring.jar` e limpa variáveis de ambiente que possam injetar opções no Java ou Spring (`JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `CLASSPATH`, `SPRING_*`, `SERVER_*`, `MANAGEMENT_*`, `LOGGING_*`, `TATICANALYTICS_CORS_*`).
+- **FFmpeg**: não é empacotado; o aplicativo continua funcionando sem ele.
+- **Tamanho medido do instalador**: **48,92 MiB** (51.301.426 bytes).
+- **Tempo de abertura medido** (3 execuções frias em pastas temporárias + 3 execuções quentes): janela visível em **2,40–2,50 s** (frio) / **2,24–2,28 s** (quente); API Spring + handshake prontos em **6,15–9,54 s** (frio) / **4,92–8,97 s** (quente).
+- **Rede, identidade do servidor e permissões (TA-193)**: o Spring escuta exclusivamente em `127.0.0.1:18780` (nunca `0.0.0.0`). Ao iniciar o processo filho `java.exe`, o Rust gera um segredo aleatório de 32 bytes via CSPRNG do Windows (`BCryptGenRandom`) e o entrega exclusivamente pelo pipe `stdin` do filho (o segredo nunca vai para argumentos, variáveis de ambiente, arquivos ou logs; o WebView nunca vê o segredo). Todas as chamadas da interface (biblioteca, análises, abertura e envio de partidas) e da pasta local passam por comandos Tauri em Rust — `http://127.0.0.1:18780` foi removido da CSP `connect-src`. Em cada requisição, o Rust mantém a verificação do PID dono da porta via `GetExtendedTcpTable` como defesa adicional, abre uma conexão TCP direta em `127.0.0.1:18780`, executa um desafio-resposta `GET /api/v1/handshake?nonce=<hex>` esperando `HMAC-SHA256(segredo, "ta-handshake-v1" || nonce)` (comparação em tempo constante, sem redirecionamentos e com prazos totais e limites de tamanho) e só envia o corpo ou os dados da partida na mesma conexão keep-alive após a verificação passar. O protocolo `match-video.localhost` é servido diretamente pelo Rust a partir do disco local e não utiliza a porta `18780`.
+  - **Alcance da proteção e riscos residuais**: o handshake impede que um listener falso que **não** consiga alcançar o Spring real receba dados da partida. Apenas a direção app → servidor é autenticada; após o handshake, o tráfego segue em HTTP loopback sem MAC por requisição. Um processo local que consiga sequestrar a porta `18780` **e** alcançar o Spring real em outro endereço/porta poderia fazer *relay* do handshake; a verificação do PID dono da porta (`GetExtendedTcpTable`) mitiga esse cenário, mantendo sua própria pequena janela de corrida (TOCTOU) entre a consulta e a conexão. Além disso, malware na mesma conta de usuário do Windows pode ler memória de processos do mesmo usuário ou interceptar o pipe `stdin` na inicialização; o JSON de partida enviado via upload passa por arquivo temporário em `%TEMP%` (limpo no `Drop` e na inicialização); a instalação `currentUser` grava no perfil do usuário instalador; e o instalador **não possui assinatura digital de código** (o aviso do Windows SmartScreen é esperado na primeira execução). Como endurecimento futuro ([TA-194](https://linear.app/taticanalytics/issue/TA-194)), pode-se adicionar MAC por requisição com filtro no Spring ou migrar o transporte local para *named pipe* com ACL do usuário.
+  - **Alternativas avaliadas**: *porta efêmera escolhida pelo Spring* elimina a corrida inicial de reserva, mas sozinha não autentica o servidor; *named pipe* isola o transporte sem TCP, mas exigiria servidor customizado fora do Tomcat padrão do `java_core`; *proxy nativo apenas com verificação de PID* não prova posse do segredo. O desafio-resposta HMAC sobre keep-alive combinado com `GetExtendedTcpTable` reduz o risco mantendo o stack HTTP padrão do `java_core` e o modo standalone JavaFX/testes.
+- **Encerramento**: fechar a janela ou encerrar `taticanalytics-pilot.exe` pelo Gerenciador de Tarefas encerra o `java.exe` filho via Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), sem deixar `java.exe` órfão. Não cobre processos Java externos iniciados manualmente pelo usuário na porta 18780.
+- **Atalhos**: a instalação cria atalhos no Menu Iniciar e na Área de Trabalho apontando para `taticanalytics-pilot.exe` com o ícone do aplicativo (`icons/icon.ico`), removidos na desinstalação.
+- **Atualização sobre versão anterior (*upgrade-in-place*)**: mantendo o mesmo `identifier` (`com.taticanalytics.pilot`), um instalador de versão superior atualiza a instalação existente sem duplicar a entrada no registro de desinstalação e preserva `~/.taticanalytics`. Verificado instalando `0.1.0`, gerando `0.1.1` com `powershell -ExecutionPolicy Bypass -File scripts/build-windows-installer.ps1 -SkipNpmCi -Version 0.1.1` e instalando sobre o mesmo diretório (`/S /D=`).
+- **Desinstalação**: remove a pasta instalada do aplicativo e os atalhos, preservando por padrão os dados do usuário em `~/.taticanalytics` (biblioteca e pasta local).
 
 ## Vídeos da partida
 
@@ -83,7 +104,7 @@ O frontend consulta `GET /api/v1/analytics/players`, `/player/{id}/stats` e `/pl
 | Fluxo | Aplicativo com navegação, importação, análise e idiomas | Importação, análise, perfil e ranking em português e inglês |
 | Ajuste de janela | Layout, controles e estilos JavaFX | Breakpoints CSS com os mesmos componentes |
 | Spring local | Launcher empacotado inicia ou reaproveita servidor | Processo próprio e erro recuperável para porta ocupada |
-| Instalação | Imagem de aplicativo com Java e Spring, 112 MiB | Build exige Rust/MSVC. Execução exige Java e WebView2 |
-| Tempo e memória | Primeira janela em 1,16–2,81 s. API pronta em 5,37–7,42 s. Working set de 417–423 MiB | Medição comparável pendente em pacote equivalente |
+| Instalação | Imagem de aplicativo com Java e Spring, 112 MiB | Instalador NSIS de 48,92 MiB com runtime `jlink` (45,07 MiB), Spring e bootstrapper WebView2 (sem assinatura de código) |
+| Tempo e memória | Primeira janela em 1,16–2,81 s. API pronta em 5,37–7,42 s. Working set de 417–423 MiB | Janela em 2,81 s; API pronta em 10,27 s (medição fria com instalador NSIS) |
 
 A TA-142 mantém JavaFX como base de entrega. A tela piloto permite avaliar CSS responsivo e a integração nativa com Spring. Uma decisão de migração ainda depende de empacotamento equivalente, cobertura das telas, localização e validação em máquinas limpas.

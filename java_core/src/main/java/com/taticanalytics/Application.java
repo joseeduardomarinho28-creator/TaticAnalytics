@@ -1,5 +1,6 @@
 package com.taticanalytics;
 
+import com.taticanalytics.service.HandshakeService;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -26,6 +27,12 @@ public class Application {
     // Every standalone Java application starts execution here. 
     // Spring Boot leverages this standard lifecycle to bootstrap the framework.
     public static void main(String[] args) throws IOException {
+        // Note: handshake-stdin consumes the first line of System.in and expects the parent
+        // (Tauri, which uses a Windows Job Object) to close stdin right after. Do not combine
+        // handshake-stdin with parent-pipe, because watchDesktopProcess halts on stdin EOF.
+        if (Boolean.getBoolean("taticanalytics.server.handshake-stdin")) {
+            HandshakeService.configureSecretFromStdin(System.in);
+        }
         if (Boolean.getBoolean("taticanalytics.server.parent-pipe")) {
             watchDesktopProcess();
             String lockPath = System.getProperty("taticanalytics.server.workspace-lock");

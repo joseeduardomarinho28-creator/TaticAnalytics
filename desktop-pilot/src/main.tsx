@@ -12,7 +12,7 @@ import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessi
   filterPlayers, loadProfileRanking, teamPossessionSides } from './analytics'
 import type { Grid, Player, RankedPlayer, Stats } from './analytics'
 import { fileIssue, UploadError, uploadMatch } from './import-match'
-import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, LibraryError, listEntries,
+import { cleanMetadata, dateAdded, deleteEntry, editEntry, forgetDeletedMatch, isServerAuthError, LibraryError, listEntries,
   MatchSession, matchTitle, openEntry, teamLabel, trackingTeamIds, validMetadata, visibleEntries } from './library.ts'
 import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from './library.ts'
 import { libraryCopy } from './library-copy'
@@ -31,7 +31,7 @@ function useCopy() {
     format: new Intl.NumberFormat(language, { maximumFractionDigits: 2 }) }
 }
 
-type Result<T> = { status: 'loading' | 'error' } | { status: 'ready'; value: T }
+type Result<T> = { status: 'loading' } | { status: 'error'; authFailed?: boolean } | { status: 'ready'; value: T }
 
 function useQuery<T>(load: () => Promise<T>) {
   const [attempt, setAttempt] = useState(0)
@@ -41,7 +41,7 @@ function useQuery<T>(load: () => Promise<T>) {
     let active = true
     load().then(
       value => { if (active) setResponse({ load, result: { status: 'ready', value } }) },
-      () => { if (active) setResponse({ load, result: { status: 'error' } }) },
+      error => { if (active) setResponse({ load, result: { status: 'error', authFailed: isServerAuthError(error) } }) },
     )
     return () => { active = false }
   }, [attempt, load])
@@ -55,14 +55,14 @@ function Button(props: ComponentProps<'button'>) {
   return <button type="button" {...props} />
 }
 
-function StatePanel({ state, retry, message }: {
-  state: 'loading' | 'empty' | 'error'; retry?: () => void; message?: string
+function StatePanel({ state, retry, message, authFailed }: {
+  state: 'loading' | 'empty' | 'error'; retry?: () => void; message?: string; authFailed?: boolean
 }) {
   const { t } = useCopy()
   const Icon = { loading: Spinner, error: Warning, empty: SquaresFour }[state]
   return <div className="state">
     <p role={state === 'error' ? 'alert' : 'status'}>
-      <Icon size={state === 'error' ? 24 : 20} />{message ?? t[state]}
+      <Icon size={state === 'error' ? 24 : 20} />{message ?? (state === 'error' && authFailed ? t.serverAuthFailed : t[state])}
     </p>
     {state === 'error' && <Button onClick={retry}><ArrowClockwise />{t.retry}</Button>}
   </div>
@@ -142,7 +142,7 @@ function ProfilePosition({ player, players }: { player: Player; players: Player[
   const [load] = useState(() => () => loadProfileRanking(players, matchId))
   const { result, retry } = useQuery(load)
   if (result.status !== 'ready') return <StatCard label={t.distancePosition} icon={<ChartBar />}
-    value={<div className="metric-state"><StatePanel state={result.status} retry={retry} /></div>} />
+    value={<div className="metric-state"><StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /></div>} />
   const { entries, failed } = result.value
   const { position, total } = distancePosition([...entries.values()], entries.get(player.id)?.totalDistance)
   return <StatCard label={t.distancePosition} icon={<ChartBar />} value={<>
@@ -174,7 +174,7 @@ function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: 
     </dl>
     <div className="profile-layout">
       <div>{result.status === 'ready' ? <Heatmap key={player.id} data={result.value[1]} />
-        : <StatePanel state={result.status} retry={retry} />}</div>
+        : <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} />}</div>
       {summary}
     </div>
   </>
@@ -202,7 +202,7 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
   const matchId = useContext(ActiveMatch)?.session
   const [load] = useState(() => () => loadRanking(players, matchId))
   const { result, retry } = useQuery<RankedPlayer[]>(load)
-  if (result.status !== 'ready') return <StatePanel state={result.status} retry={retry} />
+  if (result.status !== 'ready') return <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} />
   const labels = [t.position, t.player, t.team]
   return <div className="ranking" role="region" aria-label={t.ranking} tabIndex={0}>
     <Table headings={[
@@ -237,7 +237,9 @@ function BallTime() {
   return <StatCard label={t.ballInPlay} icon={<Clock />} value={result.status === 'ready'
     ? possessionDuration(result.value, language)
     : <div className="metric-state">
-      <p role={result.status === 'error' ? 'alert' : 'status'}>{t[result.status]}</p>
+      <p role={result.status === 'error' ? 'alert' : 'status'}>
+        {result.status === 'error' && result.authFailed ? t.serverAuthFailed : t[result.status]}
+      </p>
       {result.status === 'error' && <Button onClick={retry}><ArrowClockwise />{t.retry}</Button>}
     </div>} />
 }
@@ -323,7 +325,7 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
     </div>
     <p>{radius === undefined ? t.defaultRadius : `${t.radius} · ${String(radius).replace('.', language === 'pt-BR' ? ',' : '.')} m`}</p>
     {!compact && <p>{t.attributed}</p>}
-    {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !rows.length ?
+    {result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !rows.length ?
       <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
         <dl className="possession-scores">
           {sides.map(({ id, row, percentage }) =>
@@ -493,7 +495,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
           <PossessionPanel teams players={players} open={open} radius={possession.radius} configureTeams={configureTeams} />
           <PossessionPanel players={players} open={open} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
         </div>
-      </> : result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> : !player ?
+      </> : result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !player ?
         <StatePanel state="empty" /> : view === 'ranking' ?
         <Ranking players={players} open={open} /> :
         <Profile player={player} players={players} configureTeams={configureTeams} />}
@@ -569,6 +571,7 @@ function EditMetadataDialog({ entry, close, onSaved }: { entry: Entry; close: ()
 }
 
 function libraryIssue(error: unknown) {
+  if (isServerAuthError(error)) return 'serverAuthFailed'
   if (error instanceof LibraryError) {
     if (error.status === 409) return 'corrupt'
     if (error.status === 404) return 'missing'
@@ -648,7 +651,7 @@ function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDele
   }
 
   return <section className="library-panel" aria-label={t.library}>
-    {result.status !== 'ready' ? <StatePanel state={result.status} retry={retry} /> :
+    {result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> :
       !entries.length ? <StatePanel state="empty" message={t.emptyLibrary} /> : <>
         <div className="library-tools">
           <label className="player-search"><MagnifyingGlass /><span className="sr-only">{t.search}</span>
@@ -702,7 +705,7 @@ function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDele
 }
 
 type ImportNotice = NonNullable<ReturnType<typeof fileIssue>> | 'oneFile' | 'invalidFile'
-  | 'invalidFormat' | 'uploadFailed' | 'cancelled'
+  | 'invalidFormat' | 'uploadFailed' | 'cancelled' | 'cancelledTooLate'
 
 function ImportPanel({ activate, setBusy }: {
   activate: Activate; setBusy: (busy: boolean) => void
@@ -742,7 +745,11 @@ function ImportPanel({ activate, setBusy }: {
       const result = openSaved && saved ? saved : await uploadMatch(file, cleanMetadata(metadata), operation.signal, value => {
         if (!operation.signal.aborted) setProgress(value)
       })
-      operation.signal.throwIfAborted()
+      if (operation.signal.aborted) {
+        setSaved(result)
+        setNotice({ text: 'cancelledTooLate' })
+        return
+      }
       setSaved(result)
       if ((result.created && !isTauri()) || openSaved) {
         setProgress(1)
@@ -751,7 +758,8 @@ function ImportPanel({ activate, setBusy }: {
     } catch (error) {
       if (!operation.signal.aborted) {
         const response = error instanceof UploadError ? error : undefined
-        const text = response?.status === 400 ? 'invalidFile' : response?.status === 413 ? 'tooLarge'
+        const text = isServerAuthError(error) ? 'serverAuthFailed'
+          : response?.status === 400 ? 'invalidFile' : response?.status === 413 ? 'tooLarge'
           : response?.status === 415 ? 'invalidFormat' : error instanceof LibraryError ? libraryIssue(error) : 'uploadFailed'
         setNotice({ text, detail: response?.detail })
       }

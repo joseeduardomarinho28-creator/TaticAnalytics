@@ -1,5 +1,7 @@
-use crate::{ensure_spring, video, Backend, API};
-use reqwest::blocking::multipart::{Form, Part};
+use crate::{
+    auth_http::{self, MultipartContent, MultipartPart},
+    ensure_spring, video, Backend, PORT,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -543,47 +545,80 @@ pub async fn inbox_import(
                     .map(|path| (variant, path))
             })
             .collect::<Vec<_>>();
-        let json_part = |value: &Value| {
-            Part::text(value.to_string())
-                .mime_str("application/json")
-                .map_err(|e| e.to_string())
-        };
-        let mut form = Form::new()
-            .part(
-                "file",
-                Part::reader_with_length(tracking.take(size), size).file_name("tracking.json"),
-            )
-            .part("metadata", json_part(&metadata)?)
-            .part("sourceVideo", json_part(&current["sourceVideo"])?)
-            .text(
-                "trackingSha256",
-                current["hash"].as_str().ok_or("Missing hash")?.to_owned(),
-            );
-        if let Some(replacement) = &replacement {
-            form = form
-                .text(
-                    "replaceId",
-                    replacement["id"].as_str().ok_or("Missing ID")?.to_owned(),
-                )
-                .text(
-                    "replaceHash",
-                    replacement["hash"]
-                        .as_str()
-                        .ok_or("Missing replacement hash")?
-                        .to_owned(),
-                );
+        let metadata_json = metadata.to_string();
+        let source_video_json = current["sourceVideo"].to_string();
+        let tracking_hash = current["hash"].as_str().ok_or("Missing hash")?.to_owned();
+        let replace_id = replacement
+            .as_ref()
+            .map(|r| r["id"].as_str().ok_or("Missing ID").map(str::to_owned))
+            .transpose()?;
+        let replace_hash = replacement
+            .as_ref()
+            .map(|r| {
+                r["hash"]
+                    .as_str()
+                    .ok_or("Missing replacement hash")
+                    .map(str::to_owned)
+            })
+            .transpose()?;
+        let mut limited = tracking.take(size);
+        let mut parts = vec![
+            MultipartPart {
+                name: "file",
+                filename: Some("tracking.json"),
+                content_type: Some("application/json"),
+                content: MultipartContent::Stream {
+                    reader: &mut limited,
+                    len: size,
+                },
+            },
+            MultipartPart {
+                name: "metadata",
+                filename: None,
+                content_type: Some("application/json"),
+                content: MultipartContent::Bytes(metadata_json.as_bytes()),
+            },
+            MultipartPart {
+                name: "sourceVideo",
+                filename: None,
+                content_type: Some("application/json"),
+                content: MultipartContent::Bytes(source_video_json.as_bytes()),
+            },
+            MultipartPart {
+                name: "trackingSha256",
+                filename: None,
+                content_type: None,
+                content: MultipartContent::Bytes(tracking_hash.as_bytes()),
+            },
+        ];
+        if let (Some(rid), Some(rhash)) = (replace_id.as_deref(), replace_hash.as_deref()) {
+            parts.push(MultipartPart {
+                name: "replaceId",
+                filename: None,
+                content_type: None,
+                content: MultipartContent::Bytes(rid.as_bytes()),
+            });
+            parts.push(MultipartPart {
+                name: "replaceHash",
+                filename: None,
+                content_type: None,
+                content: MultipartContent::Bytes(rhash.as_bytes()),
+            });
         }
         let backend = app.state::<Backend>();
-        ensure_spring(&app, &backend)?;
-        let result: Value = backend
-            .client
-            .post(format!("{API}/library"))
-            .timeout(std::time::Duration::from_secs(300))
-            .multipart(form)
-            .send()
-            .and_then(reqwest::blocking::Response::error_for_status)
-            .and_then(reqwest::blocking::Response::json)
-            .map_err(|e| e.to_string())?;
+        let secret = ensure_spring(&app, &backend)?;
+        let response = auth_http::send_multipart(
+            PORT,
+            &secret,
+            "/api/v1/analytics/library",
+            &mut parts,
+            std::time::Duration::from_secs(300),
+            None,
+        )?;
+        if !(200..300).contains(&response.status) {
+            return Err(format!("HTTP {}", response.status));
+        }
+        let result: Value = serde_json::from_slice(&response.body).map_err(|e| e.to_string())?;
         let saved = result["entry"]["id"]
             .as_str()
             .ok_or("Missing saved entry")?;
