@@ -20,6 +20,8 @@ import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from 
 import { libraryCopy } from './library-copy'
 import { copy } from './copy'
 import type { Language } from './copy'
+import { resolveMatchTeamColors } from './team-colors'
+import { TeamColorLegend, TeamMarker, teamColorCopy, teamColorVars } from './team-color-ui'
 import '@fontsource/inter/latin-400.css'
 import '@fontsource/inter/latin-600.css'
 import './style.css'
@@ -80,8 +82,10 @@ function Table({ headings, children }: { headings: ReactNode[]; children: ReactN
 
 const heatColors = ['#29422e', '#335949', '#54906f', '#d2b35b', '#f48368']
 
-function Heatmap({ data }: { data: Grid }) {
-  const { t, format } = useCopy()
+function Heatmap({ data, teamId }: { data: Grid; teamId?: number | null }) {
+  const { t, format, language } = useCopy()
+  const teamName = useTeamLabel()
+  const teamColors = useTeamColors()
   const [expanded, expand] = useState(false)
   const zones = occupiedZones(data)
   const max = zones[0]?.seconds ?? 0
@@ -98,6 +102,7 @@ function Heatmap({ data }: { data: Grid }) {
         <li key={color}><i style={{ backgroundColor: color }} />
           {index === 0 ? '0 s' : `>${format.format(max * (index - 1) / 4)}–${format.format(max * index / 4)} s`}
         </li>)}</ul>}
+      <TeamColorLegend colors={teamColors} team1Name={teamName(1)} team2Name={teamName(2)} language={language} activeTeamId={teamId} />
     </section>
     <section className="zone-panel" aria-labelledby="zones-title">
       <h2 id="zones-title">{t.zones}</h2>
@@ -175,7 +180,7 @@ function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: 
       {metrics}
     </dl>
     <div className="profile-layout">
-      <div>{result.status === 'ready' ? <Heatmap key={player.id} data={result.value[1]} />
+      <div>{result.status === 'ready' ? <Heatmap key={player.id} data={result.value[1]} teamId={player.team_id} />
         : <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} />}</div>
       {summary}
     </div>
@@ -186,6 +191,11 @@ function useTeamLabel() {
   const { t } = useCopy()
   const metadata = useContext(ActiveMatch)?.entry.metadata
   return (id: number | null) => teamLabel(id, metadata, t)
+}
+
+function useTeamColors() {
+  const metadata = useContext(ActiveMatch)?.entry.metadata
+  return resolveMatchTeamColors(metadata)
 }
 
 async function loadRanking(players: Player[], matchId?: MatchSession) {
@@ -202,6 +212,7 @@ function Ranking({ players, open, openCard }: {
 }) {
   const { t, format } = useCopy()
   const teamName = useTeamLabel()
+  const teamColors = useTeamColors()
   const distance = useDistance()
   const [sort, setSort] = useState<'distance' | 'speed'>('distance')
   const matchId = useContext(ActiveMatch)?.session
@@ -222,7 +233,8 @@ function Ranking({ players, open, openCard }: {
     ]}>
       {rankPlayers(result.value, sort).map((player, index) => <tr key={player.id}>
         <td>{String(index + 1).padStart(2, '0')}</td><th scope="row">{t.player} {player.id}</th>
-        <td><span className="team"><Users />{teamName(player.team_id)}</span></td>
+        <td><span className="team">{player.team_id === 1 || player.team_id === 2
+          ? <TeamMarker color={teamColors[player.team_id]} teamId={player.team_id} /> : <Users />}{teamName(player.team_id)}</span></td>
         <td>{distance(player.totalDistance)}</td>
         <td>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
         <td><div className="player-card-trigger-group">
@@ -300,6 +312,7 @@ function PossessionContent({ teams, players, open, openCard, playerStatus, retry
   result, retry }: PossessionProps & { result: Result<Awaited<ReturnType<typeof loadPlayerPossession>>>; retry: () => void }) {
   const { t } = useCopy()
   const teamName = useTeamLabel()
+  const teamColors = useTeamColors()
   const language = useContext(Locale)
   const homeTeamId = useContext(ActiveMatch)?.entry.metadata.homeTeamId
   const percent = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
@@ -339,18 +352,25 @@ function PossessionContent({ teams, players, open, openCard, playerStatus, retry
     {result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !rows.length ?
       <StatePanel state="empty" message={t.noPossession} /> : teams ? <>
         <dl className="possession-scores">
-          {sides.map(({ id, row, percentage }) =>
-            <div key={id} className={`possession-team team-${id}`}>
-              <dt><i aria-hidden="true" />{teamName(id)}</dt>
+          {sides.map(({ id, row, percentage }) => {
+            const teamId = id === 2 ? 2 : 1
+            const color = teamColors[teamId]
+            return <div key={id} className={`possession-team team-${teamId}`} style={teamColorVars(color)}>
+              <dt><TeamMarker color={color} teamId={teamId} />{teamName(id)}</dt>
               <dd>{row ? share(row.seconds, percentage, true) : t.unavailable}</dd>
               {row && <dd className="possession-duration" aria-label={t.possessionTime}>
                 {possessionDuration(row.seconds, language)}
               </dd>}
-            </div>)}
+            </div>
+          })}
         </dl>
         <div className="possession-bar" aria-hidden="true">
-          {sides.map(({ id, row }) => <span key={id} className={`team-${id}`} style={{ width: `${(row?.share ?? 0) * 100}%` }} />)}
+          {sides.map(({ id, row }) => {
+            const teamId = id === 2 ? 2 : 1
+            return <span key={id} className={`team-${teamId}`} style={{ ...teamColorVars(teamColors[teamId]), width: `${(row?.share ?? 0) * 100}%` }} />
+          })}
         </div>
+        {teamColors.planB && <p className="team-plan-b-note">{teamColorCopy[language].planBNotice}</p>}
         <p>{t.totalAttributed} · {possessionDuration(rows.reduce((total, row) => total + row.seconds, 0), language)}</p>
       </> :
       <>{playerStatus && playerStatus !== 'ready' && <StatePanel state={playerStatus} retry={retryPlayers} />}
