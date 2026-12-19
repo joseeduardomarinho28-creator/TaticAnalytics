@@ -1,27 +1,8 @@
 import type { CSSProperties } from 'react'
+import { buildTeamLegend, teamColorCopy, teamMarkerDescriptor } from './team-colors'
 import type { ResolvedTeamColors, TeamDisplayColor, TeamId } from './team-colors'
 
-export type TeamColorCopy = {
-  teamColorsLegend: string
-  solidMarker: string
-  ringMarker: string
-  planBNotice: string
-}
-
-export const teamColorCopy: Record<'pt-BR' | 'en', TeamColorCopy> = {
-  'pt-BR': {
-    teamColorsLegend: 'Cores de exibição no campo',
-    solidMarker: 'preenchido',
-    ringMarker: 'anel vazado',
-    planBNotice: 'Cores muito próximas: times diferenciados por marcador preenchido e anel vazado.',
-  },
-  en: {
-    teamColorsLegend: 'Pitch display colors',
-    solidMarker: 'filled',
-    ringMarker: 'hollow ring',
-    planBNotice: 'Very similar colors: teams are distinguished by filled marker and hollow ring.',
-  },
-}
+export { teamColorCopy }
 
 export function teamColorVars(color: TeamDisplayColor): CSSProperties {
   return {
@@ -31,13 +12,8 @@ export function teamColorVars(color: TeamDisplayColor): CSSProperties {
 }
 
 export function TeamMarker({ color, teamId }: { color: TeamDisplayColor; teamId: TeamId }) {
-  const classes = [
-    'team-marker',
-    `team-${teamId}`,
-    color.pattern === 'ring' ? 'team-marker-ring' : 'team-marker-solid',
-    color.isLight ? 'team-marker-light' : '',
-  ].filter(Boolean).join(' ')
-  return <i className={classes} style={teamColorVars(color)} aria-hidden="true" />
+  const descriptor = teamMarkerDescriptor(color, teamId)
+  return <i className={descriptor.className} style={descriptor.cssVars as CSSProperties} aria-hidden="true" />
 }
 
 export function TeamColorLegend({
@@ -53,23 +29,17 @@ export function TeamColorLegend({
   language: 'pt-BR' | 'en'
   activeTeamId?: number | null
 }) {
-  const t = teamColorCopy[language]
-  const teams: Array<{ id: TeamId; name: string; color: TeamDisplayColor }> = [
-    { id: 1, name: team1Name, color: colors[1] },
-    { id: 2, name: team2Name, color: colors[2] },
-  ]
-  return <div className="team-color-legend" role="group" aria-label={t.teamColorsLegend}>
+  const legend = buildTeamLegend(colors, team1Name, team2Name, language, activeTeamId)
+  return <div className="team-color-legend" role="group" aria-label={legend.heading}>
     <ul className="legend">
-      {teams.map(({ id, name, color }) => (
-        <li key={id} className={activeTeamId === id ? 'team-legend-active' : undefined}>
-          <TeamMarker color={color} teamId={id} />
-          <span>
-            {name}
-            {colors.planB && ` (${color.pattern === 'ring' ? t.ringMarker : t.solidMarker})`}
-          </span>
+      {legend.items.map(item => (
+        <li key={item.id} className={item.isActive ? 'team-legend-active' : undefined}
+          aria-current={item.isActive ? 'true' : undefined}>
+          <i className={item.marker.className} style={item.marker.cssVars as CSSProperties} aria-hidden="true" />
+          <span>{item.label}</span>
         </li>
       ))}
     </ul>
-    {colors.planB && <p className="team-plan-b-note">{t.planBNotice}</p>}
+    {legend.planBNotice && <p className="team-plan-b-note">{legend.planBNotice}</p>}
   </div>
 }

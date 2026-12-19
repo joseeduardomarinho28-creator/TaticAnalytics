@@ -185,12 +185,10 @@ function rgbToLab(rgb: Rgb): Lab {
 }
 
 /**
- * CIEDE2000 color difference (ΔE00) between two valid `#rrggbb` hex colors.
+ * CIEDE2000 color difference (ΔE00) between two CIELAB colors.
  * Reference: Sharma, Wu, Dalal (2005).
  */
-export function deltaE2000(hexA: string, hexB: string): number {
-  const lab1 = rgbToLab(hexToRgb(hexA))
-  const lab2 = rgbToLab(hexToRgb(hexB))
+export function deltaE2000Lab(lab1: Lab, lab2: Lab): number {
 
   const deg2rad = (deg: number) => (deg * Math.PI) / 180
   const rad2deg = (rad: number) => (rad * 180) / Math.PI
@@ -252,6 +250,13 @@ export function deltaE2000(hexA: string, hexB: string): number {
   const termH = dHp / SH
 
   return Math.sqrt(termL ** 2 + termC ** 2 + termH ** 2 + RT * termC * termH)
+}
+
+/**
+ * CIEDE2000 color difference (ΔE00) between two valid `#rrggbb` hex colors.
+ */
+export function deltaE2000(hexA: string, hexB: string): number {
+  return deltaE2000Lab(rgbToLab(hexToRgb(hexA)), rgbToLab(hexToRgb(hexB)))
 }
 
 /**
@@ -443,4 +448,100 @@ export function resolveMatchTeamColors(
   if (raw[homeId] === undefined && metadata.homeTeamColor !== undefined) raw[homeId] = metadata.homeTeamColor
   if (raw[awayId] === undefined && metadata.awayTeamColor !== undefined) raw[awayId] = metadata.awayTeamColor
   return resolveTeamColors(raw[1], raw[2], options)
+}
+
+export type TeamColorCopy = {
+  teamColorsLegend: string
+  solidMarker: string
+  ringMarker: string
+  activeTeam: string
+  planBNotice: string
+}
+
+export const teamColorCopy: Record<'pt-BR' | 'en', TeamColorCopy> = {
+  'pt-BR': {
+    teamColorsLegend: 'Cores de exibição no campo',
+    solidMarker: 'preenchido',
+    ringMarker: 'anel vazado',
+    activeTeam: 'time do jogador',
+    planBNotice: 'Cores muito próximas: times diferenciados por marcador preenchido e anel vazado.',
+  },
+  en: {
+    teamColorsLegend: 'Pitch display colors',
+    solidMarker: 'filled',
+    ringMarker: 'hollow ring',
+    activeTeam: "player's team",
+    planBNotice: 'Very similar colors: teams are distinguished by filled marker and hollow ring.',
+  },
+}
+
+export type TeamMarkerDescriptor = {
+  teamId: TeamId
+  shape: 'circle' | 'square'
+  pattern: TeamMarkerPattern
+  display: string
+  outline: string
+  isLight: boolean
+  className: string
+  cssVars: { '--team-color': string; '--team-outline': string }
+}
+
+/**
+ * Computes the marker descriptor shared by the pitch legend, possession panel, and ranking chips.
+ */
+export function teamMarkerDescriptor(color: TeamDisplayColor, teamId: TeamId): TeamMarkerDescriptor {
+  const className = [
+    'team-marker',
+    `team-${teamId}`,
+    color.pattern === 'ring' ? 'team-marker-ring' : 'team-marker-solid',
+    color.isLight ? 'team-marker-light' : '',
+  ].filter(Boolean).join(' ')
+  return {
+    teamId,
+    shape: teamId === 1 ? 'circle' : 'square',
+    pattern: color.pattern,
+    display: color.display,
+    outline: color.outline,
+    isLight: color.isLight,
+    className,
+    cssVars: { '--team-color': color.display, '--team-outline': color.outline },
+  }
+}
+
+export type TeamLegendItem = {
+  id: TeamId
+  label: string
+  isActive: boolean
+  marker: TeamMarkerDescriptor
+}
+
+export function buildTeamLegend(
+  colors: ResolvedTeamColors,
+  team1Name: string,
+  team2Name: string,
+  language: 'pt-BR' | 'en',
+  activeTeamId?: number | null,
+): { heading: string; items: TeamLegendItem[]; planBNotice: string | null } {
+  const t = teamColorCopy[language]
+  const teams: Array<{ id: TeamId; name: string; color: TeamDisplayColor }> = [
+    { id: 1, name: team1Name, color: colors[1] },
+    { id: 2, name: team2Name, color: colors[2] },
+  ]
+  const items: TeamLegendItem[] = teams.map(({ id, name, color }) => {
+    const isActive = activeTeamId === id
+    const details: string[] = []
+    if (colors.planB) details.push(color.pattern === 'ring' ? t.ringMarker : t.solidMarker)
+    if (isActive) details.push(t.activeTeam)
+    return {
+      id,
+      label: details.length ? `${name} (${details.join(' · ')})` : name,
+      isActive,
+      marker: teamMarkerDescriptor(color, id),
+    }
+  })
+  return {
+    heading: t.teamColorsLegend,
+    items,
+    planBNotice: colors.planB ? t.planBNotice : null,
+  }
 }
