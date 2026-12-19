@@ -4,6 +4,8 @@ export const trackingTeamIds = [1, 2] as const
 export type TrackingTeamId = typeof trackingTeamIds[number]
 export type Metadata = {
   homeTeam: string; awayTeam: string; competition?: string | null; homeTeamId?: TrackingTeamId | null
+  homeTeamColor?: string | null; awayTeamColor?: string | null
+  teamColors?: Partial<Record<TrackingTeamId, string | null>> | null
 }
 export type SourceVideo = { fileName: string; fileSizeBytes: number | null; fingerprintSha256: string | null }
 export type Entry = { id: string; metadata: Metadata; savedAt?: string | null

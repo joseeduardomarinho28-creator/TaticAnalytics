@@ -15,6 +15,8 @@
   --line: #444f59;
   --focus: #a9d6ff;
   --accent: #ff4752;
+  --pitch-green: #29422e;
+  --pitch-green-dark: #243929;
   --radius: 5px;
   --space: 8px;
   --heading: Oswald, sans-serif;
@@ -267,7 +269,7 @@ dd { font-size: 30px; line-height: 1.33; margin-top: 4px; }
   display: grid;
   grid-template: repeat(var(--rows), 1fr) / repeat(var(--cols), 1fr);
   aspect-ratio: 2.05;
-  background: repeating-linear-gradient(90deg, #29422e 0 10%, #243929 10% 20%);
+  background: repeating-linear-gradient(90deg, var(--pitch-green) 0 10%, var(--pitch-green-dark) 10% 20%);
   padding: 12px;
 }
 .pitch span { border: 1px solid transparent; background-clip: padding-box; }
@@ -446,3 +448,26 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .inbox-suggestions span { min-width: 0; overflow-wrap: anywhere; }
 .inbox-suggestions .library-actions { flex-wrap: wrap; }
 .inbox-suggestions p { margin: 0.5rem 0; }
+
+.team-marker {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.team-marker.team-2 { border-radius: 2px; }
+.team-marker-solid {
+  background: var(--team-color);
+  border: 1.5px solid var(--team-outline, var(--line));
+}
+.team-marker-ring {
+  background: var(--pitch-green);
+  border: 2.5px solid var(--team-color);
+  box-shadow: 0 0 0 1px var(--team-outline, var(--line));
+}
+.team-color-legend { margin-top: 8px; }
+.team-color-legend .team-legend-active { font-weight: 600; color: var(--paper); }
+.team-plan-b-note { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.possession-team i.team-marker { width: 12px; height: 12px; }
