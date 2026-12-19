@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import {
   DEFAULT_TEAM_COLORS,
   MIN_PITCH_CONTRAST,
@@ -14,6 +17,7 @@ import {
   resolveTeamColors,
   teamMarkerDescriptor,
 } from '../src/team-colors.ts'
+import { TeamColorLegend, TeamMarker } from '../src/team-color-ui.ts'
 
 test('lifts dark uniforms (black and navy) to at least 4.5:1 against pitch green', () => {
   const result = resolveTeamColors('#000000', '#0a1931')
@@ -190,4 +194,46 @@ test('propagates Plan B shape, outline, ring classes and active team semantics t
   assert.match(enLegend.items[1].label, /hollow ring/)
   assert.match(enLegend.items[1].label, /player's team/)
   assert.ok(enLegend.planBNotice && enLegend.planBNotice.includes('hollow ring'))
+})
+
+test('renders real TeamColorLegend and TeamMarker HTML with filled/ring markers, aria-current, and Plan B notice in PT and EN', () => {
+  const colors = resolveTeamColors('#ffffff', '#d4d4d4')
+
+  const ptHtml = renderToStaticMarkup(createElement(TeamColorLegend, {
+    colors,
+    team1Name: 'Branco EC',
+    team2Name: 'Cinza FC',
+    language: 'pt-BR',
+    activeTeamId: 1,
+  }))
+  assert.match(ptHtml, /class="team-marker team-1 team-marker-solid team-marker-light"/)
+  assert.match(ptHtml, /class="team-marker team-2 team-marker-ring"/)
+  assert.match(ptHtml, /--team-outline:#16181a/)
+  assert.match(ptHtml, /<li class="team-legend-active" aria-current="true">/)
+  assert.match(ptHtml, /<p class="team-plan-b-note">Cores muito próximas: times diferenciados por marcador preenchido e anel vazado\.<\/p>/)
+
+  const enHtml = renderToStaticMarkup(createElement(TeamColorLegend, {
+    colors,
+    team1Name: 'White EC',
+    team2Name: 'Grey FC',
+    language: 'en',
+    activeTeamId: 2,
+  }))
+  assert.match(enHtml, /class="team-marker team-1 team-marker-solid team-marker-light"/)
+  assert.match(enHtml, /class="team-marker team-2 team-marker-ring"/)
+  assert.match(enHtml, /<li class="team-legend-active" aria-current="true">/)
+  assert.match(enHtml, /<p class="team-plan-b-note">Very similar colors: teams are distinguished by filled marker and hollow ring\.<\/p>/)
+
+  const ringMarkerHtml = renderToStaticMarkup(createElement(TeamMarker, { color: colors[2], teamId: 2 }))
+  assert.match(ringMarkerHtml, /class="team-marker team-2 team-marker-ring"/)
+  assert.match(ringMarkerHtml, /aria-hidden="true"/)
+})
+
+test('wires TeamColorLegend, TeamMarker, and teamColorVars into Heatmap, Ranking, and PossessionContent in main.tsx', () => {
+  const source = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
+  assert.match(source, /<TeamColorLegend\s+colors=\{teamColors\}/)
+  assert.match(source, /<TeamMarker\s+color=\{teamColors\[player\.team_id\]\}\s+teamId=\{player\.team_id\}\s*\/>/)
+  assert.match(source, /<TeamMarker\s+color=\{color\}\s+teamId=\{teamId\}\s*\/>/)
+  assert.match(source, /teamColorVars\(color\)/)
+  assert.match(source, /teamColorVars\(teamColors\[teamId\]\)/)
 })
