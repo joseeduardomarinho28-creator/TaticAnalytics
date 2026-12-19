@@ -80,17 +80,16 @@ class HandshakeControllerTest {
                 HexFormat.of().formatHex(respKey));
 
         byte[] reqMac = HandshakeService.computeRequestMacBytes(
-                reqKey, "GET", "/api/v1/analytics/players?matchId=42", 1L, HandshakeService.EMPTY_BODY_SHA256);
-        assertEquals(
-                "6d42ff6dd7d7ca6bcfb96dfd996010561e3f35129e735fbcc35db66d7becf691",
-                HexFormat.of().formatHex(reqMac));
+                reqKey, "GET", "/api/v1/analytics/players?matchId=42", "", 1L, HandshakeService.EMPTY_BODY_SHA256);
+        String reqMacHex = HexFormat.of().formatHex(reqMac);
+        assertEquals("e475b8291bc509c503d1d92367ed442d1a0b77d71a0c5b0fee4c896a627cc6c5", reqMacHex);
 
         String respSha = HandshakeService.sha256Hex("{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
         assertEquals("4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93", respSha);
 
-        byte[] respMac = HandshakeService.computeResponseMacBytes(respKey, 1L, 200, respSha);
+        byte[] respMac = HandshakeService.computeResponseMacBytes(respKey, reqMacHex, 200, respSha);
         assertEquals(
-                "fcb1575d3217039dc44bd8963ad4283e32b4868fac6e261e0bee2046678e87e9",
+                "88caf4c93878f5d2c811ef5d68774333675dce0c5b70d5d8420b46c6c8caf7de",
                 HexFormat.of().formatHex(respMac));
     }
 
@@ -120,17 +119,19 @@ class HandshakeControllerTest {
     }
 
     @Test
-    void rejectsMissingMalformedOrOversizedRequests() throws Exception {
+    void rejectsMissingMalformedOrOversizedRequestsWithoutConsumingRateLimit() throws Exception {
         HandshakeService.configureSecretFromStdin(
                 new ByteArrayInputStream((SECRET_HEX + "\n").getBytes(StandardCharsets.US_ASCII)));
         HandshakeController controller = new HandshakeController(new HandshakeService());
 
-        for (String bad : new String[]{null, "", "short", "z".repeat(64), CLIENT_NONCE + "00"}) {
+        // 300 invalid nonces must NOT exhaust the 240/min rate limit
+        for (int i = 0; i < 300; i++) {
             ResponseStatusException ex = assertThrows(
                     ResponseStatusException.class,
-                    () -> controller.handshake(bad, null));
+                    () -> controller.handshake("bad-nonce", null));
             assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         }
+        assertEquals(HttpStatus.OK, controller.handshake(CLIENT_NONCE, null).getStatusCode());
 
         MockHttpServletRequest oversizedQuery = new MockHttpServletRequest("GET", "/api/v1/handshake");
         oversizedQuery.setQueryString("nonce=" + CLIENT_NONCE + "&extra=" + "x".repeat(200));
@@ -153,7 +154,7 @@ class HandshakeControllerTest {
                 new ByteArrayInputStream((SECRET_HEX + "\n").getBytes(StandardCharsets.US_ASCII)));
         HandshakeController controller = new HandshakeController(new HandshakeService());
 
-        for (int i = 0; i < 60; i++) {
+        for (int i = 0; i < HandshakeService.RATE_LIMIT_MAX_REQUESTS; i++) {
             assertEquals(HttpStatus.OK, controller.handshake(CLIENT_NONCE, null).getStatusCode());
         }
         ResponseStatusException ex = assertThrows(

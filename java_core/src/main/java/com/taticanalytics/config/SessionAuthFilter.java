@@ -1,7 +1,7 @@
 package com.taticanalytics.config;
 
 import com.taticanalytics.service.HandshakeService;
-import com.taticanalytics.service.HandshakeService.Session;
+import com.taticanalytics.service.HandshakeService.VerifiedRequest;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -16,25 +16,33 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.util.ContentCachingResponseWrapper;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Enforces per-request HMAC-SHA256 authentication and replay protection on all
  * endpoints (except GET /api/v1/handshake) whenever a launch secret is configured.
- * Also attaches a per-response HMAC-SHA256 header (X-TA-Resp-Mac).
+ * Verifies request bodies BEFORE invoking the controller, and attaches a
+ * per-response HMAC-SHA256 header (X-TA-Resp-Mac) bound to the request MAC.
  *
  * When no launch secret is configured (standalone JavaFX / existing tests),
  * this filter is a transparent pass-through.
@@ -48,8 +56,11 @@ public class SessionAuthFilter extends OncePerRequestFilter {
     public static final String HEADER_MAC = "X-TA-Mac";
     public static final String HEADER_RESP_MAC = "X-TA-Resp-Mac";
 
+    public static final int MAX_NON_MULTIPART_BODY_BYTES = 1024 * 1024; // 1 MiB
     private static final String HANDSHAKE_PATH = "/api/v1/handshake";
     private static final int STREAM_BUFFER_BYTES = 64 * 1024;
+    private static final byte[] PAYLOAD_TOO_LARGE_JSON =
+            "{\"message\":\"Arquivo excede o limite de tamanho permitido\"}".getBytes(StandardCharsets.UTF_8);
 
     private final HandshakeService handshakeService;
 
@@ -94,93 +105,195 @@ public class SessionAuthFilter extends OncePerRequestFilter {
                 ? request.getRequestURI()
                 : request.getRequestURI() + "?" + query;
 
-        Session session = handshakeService.verifyAndConsumeRequest(
-                sessionId, counter, request.getMethod(), pathAndQuery, bodySha256Hex, providedMacHex);
-        if (session == null) {
+        VerifiedRequest verified = handshakeService.verifyAndConsumeRequest(
+                sessionId,
+                counter,
+                request.getMethod(),
+                pathAndQuery,
+                request.getContentType(),
+                bodySha256Hex,
+                providedMacHex);
+        if (verified == null) {
             rejectUnauthorized(response);
             return;
         }
 
-        byte[] expectedBodyDigest = HexFormat.of().parseHex(bodySha256Hex.toLowerCase(Locale.ROOT));
-        String contentType = request.getContentType();
-        boolean isMultipart = contentType != null
-                && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/");
-
-        if (isMultipart) {
-            if (!verifyMultipartPartsDigest(request, expectedBodyDigest)) {
-                rejectUnauthorized(response);
-                return;
-            }
-            ContentCachingResponseWrapper respWrapper = new ContentCachingResponseWrapper(response);
-            filterChain.doFilter(request, respWrapper);
-            signAndFlushResponse(session, counter, respWrapper);
-            return;
-        }
-
-        DigestValidatingRequestWrapper reqWrapper =
-                new DigestValidatingRequestWrapper(request, expectedBodyDigest);
-        ContentCachingResponseWrapper respWrapper = new ContentCachingResponseWrapper(response);
         try {
-            filterChain.doFilter(reqWrapper, respWrapper);
-        } catch (Throwable ex) {
-            if (isBodyDigestMismatch(ex)) {
-                respWrapper.resetBuffer();
+            byte[] expectedBodyDigest = HexFormat.of().parseHex(bodySha256Hex.toLowerCase(Locale.ROOT));
+            String contentType = request.getContentType();
+            boolean isMultipart = contentType != null
+                    && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/");
+
+            if (isMultipart) {
+                MultipartCheckResult mpResult = verifyMultipartPartsDigest(request, expectedBodyDigest);
+                if (mpResult == MultipartCheckResult.PAYLOAD_TOO_LARGE) {
+                    writeSignedPayloadTooLarge(verified, response);
+                    return;
+                }
+                if (mpResult != MultipartCheckResult.VALID) {
+                    rejectUnauthorized(response);
+                    return;
+                }
+                ContentCachingResponseWrapper respWrapper = new ContentCachingResponseWrapper(response);
+                filterChain.doFilter(request, respWrapper);
+                signAndFlushResponse(verified, respWrapper);
+                return;
+            }
+
+            // Non-multipart: read up to MAX_NON_MULTIPART_BODY_BYTES and verify BEFORE invoking controller
+            if (request.getContentLengthLong() > MAX_NON_MULTIPART_BODY_BYTES) {
+                writeSignedPayloadTooLarge(verified, response);
+                return;
+            }
+            byte[] bodyBytes = readLimitedBody(request.getInputStream(), MAX_NON_MULTIPART_BODY_BYTES);
+            if (bodyBytes == null) {
+                writeSignedPayloadTooLarge(verified, response);
+                return;
+            }
+            byte[] actualDigest = sha256(bodyBytes);
+            if (!MessageDigest.isEqual(actualDigest, expectedBodyDigest)) {
                 rejectUnauthorized(response);
                 return;
             }
-            if (ex instanceof ServletException se) {
-                throw se;
-            }
-            if (ex instanceof IOException ioe) {
-                throw ioe;
-            }
-            if (ex instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new ServletException(ex);
-        }
 
-        if (!reqWrapper.isDigestVerified()) {
-            if (!reqWrapper.drainAndVerify()) {
-                respWrapper.resetBuffer();
-                rejectUnauthorized(response);
-                return;
-            }
+            CachedBodyRequestWrapper cachedReq = new CachedBodyRequestWrapper(request, bodyBytes);
+            ContentCachingResponseWrapper respWrapper = new ContentCachingResponseWrapper(response);
+            filterChain.doFilter(cachedReq, respWrapper);
+            signAndFlushResponse(verified, respWrapper);
+        } finally {
+            handshakeService.finishRequest(verified);
         }
-
-        signAndFlushResponse(session, counter, respWrapper);
     }
 
     private void signAndFlushResponse(
-            Session session, long counter, ContentCachingResponseWrapper respWrapper) throws IOException {
+            VerifiedRequest verified, ContentCachingResponseWrapper respWrapper) throws IOException {
         byte[] body = respWrapper.getContentAsByteArray();
         String respMac = handshakeService.computeResponseMac(
-                session, counter, respWrapper.getStatus(), body);
+                verified, respWrapper.getStatus(), body);
         respWrapper.setHeader(HEADER_RESP_MAC, respMac);
         respWrapper.copyBodyToResponse();
     }
 
-    private static boolean verifyMultipartPartsDigest(
+    private void writeSignedPayloadTooLarge(
+            VerifiedRequest verified, HttpServletResponse response) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        String respMac = handshakeService.computeResponseMac(
+                verified, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, PAYLOAD_TOO_LARGE_JSON);
+        response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+        response.setContentType("application/json;charset=UTF-8");
+        response.setHeader(HEADER_RESP_MAC, respMac);
+        response.setContentLength(PAYLOAD_TOO_LARGE_JSON.length);
+        response.getOutputStream().write(PAYLOAD_TOO_LARGE_JSON);
+    }
+
+    private enum MultipartCheckResult {
+        VALID,
+        MISMATCH,
+        PAYLOAD_TOO_LARGE
+    }
+
+    private static MultipartCheckResult verifyMultipartPartsDigest(
             HttpServletRequest request, byte[] expectedDigest) {
         try {
             List<Part> parts = new ArrayList<>(request.getParts());
-            parts.sort(Comparator.comparing(Part::getName));
+            Set<String> seenNames = new HashSet<>();
+            for (Part part : parts) {
+                if (!seenNames.add(part.getName())) {
+                    return MultipartCheckResult.MISMATCH;
+                }
+            }
+            parts.sort(Comparator.comparing(
+                    p -> p.getName().getBytes(StandardCharsets.UTF_8),
+                    Arrays::compareUnsigned));
+
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] buf = new byte[STREAM_BUFFER_BYTES];
             for (Part part : parts) {
-                md.update(part.getName().getBytes(StandardCharsets.UTF_8));
-                md.update((byte) 0);
+                updateLengthPrefixed(md, part.getName().getBytes(StandardCharsets.UTF_8));
+                String fileName = part.getSubmittedFileName();
+                updateLengthPrefixed(md, fileName == null ? new byte[0] : fileName.getBytes(StandardCharsets.UTF_8));
+                String partCt = HandshakeService.normalizeContentType(part.getContentType());
+                updateLengthPrefixed(md, partCt.getBytes(StandardCharsets.UTF_8));
+
+                long declaredSize = part.getSize();
+                md.update(longToBigEndian(declaredSize));
+                long actualRead = 0;
                 try (InputStream in = part.getInputStream()) {
                     int n;
                     while ((n = in.read(buf)) != -1) {
                         md.update(buf, 0, n);
+                        actualRead += n;
                     }
                 }
-                md.update((byte) 0);
+                if (actualRead != declaredSize) {
+                    return MultipartCheckResult.MISMATCH;
+                }
             }
-            return MessageDigest.isEqual(md.digest(), expectedDigest);
+            return MessageDigest.isEqual(md.digest(), expectedDigest)
+                    ? MultipartCheckResult.VALID
+                    : MultipartCheckResult.MISMATCH;
+        } catch (MaxUploadSizeExceededException ex) {
+            return MultipartCheckResult.PAYLOAD_TOO_LARGE;
+        } catch (IllegalStateException ex) {
+            if (isSizeLimitException(ex)) {
+                return MultipartCheckResult.PAYLOAD_TOO_LARGE;
+            }
+            return MultipartCheckResult.MISMATCH;
         } catch (IOException | ServletException | GeneralSecurityException ex) {
-            return false;
+            if (isSizeLimitException(ex)) {
+                return MultipartCheckResult.PAYLOAD_TOO_LARGE;
+            }
+            return MultipartCheckResult.MISMATCH;
+        }
+    }
+
+    private static boolean isSizeLimitException(Throwable ex) {
+        Throwable cur = ex;
+        while (cur != null) {
+            String name = cur.getClass().getSimpleName();
+            if (cur instanceof MaxUploadSizeExceededException
+                    || name.contains("SizeLimitExceeded")
+                    || name.contains("FileSizeLimitExceeded")) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    private static void updateLengthPrefixed(MessageDigest md, byte[] data) {
+        md.update(longToBigEndian(data.length));
+        if (data.length > 0) {
+            md.update(data);
+        }
+    }
+
+    private static byte[] longToBigEndian(long value) {
+        return ByteBuffer.allocate(8).putLong(value).array();
+    }
+
+    private static byte[] readLimitedBody(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            total += n;
+            if (total > maxBytes) {
+                return null;
+            }
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] sha256(byte[] data) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(data);
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
         }
     }
 
@@ -208,132 +321,50 @@ public class SessionAuthFilter extends OncePerRequestFilter {
         }
     }
 
-    private static boolean isBodyDigestMismatch(Throwable ex) {
-        Throwable cur = ex;
-        while (cur != null) {
-            if (cur instanceof BodyDigestMismatchException) {
-                return true;
-            }
-            cur = cur.getCause();
-        }
-        return false;
-    }
+    private static final class CachedBodyRequestWrapper extends HttpServletRequestWrapper {
+        private final byte[] body;
 
-    static final class BodyDigestMismatchException extends IOException {
-        BodyDigestMismatchException() {
-            super("Request body digest mismatch");
-        }
-    }
-
-    private static final class DigestValidatingRequestWrapper extends HttpServletRequestWrapper {
-        private final byte[] expectedDigest;
-        private final MessageDigest digest;
-        private DigestServletInputStream inputStream;
-        private BufferedReader reader;
-        private boolean verified;
-        private boolean digestMatched;
-
-        DigestValidatingRequestWrapper(HttpServletRequest request, byte[] expectedDigest) {
+        CachedBodyRequestWrapper(HttpServletRequest request, byte[] body) {
             super(request);
-            this.expectedDigest = expectedDigest;
-            try {
-                this.digest = MessageDigest.getInstance("SHA-256");
-            } catch (GeneralSecurityException ex) {
-                throw new IllegalStateException("SHA-256 unavailable", ex);
-            }
+            this.body = body;
         }
 
         @Override
-        public ServletInputStream getInputStream() throws IOException {
-            if (inputStream == null) {
-                inputStream = new DigestServletInputStream(super.getInputStream());
-            }
-            return inputStream;
+        public ServletInputStream getInputStream() {
+            ByteArrayInputStream bais = new ByteArrayInputStream(body);
+            return new ServletInputStream() {
+                @Override
+                public int read() {
+                    return bais.read();
+                }
+
+                @Override
+                public int read(byte[] b, int off, int len) {
+                    return bais.read(b, off, len);
+                }
+
+                @Override
+                public boolean isFinished() {
+                    return bais.available() == 0;
+                }
+
+                @Override
+                public boolean isReady() {
+                    return true;
+                }
+
+                @Override
+                public void setReadListener(ReadListener readListener) {
+                    // synchronous cached stream
+                }
+            };
         }
 
         @Override
         public BufferedReader getReader() throws IOException {
-            if (reader == null) {
-                String enc = getCharacterEncoding();
-                reader = new BufferedReader(new InputStreamReader(
-                        getInputStream(), enc != null ? enc : StandardCharsets.UTF_8.name()));
-            }
-            return reader;
-        }
-
-        boolean isDigestVerified() {
-            return verified && digestMatched;
-        }
-
-        boolean drainAndVerify() throws IOException {
-            if (verified) {
-                return digestMatched;
-            }
-            ServletInputStream in = getInputStream();
-            byte[] buf = new byte[STREAM_BUFFER_BYTES];
-            try {
-                while (in.read(buf) != -1) {
-                    // draining to finish digest
-                }
-                return verified && digestMatched;
-            } catch (BodyDigestMismatchException ex) {
-                return false;
-            }
-        }
-
-        private void finishAndCheck() throws BodyDigestMismatchException {
-            if (!verified) {
-                verified = true;
-                digestMatched = MessageDigest.isEqual(digest.digest(), expectedDigest);
-            }
-            if (!digestMatched) {
-                throw new BodyDigestMismatchException();
-            }
-        }
-
-        private final class DigestServletInputStream extends ServletInputStream {
-            private final ServletInputStream delegate;
-
-            DigestServletInputStream(ServletInputStream delegate) {
-                this.delegate = delegate;
-            }
-
-            @Override
-            public int read() throws IOException {
-                int b = delegate.read();
-                if (b == -1) {
-                    finishAndCheck();
-                } else {
-                    digest.update((byte) b);
-                }
-                return b;
-            }
-
-            @Override
-            public int read(byte[] b, int off, int len) throws IOException {
-                int n = delegate.read(b, off, len);
-                if (n == -1) {
-                    finishAndCheck();
-                } else if (n > 0) {
-                    digest.update(b, off, n);
-                }
-                return n;
-            }
-
-            @Override
-            public boolean isFinished() {
-                return delegate.isFinished();
-            }
-
-            @Override
-            public boolean isReady() {
-                return delegate.isReady();
-            }
-
-            @Override
-            public void setReadListener(ReadListener readListener) {
-                delegate.setReadListener(readListener);
-            }
+            String enc = getCharacterEncoding();
+            return new BufferedReader(new InputStreamReader(
+                    getInputStream(), enc != null ? enc : StandardCharsets.UTF_8.name()));
         }
     }
 }

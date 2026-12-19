@@ -32,17 +32,18 @@ public class HandshakeService {
     public static final String HANDSHAKE_DOMAIN_PREFIX = "ta-handshake-v2:";
     public static final String REQ_KEY_INFO_PREFIX = "ta-session-v1-req:";
     public static final String RESP_KEY_INFO_PREFIX = "ta-session-v1-resp:";
-    public static final String REQ_MAC_DOMAIN = "ta-req-v1";
-    public static final String RESP_MAC_DOMAIN = "ta-resp-v1";
+    public static final String REQ_MAC_DOMAIN = "ta-req-v2";
+    public static final String RESP_MAC_DOMAIN = "ta-resp-v2";
     public static final String EMPTY_BODY_SHA256 =
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    public static final int MAX_SESSIONS = 64;
+    public static final long SESSION_TTL_MILLIS = 5 * 60 * 1000L;
+    public static final int RATE_LIMIT_MAX_REQUESTS = 240;
 
     private static final int SECRET_BYTES = 32;
     private static final int SESSION_ID_BYTES = 16;
     private static final int MAX_LINE_BYTES = 256;
-    private static final int MAX_SESSIONS = 64;
-    private static final long SESSION_TTL_MILLIS = 5 * 60 * 1000L;
-    private static final int RATE_LIMIT_MAX_REQUESTS = 60;
     private static final long RATE_LIMIT_WINDOW_MILLIS = 60_000L;
     private static final Pattern HEX_64 = Pattern.compile("^[0-9a-fA-F]{64}$");
     private static final Pattern HEX_32 = Pattern.compile("^[0-9a-fA-F]{32}$");
@@ -59,11 +60,11 @@ public class HandshakeService {
         this(configuredSecret, new SecureRandom(), Clock.systemUTC());
     }
 
-    HandshakeService(byte[] secret) {
+    public HandshakeService(byte[] secret) {
         this(secret, new SecureRandom(), Clock.systemUTC());
     }
 
-    HandshakeService(byte[] secret, SecureRandom secureRandom, Clock clock) {
+    public HandshakeService(byte[] secret, SecureRandom secureRandom, Clock clock) {
         if (secret != null && secret.length != SECRET_BYTES) {
             throw new IllegalArgumentException("Handshake secret must be 32 bytes");
         }
@@ -110,9 +111,17 @@ public class HandshakeService {
         return secret != null;
     }
 
+    public int activeSessionCount() {
+        return sessions.size();
+    }
+
     public HandshakeResult createSession(String clientNonce) {
         if (secret == null) {
             throw new IllegalStateException("Handshake secret is not configured");
+        }
+        // Validate nonce BEFORE consuming rate-limit quota so malformed probes cannot starve the app
+        if (clientNonce == null || !HEX_64.matcher(clientNonce).matches()) {
+            throw new IllegalArgumentException("Client nonce must be a 64-character hexadecimal string");
         }
         enforceRateLimit();
         byte[] serverNonceBytes = new byte[SECRET_BYTES];
@@ -165,7 +174,7 @@ public class HandshakeService {
             Session session = new Session(normSessionId, reqKey, respKey, now);
             Session previous = sessions.put(normSessionId, session);
             if (previous != null) {
-                previous.destroy();
+                previous.destroyIfIdle();
             }
             return new HandshakeResult(normSessionId, normServer, proofHex);
         } finally {
@@ -176,11 +185,12 @@ public class HandshakeService {
         }
     }
 
-    public Session verifyAndConsumeRequest(
+    public VerifiedRequest verifyAndConsumeRequest(
             String sessionId,
             long counter,
             String method,
             String pathAndQuery,
+            String contentType,
             String bodySha256Hex,
             String providedMacHex) {
         if (secret == null || sessionId == null || counter <= 0
@@ -196,47 +206,61 @@ public class HandshakeService {
             return null;
         }
         long now = clock.millis();
-        if (now - session.lastUsedAt > SESSION_TTL_MILLIS) {
-            if (sessions.remove(normSessionId, session)) {
-                session.destroy();
-            }
-            return null;
-        }
-
+        String normContentType = normalizeContentType(contentType);
         String normBodySha = bodySha256Hex.toLowerCase(Locale.ROOT);
-        byte[] providedMac = HexFormat.of().parseHex(providedMacHex.toLowerCase(Locale.ROOT));
+        String normProvidedMac = providedMacHex.toLowerCase(Locale.ROOT);
+        byte[] providedMac = HexFormat.of().parseHex(normProvidedMac);
 
         synchronized (session) {
             if (session.destroyed) {
+                return null;
+            }
+            if (session.inFlightCount == 0 && now - session.lastUsedAt > SESSION_TTL_MILLIS) {
+                if (sessions.remove(normSessionId, session)) {
+                    session.destroyLocked();
+                }
                 return null;
             }
             if (!session.isCounterAcceptable(counter)) {
                 return null;
             }
             byte[] expectedMac = computeRequestMacBytes(
-                    session.reqKey, method, pathAndQuery, counter, normBodySha);
+                    session.reqKey, method, pathAndQuery, normContentType, counter, normBodySha);
             boolean valid = MessageDigest.isEqual(expectedMac, providedMac);
             Arrays.fill(expectedMac, (byte) 0);
             if (!valid) {
                 return null;
             }
             session.markCounterSeen(counter, now);
-            return session;
+            session.inFlightCount++;
+            byte[] respKeyCopy = Arrays.copyOf(session.respKey, session.respKey.length);
+            return new VerifiedRequest(session, respKeyCopy, normProvidedMac);
         }
     }
 
-    public String computeResponseMac(Session session, long counter, int status, byte[] responseBody) {
+    public void finishRequest(VerifiedRequest verified) {
+        if (verified == null) {
+            return;
+        }
+        long now = clock.millis();
+        verified.finish(now);
+    }
+
+    public String computeResponseMac(VerifiedRequest verified, int status, byte[] responseBody) {
         byte[] body = responseBody == null ? new byte[0] : responseBody;
         String bodyShaHex = sha256Hex(body);
-        synchronized (session) {
-            if (session.destroyed) {
-                throw new IllegalStateException("Session has been destroyed");
-            }
-            byte[] mac = computeResponseMacBytes(session.respKey, counter, status, bodyShaHex);
-            String hex = HexFormat.of().formatHex(mac);
-            Arrays.fill(mac, (byte) 0);
-            return hex;
+        byte[] mac = computeResponseMacBytes(
+                verified.respKeyCopy, verified.reqMacHex, status, bodyShaHex);
+        String hex = HexFormat.of().formatHex(mac);
+        Arrays.fill(mac, (byte) 0);
+        return hex;
+    }
+
+    public static String normalizeContentType(String contentType) {
+        if (contentType == null) {
+            return "";
         }
+        return contentType.trim().toLowerCase(Locale.ROOT);
     }
 
     public static byte[] hkdfExtract(byte[] salt, byte[] ikm) {
@@ -251,19 +275,26 @@ public class HandshakeService {
     }
 
     public static byte[] computeRequestMacBytes(
-            byte[] reqKey, String method, String pathAndQuery, long counter, String bodySha256Hex) {
+            byte[] reqKey,
+            String method,
+            String pathAndQuery,
+            String contentTypeNorm,
+            long counter,
+            String bodySha256Hex) {
+        String ct = contentTypeNorm == null ? "" : contentTypeNorm;
         String canonical = REQ_MAC_DOMAIN + "\n"
                 + method + "\n"
                 + pathAndQuery + "\n"
+                + ct + "\n"
                 + counter + "\n"
                 + bodySha256Hex.toLowerCase(Locale.ROOT);
         return hmacSha256(reqKey, canonical.getBytes(StandardCharsets.UTF_8));
     }
 
     public static byte[] computeResponseMacBytes(
-            byte[] respKey, long counter, int status, String respBodySha256Hex) {
+            byte[] respKey, String reqMacHex, int status, String respBodySha256Hex) {
         String canonical = RESP_MAC_DOMAIN + "\n"
-                + counter + "\n"
+                + reqMacHex.toLowerCase(Locale.ROOT) + "\n"
                 + status + "\n"
                 + respBodySha256Hex.toLowerCase(Locale.ROOT);
         return hmacSha256(respKey, canonical.getBytes(StandardCharsets.UTF_8));
@@ -306,26 +337,33 @@ public class HandshakeService {
         Iterator<Map.Entry<String, Session>> it = sessions.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<String, Session> entry = it.next();
-            if (now - entry.getValue().lastUsedAt > SESSION_TTL_MILLIS) {
-                it.remove();
-                entry.getValue().destroy();
+            Session s = entry.getValue();
+            synchronized (s) {
+                if (s.inFlightCount == 0 && now - s.lastUsedAt > SESSION_TTL_MILLIS) {
+                    it.remove();
+                    s.destroyLocked();
+                }
             }
         }
         while (sessions.size() >= MAX_SESSIONS) {
             String oldestKey = null;
             long oldestTime = Long.MAX_VALUE;
             for (Map.Entry<String, Session> entry : sessions.entrySet()) {
-                if (entry.getValue().lastUsedAt < oldestTime) {
-                    oldestTime = entry.getValue().lastUsedAt;
-                    oldestKey = entry.getKey();
+                Session s = entry.getValue();
+                synchronized (s) {
+                    if (s.inFlightCount == 0 && s.lastUsedAt < oldestTime) {
+                        oldestTime = s.lastUsedAt;
+                        oldestKey = entry.getKey();
+                    }
                 }
             }
             if (oldestKey == null) {
+                // All active sessions currently have requests in flight; do not evict them.
                 break;
             }
             Session removed = sessions.remove(oldestKey);
             if (removed != null) {
-                removed.destroy();
+                removed.destroyIfIdle();
             }
         }
     }
@@ -346,6 +384,37 @@ public class HandshakeService {
         }
     }
 
+    public static final class VerifiedRequest {
+        private final Session session;
+        private final byte[] respKeyCopy;
+        private final String reqMacHex;
+        private boolean finished;
+
+        VerifiedRequest(Session session, byte[] respKeyCopy, String reqMacHex) {
+            this.session = session;
+            this.respKeyCopy = respKeyCopy;
+            this.reqMacHex = reqMacHex;
+        }
+
+        public String getReqMacHex() {
+            return reqMacHex;
+        }
+
+        void finish(long now) {
+            if (finished) {
+                return;
+            }
+            finished = true;
+            Arrays.fill(respKeyCopy, (byte) 0);
+            synchronized (session) {
+                if (session.inFlightCount > 0) {
+                    session.inFlightCount--;
+                }
+                session.lastUsedAt = now;
+            }
+        }
+    }
+
     public static final class Session {
         private static final int REPLAY_WINDOW_SIZE = 64;
 
@@ -355,6 +424,7 @@ public class HandshakeService {
         private volatile long lastUsedAt;
         private long highestCounter;
         private long seenMask;
+        private int inFlightCount;
         private boolean destroyed;
 
         Session(String sessionId, byte[] reqKey, byte[] respKey, long createdAt) {
@@ -398,7 +468,13 @@ public class HandshakeService {
             lastUsedAt = now;
         }
 
-        synchronized void destroy() {
+        synchronized void destroyIfIdle() {
+            if (inFlightCount == 0) {
+                destroyLocked();
+            }
+        }
+
+        void destroyLocked() {
             if (!destroyed) {
                 destroyed = true;
                 Arrays.fill(reqKey, (byte) 0);

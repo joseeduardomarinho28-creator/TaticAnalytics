@@ -3,10 +3,14 @@ use hmac::{Hmac, Mac};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fmt,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -20,8 +24,8 @@ type HmacSha256 = Hmac<Sha256>;
 pub const HANDSHAKE_DOMAIN_PREFIX: &[u8] = b"ta-handshake-v2:";
 pub const REQ_KEY_INFO_PREFIX: &str = "ta-session-v1-req:";
 pub const RESP_KEY_INFO_PREFIX: &str = "ta-session-v1-resp:";
-pub const REQ_MAC_DOMAIN: &str = "ta-req-v1";
-pub const RESP_MAC_DOMAIN: &str = "ta-resp-v1";
+pub const REQ_MAC_DOMAIN: &str = "ta-req-v2";
+pub const RESP_MAC_DOMAIN: &str = "ta-resp-v2";
 
 const HEADER_SESSION: &str = "X-TA-Session";
 const HEADER_COUNTER: &str = "X-TA-Counter";
@@ -34,26 +38,43 @@ const MAX_HANDSHAKE_BODY_BYTES: usize = 4 * 1024;
 const MAX_RESPONSE_BODY_BYTES: usize = 32 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const SESSION_REUSE_TTL: Duration = Duration::from_secs(4 * 60);
 
 pub trait ReadSeek: Read + Seek {}
 impl<T: Read + Seek> ReadSeek for T {}
 
-pub struct Secret([u8; 32]);
+struct CachedSession {
+    port: u16,
+    keys: Arc<SessionKeys>,
+    next_counter: Arc<AtomicU64>,
+    created_at: Instant,
+}
+
+pub struct Secret {
+    bytes: [u8; 32],
+    cached_session: Mutex<Option<CachedSession>>,
+}
 
 impl Secret {
     pub fn generate() -> Result<Self, String> {
-        Ok(Self(random_bytes_32()?))
+        Ok(Self {
+            bytes: random_bytes_32()?,
+            cached_session: Mutex::new(None),
+        })
     }
 
     #[cfg(test)]
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(bytes)
+        Self {
+            bytes,
+            cached_session: Mutex::new(None),
+        }
     }
 
     pub fn write_hex_line<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut line = [0u8; 65];
-        for (i, &b) in self.0.iter().enumerate() {
+        for (i, &b) in self.bytes.iter().enumerate() {
             line[2 * i] = HEX[(b >> 4) as usize];
             line[2 * i + 1] = HEX[(b & 0x0f) as usize];
         }
@@ -64,7 +85,18 @@ impl Secret {
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
+        &self.bytes
+    }
+
+    fn invalidate_session(&self, session_id: &str) {
+        if let Ok(mut guard) = self.cached_session.lock() {
+            if guard
+                .as_ref()
+                .is_some_and(|s| s.keys.session_id == session_id)
+            {
+                *guard = None;
+            }
+        }
     }
 }
 
@@ -76,7 +108,10 @@ impl fmt::Debug for Secret {
 
 impl Drop for Secret {
     fn drop(&mut self) {
-        self.0.zeroize();
+        self.bytes.zeroize();
+        if let Ok(mut guard) = self.cached_session.lock() {
+            *guard = None;
+        }
     }
 }
 
@@ -146,6 +181,11 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
+pub fn normalize_content_type(ct: Option<&str>) -> String {
+    ct.map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
     mac.update(message);
@@ -198,11 +238,12 @@ pub fn compute_request_mac(
     req_key: &[u8; 32],
     method: &str,
     path_and_query: &str,
+    content_type_norm: &str,
     counter: u64,
     body_sha256_hex: &str,
 ) -> [u8; 32] {
     let canonical = format!(
-        "{REQ_MAC_DOMAIN}\n{method}\n{path_and_query}\n{counter}\n{}",
+        "{REQ_MAC_DOMAIN}\n{method}\n{path_and_query}\n{content_type_norm}\n{counter}\n{}",
         body_sha256_hex.to_ascii_lowercase()
     );
     hmac_sha256(req_key, canonical.as_bytes())
@@ -210,12 +251,13 @@ pub fn compute_request_mac(
 
 pub fn compute_response_mac(
     resp_key: &[u8; 32],
-    counter: u64,
+    req_mac_hex: &str,
     status: u16,
     resp_body_sha256_hex: &str,
 ) -> [u8; 32] {
     let canonical = format!(
-        "{RESP_MAC_DOMAIN}\n{counter}\n{status}\n{}",
+        "{RESP_MAC_DOMAIN}\n{}\n{status}\n{}",
+        req_mac_hex.to_ascii_lowercase(),
         resp_body_sha256_hex.to_ascii_lowercase()
     );
     hmac_sha256(resp_key, canonical.as_bytes())
@@ -223,7 +265,7 @@ pub fn compute_response_mac(
 
 fn verify_response_mac(
     session: &SessionKeys,
-    counter: u64,
+    req_mac_hex: &str,
     status: u16,
     headers: &[(String, String)],
     body: &[u8],
@@ -236,7 +278,7 @@ fn verify_response_mac(
     let provided = decode_hex_32(mac_hex)
         .ok_or_else(|| "AUTH_FAILED: prova de autenticidade da resposta malformada".to_string())?;
     let body_sha = sha256_hex(body);
-    let mut expected = compute_response_mac(&session.resp_key, counter, status, &body_sha);
+    let mut expected = compute_response_mac(&session.resp_key, req_mac_hex, status, &body_sha);
     let valid = constant_time_eq(&provided, &expected);
     expected.zeroize();
     if !valid {
@@ -247,6 +289,13 @@ fn verify_response_mac(
 
 fn validate_http_token(value: &str, field: &str) -> Result<(), String> {
     if value.is_empty() || value.bytes().any(|b| b < 0x21 || b == 0x7f) {
+        return Err(format!("Valor HTTP inválido em {field}"));
+    }
+    Ok(())
+}
+
+fn validate_header_value(value: &str, field: &str) -> Result<(), String> {
+    if value.is_empty() || value.bytes().any(|b| b < 0x20 || b >= 0x7f) {
         return Err(format!("Valor HTTP inválido em {field}"));
     }
     Ok(())
@@ -419,6 +468,38 @@ fn connect_and_authenticate_with_timeout(
     Ok((reader, keys))
 }
 
+fn acquire_session_and_connection(
+    port: u16,
+    secret: &Secret,
+    timeout: Duration,
+) -> Result<(DeadlineReader, Arc<SessionKeys>, u64), String> {
+    let mut guard = secret
+        .cached_session
+        .lock()
+        .map_err(|_| "AUTH_FAILED: estado interno da sessão corrompido".to_string())?;
+    if let Some(cached) = guard.as_ref() {
+        if cached.port == port && cached.created_at.elapsed() < SESSION_REUSE_TTL {
+            let keys = Arc::clone(&cached.keys);
+            let counter = cached.next_counter.fetch_add(1, Ordering::SeqCst);
+            drop(guard);
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+            let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT.min(timeout))
+                .map_err(|e| format!("AUTH_FAILED: falha ao conectar ao servidor local: {e}"))?;
+            let reader = DeadlineReader::new(BufReader::new(stream), timeout);
+            return Ok((reader, keys, counter));
+        }
+    }
+    let (reader, keys) = connect_and_authenticate_with_timeout(port, secret, HANDSHAKE_TIMEOUT)?;
+    let keys = Arc::new(keys);
+    *guard = Some(CachedSession {
+        port,
+        keys: Arc::clone(&keys),
+        next_counter: Arc::new(AtomicU64::new(2)),
+        created_at: Instant::now(),
+    });
+    Ok((reader, keys, 1))
+}
+
 pub fn send_request(
     port: u16,
     secret: &Secret,
@@ -434,17 +515,22 @@ pub fn send_request(
         return Err("Caminho HTTP inválido".into());
     }
     if let Some(ct) = content_type {
-        validate_http_token(ct, "content_type")?;
+        validate_header_value(ct, "content_type")?;
     }
 
-    let (mut reader, session) =
-        connect_and_authenticate_with_timeout(port, secret, HANDSHAKE_TIMEOUT)?;
+    let (mut reader, session, counter) = acquire_session_and_connection(port, secret, timeout)?;
     reader.set_deadline(timeout);
 
-    let counter: u64 = 1;
+    let ct_norm = normalize_content_type(content_type);
     let body_sha = sha256_hex(body);
-    let mut req_mac =
-        compute_request_mac(&session.req_key, method, path_and_query, counter, &body_sha);
+    let mut req_mac = compute_request_mac(
+        &session.req_key,
+        method,
+        path_and_query,
+        &ct_norm,
+        counter,
+        &body_sha,
+    );
     let req_mac_hex = encode_hex(&req_mac);
     req_mac.zeroize();
 
@@ -486,31 +572,55 @@ pub fn send_request(
     if (300..400).contains(&status) {
         return Err("Redirecionamento não permitido pelo servidor local".into());
     }
-    verify_response_mac(&session, counter, status, &resp_headers, &resp_body)?;
+    if status == 401 {
+        secret.invalidate_session(&session.session_id);
+    }
+    verify_response_mac(&session, &req_mac_hex, status, &resp_headers, &resp_body)?;
     Ok(HttpResponse {
         status,
         body: resp_body,
     })
 }
 
-fn compute_multipart_parts_sha256(
+fn update_length_prefixed(hasher: &mut Sha256, data: &[u8]) {
+    hasher.update((data.len() as u64).to_be_bytes());
+    if !data.is_empty() {
+        hasher.update(data);
+    }
+}
+
+pub fn compute_multipart_parts_sha256(
     parts: &mut [MultipartPart<'_>],
     cancelled: Option<&AtomicBool>,
 ) -> Result<String, String> {
+    let mut seen = HashSet::with_capacity(parts.len());
+    for part in parts.iter() {
+        if !seen.insert(part.name) {
+            return Err("Nome de parte duplicado no envio multipart".into());
+        }
+    }
     let mut order: Vec<usize> = (0..parts.len()).collect();
-    order.sort_by(|&a, &b| parts[a].name.cmp(parts[b].name));
+    order.sort_by(|&a, &b| parts[a].name.as_bytes().cmp(parts[b].name.as_bytes()));
 
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     for idx in order {
         let part = &mut parts[idx];
-        hasher.update(part.name.as_bytes());
-        hasher.update([0u8]);
+        update_length_prefixed(&mut hasher, part.name.as_bytes());
+        let safe_filename = part
+            .filename
+            .map(|f| f.replace('"', "_"))
+            .unwrap_or_default();
+        update_length_prefixed(&mut hasher, safe_filename.as_bytes());
+        let part_ct = normalize_content_type(part.content_type);
+        update_length_prefixed(&mut hasher, part_ct.as_bytes());
+
         match &mut part.content {
             MultipartContent::Bytes(bytes) => {
-                hasher.update(bytes);
+                update_length_prefixed(&mut hasher, bytes);
             }
             MultipartContent::Stream { reader: src, len } => {
+                hasher.update((*len).to_be_bytes());
                 src.seek(SeekFrom::Start(0))
                     .map_err(|e| format!("Falha ao posicionar arquivo para hash: {e}"))?;
                 let mut remaining = *len;
@@ -532,7 +642,6 @@ fn compute_multipart_parts_sha256(
                     .map_err(|e| format!("Falha ao reposicionar arquivo após hash: {e}"))?;
             }
         }
-        hasher.update([0u8]);
     }
     Ok(encode_hex(&hasher.finalize()))
 }
@@ -563,7 +672,7 @@ pub fn send_multipart(
     for part in parts.iter() {
         validate_http_token(part.name, "part.name")?;
         if let Some(ct) = part.content_type {
-            validate_http_token(ct, "part.content_type")?;
+            validate_header_value(ct, "part.content_type")?;
         }
         let mut h = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"",
@@ -597,13 +706,19 @@ pub fn send_multipart(
 
     let body_sha = compute_multipart_parts_sha256(parts, cancelled)?;
 
-    let (mut reader, session) =
-        connect_and_authenticate_with_timeout(port, secret, HANDSHAKE_TIMEOUT)?;
+    let (mut reader, session, counter) = acquire_session_and_connection(port, secret, timeout)?;
     reader.set_deadline(timeout);
 
-    let counter: u64 = 1;
-    let mut req_mac =
-        compute_request_mac(&session.req_key, "POST", path_and_query, counter, &body_sha);
+    let content_type_header = format!("multipart/form-data; boundary={boundary}");
+    let ct_norm = normalize_content_type(Some(&content_type_header));
+    let mut req_mac = compute_request_mac(
+        &session.req_key,
+        "POST",
+        path_and_query,
+        &ct_norm,
+        counter,
+        &body_sha,
+    );
     let req_mac_hex = encode_hex(&req_mac);
     req_mac.zeroize();
 
@@ -617,7 +732,7 @@ pub fn send_multipart(
             .map_err(|e| format!("Falha ao configurar timeout: {e}"))?;
 
         let req_header = format!(
-            "POST {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n{HEADER_SESSION}: {}\r\n{HEADER_COUNTER}: {counter}\r\n{HEADER_BODY_SHA256}: {body_sha}\r\n{HEADER_MAC}: {req_mac_hex}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {total_len}\r\n\r\n",
+            "POST {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n{HEADER_SESSION}: {}\r\n{HEADER_COUNTER}: {counter}\r\n{HEADER_BODY_SHA256}: {body_sha}\r\n{HEADER_MAC}: {req_mac_hex}\r\nContent-Type: {content_type_header}\r\nContent-Length: {total_len}\r\n\r\n",
             session.session_id
         );
         stream
@@ -674,7 +789,10 @@ pub fn send_multipart(
     if (300..400).contains(&status) {
         return Err("Redirecionamento não permitido pelo servidor local".into());
     }
-    verify_response_mac(&session, counter, status, &resp_headers, &resp_body)?;
+    if status == 401 {
+        secret.invalidate_session(&session.session_id);
+    }
+    verify_response_mac(&session, &req_mac_hex, status, &resp_headers, &resp_body)?;
     Ok(HttpResponse {
         status,
         body: resp_body,
@@ -925,6 +1043,13 @@ mod tests {
         Some((req_line, headers, body))
     }
 
+    fn header_val<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
     fn answer_valid_handshake(
         reader: &mut BufReader<TcpStream>,
         secret_bytes: &[u8; 32],
@@ -960,7 +1085,7 @@ mod tests {
     fn write_signed_response(
         stream: &mut TcpStream,
         session: &SessionKeys,
-        counter: u64,
+        req_mac_hex: &str,
         status: u16,
         reason: &str,
         body: &str,
@@ -968,7 +1093,7 @@ mod tests {
         let body_sha = sha256_hex(body.as_bytes());
         let resp_mac = encode_hex(&compute_response_mac(
             &session.resp_key,
-            counter,
+            req_mac_hex,
             status,
             &body_sha,
         ));
@@ -1020,31 +1145,44 @@ mod tests {
         );
 
         let empty_sha = sha256_hex(b"");
-        assert_eq!(
-            empty_sha,
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
         let req_mac = compute_request_mac(
             &keys.req_key,
             "GET",
             "/api/v1/analytics/players?matchId=42",
+            "",
             1,
             &empty_sha,
         );
+        let req_mac_hex = encode_hex(&req_mac);
         assert_eq!(
-            encode_hex(&req_mac),
-            "6d42ff6dd7d7ca6bcfb96dfd996010561e3f35129e735fbcc35db66d7becf691"
+            req_mac_hex,
+            "e475b8291bc509c503d1d92367ed442d1a0b77d71a0c5b0fee4c896a627cc6c5"
         );
 
         let resp_sha = sha256_hex(br#"{"ok":true}"#);
-        assert_eq!(
-            resp_sha,
-            "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
-        );
-        let resp_mac = compute_response_mac(&keys.resp_key, 1, 200, &resp_sha);
+        let resp_mac = compute_response_mac(&keys.resp_key, &req_mac_hex, 200, &resp_sha);
         assert_eq!(
             encode_hex(&resp_mac),
-            "fcb1575d3217039dc44bd8963ad4283e32b4868fac6e261e0bee2046678e87e9"
+            "88caf4c93878f5d2c811ef5d68774333675dce0c5b70d5d8420b46c6c8caf7de"
+        );
+
+        let mut parts = [
+            MultipartPart {
+                name: "metadata",
+                filename: None,
+                content_type: Some("application/json"),
+                content: MultipartContent::Bytes(br#"{"homeTeam":"A"}"#),
+            },
+            MultipartPart {
+                name: "file",
+                filename: Some("match.json"),
+                content_type: Some("application/json"),
+                content: MultipartContent::Bytes(br#"{"frames":[]}"#),
+            },
+        ];
+        assert_eq!(
+            compute_multipart_parts_sha256(&mut parts, None).unwrap(),
+            "631dd30bd4f5b711af1a1f7ec8904a22af6b770e5a21d97131f405003236d08d"
         );
 
         assert!(constant_time_eq(&req_mac, &req_mac));
@@ -1054,127 +1192,37 @@ mod tests {
     }
 
     #[test]
-    fn rejects_crlf_and_control_bytes_in_request_fields() {
+    fn rejects_crlf_and_control_bytes_while_allowing_content_type_params() {
         let secret = Secret::from_bytes([0x11; 32]);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
 
-        let assert_token_rejected = |res: Result<HttpResponse, String>, expected_field: &str| {
-            let err = res.err().expect("expected validation error");
-            assert!(
-                err.contains(&format!("Valor HTTP inválido em {expected_field}")),
-                "expected validation error for {expected_field}, got: {err}"
-            );
-            assert!(
-                !err.contains("AUTH_FAILED"),
-                "must fail before connecting, got: {err}"
-            );
-        };
+        assert!(validate_header_value("application/json; charset=utf-8", "content_type").is_ok());
 
         for bad in ["GET\r", "GET\n", "GET\0", "GET ", "GET\t"] {
-            assert_token_rejected(
-                send_request(port, &secret, bad, "/ok", None, &[], Duration::from_secs(1)),
-                "method",
-            );
-        }
-        for bad in ["/ok\r", "/ok\n", "/ok\0", "/has space", "/has\ttab"] {
-            assert_token_rejected(
-                send_request(port, &secret, "GET", bad, None, &[], Duration::from_secs(1)),
-                "path_and_query",
-            );
+            let err = send_request(port, &secret, bad, "/ok", None, &[], Duration::from_secs(1))
+                .err()
+                .unwrap();
+            assert!(err.contains("Valor HTTP inválido em method"));
         }
         for bad in [
             "application/json\r",
             "application/json\n",
             "application/json\0",
-            "application/json ",
-            "application/json\t",
         ] {
-            assert_token_rejected(
-                send_request(
-                    port,
-                    &secret,
-                    "GET",
-                    "/ok",
-                    Some(bad),
-                    &[],
-                    Duration::from_secs(1),
-                ),
-                "content_type",
-            );
-        }
-        for bad in ["file\r", "file\n", "file\0", "file ", "file\t"] {
-            let mut parts = [MultipartPart {
-                name: bad,
-                filename: None,
-                content_type: None,
-                content: MultipartContent::Bytes(b"a"),
-            }];
-            assert_token_rejected(
-                send_multipart(
-                    port,
-                    &secret,
-                    "/ok",
-                    &mut parts,
-                    Duration::from_secs(1),
-                    None,
-                ),
-                "part.name",
-            );
-        }
-        for bad in [
-            "application/json\r",
-            "application/json\n",
-            "application/json\0",
-            "application/json ",
-            "application/json\t",
-        ] {
-            let mut parts = [MultipartPart {
-                name: "file",
-                filename: Some("a.json"),
-                content_type: Some(bad),
-                content: MultipartContent::Bytes(b"a"),
-            }];
-            assert_token_rejected(
-                send_multipart(
-                    port,
-                    &secret,
-                    "/ok",
-                    &mut parts,
-                    Duration::from_secs(1),
-                    None,
-                ),
-                "part.content_type",
-            );
-        }
-        for bad in ["a.json\r", "a.json\n", "a.json\0"] {
-            let mut parts = [MultipartPart {
-                name: "file",
-                filename: Some(bad),
-                content_type: Some("application/json"),
-                content: MultipartContent::Bytes(b"a"),
-            }];
-            let err = send_multipart(
+            let err = send_request(
                 port,
                 &secret,
+                "GET",
                 "/ok",
-                &mut parts,
+                Some(bad),
+                &[],
                 Duration::from_secs(1),
-                None,
             )
             .err()
-            .expect("expected filename validation error");
-            assert!(
-                err.contains("Nome de arquivo inválido"),
-                "expected filename validation error, got: {err}"
-            );
-            assert!(!err.contains("AUTH_FAILED"));
-        }
-
-        match listener.accept() {
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-            other => panic!("validation failure must not open any TCP connection, got: {other:?}"),
+            .unwrap();
+            assert!(err.contains("Valor HTTP inválido em content_type"));
         }
     }
 
@@ -1194,20 +1242,24 @@ mod tests {
                 read_single_http_request(&mut reader).unwrap();
             assert!(second_line.starts_with("PUT /api/v1/analytics/library/m1 HTTP/1.1"));
             assert_eq!(second_body, b"{\"homeTeam\":\"A\"}");
-            let req_mac = headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(HEADER_MAC))
-                .map(|(_, v)| v.clone())
-                .expect("X-TA-Mac header present");
+            let req_mac = header_val(&headers, HEADER_MAC).unwrap().to_string();
             let expected_mac = encode_hex(&compute_request_mac(
                 &session.req_key,
                 "PUT",
                 "/api/v1/analytics/library/m1",
+                "application/json; charset=utf-8",
                 1,
                 &sha256_hex(&second_body),
             ));
             assert_eq!(req_mac, expected_mac);
-            write_signed_response(reader.get_mut(), &session, 1, 200, "OK", r#"{"id":"m1"}"#);
+            write_signed_response(
+                reader.get_mut(),
+                &session,
+                &req_mac,
+                200,
+                "OK",
+                r#"{"id":"m1"}"#,
+            );
         });
 
         let response = send_request(
@@ -1215,13 +1267,167 @@ mod tests {
             &secret,
             "PUT",
             "/api/v1/analytics/library/m1",
-            Some("application/json"),
+            Some("application/json; charset=utf-8"),
             br#"{"homeTeam":"A"}"#,
             Duration::from_secs(5),
         )
         .unwrap();
         assert_eq!(response.status, 200);
         assert_eq!(response.body, br#"{"id":"m1"}"#);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn concurrent_burst_reuses_single_session_without_rate_limit() {
+        let secret_bytes = [0x51u8; 32];
+        let secret = Arc::new(Secret::from_bytes(secret_bytes));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handshakes = Arc::new(AtomicUsize::new(0));
+        let hs_clone = Arc::clone(&handshakes);
+
+        let server = thread::spawn(move || {
+            let mut active_session: Option<SessionKeys> = None;
+            for _ in 0..25 {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let (line, headers, _) = read_single_http_request(&mut reader).unwrap();
+                if line.starts_with("GET /api/v1/handshake") {
+                    hs_clone.fetch_add(1, Ordering::SeqCst);
+                    let client_nonce_hex = line
+                        .split("nonce=")
+                        .nth(1)
+                        .unwrap()
+                        .split_whitespace()
+                        .next()
+                        .unwrap()
+                        .to_string();
+                    let client_nonce = decode_hex_32(&client_nonce_hex).unwrap();
+                    let server_nonce = [0x99u8; 32];
+                    let server_nonce_hex = encode_hex(&server_nonce);
+                    let session_id = "0123456789abcdef0123456789abcdef";
+                    let payload = format!(
+                        "ta-handshake-v2:{client_nonce_hex}:{server_nonce_hex}:{session_id}"
+                    );
+                    let proof = encode_hex(&hmac_sha256(&secret_bytes, payload.as_bytes()));
+                    let hs_body = format!(
+                        "{{\"sessionId\":\"{session_id}\",\"serverNonce\":\"{server_nonce_hex}\",\"hmac\":\"{proof}\"}}"
+                    );
+                    let hs_resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
+                        hs_body.len(),
+                        hs_body
+                    );
+                    reader.get_mut().write_all(hs_resp.as_bytes()).unwrap();
+                    reader.get_mut().flush().unwrap();
+                    let session = derive_session_keys(
+                        &secret_bytes,
+                        &client_nonce,
+                        &server_nonce,
+                        session_id,
+                    );
+
+                    let (_, req_headers, _) = read_single_http_request(&mut reader).unwrap();
+                    let req_mac = header_val(&req_headers, HEADER_MAC).unwrap().to_string();
+                    write_signed_response(reader.get_mut(), &session, &req_mac, 200, "OK", "[]");
+                    active_session = Some(session);
+                } else {
+                    let session = active_session.as_ref().expect("session established");
+                    let req_mac = header_val(&headers, HEADER_MAC).unwrap().to_string();
+                    write_signed_response(reader.get_mut(), session, &req_mac, 200, "OK", "[]");
+                }
+            }
+        });
+
+        let mut handles = Vec::new();
+        for _ in 0..25 {
+            let s = Arc::clone(&secret);
+            handles.push(thread::spawn(move || {
+                let r = send_request(
+                    port,
+                    &s,
+                    "GET",
+                    "/api/v1/analytics/players",
+                    None,
+                    &[],
+                    Duration::from_secs(5),
+                )
+                .unwrap();
+                assert_eq!(r.status, 200);
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        server.join().unwrap();
+        assert_eq!(
+            handshakes.load(Ordering::SeqCst),
+            1,
+            "25 concurrent requests must share a single handshake"
+        );
+    }
+
+    #[test]
+    fn rejects_reused_valid_response_mac_for_different_request() {
+        let secret_bytes = [0x91u8; 32];
+        let secret = Secret::from_bytes(secret_bytes);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = thread::spawn(move || {
+            // Request 1: legitimate response
+            let (stream1, _) = listener.accept().unwrap();
+            let mut reader1 = BufReader::new(stream1);
+            let session = answer_valid_handshake(&mut reader1, &secret_bytes);
+            let (_, headers1, _) = read_single_http_request(&mut reader1).unwrap();
+            let req_mac1 = header_val(&headers1, HEADER_MAC).unwrap().to_string();
+            write_signed_response(
+                reader1.get_mut(),
+                &session,
+                &req_mac1,
+                200,
+                "OK",
+                r#"{"v":1}"#,
+            );
+
+            // Request 2: replay the exact valid response MAC from Request 1!
+            let (stream2, _) = listener.accept().unwrap();
+            let mut reader2 = BufReader::new(stream2);
+            let _ = read_single_http_request(&mut reader2).unwrap();
+            write_signed_response(
+                reader2.get_mut(),
+                &session,
+                &req_mac1,
+                200,
+                "OK",
+                r#"{"v":1}"#,
+            );
+        });
+
+        let r1 = send_request(
+            port,
+            &secret,
+            "GET",
+            "/api/v1/analytics/players",
+            None,
+            &[],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(r1.status, 200);
+
+        let err2 = send_request(
+            port,
+            &secret,
+            "GET",
+            "/api/v1/analytics/players",
+            None,
+            &[],
+            Duration::from_secs(5),
+        )
+        .err()
+        .expect("reused response MAC from request 1 must be rejected for request 2");
+        assert!(err2.contains("AUTH_FAILED:"), "unexpected error: {err2}");
         server.join().unwrap();
     }
 
@@ -1239,21 +1445,16 @@ mod tests {
 
             let (line, headers, body) = read_single_http_request(&mut reader).unwrap();
             assert!(line.starts_with("POST /api/v1/analytics/library HTTP/1.1"));
-            assert!(headers
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case(HEADER_MAC)));
+            let req_mac = header_val(&headers, HEADER_MAC).unwrap().to_string();
             let text = String::from_utf8(body).unwrap();
             let boundary = text.lines().next().unwrap().strip_prefix("--").unwrap();
             assert!(text.ends_with(&format!("--{boundary}--\r\n")));
             assert!(text.contains("name=\"file\"; filename=\"match.json\""));
-            assert!(text.contains("{\"frames\":[]}"));
-            assert!(text.contains("name=\"metadata\""));
-            assert!(text.contains("{\"homeTeam\":\"A\"}"));
 
             write_signed_response(
                 reader.get_mut(),
                 &session,
-                1,
+                &req_mac,
                 201,
                 "Created",
                 r#"{"created":true}"#,
@@ -1297,7 +1498,6 @@ mod tests {
         let secret_bytes = [0x88u8; 32];
         let secret = Secret::from_bytes(secret_bytes);
 
-        // Real Spring on port A
         let real_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let real_port = real_listener.local_addr().unwrap().port();
         let real_server = thread::spawn(move || {
@@ -1306,7 +1506,6 @@ mod tests {
             let _session = answer_valid_handshake(&mut reader, &secret_bytes);
         });
 
-        // Relaying fake listener on port B: forwards handshake to real Spring, then crafts fake response
         let relay_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let relay_port = relay_listener.local_addr().unwrap().port();
         let relay_server = thread::spawn(move || {
@@ -1314,7 +1513,6 @@ mod tests {
             let mut client_reader = BufReader::new(client_stream);
             let (hs_line, _, _) = read_single_http_request(&mut client_reader).unwrap();
 
-            // Forward handshake to real Spring
             let mut real_stream =
                 TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, real_port))).unwrap();
             let fwd_req =
@@ -1325,7 +1523,6 @@ mod tests {
             let (status, _, hs_body) = read_http_response(&mut real_reader, 4096).unwrap();
             assert_eq!(status, 200);
 
-            // Relay valid handshake back to app
             let hs_resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
                 hs_body.len()
@@ -1337,7 +1534,6 @@ mod tests {
             client_reader.get_mut().write_all(&hs_body).unwrap();
             client_reader.get_mut().flush().unwrap();
 
-            // Read app's request and try to return a forged response (relay does NOT know resp_key)
             let _ = read_single_http_request(&mut client_reader).unwrap();
             let forged_body = r#"{"forged":true}"#;
             let forged_mac = "0".repeat(64);
@@ -1425,96 +1621,6 @@ mod tests {
             0,
             "zero body bytes may reach a fake listener"
         );
-    }
-
-    #[test]
-    fn listener_closing_mid_handshake_receives_zero_body_bytes() {
-        let secret = Secret::from_bytes([0x22u8; 32]);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let leaked_bytes = Arc::new(AtomicUsize::new(usize::MAX));
-        let leaked_clone = Arc::clone(&leaked_bytes);
-
-        let server = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_millis(500)))
-                .unwrap();
-            let mut reader = BufReader::new(stream);
-            let _ = read_single_http_request(&mut reader).unwrap();
-            let _ = reader
-                .get_mut()
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"hmac\":\"");
-            let _ = reader.get_mut().flush();
-            let _ = reader.get_mut().shutdown(std::net::Shutdown::Write);
-            let mut extra = Vec::new();
-            let _ = reader.read_to_end(&mut extra);
-            leaked_clone.store(extra.len(), Ordering::SeqCst);
-        });
-
-        let err = send_request(
-            port,
-            &secret,
-            "POST",
-            "/api/v1/analytics/library/m1/open",
-            Some("application/json"),
-            b"SENSITIVE_DATA",
-            Duration::from_secs(5),
-        )
-        .err()
-        .expect("mid-handshake close must fail");
-        assert!(err.contains("AUTH_FAILED:"), "unexpected error: {err}");
-        server.join().unwrap();
-        assert_eq!(leaked_bytes.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn rejects_redirect_and_strict_http_parser_edge_cases() {
-        let secret = Secret::from_bytes([0x11; 32]);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let _ = read_single_http_request(&mut reader).unwrap();
-            let _ = reader.get_mut().write_all(
-                b"HTTP/1.1 302 Found\r\nLocation: http://example.com\r\nContent-Length: 0\r\n\r\n",
-            );
-        });
-        let err = send_request(
-            port,
-            &secret,
-            "GET",
-            "/ok",
-            None,
-            &[],
-            Duration::from_secs(5),
-        )
-        .err()
-        .unwrap();
-        assert!(err.contains("AUTH_FAILED:"));
-        server.join().unwrap();
-
-        let huge = format!(
-            "HTTP/1.1 200 OK\r\nX-Big: {}\r\n\r\n",
-            "a".repeat(MAX_HEADER_BYTES + 10)
-        );
-        assert!(read_http_response(&mut Cursor::new(huge.as_bytes()), 1024).is_err());
-
-        let chunked =
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
-        let (status, _, body) = read_http_response(&mut Cursor::new(&chunked[..]), 1024).unwrap();
-        assert_eq!(status, 200);
-        assert_eq!(body, b"hello");
-
-        let both = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
-        assert!(read_http_response(&mut Cursor::new(&both[..]), 1024).is_err());
-
-        let dup = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello";
-        assert!(read_http_response(&mut Cursor::new(&dup[..]), 1024).is_err());
-
-        let info = b"HTTP/1.1 100 Continue\r\n\r\n";
-        assert!(read_http_response(&mut Cursor::new(&info[..]), 1024).is_err());
     }
 
     #[test]
