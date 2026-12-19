@@ -15,8 +15,7 @@ Evidence from [TA-195](../../cv_pipeline/docs/research/ta195-observed-vs-estimat
 - **Presence is 100% observed today (`0%` interpolated / carried over):** Every exported player, referee, and ball in `tracking.json` v1 is tied to a detection associated in that exact frame. Lost tracker states and missed ball detections produce no entities. The pipeline keeps frames without calibration in v1 with empty entities (pipeline.py:453–457, exporter.py:157–199 and the v1 contract). Only v2 distinguishes these frames from calibrated frames with no entities. A plain `observed` boolean would be `true` on 100% of entities today.
 - **Coordinate quality varies substantially:**
   - Person boxes from Ultralytics BoT-SORT (`BOTrack`) are **Kalman-corrected**, not raw YOLO boxes.
-- On `noruega`, TA-195 classified 13,197 of 13,436 player positions (98.22%) as propagated. Its proxy cannot distinguish blends. Of 1,767 frames, 1,149 lack a matrix and 1,151 have empty entities. Of the 618 frames with a matrix, 12 are keyframes, 518 are blended, and 88 are single-source.
-
+  - On `noruega`, TA-195 classified 13,197 of 13,436 player positions (98.22%) as propagated. Its proxy cannot distinguish blends. Of 1,767 frames, 1,149 lack a matrix and 1,151 have empty entities. Of the 618 frames with a matrix, 12 are keyframes, 518 are blended, and 88 are single-source.
   - Boundary clamping in `pitch_filter.py` snaps near-touchline detections within `margin_metres` to `[0, 105] x [0, 68]` (proxy: **0.75%** of players on `teste_partida`, **0.54%** of players and **10.33%** of ball on `noruega`).
 - **Breaking constraint in v1:** `JsonFrameParser` (`java_core`) configures `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES = true` and **rejects the entire file (`IOException`)** on any unknown field at root, frame, or entity level. Adding any field requires an explicit v2 contract.
 
@@ -26,6 +25,8 @@ Therefore, v2 introduces:
 3. **Per-entity coordinate-quality fields** (`confidence`, `clamped`) while keeping `observed` **reserved** (omitted in v2.0, reserved for future gap-filling and tracker coasting).
 4. **Optional clip-level `segments`** (deferred from mandatory v2.0 producer output; schema slot defined as optional so v2 readers accept it without a v3 bump).
 5. **No 3x3 homographies embedded in `tracking.json`** — TA-182 (rings over video) is served by a separate `calibration.json` sidecar referenced via the canonical reference defined in §5.
+
+The estimated tracking payload grows by **about 45%** on both measured clips with the current `indent=2` serialization (§3.2). Compact serialization and shorter field names could reduce the overhead. Omitting default-valued fields could also help if a revised contract defines their absence semantics. This proposal keeps the v2 quality keys mandatory.
 
 ---
 
@@ -51,7 +52,7 @@ Encoding: **UTF-8 without BOM** (unchanged from v1).
 | `calibration` | Object or `null` | Yes (v2) | Object when calibrated; `null` when uncalibrated | Per-frame homography provenance from `camera_motion.py`. | `exporter.py` | `null` on uncalibrated frames (`entities` must be `[]`). See §6.2 for v1 defaults. |
 | `calibration.source` | String | Yes (when calibration is an object) | `keyframe`, `propagated_blended`, `propagated_single`, `precomputed`, `unknown` | Matrix provenance. | Exporter | Enum handling in §8. |
 | `calibration.disagreement_metres` | Number or null | Yes (when calibration is an object) | Finite in `[0, 1000]`, rounded to two decimals, or null | Divergence between projections of common image samples through the two candidate homographies, in metres. | Exporter | Null if unavailable or inapplicable. Only blended provenance can carry a number. |
-| `entities` | Array of objects | Yes | Up to 22 players, `<= 1` ball, referees unbounded | Tracked entities in this frame (`[]` if uncalibrated or empty). | `exporter.py` | Same as v1. |
+| `entities` | Array of objects | Yes | Up to 256 total entities including referees, with up to 22 players and one ball | Tracked entities in this frame (`[]` if uncalibrated or empty). | `exporter.py` | Enforce the v2 frame cap (§8). |
 
 **Calibration mapping** (camera_motion.py:165–172, 499–532, 555–599, 1051–1064)
 
@@ -130,11 +131,11 @@ To draw tactical rings over the video in TA-182, the desktop app needs to map pi
 | (c) Entity pixel points | Adds two numbers per entity and supplies an anchor. A pixel anchor alone cannot determine the projected shape of a ring defined in metres. |
 | (d) Separate sidecar | Moves matrix serialization out of analytics payloads. `match_info.calibration_file`, when present, still adds bytes. The 963,065-byte local source report has 1,767 entries, 1,149 without a matrix. It includes diagnostics, so measure the proposed trimmed serialization independently per clip. |
 
-**Recommendation: (d).** In an inbox run, `match.json.calibration_file` is the canonical reference. A tracking-level `match_info.calibration_file` is a fallback if the descriptor has no reference. If both are present they must agree, otherwise disable the overlay. Neither reference is required. Use `calibration.json` as the published basename and apply §8 to every lookup.
+**Recommendation: (d).** In an inbox run, `match.json.calibration_file` is the canonical reference. A tracking-level `match_info.calibration_file` is a fallback if the descriptor has no reference. If both are present they must agree, otherwise disable the overlay. Neither reference is required. Publish the sidecar under the fixed basename `calibration.json`. Apply the reader-side filename rule in §8 to every lookup.
 
 Sidecar v1 uses independent integer `schema_version: 1`, `video_sha256` of the original calibrated video, and video metadata with decoded dimensions, frame count, orientation and timestamp time base. Carry `lens: {width, height, k1}` and `frames` entries with 1-based decoded `frame_index` aligned to tracking `frame_id` and `matrix_undistorted_pixel_to_metre` (3×3 or null). The current source report already records the source digest and metadata (camera_motion.py:1308–1315). Null matrices and omitted indexes both disable the overlay for that frame. Never reuse neighbouring geometry. Null tracking calibration disables the overlay too.
 
-Select by decoded frame index. For a time-based player, map presentation timestamps to decoded frame indices using the source video's timeline, time base and first displayed PTS as the playback origin. The tracking exporter starts at `1 / fps` before rounding. Its timestamps are not source PTS. Verify the source hash, dimensions, orientation and frame alignment before enabling the overlay. The original calibrated video is the default. Allow an annotated derivative only with verified binding to that source and an explicit frame mapping and spatial transform, which may be identity. Apply the declared crop, rotation, scale and letterbox offsets in the display transform. Disable the overlay if any mapping, binding or transform is missing or inconsistent.
+Select by decoded frame index. For a time-based player, map presentation timestamps to decoded frame indices using the source video's timeline, time base and first displayed PTS as the playback origin. The tracking exporter starts at `1 / fps` before rounding. Its timestamps are not source PTS. Verify the source hash, dimensions, orientation and frame alignment before enabling the overlay. Sidecar v1 supports only the original calibrated video. An annotated derivative requires a future contract for source binding, frame mapping, and any encoded crop, rotation or scale. On the original video, apply the player's display transform for crop, rotation, scale and letterbox offsets. Disable the overlay if the video binding, frame alignment or display transform is missing or inconsistent.
 
 Invert the matrix, project homogeneous pitch points, and divide by the denominator to obtain undistorted calibrated-image pixels. Reject non-finite or near-zero denominators after projective normalization. As in the existing overlay, use the depth sign at the pitch projection of the lower image centre `(width / 2, height × 0.6)` to establish the visible side. Skip points behind the camera and excessively far outside the lens model. Apply `Lens.distort` around the image centre using half-width normalization, 20 iterations and a radius-squared cap of 2.5 (camera_motion.py:63–89, 185–220). The result is in distorted pixels of the calibrated image. Sample the ring in pitch space, break paths at invalid samples, and clip visible segments to image and viewport bounds before converting to drawing coordinates.
 
@@ -190,7 +191,7 @@ For v2 tracking and sidecar v1, reject duplicate keys, unknown fields, wrong sca
 
 Apply a 640 MiB tracking byte ceiling or the lower applicable multipart limit, and a 64 MiB sidecar ceiling. Proposed structural limits are depth 16, string length 4,096 characters, 1,000,000 frames, and 256 entities per v2 frame, alongside the v1 player and ball limits. Segments cannot outnumber frames. Enforce byte and structure limits during reading, before building unbounded arrays or strings.
 
-There is no sidecar reader today. The current inbox reads a fixed `tracking.json` under a restricted canonical local run directory and rejects reparse points. The new reader must confine the canonical sidecar path to that same run directory and open a regular local file without following symlinks or reparse points. Guard against path replacement during validation and open. Permit a single ASCII basename matching `[A-Za-z0-9_-]{1,64}\.json`, excluding Windows reserved device names. Forbid ADS, separators, alternate paths, trailing dots and spaces. Check the opened file and enforce the byte ceiling with bounded reads.
+There is no sidecar reader today. The current inbox reads a fixed `tracking.json` under a restricted canonical local run directory and rejects reparse points. The new reader must confine the canonical sidecar path to that same run directory and open a regular local file without following symlinks or reparse points. Guard against path replacement during validation and open. When reading a reference, permit a single ASCII basename matching `[A-Za-z0-9_-]{1,64}\.json`, excluding Windows reserved device names. Forbid ADS, separators, alternate paths, trailing dots and spaces. Check the opened file and enforce the byte ceiling with bounded reads.
 
 Validate sidecar version, unique ascending frame indexes aligned with tracking and within the declared frame count, positive integer dimensions at most 16,384, lens/video dimension agreement, finite `k1` in `[-0.25, 0.25]`, and finite 3×3 matrices. Normalize each matrix by its largest absolute coefficient before inversion. Require a finite inverse and a 2-norm condition number at most `10^8`. For projective division, reject denominators with absolute value at most `10^-9` after scaling the applied matrix to unit maximum absolute coefficient. These proposed admission limits require testing with representative calibrations. A malformed field, unsupported sidecar or mismatch disables the overlay and surfaces a bounded diagnostic while leaving analytics and playback available.
 
@@ -215,9 +216,11 @@ Kaggle summaries report re-export times of approximately 0.9–1.5 s. Those are 
 | **6. API Quality Summary & UI (TA-183)** | Add additive `quality_summary` to `PlayerStats` / REST API; display quality & coverage badges in Tauri/JavaFX UI. | **M** | `java_core/.../model/PlayerStats.java`, `service/strategy/DistanceSpeedStrategy.java`, `controller/AnalyticsController.java`; `desktop-pilot/src/...`; `frontend/src/...` |
 | **7. Flip Default Exporter to v2** | Change `exporter.py` default from `--contract-version 1` to `2` only after the gate below passes. | **S** | `cv_pipeline/src/exporter.py`, `cv_pipeline/README.md` |
 
----
+### 9.3 Default-Flip Gate
 
 The exporter flag does not exist yet. Keep the initial producer default at v1. Before flipping, verify the direct exporter and pipeline CLI, checkpoint re-exports, validation and inbox publication, Rust multipart transport, Java annotation and metrics flows, JavaFX preflight and upload, Tauri flows and deployed reader versions. Exercise an explicit rollback to v1 through each producer path and confirm its payload is accepted by deployed legacy readers.
+
+---
 
 ## 10. Test Plan
 
@@ -238,6 +241,10 @@ The exporter flag does not exist yet. Keep the initial producer default at v1. B
 4. **Optional `segments` in v2.0:** Confirm defining `segments` as optional in v2.0 while deferring shot-change detection to a later issue.
    - *Recommended default:* Optional in v2.0, deferred producer.
 5. **Backfill and provenance:** Approve null for unrecoverable historic clamping and unknown when a valid matrix lacks verified provenance, or require reprocessing before issuing v2 backfills.
+   - *Recommended default:* Emit null for unrecoverable clamping and use `unknown` when a valid matrix lacks verified provenance.
 6. **Version and invalid values:** Approve exact token dispatch, mandatory nullable keys, strict numeric rejection and Java's bounded unknown-enum exception.
+   - *Recommended default:* Adopt the §6.1 dispatch table and mandatory v2 keys. Reject invalid numeric values deterministically and retain the bounded Java exception for unknown enum strings in §8.
 7. **Segment gaps:** Approve inclusive intervals, unspecified uncovered regions, explicit null-calibration precedence and informational use in default metrics.
+   - *Recommended default:* Use inclusive bounds, leave uncovered frames unclassified, give null calibration precedence, and keep segments informational for metrics.
 8. **Quality signal limits:** Approve the documented limits for detector scores, projection disagreement and unmeasured tracker uncertainty. Confirm that the proposed buckets are unvalidated UI policy.
+   - *Recommended default:* Adopt the documented limits and keep the buckets as unvalidated UI policy pending empirical validation.
