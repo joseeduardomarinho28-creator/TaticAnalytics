@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { isServerAuthError, LibraryError, rethrowInvokeError, ServerAuthError } from '../src/library.ts'
 import { uploadMatch } from '../src/import-match.ts'
 import { loadProfileRanking } from '../src/analytics.ts'
+import { copy } from '../src/copy.ts'
 
 test('rethrowInvokeError maps AUTH_FAILED to ServerAuthError and HTTP status to LibraryError', () => {
   assert.throws(
@@ -93,4 +95,16 @@ test('loadProfileRanking stops immediately and rethrows ServerAuthError without 
     globalThis.isTauri = prevIsTauri
     globalThis.window = prevWindow
   }
+})
+
+test('cancelledTooLate notice is localized in pt-BR and en and reports the saved match in main.tsx', () => {
+  assert.match(copy['pt-BR'].cancelledTooLate, /salva/i)
+  assert.match(copy.en.cancelledTooLate, /saved/i)
+  assert.notEqual(copy['pt-BR'].cancelledTooLate, copy.en.cancelledTooLate)
+
+  const mainSource = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
+  assert.match(
+    mainSource,
+    /if\s*\(operation\.signal\.aborted\)\s*\{\s*setSaved\(result\)\s*setNotice\(\{\s*text:\s*'cancelledTooLate'\s*\}\)\s*return\s*\}/,
+  )
 })
