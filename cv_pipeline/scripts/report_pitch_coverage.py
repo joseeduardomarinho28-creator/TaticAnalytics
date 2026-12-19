@@ -53,8 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=None,
         help=(
-            "Video frame rate. Defaults to tracking.json match_info.frame_rate "
-            "if found, else 30.0."
+            "Video frame rate. Defaults to tracking.json match_info.frame_rate if found, else 30.0."
         ),
     )
     parser.add_argument(

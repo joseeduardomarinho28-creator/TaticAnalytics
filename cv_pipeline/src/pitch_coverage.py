@@ -98,9 +98,7 @@ class PitchGrid:
     def region_names(self) -> tuple[str, ...]:
         """Ordered list of all grid region names (row-major: y then x)."""
         return tuple(
-            f"{x_label}_{y_label}"
-            for y_label in self.y_labels
-            for x_label in self.x_labels
+            f"{x_label}_{y_label}" for y_label in self.y_labels for x_label in self.x_labels
         )
 
     def region_bounds(self) -> dict[str, dict[str, list[float]]]:
@@ -411,9 +409,7 @@ def analyze_pitch_coverage(
                 "dropped_by_reason": b_drops,
             },
             "uncovered_player_frames": len(uncovered_indices),
-            "uncovered_player_frame_share": round(
-                len(uncovered_indices) / calibrated_count, 4
-            ),
+            "uncovered_player_frame_share": round(len(uncovered_indices) / calibrated_count, 4),
             "uncovered_stretches": [s.to_dict() for s in stretches],
             "longest_uncovered_stretch_frames": longest_frames,
             "longest_uncovered_stretch_seconds": longest_secs,
@@ -560,8 +556,7 @@ def render_markdown(report: Mapping[str, object]) -> str:
             f"({data['longest_uncovered_stretch_seconds']:.2f} s)"
         )
         uncovered = (
-            f"{data['uncovered_player_frames']} "
-            f"({_fmt_pct(data['uncovered_player_frame_share'])})"
+            f"{data['uncovered_player_frames']} ({_fmt_pct(data['uncovered_player_frame_share'])})"
         )
         lines.append(
             f"| `{region_name}` | {p['detections']} | {p['detections_per_calibrated_frame']:.2f} | "
