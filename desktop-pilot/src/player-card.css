@@ -1,0 +1,150 @@
+.player-card-dialog {
+  width: min(680px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 0;
+  color: var(--paper);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: auto;
+}
+.player-card-dialog::backdrop {
+  background: #000a;
+}
+.player-card-body {
+  display: grid;
+  gap: 16px;
+  padding: 18px 20px 20px;
+}
+.player-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.player-card-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.player-card-head h2 {
+  font-size: 24px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.player-card-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.player-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space);
+  flex-shrink: 0;
+}
+.player-card-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 230px);
+  gap: 16px;
+  align-items: start;
+}
+.player-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 0;
+}
+.player-card-metrics > div {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  min-width: 0;
+}
+.player-card-metrics dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.player-card-metrics dd {
+  margin: 4px 0 0;
+  font-family: var(--heading);
+  font-size: 24px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.player-card-metrics dd.metric-unavailable {
+  font-family: Inter, sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.player-card-mini-heat {
+  display: grid;
+  gap: 6px;
+}
+.player-card-mini-heat h3 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.player-card-mini-heat .pitch {
+  padding: 6px;
+}
+.player-card-mini-heat .markings {
+  inset: 6px;
+}
+.player-card-mini-heat .player-card-mini-peak {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.player-card-honesty {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.player-card-trigger-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+}
+
+@media (max-width: 660px) {
+  .player-card-body {
+    padding: 14px;
+  }
+  .player-card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .player-card-actions {
+    justify-content: flex-end;
+  }
+  .player-card-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .player-card-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .player-card-metrics dd {
+    font-size: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-card-dialog,
+  .player-card-dialog * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

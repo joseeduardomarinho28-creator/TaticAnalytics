@@ -1,11 +1,13 @@
 import { ArrowDown, ArrowLeft, FileText, UploadSimple, ChartBar, Clock, Gauge, GridFour, IconContext, Path, Spinner,
   SquaresFour, User, Users, Warning, ArrowClockwise, SoccerBall, MagnifyingGlass, Books,
-  PencilSimple, Trash, FolderSimple } from '@phosphor-icons/react'
+  PencilSimple, Trash, FolderSimple, IdentificationCard } from '@phosphor-icons/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { InboxPanel, inboxCopy } from './inbox'
+import { PlayerCardDialog } from './player-card'
+import type { PlayerCardCached } from './player-card-model'
 import { MatchVideo } from './video'
 import { loadTeamPossession, loadPlayerPossession, loadBallInPlay, parsePossessionRadius,
   possessionDuration, loadPlayers, occupiedZones, query, rankPlayers, distancePosition,
@@ -204,7 +206,10 @@ async function loadRanking(players: Player[], matchId?: MatchSession) {
   return entries
 }
 
-function Ranking({ players, open }: { players: Player[]; open: (id: number) => void }) {
+function Ranking({ players, open, openCard }: {
+  players: Player[]; open: (id: number) => void
+  openCard: (id: number, opener?: HTMLElement | null, cached?: PlayerCardCached) => void
+}) {
   const { t, format } = useCopy()
   const teamName = useTeamLabel()
   const teamColors = useTeamColors()
@@ -232,7 +237,11 @@ function Ranking({ players, open }: { players: Player[]; open: (id: number) => v
           ? <TeamMarker color={teamColors[player.team_id]} teamId={player.team_id} /> : <Users />}{teamName(player.team_id)}</span></td>
         <td>{distance(player.totalDistance)}</td>
         <td>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
-        <td><Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button></td>
+        <td><div className="player-card-trigger-group">
+          <Button onClick={event => openCard(player.id, event.currentTarget, { stats: player })}
+            aria-label={`${t.playerCard} · ${t.player} ${player.id}`}><IdentificationCard />{t.openCard}</Button>
+          <Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button>
+        </div></td>
       </tr>)}
     </Table>
   </div>
@@ -284,7 +293,9 @@ function PossessionRadius({ radius, apply }: { radius?: number; apply: (radius?:
 }
 
 type PossessionProps = {
-  teams?: boolean; players: Player[]; open?: (id: number) => void; radius?: number
+  teams?: boolean; players: Player[]; open?: (id: number) => void
+  openCard?: (id: number, opener?: HTMLElement | null, cached?: PlayerCardCached) => void
+  radius?: number
   playerStatus?: Result<Player[]>['status']; retryPlayers?: () => void
   compact?: boolean; selectedId?: number
   configureTeams?: () => void
@@ -297,7 +308,7 @@ function PossessionPanel(props: PossessionProps) {
   return <PossessionContent {...props} {...useQuery(load)} />
 }
 
-function PossessionContent({ teams, players, open, playerStatus, retryPlayers, radius, compact, selectedId, configureTeams,
+function PossessionContent({ teams, players, open, openCard, playerStatus, retryPlayers, radius, compact, selectedId, configureTeams,
   result, retry }: PossessionProps & { result: Result<Awaited<ReturnType<typeof loadPlayerPossession>>>; retry: () => void }) {
   const { t } = useCopy()
   const teamName = useTeamLabel()
@@ -373,9 +384,15 @@ function PossessionContent({ teams, players, open, playerStatus, retryPlayers, r
           const player = players.find(entry => entry.id === row.id)
           return <tr key={row.id} aria-current={row.id === selectedId ? 'true' : undefined}>
             <th scope="row">{player && open ?
-              <Button onClick={() => open(row.id)} aria-label={`${t.open} · ${t.player} ${row.id}`}>
-                <User />{t.player} {row.id}
-              </Button> : `${t.player} ${row.id}`}</th>
+              <span className="player-card-trigger-group">
+                <Button onClick={() => open(row.id)} aria-label={`${t.open} · ${t.player} ${row.id}`}>
+                  <User />{t.player} {row.id}
+                </Button>
+                {openCard && <Button onClick={event => openCard(row.id, event.currentTarget, { possessionSeconds: row.seconds })}
+                  aria-label={`${t.playerCard} · ${t.player} ${row.id}`} title={t.playerCard}>
+                  <IdentificationCard />
+                </Button>}
+              </span> : `${t.player} ${row.id}`}</th>
             <td>{player ? teamName(player.team_id) : t.unavailable}</td>
             <td>{possessionDuration(row.seconds, language)}</td>
             <td>{share(row.seconds, row.share * 100)}</td>
@@ -406,9 +423,10 @@ function TopNav({ language, setLanguage, view, navigate, busy }: {
   </header>
 }
 
-function PlayerPicker({ players, player, select, inputRef }: {
+function PlayerPicker({ players, player, select, inputRef, openCard }: {
   players: Player[]; player: Player; select: (id: number) => void
   inputRef: React.Ref<HTMLInputElement>
+  openCard: (id: number, opener?: HTMLElement | null) => void
 }) {
   const { t } = useCopy()
   const [search, setSearch] = useState('')
@@ -431,6 +449,10 @@ function PlayerPicker({ players, player, select, inputRef }: {
       {!selectedMatches && <option value="" disabled>{t.choosePlayer}</option>}
       {matches.map(entry => <option value={entry.id} key={entry.id}>{t.player} {entry.id}</option>)}
     </select>
+    <Button onClick={event => openCard(player.id, event.currentTarget)}
+      aria-label={`${t.playerCard} · ${t.player} ${player.id}`}>
+      <IdentificationCard />{t.openCard}
+    </Button>
     {search && <span role="status" className={matches.length ? 'sr-only' : 'picker-status'}>
       {matches.length ? t.matchingPlayers(matches.length) : t.noMatchingPlayers}
     </span>}
@@ -455,6 +477,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
   const configureTeams = match ? () => setEditing({ entry: match.entry }) : undefined
   const previous = useRef<View>('match')
   const [selected, select] = useState<number>()
+  const [card, setCard] = useState<{ id: number; opener: HTMLElement | null; cached?: PlayerCardCached }>()
   const [view, setView] = useState<View>(match || sample ? 'match' : 'library')
   const [possession, setPossession] = useState<{ radius?: number; revision: number }>({ revision: 0 })
   const heading = useRef<HTMLHeadingElement>(null)
@@ -474,6 +497,10 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
   const viewTitle = { match: match ? name : t.match, ranking: t.ranking, profile: t.profile,
     import: t.importTitle, library: t.matches, inbox: inboxCopy[language].title }[view]
   const open = (id: number) => { select(id); navigate('profile') }
+  const openCard = (id: number, opener?: HTMLElement | null, cached?: PlayerCardCached) => {
+    const target = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setCard({ id, opener: target, cached })
+  }
   useEffect(() => {
     document.title = `TaticAnalytics · ${view === 'profile' ? `${viewTitle} · ${name}` : viewTitle}`
   }, [viewTitle, view, name])
@@ -493,7 +520,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
           <FileText />{inboxCopy[language].manual}</Button> : view === 'library' ? <Button disabled={busy} onClick={() => match ? showSample() : navigate('match')}><SoccerBall />{t.showSample}</Button> :
           view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
           <Button onClick={() => navigate('profile')}><ArrowLeft />{t.profile}</Button> :
-          <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} />)}
+          <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} openCard={openCard} />)}
       </div>
       {match && view !== 'import' && view !== 'library' && view !== 'inbox' && <div className="sample-action">
         <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
@@ -513,12 +540,19 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
         </div>
         <div className="possession-layout" key={possession.revision}>
           <PossessionPanel teams players={players} open={open} radius={possession.radius} configureTeams={configureTeams} />
-          <PossessionPanel players={players} open={open} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
+          <PossessionPanel players={players} open={open} openCard={openCard} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
         </div>
       </> : result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !player ?
         <StatePanel state="empty" /> : view === 'ranking' ?
-        <Ranking players={players} open={open} /> :
+        <Ranking players={players} open={open} openCard={openCard} /> :
         <Profile player={player} players={players} configureTeams={configureTeams} />}
+      {card && (() => {
+        const cardPlayer = players.find(entry => entry.id === card.id)
+        return cardPlayer ? <PlayerCardDialog player={cardPlayer} teamName={teamName(cardPlayer.team_id)}
+          language={language} matchId={match?.session} radius={possession.radius} cached={card.cached} opener={card.opener}
+          onClose={() => setCard(undefined)}
+          onOpenProfile={view === 'profile' && player?.id === cardPlayer.id ? undefined : open} /> : null
+      })()}
       {editing && <EditMetadataDialog entry={editing.entry} close={() => setEditing(undefined)} onSaved={entry => {
         updateEntry(entry)
         if (editing.refresh) {
