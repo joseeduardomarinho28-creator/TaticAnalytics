@@ -536,7 +536,10 @@ def analyze_pitch_coverage(
 
         p_det = det_player[region]
         p_exp = exp_player[region]
-        if p_det == 0 and p_exp == 0:
+        p_reclass_in = reclassified_to_player[region]
+        p_drops = dict(sorted(drop_player_by_region[region].items()))
+        p_dropped_total = sum(p_drops.values())
+        if p_det == 0 and p_exp == 0 and p_reclass_in == 0 and p_dropped_total == 0:
             regions_out[region] = {
                 "status": "no_data",
                 "players": {
@@ -566,8 +569,6 @@ def analyze_pitch_coverage(
         longest_frames = max((s.frame_count for s in stretches), default=0)
         longest_secs = round(longest_frames / fps, 3)
 
-        p_drops = dict(sorted(drop_player_by_region[region].items()))
-
         regions_out[region] = {
             "status": "calibrated_data",
             "players": {
@@ -579,7 +580,7 @@ def analyze_pitch_coverage(
                 ),
                 "detections_per_calibrated_frame": round(p_det / calibrated_count, 3),
                 "reclassified_from_player": reclassified_from_player[region],
-                "reclassified_to_player": reclassified_to_player[region],
+                "reclassified_to_player": p_reclass_in,
                 "exported": p_exp,
                 "exported_share": (
                     round(p_exp / total_exp_players_in_pitch, 4)
@@ -587,7 +588,7 @@ def analyze_pitch_coverage(
                     else None
                 ),
                 "exported_per_calibrated_frame": round(p_exp / calibrated_count, 3),
-                "dropped_total": sum(p_drops.values()),
+                "dropped_total": p_dropped_total,
                 "dropped_by_reason": p_drops,
             },
             "ball": ball_block,

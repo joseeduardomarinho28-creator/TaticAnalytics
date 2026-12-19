@@ -294,6 +294,41 @@ class TestReconciliationSharesAndOrientation(unittest.TestCase):
         self.assertEqual(report["regions"]["middle_third_near"]["players"]["exported"], 2)
         self.assertEqual(report["regions"]["middle_third_far"]["status"], "no_data")
 
+    def test_referee_promoted_to_player_and_discarded_in_otherwise_empty_region(self) -> None:
+        # Track 1 is majority player (frames 1, 2 in left_third_near), with a single
+        # referee observation on frame 3 in right_third_far that is promoted to player
+        # and then discarded as speed_jump (teleports ~90m in 1/30s).
+        frames = [
+            FrameResult(frame_index=1, calibration=RELIABLE, entities=(_player(1, 10.0, 50.0),)),
+            FrameResult(frame_index=2, calibration=RELIABLE, entities=(_player(1, 10.1, 50.0),)),
+            FrameResult(frame_index=3, calibration=RELIABLE, entities=(_referee(1, 95.0, 10.0),)),
+        ]
+        report = analyze_pitch_coverage(frames, fps=30.0, min_player_trail_frames=1)
+        right_far = report["regions"]["right_third_far"]
+        self.assertEqual(right_far["status"], "calibrated_data")
+        p = right_far["players"]
+        self.assertEqual(p["detections"], 0)
+        self.assertEqual(p["reclassified_from_player"], 0)
+        self.assertEqual(p["reclassified_to_player"], 1)
+        self.assertEqual(p["exported"], 0)
+        self.assertEqual(p["dropped_total"], 1)
+        self.assertEqual(p["dropped_by_reason"], {"speed_jump": 1})
+        # Reconciliation holds: 0 - 0 + 1 == 0 + 1
+        self.assertEqual(
+            p["detections"] - p["reclassified_from_player"] + p["reclassified_to_player"],
+            p["exported"] + p["dropped_total"],
+        )
+        # Sum of discards across all regions + outside_pitch matches totals
+        total_regional_drops = (
+            sum(
+                r["players"]["dropped_total"]
+                for r in report["regions"].values()
+                if r["status"] == "calibrated_data"
+            )
+            + report["outside_pitch"]["players"]["dropped_total"]
+        )
+        self.assertEqual(total_regional_drops, 1)
+
 
 class TestLoaderRobustness(unittest.TestCase):
     def test_loads_confirmed_tracks_and_detects_missing_batch_gap(self) -> None:
