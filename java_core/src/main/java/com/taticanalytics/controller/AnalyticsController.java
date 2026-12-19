@@ -75,9 +75,25 @@ public class AnalyticsController {
             // SPRING ANNOTATION: `@PathVariable`
             // Extracts the `{id}` from the URL (e.g., /player/10/stats -> id = 10) and assigns it to the `int id` variable.
             @PathVariable("id") int id,
+            @RequestParam(name = "sprintSpeedThreshold", required = false) Double sprintSpeedThreshold,
+            @RequestParam(name = "sprintMinDuration", required = false) Double sprintMinDuration,
+            @RequestParam(name = "sprintMaxGap", required = false) Double sprintMaxGap,
             @RequestParam(name = "matchId", required = false) String matchId) throws IOException {
 
+        validateMinFinite("sprintSpeedThreshold", sprintSpeedThreshold, MatchConstants.SPRINT_MIN_SPEED_THRESHOLD_MPS);
+        validateMinFinite("sprintMinDuration", sprintMinDuration, MatchConstants.SPRINT_MIN_DURATION_LIMIT_SECONDS);
+        validateNonNegativeFinite("sprintMaxGap", sprintMaxGap);
+
         List<FrameData> frames = framesFor(matchId);
+        if (sprintSpeedThreshold != null || sprintMinDuration != null || sprintMaxGap != null) {
+            double threshold = sprintSpeedThreshold != null
+                    ? sprintSpeedThreshold : MatchConstants.SPRINT_SPEED_THRESHOLD_MPS;
+            double minDuration = sprintMinDuration != null
+                    ? sprintMinDuration : MatchConstants.SPRINT_MIN_DURATION_SECONDS;
+            double maxGap = sprintMaxGap != null
+                    ? sprintMaxGap : MatchConstants.SPRINT_MAX_GAP_SECONDS;
+            return analyticsService.calculatePlayerStats(frames, id, threshold, minDuration, maxGap);
+        }
         return analyticsService.calculatePlayerStats(frames, id);
     }
 
@@ -202,6 +218,20 @@ public class AnalyticsController {
         if (dimension != null && (!Double.isFinite(dimension) || dimension <= 0)) {
             throw new IllegalArgumentException(
                     "Parameter '" + parameter + "' must be a finite number greater than 0");
+        }
+    }
+
+    private static void validateMinFinite(String parameter, Double value, double minInclusive) {
+        if (value != null && (!Double.isFinite(value) || value < minInclusive)) {
+            throw new IllegalArgumentException(
+                    "Parameter '" + parameter + "' must be a finite number greater than or equal to " + minInclusive);
+        }
+    }
+
+    private static void validateNonNegativeFinite(String parameter, Double value) {
+        if (value != null && (!Double.isFinite(value) || value < 0)) {
+            throw new IllegalArgumentException(
+                    "Parameter '" + parameter + "' must be a finite number greater than or equal to 0");
         }
     }
 }

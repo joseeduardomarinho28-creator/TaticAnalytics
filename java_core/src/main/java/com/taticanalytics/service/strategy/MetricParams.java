@@ -30,15 +30,28 @@ public record MetricParams(
     int rows,
     int cols,
     double fieldWidth,
-    double fieldHeight
+    double fieldHeight,
+    double sprintSpeedThresholdMps,
+    double sprintMinDurationSeconds,
+    double sprintMaxGapSeconds
 ) {
 
     // The entity id is irrelevant for possession: the value -1 is never a real id (ids are 0 or more).
     private static final int NO_ENTITY = -1;
 
-    // Compatibility constructor for callers that omit confirmationSeconds.
+    // Compatibility constructor for callers that omit sprint parameters.
+    public MetricParams(int entityId, double radiusMeters, double confirmationSeconds,
+                        int rows, int cols, double fieldWidth, double fieldHeight) {
+        this(entityId, radiusMeters, confirmationSeconds, rows, cols, fieldWidth, fieldHeight,
+            MatchConstants.SPRINT_SPEED_THRESHOLD_MPS,
+            MatchConstants.SPRINT_MIN_DURATION_SECONDS,
+            MatchConstants.SPRINT_MAX_GAP_SECONDS);
+    }
+
+    // Compatibility constructor for callers that omit confirmationSeconds and sprint parameters.
     public MetricParams(int entityId, double radiusMeters, int rows, int cols, double fieldWidth, double fieldHeight) {
-        this(entityId, radiusMeters, MatchConstants.POSSESSION_CONFIRMATION_SECONDS, rows, cols, fieldWidth, fieldHeight);
+        this(entityId, radiusMeters, MatchConstants.POSSESSION_CONFIRMATION_SECONDS,
+            rows, cols, fieldWidth, fieldHeight);
     }
 
     // Parameters for a distance/speed calculation: only the player matters.
@@ -47,6 +60,24 @@ public record MetricParams(
             MatchConstants.POSSESSION_CONFIRMATION_SECONDS,
             MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
             MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH);
+    }
+
+    // Parameters for a sprint count calculation with default threshold, duration and gap limit.
+    public static MetricParams forSprints(int entityId) {
+        return forSprints(entityId,
+            MatchConstants.SPRINT_SPEED_THRESHOLD_MPS,
+            MatchConstants.SPRINT_MIN_DURATION_SECONDS,
+            MatchConstants.SPRINT_MAX_GAP_SECONDS);
+    }
+
+    // Parameters for a sprint count calculation with custom threshold, duration and gap limit.
+    public static MetricParams forSprints(int entityId, double sprintSpeedThresholdMps,
+                                          double sprintMinDurationSeconds, double sprintMaxGapSeconds) {
+        return new MetricParams(entityId, MatchConstants.BALL_CONTROL_RADIUS,
+            MatchConstants.POSSESSION_CONFIRMATION_SECONDS,
+            MatchConstants.DEFAULT_GRID_ROWS, MatchConstants.DEFAULT_GRID_COLS,
+            MatchConstants.FIELD_LENGTH, MatchConstants.FIELD_WIDTH,
+            sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds);
     }
 
     // Parameters for a possession calculation with the default confirmation duration.

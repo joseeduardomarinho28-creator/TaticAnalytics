@@ -24,6 +24,7 @@ import com.taticanalytics.service.strategy.HeatmapStrategy;
 import com.taticanalytics.service.strategy.MetricCalculationStrategy;
 import com.taticanalytics.service.strategy.MetricParams;
 import com.taticanalytics.service.strategy.PossessionStrategy;
+import com.taticanalytics.service.strategy.SprintStrategy;
 import com.taticanalytics.util.MatchConstants;
 
 // LIBRARY & FRAMEWORK: Spring Boot
@@ -62,6 +63,7 @@ public class AnalyticsService {
     // The fields are typed with the INTERFACE (not with `DistanceSpeedStrategy`, etc.) on purpose: this class
     // only needs to know "something that calculates this metric", not which concrete class it is.
     private final MetricCalculationStrategy<PlayerStats> distanceSpeedStrategy;
+    private final MetricCalculationStrategy<Integer> sprintStrategy;
     private final MetricCalculationStrategy<Map<Integer, Double>> playerPossessionStrategy;
     private final MetricCalculationStrategy<Map<Integer, Double>> teamPossessionStrategy;
     private final MetricCalculationStrategy<HeatmapGrid> heatmapStrategy;
@@ -74,19 +76,30 @@ public class AnalyticsService {
     public AnalyticsService() {
         this(
             new DistanceSpeedStrategy(),
+            new SprintStrategy(),
             PossessionStrategy.perPlayer(),
             PossessionStrategy.perTeam(),
             new HeatmapStrategy()
         );
     }
 
-    // The "choose your strategies" constructor. It makes the pattern useful: a test (or a future feature)
-    // can hand in a different algorithm without touching this class.
+    // Compatibility 4-strategy constructor (uses default SprintStrategy).
     public AnalyticsService(MetricCalculationStrategy<PlayerStats> distanceSpeedStrategy,
                             MetricCalculationStrategy<Map<Integer, Double>> playerPossessionStrategy,
                             MetricCalculationStrategy<Map<Integer, Double>> teamPossessionStrategy,
                             MetricCalculationStrategy<HeatmapGrid> heatmapStrategy) {
+        this(distanceSpeedStrategy, new SprintStrategy(), playerPossessionStrategy, teamPossessionStrategy, heatmapStrategy);
+    }
+
+    // The "choose your strategies" constructor. It makes the pattern useful: a test (or a future feature)
+    // can hand in a different algorithm without touching this class.
+    public AnalyticsService(MetricCalculationStrategy<PlayerStats> distanceSpeedStrategy,
+                            MetricCalculationStrategy<Integer> sprintStrategy,
+                            MetricCalculationStrategy<Map<Integer, Double>> playerPossessionStrategy,
+                            MetricCalculationStrategy<Map<Integer, Double>> teamPossessionStrategy,
+                            MetricCalculationStrategy<HeatmapGrid> heatmapStrategy) {
         this.distanceSpeedStrategy = distanceSpeedStrategy;
+        this.sprintStrategy = sprintStrategy;
         this.playerPossessionStrategy = playerPossessionStrategy;
         this.teamPossessionStrategy = teamPossessionStrategy;
         this.heatmapStrategy = heatmapStrategy;
@@ -154,9 +167,40 @@ public class AnalyticsService {
     // 1. KINEMATIC CALCULATIONS (Distance & Speed)
     // =====================================================================
 
-    // Calculates total distance and max speed for a specific entity across all frames.
+    // Calculates total distance, max speed and sprint count for a specific entity across all frames.
     public PlayerStats calculatePlayerStats(List<FrameData> frames, int entityId) {
-        return distanceSpeedStrategy.calculate(frames, MetricParams.forPlayer(entityId));
+        return calculatePlayerStats(
+                frames,
+                entityId,
+                MatchConstants.SPRINT_SPEED_THRESHOLD_MPS,
+                MatchConstants.SPRINT_MIN_DURATION_SECONDS,
+                MatchConstants.SPRINT_MAX_GAP_SECONDS);
+    }
+
+    public PlayerStats calculatePlayerStats(
+            List<FrameData> frames,
+            int entityId,
+            double sprintSpeedThresholdMps,
+            double sprintMinDurationSeconds,
+            double sprintMaxGapSeconds) {
+        PlayerStats base = distanceSpeedStrategy.calculate(frames, MetricParams.forPlayer(entityId));
+        int sprints = calculateSprintCount(
+                frames, entityId, sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds);
+        return new PlayerStats(base.getTotalDistance(), base.getMaxSpeed(), sprints);
+    }
+
+    public int calculateSprintCount(List<FrameData> frames, int entityId) {
+        return sprintStrategy.calculate(frames, MetricParams.forSprints(entityId));
+    }
+
+    public int calculateSprintCount(
+            List<FrameData> frames,
+            int entityId,
+            double speedThresholdMps,
+            double minDurationSeconds,
+            double maxGapSeconds) {
+        return sprintStrategy.calculate(
+                frames, MetricParams.forSprints(entityId, speedThresholdMps, minDurationSeconds, maxGapSeconds));
     }
 
     // =====================================================================
