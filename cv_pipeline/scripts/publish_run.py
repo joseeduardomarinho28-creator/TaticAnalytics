@@ -36,6 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to the original source video (stored as reference, never copied)",
     )
     parser.add_argument(
+        "--camera-calibration",
+        type=Path,
+        help="Optional camera_calibration.json from this same run",
+    )
+    parser.add_argument(
         "--inbox-dir",
         type=Path,
         default=None,
@@ -81,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         result = publish_run(
             tracking_path=args.tracking,
             source_video=args.video,
+            camera_calibration=args.camera_calibration,
             inbox_dir=args.inbox_dir,
             run_id=args.run_id,
             annotated_video=args.annotated_video,

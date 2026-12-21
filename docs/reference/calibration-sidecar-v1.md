@@ -1,0 +1,33 @@
+# Calibration sidecar v1
+
+The optional `calibration.json` describes projection for the **original** video associated with an [inbox run](inbox-format-v1.md). The publisher trims `camera_calibration.json` and writes the sidecar before the descriptor. See the [synthetic example](examples/calibration-sidecar-v1.json).
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Integer `1`, independently of the inbox and tracking versions. |
+| `video_sha256` | Lowercase, 64-digit hex SHA-256 of the complete original video. |
+| `video` | Decoded image `width` and `height`, nominal `fps`, and source `frame_count` reported by the calibration pipeline. |
+| `lens` | Calibrated `width` and `height`, equal to the video dimensions, and radial coefficient `k1`. |
+| `frames` | Ascending unique records with 1-based decoded `frame_index` equal to tracking `frame_id`, and `matrix_undistorted_pixel_to_metre`, a row-major 3 × 3 homography or `null`. |
+
+## Projection
+
+The matrix maps homogeneous **undistorted calibrated-image pixels** to pitch metres. Integer image coordinates denote pixel centres, with the centre of the top-left pixel at `(0, 0)`, x increasing rightwards and y increasing downwards. The lens model uses its specified centre `(width / 2, height / 2)` without a half-pixel shift. To project a pitch point, invert the matrix, multiply by the column vector `[x_metres, y_metres, 1]`, and divide the first two components by the third. Follow the reference projection in `camera_motion.py`, which calls OpenCV `perspectiveTransform` with the unscaled inverse and uses OpenCV's double-precision denominator check.
+
+Convert the resulting undistorted pixel point `p` to an original video pixel using the radial inverse in `Lens.distort`. Set `c = (width / 2, height / 2)`, `s = width / 2`, `u = (p - c) / s` and `q = u`. Repeat `q = u / (1 + k1 * min(dot(q,q), 2.5))` exactly 20 times. The original pixel is `c + s * q`. The reference considers a point visible when its projective depth has the same nonzero sign as that of the pitch point corresponding to `(width / 2, height * 0.6)`, the distorted pixel satisfies `x < width` and `y < height`, and `frame_mask.is_usable(x, y)` accepts it. That mask requires finite, nonnegative coordinates, membership in the ROI when present, and exclusion from ignored rectangles. The sidecar does not carry the frame mask. For drawing polylines, the reference also demonstrates a lens-range guard: keep samples whose undistorted Euclidean distance from `c` is strictly less than `width`.
+
+Select by decoded frame index. Both an omitted index and a null matrix disable the overlay for that frame. Never reuse a neighbouring matrix. The sidecar carries no mapping for annotated video, crop, scale, letterboxing, display rotation, or a PTS offset. Nominal FPS and tracking timestamps cannot establish a source PTS mapping. The playback consumer may draw only on the linked original while `videoVerified` is true and decoded dimensions, orientation, frame alignment, and the display transform match. Query again after changing or relinking the original. When `videoVerified` is false, the sidecar is informational and the overlay stays disabled.
+
+## Desktop admission and storage
+
+The desktop accepts only the literal basename `calibration.json` under the canonical run directory. This excludes alternate streams, device names, separators and other filename aliases. The file must be regular and local with no symlinks, junctions or other reparse points. The file byte limit is 64 MiB and the IPC response limit is 32 MiB. The parser caps nesting at five containers and raw JSON string content at 4,096 bytes. The closed schema admits at most 350,000 frame records, rejects duplicate and extra keys and requires all fields. The only string value is the digest. Dimensions are integers in `[1, 16384]`, FPS is finite in `(0, 1000]`, frame count is in `[1, 350000]`, and `k1` is finite in `[-0.25, 0.25]`. Each matrix has finite coefficients. The reader scales it to unit maximum absolute coefficient and requires a finite inverse and a 2-norm condition number at most `1e8`.
+
+A nearly fully calibrated match with roughly 157,000 calibrated frames can produce about 36 MB of response JSON, depending on coefficient lengths. If the response would exceed 32 MiB, `library_calibration` returns `{status: "disabled", reason: "calibrationTooLarge"}` for the entire match's calibration. Playback and match analysis remain available.
+
+The publisher requires the camera report and tracking to describe the same number of aligned frames, dimensions and nominal FPS. It compares the camera report digest with the original video before publishing. The desktop requires the entire tracking sequence to have `frame_id = 1..n`, the same resolution, nominal FPS within 0.001 of the video's, and `n <= frame_count`. The desktop compares the full digest when it can open the run's original video or the library's linked original. Repeat reads can reuse tracking and video verification based on the opened file's identity, size and write/change times. This cache evidence is weaker against local tampering on FAT and exFAT. Sidecar content is validated on every read.
+
+Import keeps the validated copy in `<library>/<match-id>/calibration-<tracking-sha256>/calibration.json`. The revision directory binds the copy to the imported tracking digest. Successful replacement removes the previous revision's copy when it is accessible and removes the revision directory only if empty. Older library readers continue to read their existing match metadata and tracking files. To attach a sidecar to a match already imported without one, delete the library entry and re-import the updated inbox run. This creates a new library entry.
+
+The authenticated, read-only Tauri command `library_calibration` accepts one library match ID. It returns `{status: "available", videoVerified: boolean, videoDigestComparison: string, calibration: ...}` for a valid sidecar or `{status: "disabled", reason: "..."}` otherwise. The digest comparison is `linkedOriginal` when the linked playback file passed full verification, `recordedFullDigest` when only the recorded whole-file fingerprint of a source at most 128 KiB matched, and `none` when no full digest was available. Only `linkedOriginal` sets `videoVerified` to true.
+
+Disabled results from the read command and import use these reason values: `unknownMatch`, `invalidCalibration`, `videoMismatch`, `frameMismatch`, `invalidMatrix`, `missingCalibration`, `invalidCalibrationFile`, `invalidCalibrationReference`, `calibrationTooLarge`, `videoUnavailable`, `existingMatch`, `calibrationStorageFailed` and `invalidLibraryDirectory`. A missing, invalid or unsupported sidecar leaves the match usable.

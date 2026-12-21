@@ -13,12 +13,15 @@ Each completed run folder contains:
 | File | Purpose |
 | --- | --- |
 | `tracking.json` | Verbatim copy of the contract-v1 tracking JSON produced by the pipeline. |
+| `calibration.json` | Optional [original-video calibration sidecar](calibration-sidecar-v1.md), written before `match.json`. |
 | `annotated.mp4` | Optional annotated match video rendered inside the run folder **before** `match.json` when `--annotate` is passed (H.264 when FFmpeg with `libx264` is available, `mp4v` fallback with warning otherwise). |
 | `match.json` | Small versioned UTF-8 (without BOM) descriptor written **last and atomically**. |
 
 ## Completion signal, hash verification, and atomic publishing
 
 `match.json` is written **last** via a temporary file in the same directory (`flush` + `fsync` + atomic `os.replace`). Any in-run annotated video (`annotated.mp4`) is rendered via a temporary staging directory and moved into place **before** `match.json` is written.
+
+When the run has a matching `camera_calibration.json`, the publisher writes the trimmed sidecar atomically before the descriptor. The standalone publisher accepts `--camera-calibration` and otherwise looks beside the tracking file and in its sibling `work/camera_motion/` directory. The pipeline publisher uses the camera report selected for that run. Runs without a camera report omit the sidecar and its reference. A missing explicit report, invalid report, or failed verification against the tracking and original video emits a warning and publishes the match without calibration.
 
 - Consumers must treat a run folder as **complete** only when `match.json` exists, parses as valid JSON, its referenced `tracking_file` is present inside the run folder, **and** the actual SHA-256 of `tracking_file` matches the declared `tracking_sha256`. Staged or downloaded runs whose `tracking.json` is truncated or modified must not be recognised as complete.
 - A run folder without `match.json` is **incomplete** (still publishing, still annotating, or interrupted mid-way) and must be ignored.
@@ -36,6 +39,7 @@ Each completed run folder contains:
 | `created_at` | String | Yes | UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`). |
 | `tracking_file` | String | Yes | Relative filename of the tracking document inside the run folder (`"tracking.json"`). |
 | `tracking_sha256` | String | Yes | Lowercase 64-character hex SHA-256 of `tracking.json`. Used to avoid importing identical tracking content twice. |
+| `calibration_file` | String | No | When present, exactly `"calibration.json"`. This additive field keeps format version 1. An absent or invalid sidecar disables only the video overlay. |
 | `source_video` | Object | Yes | Reference and fast identity fingerprint of the original source video (never copied). |
 | `source_video.path` | String | Yes | Original video path as recorded by the producer (relative POSIX path if inside the run folder, or the producer's absolute path — including foreign paths such as `/kaggle/input/...`). Never `null`. |
 | `source_video.file_name` | String | Yes | Basename of the source video file. |

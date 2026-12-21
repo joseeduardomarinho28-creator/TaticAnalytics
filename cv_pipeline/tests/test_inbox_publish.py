@@ -77,6 +77,133 @@ class InboxPublishTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def _calibration_inputs(self, folder: Path) -> tuple[Path, Path, dict]:
+        example = _ROOT.parent / "docs/reference/examples/calibration-sidecar-v1.json"
+        expected = json.loads(example.read_text(encoding="utf-8"))
+        tracking = _write_tracking(
+            folder / "tracking.json",
+            {
+                "match_info": {"frame_rate": 30, "resolution": {"width": 640, "height": 360}},
+                "frames": [
+                    {"frame_id": index, "timestamp": round(index / 30, 3), "entities": []}
+                    for index in (1, 2)
+                ],
+            },
+        )
+        video = folder / "video.mp4"
+        video.write_bytes(b"synthetic video")
+        expected["video_sha256"] = compute_sha256(video)
+        return tracking, video, expected
+
+    def test_calibration_is_trimmed_deterministic_and_published_before_descriptor(self) -> None:
+        tracking, video, expected = self._calibration_inputs(self.tmp_path)
+        report = {
+            **expected,
+            "schema_version": 99,
+            "video": {**expected["video"], "path": "private.mp4"},
+            "frames": [{**frame, "diagnostic": "discard"} for frame in expected["frames"]],
+        }
+        camera = tracking.parent / "work/camera_motion/camera_calibration.json"
+        camera.parent.mkdir(parents=True)
+        camera.write_text(json.dumps(report), encoding="utf-8")
+        write_json = inbox_publish._atomic_write_json
+        writes = []
+
+        def observed_write(path, payload, **kwargs):
+            writes.append(path.name)
+            if path.name == "match.json":
+                self.assertTrue(path.with_name("calibration.json").is_file())
+                self.assertEqual(payload["calibration_file"], "calibration.json")
+            write_json(path, payload, **kwargs)
+
+        with mock.patch.object(inbox_publish, "_atomic_write_json", side_effect=observed_write):
+            runs = [
+                publish_run(
+                    tracking_path=tracking,
+                    source_video=video,
+                    inbox_dir=self.tmp_path / "inbox",
+                    run_id=run_id,
+                )
+                for run_id in ("first", "second")
+            ]
+        self.assertEqual(writes, ["calibration.json", "match.json"] * 2)
+        first, second = [(run.run_dir / "calibration.json").read_bytes() for run in runs]
+        self.assertEqual(first, second)
+        self.assertEqual(json.loads(first), expected)
+
+    def test_bad_calibration_omitted_with_warning(self) -> None:
+        tracking, video, expected = self._calibration_inputs(self.tmp_path)
+        camera = self.tmp_path / "explicit.json"
+        for index, contents in enumerate(
+            [
+                None,
+                "{broken",
+                json.dumps({**expected, "lens": {**expected["lens"], "k1": float("nan")}}),
+                json.dumps({**expected, "video": {**expected["video"], "frame_count": 3}}),
+                json.dumps({**expected, "video_sha256": "1" * 64}),
+            ]
+        ):
+            with self.subTest(index=index), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                if contents is not None:
+                    camera.write_text(contents, encoding="utf-8")
+                result = publish_run(
+                    tracking_path=tracking,
+                    source_video=video,
+                    camera_calibration=camera,
+                    inbox_dir=self.tmp_path / "inbox",
+                )
+                self.assertIn("WARNING: Could not publish calibration sidecar", stderr.getvalue())
+                self.assertNotIn(
+                    "calibration_file", json.loads(result.descriptor_path.read_bytes())
+                )
+                self.assertFalse((result.run_dir / "calibration.json").exists())
+
+    def test_explicit_camera_cli_and_descriptor_failure_cleanup(self) -> None:
+        tracking, video, expected = self._calibration_inputs(self.tmp_path)
+        camera = self.tmp_path / "explicit.json"
+        camera.write_text(json.dumps(expected), encoding="utf-8")
+        inbox = self.tmp_path / "inbox"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                publish_run_cli.main(
+                    [
+                        "--tracking",
+                        str(tracking),
+                        "--video",
+                        str(video),
+                        "--camera-calibration",
+                        str(camera),
+                        "--inbox-dir",
+                        str(inbox),
+                        "--run-id",
+                        "explicit",
+                    ]
+                ),
+                0,
+            )
+        self.assertTrue((inbox / "explicit" / "calibration.json").is_file())
+        write_json = inbox_publish._atomic_write_json
+
+        def fail_descriptor(path, payload, **kwargs):
+            if path.name == "match.json":
+                self.assertTrue(path.with_name("calibration.json").is_file())
+                raise OSError("could not write descriptor")
+            write_json(path, payload, **kwargs)
+
+        with (
+            mock.patch.object(inbox_publish, "_atomic_write_json", side_effect=fail_descriptor),
+            self.assertRaisesRegex(OSError, "could not write descriptor"),
+        ):
+            publish_run(
+                tracking_path=tracking,
+                source_video=video,
+                camera_calibration=camera,
+                inbox_dir=inbox,
+                run_id="failed",
+            )
+        self.assertFalse((inbox / "failed" / "calibration.json").exists())
+        self.assertFalse((inbox / "failed" / "match.json").exists())
+
     def test_default_inbox_dir_uses_home_and_env_override(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(DEFAULT_INBOX_ENV_VAR, None)
@@ -116,6 +243,8 @@ class InboxPublishTests(unittest.TestCase):
 
         descriptor = json.loads(result.descriptor_path.read_text(encoding="utf-8"))
         self.assertEqual(descriptor["format_version"], INBOX_FORMAT_VERSION)
+        self.assertNotIn("calibration_file", descriptor)
+        self.assertFalse((result.run_dir / "calibration.json").exists())
         self.assertEqual(descriptor["run_id"], result.run_id)
         self.assertEqual(descriptor["created_at"], "2026-12-17T15:30:00Z")
         self.assertEqual(descriptor["tracking_file"], TRACKING_FILENAME)
@@ -416,13 +545,13 @@ class InboxPublishTests(unittest.TestCase):
         self.assertIn("ERROR:", stderr.getvalue())
 
     def test_pipeline_cli_publish_inbox_flag(self) -> None:
-        src_video = self.tmp_path / "match.mp4"
-        src_video.write_bytes(b"video-data")
-        output_tracking = self.tmp_path / "out" / "tracking.json"
+        output_tracking, src_video, stale = self._calibration_inputs(self.tmp_path / "out")
+        output_tracking.with_name("camera_calibration.json").write_text(
+            json.dumps(stale), encoding="utf-8"
+        )
         inbox = self.tmp_path / "inbox"
 
         def _fake_run_pipeline(video_path: Path, _calibration: Path, output_path: Path, **_kwargs):
-            _write_tracking(output_path)
             return SimpleNamespace(format=lambda: f"Pipeline done for {video_path.name}")
 
         stdout = io.StringIO()
@@ -435,7 +564,7 @@ class InboxPublishTests(unittest.TestCase):
                     "--video",
                     str(src_video),
                     "--calibration",
-                    str(self.tmp_path / "calib.json"),
+                    str(output_tracking.with_name("camera_calibration.json")),
                     "--output",
                     str(output_tracking),
                     "--publish-inbox",
@@ -450,11 +579,39 @@ class InboxPublishTests(unittest.TestCase):
 
         self.assertEqual(code, 0)
         out = stdout.getvalue()
-        self.assertIn("Pipeline done for match.mp4", out)
+        self.assertIn(f"Pipeline done for {src_video.name}", out)
         self.assertIn("inbox publish complete", out)
         self.assertTrue(is_run_complete(inbox / "pipeline-run-1"))
         descriptor = json.loads((inbox / "pipeline-run-1" / DESCRIPTOR_FILENAME).read_text("utf-8"))
         self.assertEqual(descriptor["home_team"], "Home FC")
+        self.assertNotIn("calibration_file", descriptor)
+
+        with (
+            mock.patch.object(
+                pipeline_cli,
+                "run_pipeline",
+                return_value=SimpleNamespace(
+                    calibration_kind="camera_calibration", format=lambda: "Pipeline done"
+                ),
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = pipeline_cli.main(
+                [
+                    "--video",
+                    str(src_video),
+                    "--calibration",
+                    str(output_tracking.with_name("camera_calibration.json")),
+                    "--output",
+                    str(output_tracking),
+                    "--inbox-dir",
+                    str(inbox),
+                    "--run-id",
+                    "pipeline-run-2",
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertTrue((inbox / "pipeline-run-2" / "calibration.json").is_file())
 
     def test_publish_run_with_annotate_fn_writes_video_before_descriptor(self) -> None:
         src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")

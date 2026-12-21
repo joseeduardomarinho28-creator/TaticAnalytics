@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "video_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "video": { "width": 640, "height": 360, "fps": 30, "frame_count": 2 },
+  "lens": { "width": 640, "height": 360, "k1": 0.01 },
+  "frames": [
+    { "frame_index": 1, "matrix_undistorted_pixel_to_metre": [[0.1, 0, 0], [0, 0.1, 0], [0, 0, 1]] },
+    { "frame_index": 2, "matrix_undistorted_pixel_to_metre": null }
+  ]
+}
