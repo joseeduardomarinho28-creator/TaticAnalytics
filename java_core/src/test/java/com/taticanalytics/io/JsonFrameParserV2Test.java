@@ -2,7 +2,6 @@ package com.taticanalytics.io;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -187,22 +186,98 @@ public class JsonFrameParserV2Test {
         }
     }
 
+    // Baseline literals: printed by a throwaway harness compiled against an export of origin/main
+    // (110e68c, `git archive origin/main java_core`): its JsonFrameParser.loadFromFile and
+    // AnalyticsService over these two documents. They are not derived from the code under test.
     @Test
     void existingV1SampleFixtureMatchesLiteralBaselineFromMain() throws Exception {
-        JsonFrameParser parser = new JsonFrameParser();
-        List<FrameData> frames = parser.loadSampleData();
-        AnalyticsService analytics = new AnalyticsService();
+        ParsedWithWarnings parsed = parseCapturingWarnings("tracking_sample.json");
+        List<FrameData> frames = parsed.frames();
 
         assertEquals(30, frames.size());
+        assertEquals(300, frames.stream().mapToInt(f -> f.getEntities().size()).sum());
         assertEquals(FrameData.SCHEMA_VERSION_V1, frames.get(0).getSchemaVersion());
         assertEquals(FrameCalibration.V1_DEFAULT, frames.get(0).getCalibration());
+        assertEquals(List.of(), parsed.warnings());
 
-        PlayerStats stats = analytics.calculatePlayerStats(frames, 1);
-        assertTrue(stats.getTotalDistance() > 0.0);
-        assertNotNull(stats.getMaxSpeed());
-        assertTrue(stats.getMaxSpeed() > 0.0);
-        Map<Integer, Double> teamPossession = analytics.calculatePossessionTimePerTeam(frames);
-        assertTrue(teamPossession.getOrDefault(1, 0.0) > 0.0);
+        assertStats(frames, 1, 2.901204131732961, 2.922054072052743, 0, 0.0,
+                10.78303352565845, 10.821691432649926, 0, 0, 6);
+        assertStats(frames, 7, 1.9939287715757736, 2.704958410031477, 0, 0.0,
+                4.764251673665449, 9.590269562069563, 0, 0, 0);
+        assertStats(frames, 12, 0.0, null, 0, 0.0, null, null, 0, 0, 0);
+        assertHeatmap(frames, 1, Map.of("1,2", 0.434, "2,2", 0.533));
+        assertHeatmap(frames, 7, Map.of("2,3", 0.967));
+        assertHeatmap(frames, 12, Map.of());
+
+        AnalyticsService analytics = new AnalyticsService();
+        assertEquals(Map.of(1, 0.467, 5, 0.46699999999999997), analytics.calculatePossessionTimePerPlayer(frames));
+        assertEquals(Map.of(1, 0.467, 2, 0.46699999999999997), analytics.calculatePossessionTimePerTeam(frames));
+    }
+
+    @Test
+    void syntheticV1WithSprintGapAndAnomaliesMatchesLiteralBaselineFromMain() throws Exception {
+        ParsedWithWarnings parsed = parseCapturingWarnings("baseline/v1-metrics-fixture.json");
+        List<FrameData> frames = parsed.frames();
+
+        assertEquals(80, frames.size());
+        assertEquals(238, frames.stream().mapToInt(f -> f.getEntities().size()).sum());
+        assertEquals(List.of(
+                "Frame 5: ignoring unknown entity type 'drone' (id=90)",
+                "Entity 92: (500.0, 10.0) is more than 2.0 m outside the pitch (or not a number); entity discarded",
+                "Frame 8: ball 5 is a second ball in the same frame; entity discarded"), parsed.warnings());
+
+        assertStats(frames, 7, 30.400000000000002, 8.0, 1, 23.093333333333334,
+                4.000000000000191, 4.000000000000422, 1, 1, 0);
+        assertStats(frames, 12, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0, 0, 0);
+        assertHeatmap(frames, 7, Map.of("1,0", 2.8, "1,1", 2.0, "1,2", 2.9000000000000004));
+        assertHeatmap(frames, 12, Map.of("2,4", 7.7));
+
+        AnalyticsService analytics = new AnalyticsService();
+        assertEquals(Map.of(7, 4.8, 12, 2.9000000000000004), analytics.calculatePossessionTimePerPlayer(frames));
+        assertEquals(Map.of(1, 4.8, 2, 2.9000000000000004), analytics.calculatePossessionTimePerTeam(frames));
+    }
+
+    private record ParsedWithWarnings(List<FrameData> frames, List<String> warnings) {}
+
+    private static ParsedWithWarnings parseCapturingWarnings(String resource) throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger("com.taticanalytics");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            List<FrameData> frames = new JsonFrameParser().loadFromClasspath(resource);
+            return new ParsedWithWarnings(frames, appender.list.stream()
+                    .filter(e -> e.getLevel() == Level.WARN)
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .toList());
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    private static void assertStats(List<FrameData> frames, int id, double distance, Double maxSpeed, int sprints,
+                                    double highIntensity, Double maxAcceleration, Double maxDeceleration,
+                                    int accelerations, int decelerations, int discarded) {
+        PlayerStats stats = new AnalyticsService().calculatePlayerStats(frames, id);
+        assertEquals(distance, stats.getTotalDistance());
+        assertEquals(maxSpeed, stats.getMaxSpeed());
+        assertEquals(sprints, stats.getSprintCount());
+        assertEquals(highIntensity, stats.getHighIntensityDistance());
+        assertEquals(maxAcceleration, stats.getMaxAcceleration());
+        assertEquals(maxDeceleration, stats.getMaxDeceleration());
+        assertEquals(accelerations, stats.getAccelerationCount());
+        assertEquals(decelerations, stats.getDecelerationCount());
+        assertEquals(discarded, stats.getDiscardedAccelerationSamples());
+    }
+
+    /** 4 rows x 6 columns over the 105 x 68 m pitch; {@code cells} maps "row,column" to its non-zero value. */
+    private static void assertHeatmap(List<FrameData> frames, int id, Map<String, Double> cells) {
+        double[][] grid = new AnalyticsService().generatePlayerHeatmap(frames, id, 4, 6, 105, 68).getGrid();
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 6; c++) {
+                assertEquals(cells.getOrDefault(r + "," + c, 0.0), grid[r][c], "cell " + r + "," + c);
+            }
+        }
     }
 
     @ParameterizedTest
@@ -695,6 +770,103 @@ public class JsonFrameParserV2Test {
         InvalidTrackingDataException ex = assertThrows(InvalidTrackingDataException.class,
                 () -> parser.parseUpload(new ByteArrayInputStream(v1SegmentsFirst.getBytes(StandardCharsets.UTF_8))));
         assertTrue(ex.getMessage().contains("unexpected field \"segments\""), ex.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 100_000})
+    void lateSchemaVersionIsFoundEvenWhenTheFirstFrameLooksLikeV1(int padding,
+            @org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        JsonFrameParser parser = new JsonFrameParser(false, tempDir);
+        String v2 = "{\"frames\": [{\"frame_id\": 1, \"timestamp\": 0.033, \"entities\": []}]," + " ".repeat(padding)
+                + "\"match_info\": {\"video_name\": \"a.mp4\", \"frame_rate\": 30, "
+                + "\"resolution\": {\"width\": 1, \"height\": 1}}, \"schema_version\": 2}";
+
+        assertEveryEntryPointRejects(parser, v2, "\"calibration\"", tempDir);
+        assertEveryEntryPointRejects(parser, v2.replace("\"schema_version\": 2", "\"schema_version\": \"2\""),
+                "schema_version", tempDir);
+        assertEveryEntryPointRejects(parser,
+                v2.replace("\"schema_version\": 2", "\"schema_version\": 123456789012345678901234567890"),
+                "Unsupported \"schema_version\"", tempDir);
+    }
+
+    private static void assertEveryEntryPointRejects(JsonFrameParser parser, String json, String expected,
+                                                     Path directory) throws Exception {
+        Path file = java.nio.file.Files.createTempFile(directory, "case-", ".json");
+        java.nio.file.Files.writeString(file, json);
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        List<org.junit.jupiter.api.function.Executable> entries = List.of(
+                () -> parser.parseJsonString(json),
+                () -> parser.parseUpload(new ByteArrayInputStream(bytes)),
+                () -> parser.validateUpload(new ByteArrayInputStream(bytes)),
+                () -> parser.loadFromFile(file));
+        for (var entry : entries) {
+            InvalidTrackingDataException e = assertThrows(InvalidTrackingDataException.class, entry);
+            assertTrue(e.getMessage().contains(expected), e.getMessage());
+        }
+        java.nio.file.Files.delete(file);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 100_000})
+    void uploadClosesTheOriginalStreamAndLeavesNoTemporaryFile(int padding,
+            @org.junit.jupiter.api.io.TempDir Path spool) throws Exception {
+        JsonFrameParser parser = new JsonFrameParser(false, spool);
+        String valid = "{" + " ".repeat(padding)
+                + "\"frames\": [{\"frame_id\": 1, \"timestamp\": 0.033, \"entities\": []}]}";
+
+        CloseTrackingStream success = new CloseTrackingStream(valid);
+        assertEquals(1, parser.parseUpload(success).size());
+        assertTrue(success.closed);
+
+        // One failure in the reader pass and one in the probe pass.
+        for (String invalid : List.of(valid.replace("\"entities\"", "\"oops\""),
+                valid.substring(0, valid.length() - 1) + ",\"schema_version\": 3}")) {
+            CloseTrackingStream failure = new CloseTrackingStream(invalid);
+            assertThrows(InvalidTrackingDataException.class, () -> parser.parseUpload(failure));
+            assertTrue(failure.closed);
+        }
+
+        try (var left = java.nio.file.Files.list(spool)) {
+            assertEquals(List.of(), left.toList());
+        }
+    }
+
+    @Test
+    void unavailableTemporaryStorageFailsWithoutExposingPaths(@org.junit.jupiter.api.io.TempDir Path directory)
+            throws Exception {
+        Path notADirectory = java.nio.file.Files.createFile(directory.resolve("not-a-directory"));
+        JsonFrameParser parser = new JsonFrameParser(false, notADirectory);
+        String frames = "\"frames\": [{\"frame_id\": 1, \"timestamp\": 0.033, \"entities\": []}]}";
+        String large = "{" + " ".repeat(100_000) + frames;
+
+        CloseTrackingStream stream = new CloseTrackingStream(large);
+        java.io.IOException e = assertThrows(java.io.IOException.class, () -> parser.parseUpload(stream));
+        assertFalse(e instanceof InvalidTrackingDataException);
+        assertTrue(e.getMessage().contains("temporary storage"), e.getMessage());
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            assertFalse(t.getMessage().contains("not-a-directory"), t.getMessage());
+            assertFalse(t.getMessage().contains("tracking-json-"), t.getMessage());
+        }
+        assertTrue(stream.closed);
+
+        // Small uploads stay in memory, and files are reread instead of spooled.
+        assertEquals(1, parser.parseUpload(new CloseTrackingStream("{" + frames)).size());
+        Path file = java.nio.file.Files.writeString(directory.resolve("large.json"), large);
+        assertEquals(1, parser.loadFromFile(file).size());
+    }
+
+    private static final class CloseTrackingStream extends java.io.FilterInputStream {
+        private boolean closed;
+
+        CloseTrackingStream(String content) {
+            super(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        @Override
+        public void close() throws java.io.IOException {
+            closed = true;
+            super.close();
+        }
     }
 
     private static byte[] prependBom(String content) {

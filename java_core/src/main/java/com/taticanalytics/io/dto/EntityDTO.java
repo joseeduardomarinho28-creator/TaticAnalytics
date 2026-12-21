@@ -50,8 +50,4 @@ public record EntityDTO(
         @JsonProperty("team_id") Integer teamId,
         @JsonProperty("confidence") Double confidence,
         @JsonProperty("clamped") Boolean clamped
-) {
-    public EntityDTO(String type, Integer id, Double x, Double y, Integer teamId) {
-        this(type, id, x, y, teamId, null, null);
-    }
-}
+) {}

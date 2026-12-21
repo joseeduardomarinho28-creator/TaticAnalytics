@@ -19,18 +19,19 @@ import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 
-import java.io.ByteArrayOutputStream;
 import java.io.CharConversionException;
 import java.io.FileNotFoundException;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.RandomAccessFile;
+import java.io.PushbackInputStream;
 import java.io.Reader;
 import java.net.JarURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -38,6 +39,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collection;
@@ -87,9 +89,14 @@ import org.springframework.stereotype.Component;
 // PURPOSE (TA-80 / TA-199):
 // Single unified tracking JSON reader used by both the REST API (`AnalyticsController`) and the
 // standalone console entry point (`Main`), as well as Java callers reading from disk or raw strings.
-// Uses a two-pass design: Pass 1 probes only the root object for `schema_version` (and optional
-// `match_info.frame_rate`) independently of key order; Pass 2 runs either the unchanged v1 reader
+// Two passes on every entry point: pass 1 probes only the root object for `schema_version` (and
+// `match_info.frame_rate`) independently of key order; pass 2 runs either the unchanged v1 reader
 // or the strict v2 reader built on the v2-constrained factory.
+//
+// Operational requirement of the upload entry points (`parseUpload` / `validateUpload`): a one-shot
+// stream must be kept to be read twice. Up to 64 KiB stay in memory; beyond that the bytes go to a
+// temporary file, so `java.io.tmpdir` must be writable with room for the whole upload (at most
+// 640 MiB). A v1 upload is always kept in full, because `schema_version` may be its last key.
 @Component
 public class JsonFrameParser {
 
@@ -134,6 +141,7 @@ public class JsonFrameParser {
     private final ObjectMapper v2ObjectMapper;
     private final ObjectReader v1FrameReader;
     private final boolean gameStatusInferenceEnabled;
+    private final Path spoolDirectory; // null = java.io.tmpdir
 
     // Private v1-only DTOs so Jackson's FAIL_ON_UNKNOWN_PROPERTIES rejects v2-only fields in v1 files.
     private record V1EntityDTO(
@@ -156,7 +164,12 @@ public class JsonFrameParser {
 
     @Autowired
     public JsonFrameParser(@Value("${" + INFERENCE_PROPERTY + ":false}") boolean gameStatusInferenceEnabled) {
+        this(gameStatusInferenceEnabled, null);
+    }
+
+    JsonFrameParser(boolean gameStatusInferenceEnabled, Path spoolDirectory) {
         this.gameStatusInferenceEnabled = gameStatusInferenceEnabled;
+        this.spoolDirectory = spoolDirectory;
 
         this.v1ObjectMapper = new ObjectMapper();
         this.v1ObjectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
@@ -174,16 +187,16 @@ public class JsonFrameParser {
 
     /** Parses a complete uploaded tracking document through the same validation as the sample. */
     public List<FrameData> parseUpload(InputStream inputStream) throws IOException {
-        return parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true);
+        return parseOneShot(inputStream, true, null);
     }
 
     public List<FrameData> parseUpload(InputStream inputStream, DoubleConsumer frameRate) throws IOException {
-        return parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true, true, frameRate);
+        return parseOneShot(inputStream, true, frameRate);
     }
 
     /** Applies upload validation while retaining at most one mapped frame. */
     public void validateUpload(InputStream inputStream) throws IOException {
-        parseInputStream(inputStream, "Failed to parse uploaded tracking JSON", null, true, false);
+        parseOneShot(inputStream, false, null);
     }
 
     public List<FrameData> loadSampleData() throws IOException {
@@ -204,9 +217,7 @@ public class JsonFrameParser {
         }
 
         String sourcePrefix = "Failed to load tracking data from classpath resource '" + resourceName + "'";
-        return parseReReadableSource(
-                () -> openClasspathStream(resource, resourceName),
-                sourcePrefix, resourceName, false, true, null);
+        return parseReReadable(() -> openClasspathStream(resource, resourceName), sourcePrefix, resourceName);
     }
 
     public List<FrameData> loadFromFile(Path filePath) throws IOException {
@@ -218,9 +229,7 @@ public class JsonFrameParser {
         }
 
         String sourcePrefix = "Failed to load tracking data from " + filePath;
-        return parseReReadableSource(
-                () -> openFileStream(filePath),
-                sourcePrefix, filePath.toString(), false, true, null);
+        return parseReReadable(() -> openFileStream(filePath), sourcePrefix, filePath.toString());
     }
 
     public List<FrameData> parseJsonString(String jsonContent) throws IOException {
@@ -230,13 +239,8 @@ public class JsonFrameParser {
 
         try {
             boolean hasLeadingBomChar = jsonContent.charAt(0) == '\uFEFF';
-            ProbeResult probe;
-            try (JsonParser probeParser = v1ObjectMapper.createParser(
-                    hasLeadingBomChar ? jsonContent.substring(1) : jsonContent)) {
-                probe = probeRootSchemaVersion(probeParser, false);
-            } catch (JsonProcessingException ignored) {
-                probe = ProbeResult.V1;
-            }
+            ProbeResult probe = probeRootSchemaVersion(() -> v1ObjectMapper.createParser(
+                    hasLeadingBomChar ? jsonContent.substring(1) : jsonContent));
 
             if (probe.isV2()) {
                 if (hasLeadingBomChar) {
@@ -262,105 +266,82 @@ public class JsonFrameParser {
         InputStream open() throws IOException;
     }
 
-    private List<FrameData> parseReReadableSource(StreamOpener opener, String sourcePrefix, String sourceToken,
-                                                  boolean requireEndOfInput, boolean retainFrames,
-                                                  DoubleConsumer frameRate) throws IOException {
-        try {
-            byte[] header = new byte[4];
-            int headerLen;
-            ProbeResult probe;
-            try (InputStream probeRaw = new BoundedInputStream(opener.open(), MAX_FILE_BYTES)) {
-                java.io.PushbackInputStream pushback = new java.io.PushbackInputStream(probeRaw, 4);
-                headerLen = peekHeader(pushback, header);
-                try (JsonParser probeParser = v1ObjectMapper.createParser(pushback)) {
-                    probe = probeRootSchemaVersion(probeParser, false);
-                } catch (JsonProcessingException | CharConversionException | CharacterCodingException ignored) {
-                    probe = ProbeResult.V1;
-                }
-            }
+    @FunctionalInterface
+    private interface ParserOpener {
+        JsonParser open() throws IOException;
+    }
 
-            if (probe.isV2()) {
-                validateHeaderStrictUtf8WithoutBom(header, headerLen);
-                try (InputStream v2In = new BoundedInputStream(opener.open(), MAX_FILE_BYTES);
-                     Reader utf8Reader = new InputStreamReader(
-                             v2In,
-                             StandardCharsets.UTF_8.newDecoder()
-                                     .onMalformedInput(CodingErrorAction.REPORT)
-                                     .onUnmappableCharacter(CodingErrorAction.REPORT));
-                     JsonParser json = v2ObjectMapper.createParser(utf8Reader)) {
-                    json.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
-                    return readV2Document(json, retainFrames, frameRate, probe.frameRate());
-                }
-            }
-
-            try (InputStream v1In = new BoundedInputStream(opener.open(), MAX_FILE_BYTES);
-                 JsonParser json = v1ObjectMapper.createParser(v1In)) {
-                return readV1Document(json, requireEndOfInput, retainFrames, frameRate);
-            }
-        } catch (JsonProcessingException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
-        } catch (CharConversionException | CharacterCodingException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
-        } catch (InvalidTrackingDataException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
-        } catch (FileNotFoundException e) {
-            throw e;
+    /** Files and classpath resources are simply opened once per pass. */
+    private List<FrameData> parseReReadable(StreamOpener opener, String sourcePrefix, String sourceToken)
+            throws IOException {
+        // Opened outside the try below so open failures keep their own message, without the prefix.
+        InputStream first = opener.open();
+        try (first) {
+            return readTwoPasses(() -> first, opener, false, true, null);
         } catch (IOException e) {
-            throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
+            throw withSource(e, sourcePrefix, sourceToken);
         }
     }
 
-    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
-                                             boolean requireEndOfInput) throws IOException {
-        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, true);
+    /** A one-shot upload stream is recorded during pass 1 and replayed for pass 2. Closes the stream. */
+    private List<FrameData> parseOneShot(InputStream inputStream, boolean retainFrames,
+                                         DoubleConsumer frameRate) throws IOException {
+        try (UploadSpool spool = new UploadSpool(inputStream, MAX_FILE_BYTES, spoolDirectory)) {
+            return readTwoPasses(spool::record, spool::replay, true, retainFrames, frameRate);
+        } catch (IOException e) {
+            throw withSource(e, "Failed to parse uploaded tracking JSON", null);
+        }
     }
 
-    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
-                                             boolean requireEndOfInput, boolean retainFrames) throws IOException {
-        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, retainFrames, null);
-    }
+    private List<FrameData> readTwoPasses(StreamOpener probePass, StreamOpener readPass, boolean requireEndOfInput,
+                                          boolean retainFrames, DoubleConsumer frameRate) throws IOException {
+        ProbeResult probe;
+        try (InputStream in = probePass.open()) {
+            probe = probeRootSchemaVersion(() -> v1ObjectMapper.createParser(in));
+        }
 
-    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
-                                             boolean requireEndOfInput, boolean retainFrames,
-                                             DoubleConsumer frameRate) throws IOException {
-        try (LazySpoolingSource spool = new LazySpoolingSource(inputStream, MAX_FILE_BYTES)) {
-            ProbeResult probe;
-            try (InputStream probeIn = spool.openReplayStream();
-                 JsonParser probeParser = v1ObjectMapper.createParser(probeIn)) {
-                probe = probeRootSchemaVersion(probeParser, true);
-            } catch (JsonProcessingException | CharConversionException | CharacterCodingException ignored) {
-                probe = ProbeResult.V1;
-            }
-
+        try (InputStream in = readPass.open()) {
             if (probe.isV2()) {
-                spool.validateStrictUtf8WithoutBom();
-                try (InputStream v2In = spool.openReplayStream();
-                     Reader utf8Reader = new InputStreamReader(
-                             v2In,
-                             StandardCharsets.UTF_8.newDecoder()
-                                     .onMalformedInput(CodingErrorAction.REPORT)
-                                     .onUnmappableCharacter(CodingErrorAction.REPORT));
-                     JsonParser json = v2ObjectMapper.createParser(utf8Reader)) {
-                    json.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
-                    return readV2Document(json, retainFrames, frameRate, probe.frameRate());
-                }
+                return readV2Bytes(in, retainFrames, frameRate, probe.frameRate());
             }
-
-            try (InputStream v1In = spool.openReplayStream();
-                 JsonParser json = v1ObjectMapper.createParser(v1In)) {
+            try (JsonParser json = v1ObjectMapper.createParser(in)) {
                 return readV1Document(json, requireEndOfInput, retainFrames, frameRate);
             }
-        } catch (JsonProcessingException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
-        } catch (CharConversionException | CharacterCodingException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
-        } catch (InvalidTrackingDataException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
-        } catch (FileNotFoundException e) {
-            throw e;
-        } catch (IOException e) {
-            throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
         }
+    }
+
+    private List<FrameData> readV2Bytes(InputStream raw, boolean retainFrames, DoubleConsumer frameRate,
+                                        Double probedFrameRate) throws IOException {
+        PushbackInputStream in = new PushbackInputStream(new BoundedInputStream(raw, MAX_FILE_BYTES), 4);
+        byte[] header = in.readNBytes(4);
+        in.unread(header);
+        validateHeaderStrictUtf8WithoutBom(header);
+
+        try (Reader utf8Reader = new InputStreamReader(
+                     in,
+                     StandardCharsets.UTF_8.newDecoder()
+                             .onMalformedInput(CodingErrorAction.REPORT)
+                             .onUnmappableCharacter(CodingErrorAction.REPORT));
+             JsonParser json = v2ObjectMapper.createParser(utf8Reader)) {
+            json.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+            return readV2Document(json, retainFrames, frameRate, probedFrameRate);
+        }
+    }
+
+    private static IOException withSource(IOException e, String sourcePrefix, String sourceToken) {
+        if (e instanceof JsonProcessingException jpe) {
+            return new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(jpe), e);
+        }
+        if (e instanceof CharConversionException || e instanceof CharacterCodingException) {
+            return new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
+        }
+        if (e instanceof InvalidTrackingDataException) {
+            return new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
+        }
+        if (e instanceof FileNotFoundException) {
+            return e;
+        }
+        return new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
     }
 
     private InputStream openFileStream(Path filePath) throws IOException {
@@ -397,30 +378,14 @@ public class JsonFrameParser {
         }
     }
 
-    private static int peekHeader(java.io.PushbackInputStream stream, byte[] header) throws IOException {
-        int totalRead = 0;
-        while (totalRead < header.length) {
-            int n = stream.read(header, totalRead, header.length - totalRead);
-            if (n < 0) {
-                break;
-            }
-            totalRead += n;
-        }
-        if (totalRead > 0) {
-            stream.unread(header, 0, totalRead);
-        }
-        return totalRead;
-    }
-
-    private static void validateHeaderStrictUtf8WithoutBom(byte[] header, int headerLength)
-            throws InvalidTrackingDataException {
-        if (headerLength >= 3
+    private static void validateHeaderStrictUtf8WithoutBom(byte[] header) throws InvalidTrackingDataException {
+        if (header.length >= 3
                 && (header[0] & 0xFF) == 0xEF
                 && (header[1] & 0xFF) == 0xBB
                 && (header[2] & 0xFF) == 0xBF) {
             throw new InvalidTrackingDataException("Tracking JSON v2 must not start with a UTF-8 BOM");
         }
-        if (headerLength >= 2) {
+        if (header.length >= 2) {
             int b0 = header[0] & 0xFF;
             int b1 = header[1] & 0xFF;
             if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)
@@ -431,72 +396,47 @@ public class JsonFrameParser {
         }
     }
 
-    private record ProbeResult(boolean isV2, Double frameRate) {
-        static final ProbeResult V1 = new ProbeResult(false, null);
-    }
+    private record ProbeResult(boolean isV2, Double frameRate) {}
 
     /**
-     * Pass 1 (probe): scans only top-level keys of the root object using skipChildren() to find
-     * `schema_version` (in any position) and `match_info.frame_rate`.
-     * When `earlyStopOnV1Frame` is true (one-shot InputStream), if `frames` appears before
-     * `schema_version` and frame 1 has no `calibration` key, probing stops at the end of frame 1
-     * so streaming v1 uploads still reject an invalid frame 1 without reading past it.
+     * Pass 1: scans only the top-level keys of the root object, in any order, for `schema_version`
+     * and `match_info.frame_rate`. It never looks inside frames to guess the version. It stops as
+     * soon as both are known; a v1 document is therefore read to the end of its root object.
+     * Syntax and encoding errors end the probe and are reported by the reader of pass 2.
      */
-    private static ProbeResult probeRootSchemaVersion(JsonParser json, boolean earlyStopOnV1Frame) throws IOException {
-        JsonToken root = json.nextToken();
-        if (root != JsonToken.START_OBJECT) {
-            return ProbeResult.V1;
-        }
+    private ProbeResult probeRootSchemaVersion(ParserOpener opener) throws IOException {
         boolean sawV2 = false;
-        Double probedFrameRate = null;
-        while (json.nextToken() != JsonToken.END_OBJECT) {
-            String field = json.currentName();
-            JsonToken value = json.nextToken();
-            if ("schema_version".equals(field)) {
-                if (sawV2) {
-                    throw new InvalidTrackingDataException("Duplicate \"schema_version\" field");
-                }
-                parseAndValidateSchemaVersion(json, value);
-                sawV2 = true;
-            } else if ("match_info".equals(field) && value == JsonToken.START_OBJECT) {
-                while (json.nextToken() == JsonToken.FIELD_NAME) {
-                    String name = json.currentName();
-                    JsonToken token = json.nextToken();
-                    if ("frame_rate".equals(name) && token != null && token.isNumeric()) {
-                        probedFrameRate = json.getDoubleValue();
-                    }
-                    json.skipChildren();
-                }
-            } else if (earlyStopOnV1Frame && !sawV2 && "frames".equals(field) && value == JsonToken.START_ARRAY) {
-                JsonToken first = json.nextToken();
-                if (first == JsonToken.START_OBJECT) {
-                    boolean hasCalibration = false;
-                    while (json.nextToken() != JsonToken.END_OBJECT) {
-                        String frameField = json.currentName();
-                        if ("calibration".equals(frameField)) {
-                            hasCalibration = true;
-                        }
-                        json.nextToken();
-                        json.skipChildren();
-                    }
-                    if (!hasCalibration) {
-                        return ProbeResult.V1;
-                    }
-                    // Frame 1 has "calibration" (reordered v2): skip remaining elements in frames array.
-                    while (json.nextToken() != JsonToken.END_ARRAY) {
-                        json.skipChildren();
-                    }
-                } else if (first != JsonToken.END_ARRAY) {
-                    json.skipChildren();
-                    while (json.nextToken() != JsonToken.END_ARRAY) {
-                        json.skipChildren();
-                    }
-                }
-            } else {
-                json.skipChildren();
+        Double frameRate = null;
+        try (JsonParser json = opener.open()) {
+            if (json.nextToken() != JsonToken.START_OBJECT) {
+                return new ProbeResult(false, null);
             }
+            while (!(sawV2 && frameRate != null) && json.nextToken() != JsonToken.END_OBJECT) {
+                String field = json.currentName();
+                JsonToken value = json.nextToken();
+                if ("schema_version".equals(field)) {
+                    if (sawV2) {
+                        throw new InvalidTrackingDataException("Duplicate \"schema_version\" field");
+                    }
+                    parseAndValidateSchemaVersion(json, value);
+                    sawV2 = true;
+                } else if ("match_info".equals(field) && value == JsonToken.START_OBJECT) {
+                    while (json.nextToken() == JsonToken.FIELD_NAME) {
+                        String name = json.currentName();
+                        JsonToken token = json.nextToken();
+                        if (frameRate == null && "frame_rate".equals(name) && token.isNumeric()) {
+                            frameRate = json.getDoubleValue();
+                        }
+                        json.skipChildren();
+                    }
+                } else {
+                    json.skipChildren();
+                }
+            }
+        } catch (JsonProcessingException | CharConversionException ignored) {
+            // Keep what was found before the error.
         }
-        return sawV2 ? new ProbeResult(true, probedFrameRate) : ProbeResult.V1;
+        return new ProbeResult(sawV2, frameRate);
     }
 
     // ==================== V1 READER (UNCHANGED ORIGIN/MAIN BEHAVIOUR) ====================
@@ -573,7 +513,6 @@ public class JsonFrameParser {
 
         boolean sawSchemaVersion = false;
         boolean sawMatchInfo = false;
-        Double effectiveFrameRate = probedFrameRate;
         Set<String> seenRootFields = new HashSet<>();
 
         List<FrameData> frames = null;
@@ -597,7 +536,10 @@ public class JsonFrameParser {
                 }
                 case "match_info" -> {
                     sawMatchInfo = true;
-                    effectiveFrameRate = readV2MatchInfo(json, value, frameRateConsumer);
+                    // Frames that precede match_info were checked against the probed rate.
+                    if (!Double.valueOf(readV2MatchInfo(json, value, frameRateConsumer)).equals(probedFrameRate)) {
+                        throw new InvalidTrackingDataException("Tracking JSON changed while it was being read");
+                    }
                 }
                 case "segments" -> {
                     int maxSegments = totalFrameCount >= 0 ? totalFrameCount : V2_MAX_FRAMES;
@@ -614,7 +556,7 @@ public class JsonFrameParser {
                     }
                     uncalibratedFrames = new BitSet();
                     V2FrameReadResult result = readV2FrameArray(
-                            json, retainFrames, effectiveFrameRate, uncalibratedFrames, v2EnumWarnings);
+                            json, retainFrames, probedFrameRate, uncalibratedFrames, v2EnumWarnings);
                     frames = result.frames();
                     totalFrameCount = result.totalFrameCount();
                 }
@@ -660,12 +602,12 @@ public class JsonFrameParser {
 
     private static void parseAndValidateSchemaVersion(JsonParser json, JsonToken value) throws IOException {
         if (value == JsonToken.VALUE_NUMBER_INT) {
-            long version = json.getLongValue();
-            if (version == FrameData.SCHEMA_VERSION_V2) {
+            String version = json.getText();
+            if (String.valueOf(FrameData.SCHEMA_VERSION_V2).equals(version)) {
                 return;
             }
             throw new InvalidTrackingDataException(
-                    "Unsupported \"schema_version\": " + version
+                    "Unsupported \"schema_version\": " + sanitizeField(version)
                             + " (expected integer 2 for v2, or omit \"schema_version\" for v1)");
         }
         String tokenDesc = switch (value) {
@@ -1743,120 +1685,128 @@ public class JsonFrameParser {
     }
 
     /**
-     * Lazy, bounded two-pass source for one-shot InputStreams: reads from the underlying stream
-     * ONLY on demand, buffering up to 64 KiB in memory and spilling to a temp file beyond that,
-     * while enforcing the 640 MiB cap. Replay streams read buffered bytes first and then pull
-     * further bytes lazily from the underlying stream.
+     * Keeps a one-shot upload stream readable twice: {@link #record()} copies what pass 1 reads
+     * (in memory up to 64 KiB, then in a temporary file) and {@link #replay()} serves that copy
+     * followed by the unread rest. Bytes are capped at {@code maxBytes}. Closing the spool closes the
+     * original stream and discards the temporary file. Storage failures never carry a file path.
      */
-    private static final class LazySpoolingSource implements AutoCloseable {
-        private final BoundedInputStream upstream;
-        private ByteArrayOutputStream memBuf = new ByteArrayOutputStream(4096);
-        private byte[] memArray = new byte[0];
-        private Path tempFile;
-        private RandomAccessFile raf;
-        private long totalRecorded = 0;
-        private boolean upstreamEof = false;
-        private final byte[] header = new byte[4];
-        private int headerLen = 0;
+    private static final class UploadSpool implements AutoCloseable {
+        private final InputStream original;
+        private final InputStream upstream;
+        private final Path directory;
+        private final byte[] memory = new byte[SPOOL_MEMORY_THRESHOLD_BYTES];
+        private FileChannel file;
+        private long size = 0;
 
-        LazySpoolingSource(InputStream rawIn, long maxBytes) {
-            this.upstream = new BoundedInputStream(rawIn, maxBytes);
+        UploadSpool(InputStream original, long maxBytes, Path directory) {
+            this.original = original;
+            this.upstream = new BoundedInputStream(original, maxBytes);
+            this.directory = directory;
         }
 
-        void validateStrictUtf8WithoutBom() throws InvalidTrackingDataException {
-            validateHeaderStrictUtf8WithoutBom(header, headerLen);
-        }
-
-        InputStream openReplayStream() {
+        InputStream record() {
             return new InputStream() {
-                private long pos = 0;
-
                 @Override
                 public int read() throws IOException {
                     byte[] one = new byte[1];
-                    int n = read(one, 0, 1);
-                    return n < 0 ? -1 : (one[0] & 0xFF);
+                    return read(one, 0, 1) < 0 ? -1 : (one[0] & 0xFF);
                 }
 
                 @Override
                 public int read(byte[] b, int off, int len) throws IOException {
-                    if (len == 0) {
-                        return 0;
-                    }
-                    if (pos < totalRecorded) {
-                        int avail = (int) Math.min(len, totalRecorded - pos);
-                        if (raf == null) {
-                            System.arraycopy(memArray, (int) pos, b, off, avail);
-                        } else {
-                            raf.seek(pos);
-                            avail = raf.read(b, off, avail);
-                        }
-                        if (avail > 0) {
-                            pos += avail;
-                        }
-                        return avail;
-                    }
-                    if (upstreamEof) {
-                        return -1;
-                    }
                     int n = upstream.read(b, off, len);
-                    if (n < 0) {
-                        upstreamEof = true;
-                        return -1;
+                    if (n > 0) {
+                        store(b, off, n);
                     }
-                    recordBytes(b, off, n);
-                    pos += n;
                     return n;
                 }
             };
         }
 
-        private void recordBytes(byte[] b, int off, int len) throws IOException {
-            if (headerLen < 4) {
-                int copy = Math.min(4 - headerLen, len);
-                System.arraycopy(b, off, header, headerLen, copy);
-                headerLen += copy;
-            }
-            if (raf == null) {
-                if (totalRecorded + len <= SPOOL_MEMORY_THRESHOLD_BYTES) {
-                    memBuf.write(b, off, len);
-                    memArray = memBuf.toByteArray();
-                } else {
-                    tempFile = Files.createTempFile("tracking-json-", ".tmp");
-                    raf = new RandomAccessFile(tempFile.toFile(), "rw");
-                    raf.write(memArray);
-                    raf.write(b, off, len);
-                    memBuf = null;
-                    memArray = null;
+        InputStream replay() {
+            return new InputStream() {
+                private long position = 0;
+
+                @Override
+                public int read() throws IOException {
+                    byte[] one = new byte[1];
+                    return read(one, 0, 1) < 0 ? -1 : (one[0] & 0xFF);
                 }
+
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    if (len == 0 || position >= size) {
+                        return len == 0 ? 0 : upstream.read(b, off, len);
+                    }
+                    int n = (int) Math.min(len, size - position);
+                    if (file == null) {
+                        System.arraycopy(memory, (int) position, b, off, n);
+                    } else {
+                        try {
+                            n = file.read(ByteBuffer.wrap(b, off, n), position);
+                        } catch (IOException e) {
+                            throw storageFailure(e);
+                        }
+                    }
+                    position += n;
+                    return n;
+                }
+            };
+        }
+
+        private void store(byte[] b, int off, int len) throws IOException {
+            if (file == null && size + len <= memory.length) {
+                System.arraycopy(b, off, memory, (int) size, len);
             } else {
-                raf.seek(totalRecorded);
-                raf.write(b, off, len);
+                try {
+                    if (file == null) {
+                        file = openTemporaryFile();
+                        write(ByteBuffer.wrap(memory, 0, (int) size), 0);
+                    }
+                    write(ByteBuffer.wrap(b, off, len), size);
+                } catch (IOException e) {
+                    throw storageFailure(e);
+                }
             }
-            totalRecorded += len;
+            size += len;
+        }
+
+        private FileChannel openTemporaryFile() throws IOException {
+            Path path = directory == null
+                    ? Files.createTempFile("tracking-json-", ".tmp")
+                    : Files.createTempFile(directory, "tracking-json-", ".tmp");
+            try {
+                return FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                        StandardOpenOption.DELETE_ON_CLOSE);
+            } catch (IOException e) {
+                Files.deleteIfExists(path);
+                throw e;
+            }
+        }
+
+        private void write(ByteBuffer bytes, long position) throws IOException {
+            while (bytes.hasRemaining()) {
+                position += file.write(bytes, position);
+            }
+        }
+
+        private static IOException storageFailure(IOException e) {
+            // No cause and no original message: both would name the temporary file.
+            return new IOException("temporary storage for the upload failed ("
+                    + e.getClass().getSimpleName() + ")");
         }
 
         @Override
         public void close() throws IOException {
-            IOException first = null;
-            if (raf != null) {
-                try {
-                    raf.close();
-                } catch (IOException e) {
-                    first = e;
-                }
-            }
-            if (tempFile != null) {
-                try {
-                    Files.deleteIfExists(tempFile);
-                } catch (IOException e) {
-                    if (first == null) {
-                        first = e;
+            try (InputStream closing = original) {
+                if (file != null) {
+                    try {
+                        file.close();
+                    } catch (IOException e) {
+                        logger.warn("Could not release the temporary storage of a tracking upload ({})",
+                                e.getClass().getSimpleName());
                     }
                 }
-            }
-            if (first != null) {
-                throw first;
             }
         }
     }
