@@ -4,7 +4,7 @@ import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import type { Language } from './copy'
 import type { MatchSession } from './library'
-import { FrameWindows, frameForCurrentTime, loadFrames, presentedFrame, readCalibration, ringCopy } from './ring-data'
+import { FrameWindows, loadFrames, presentedFrame, readCalibration, ringCopy } from './ring-data'
 import type { Calibration, CalibrationState } from './ring-data'
 import { createProjector, markerPath, ringPath } from './ring-projection'
 import type { ResolvedTeamColors } from './team-colors'
@@ -58,39 +58,23 @@ export function RingOverlay({ video, calibration, language, options, opener, hid
       if (next !== undefined) store.update(next)
       setFrame(next)
     }
-    const fromClock = () => {
-      if (node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        present(frameForCurrentTime(node.currentTime, calibration.fps))
-      }
-    }
-    // With frame callbacks, only the presented frame says what is on screen.
+    // Only the presented frame says what is on screen, so seek and play just retry failed fetches.
     const retry = () => store.retry()
-    const frames = 'requestVideoFrameCallback' in node
-    if (frames) {
-      const onFrame: VideoFrameRequestCallback = (_, metadata) => {
-        // Commit before this repaint so the rings do not trail the picture.
-        flushSync(() => present(presentedFrame(metadata.mediaTime, calibration.fps)))
-        callback = node.requestVideoFrameCallback(onFrame)
-      }
+    const onFrame: VideoFrameRequestCallback = (_, metadata) => {
+      // Commit before this repaint so the rings do not trail the picture.
+      flushSync(() => present(presentedFrame(metadata.mediaTime, calibration.fps)))
       callback = node.requestVideoFrameCallback(onFrame)
-      // A paused frame shown before this subscription is presented again by seeking in place.
-      if (node.paused && node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        const time = node.currentTime
-        node.currentTime = time
-      }
-    } else {
-      const element: HTMLVideoElement = node
-      const tick = () => {
-        if (!element.seeking) fromClock()
-        callback = requestAnimationFrame(tick)
-      }
-      callback = requestAnimationFrame(tick)
+    }
+    callback = node.requestVideoFrameCallback(onFrame)
+    // A paused frame shown before this subscription is presented again by seeking in place.
+    if (node.paused && node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      const time = node.currentTime
+      node.currentTime = time
     }
     node.addEventListener('seeked', retry)
     node.addEventListener('play', retry)
     return () => {
-      if (frames) node.cancelVideoFrameCallback(callback)
-      else cancelAnimationFrame(callback)
+      node.cancelVideoFrameCallback(callback)
       node.removeEventListener('seeked', retry)
       node.removeEventListener('play', retry)
       store.dispose()

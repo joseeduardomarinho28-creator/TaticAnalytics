@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createProjector, invert, markerPath, ringPath } from '../src/ring-projection.ts'
-import { FrameWindows, frameForCurrentTime, frameForMediaTime, presentedFrame, readCalibration, readFrames, ringCopy,
+import { FrameWindows, frameForMediaTime, presentedFrame, readCalibration, readFrames, ringCopy,
   ringReason, windowStart } from '../src/ring-data.ts'
 
 // Synthetic camera 25 m behind the touchline, 22 m high, f = 1100 px, 1280x720. Expected pixels were
@@ -102,13 +102,8 @@ test('maps video time to the 1-based frame index at the edges', () => {
   assert.equal(frameForMediaTime(1 / 25, 25), 2)
   assert.equal(frameForMediaTime(1001 / 30000, 30000 / 1001), 2)
   assert.equal(frameForMediaTime(299 / 25, 25), 300)
-  assert.equal(frameForCurrentTime(0, 25), 1)
-  assert.equal(frameForCurrentTime(0.039, 25), 1)
-  assert.equal(frameForCurrentTime(0.04, 25), 2)
-  assert.equal(frameForCurrentTime(0.11999999999, 25), 4)
-  assert.equal(frameForCurrentTime(0.06, 25), 2)
   for (const bad of [-1, Number.NaN, Infinity]) assert.equal(frameForMediaTime(bad, 25), undefined)
-  assert.equal(frameForCurrentTime(1, 0), undefined)
+  assert.equal(frameForMediaTime(1, 0), undefined)
   assert.equal(windowStart(1), 1)
   assert.equal(windowStart(300), 1)
   assert.equal(windowStart(301), 301)
@@ -144,11 +139,12 @@ test('validates the calibration payload and leaves uncalibrated frames out', () 
 
 test('draws only on a verified original with matching size and frame rate, with a reason otherwise', () => {
   const state = readCalibration(response())
-  const good = { variant: 'original', state, size: { width: 1280, height: 720 }, fps: 25 }
+  const good = { variant: 'original', state, size: { width: 1280, height: 720 }, fps: 25, frameCallbacks: true }
   assert.equal(ringReason(good), null)
   const disabled = reason => ({ ...good, state: { status: 'disabled', reason } })
   for (const [input, expected] of [
     [{ ...good, variant: 'annotated' }, 'annotated'],
+    [{ ...good, frameCallbacks: false }, 'unsupported'],
     [{ ...good, state: { status: 'loading' } }, 'loading'],
     [{ ...good, state: { ...state, verified: false } }, 'notOriginal'],
     [{ ...good, state: { ...state, timeline: false } }, 'timeline'],

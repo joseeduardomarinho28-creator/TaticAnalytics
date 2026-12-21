@@ -77,7 +77,8 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
   const [showRings, setShowRings] = useState(ringsWanted)
   const ringToggle = useRef<HTMLButtonElement>(null)
   const unavailable = variant === 'original' && problem ? 'playback'
-    : ringReason({ variant, state: calibration, size, fps: timing?.fps })
+    : ringReason({ variant, state: calibration, size, fps: timing?.fps,
+      frameCallbacks: 'requestVideoFrameCallback' in HTMLVideoElement.prototype })
   const mounted = Boolean(linked?.available && !problem)
   const status = problem ? t[problem] : !info ? (failed ? undefined : t.loading) :
     !linked ? t.missing : !linked.available ? t.moved : loading ? t.loading : undefined

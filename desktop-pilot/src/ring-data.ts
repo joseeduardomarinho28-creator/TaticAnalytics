@@ -44,7 +44,7 @@ export function readCalibration(response: unknown): CalibrationState {
 }
 
 export type RingReason = 'loading' | 'annotated' | 'noCalibration' | 'notOriginal' | 'videoMismatch'
-  | 'invalid' | 'tooLarge' | 'sizeMismatch' | 'fpsMismatch' | 'failed' | 'timeline' | 'playback'
+  | 'invalid' | 'tooLarge' | 'sizeMismatch' | 'fpsMismatch' | 'failed' | 'timeline' | 'playback' | 'unsupported'
 
 const disabledReasons: Record<string, RingReason> = {
   missingCalibration: 'noCalibration', unknownMatch: 'noCalibration', videoUnavailable: 'notOriginal',
@@ -52,13 +52,16 @@ const disabledReasons: Record<string, RingReason> = {
 }
 
 /** Why rings cannot be drawn, or null when every condition holds. */
-export function ringReason({ variant, state, size, fps }: {
+export function ringReason({ variant, state, size, fps, frameCallbacks }: {
+  /** Whether the engine reports each presented frame (`requestVideoFrameCallback`). */
+  frameCallbacks: boolean
   variant: 'original' | 'annotated'
   state: CalibrationState
   size?: { width: number; height: number }
   fps?: number | null
 }): RingReason | null {
   if (variant !== 'original') return 'annotated'
+  if (!frameCallbacks) return 'unsupported'
   if (state.status === 'loading') return 'loading'
   if (state.status === 'disabled') {
     return Object.hasOwn(disabledReasons, state.reason) ? disabledReasons[state.reason] : 'invalid'
@@ -84,13 +87,6 @@ export function frameForMediaTime(seconds: number, fps: number) {
 export function presentedFrame(mediaTime: number, fps: number) {
   const frame = frameForMediaTime(mediaTime, fps)
   return frame !== undefined && Math.abs(mediaTime * fps - (frame - 1)) <= 0.25 ? frame : undefined
-}
-
-/** Frame on screen at an arbitrary playback time, for engines without video frame callbacks. */
-export function frameForCurrentTime(seconds: number, fps: number) {
-  if (!finite(seconds) || seconds < 0 || !finite(fps) || fps <= 0) return
-  // The small margin absorbs times such as 0.1199999999 for the frame that starts at 0.12 s.
-  return Math.floor(seconds * fps + 0.001) + 1
 }
 
 export type Position = { id: number; teamId: 1 | 2 | null; x: number; y: number }
@@ -242,6 +238,7 @@ export const ringCopy: Record<Language, {
       failed: 'Sem anéis: não foi possível ler a calibração.',
       timeline: 'Sem anéis: não dá para confirmar que os quadros deste vídeo correspondem aos da calibração. É preciso um MP4 ou MOV de taxa constante, sem atraso no início nem rotação, e processar a partida com ele.',
       playback: 'Sem anéis: o vídeo não pode ser reproduzido.',
+      unsupported: 'Sem anéis: este componente de vídeo não informa qual quadro está na tela. Atualize o Microsoft Edge WebView2.',
     },
   },
   en: {
@@ -264,6 +261,7 @@ export const ringCopy: Record<Language, {
       failed: 'No rings: the calibration could not be read.',
       timeline: 'No rings: this video cannot be confirmed to match the calibrated frames. It needs a constant-rate MP4 or MOV, with no start delay or rotation, and the match processed from that file.',
       playback: 'No rings: the video cannot be played.',
+      unsupported: 'No rings: this video component does not report which frame is on screen. Update Microsoft Edge WebView2.',
     },
   },
 }

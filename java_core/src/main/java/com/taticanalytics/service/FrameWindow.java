@@ -33,7 +33,8 @@ public record FrameWindow(List<Frame> frames) {
      */
     public static FrameWindow of(List<FrameData> frames, int from, int to) {
         List<Frame> window = new ArrayList<>();
-        int last = Math.min(Math.min(to, frames.size()), from + MAX_FRAMES - 1);
+        // Added as a long: a start near Integer.MAX_VALUE must not wrap around.
+        int last = (int) Math.min(Math.min(to, frames.size()), (long) from + MAX_FRAMES - 1);
         for (int id = from; id <= last; id++) {
             FrameData frame = frames.get(id - 1);
             if (frame.getFrameId() == id) {
