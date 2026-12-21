@@ -7,6 +7,7 @@ import json
 import math
 import mmap
 import re
+import stat
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ class ValidationReport:
     warnings: list[ValidationIssue] = field(default_factory=list)
     metrics: dict[str, object] = field(default_factory=dict)
     bounded: bool = False
+    omitted_issues: int = 0
 
     @property
     def is_valid(self) -> bool:
@@ -63,11 +65,13 @@ class ValidationReport:
 
     def add_error(self, code: str, path: str, message: str) -> None:
         if self.bounded and len(self.errors) >= 50:
+            self.omitted_issues += 1
             return
         self.errors.append(ValidationIssue(code, path, message))
 
     def add_warning(self, code: str, path: str, message: str) -> None:
         if self.bounded and len(self.warnings) >= 50:
+            self.omitted_issues += 1
             return
         self.warnings.append(ValidationIssue(code, path, message))
 
@@ -96,8 +100,9 @@ class ValidationReport:
         ]
         maximum_details = 50
         lines.extend(details[:maximum_details])
-        if len(details) > maximum_details:
-            lines.append(f"... {len(details) - maximum_details} additional messages omitted")
+        omitted = self.omitted_issues + max(0, len(details) - maximum_details)
+        if omitted:
+            lines.append(f"... {omitted} additional messages omitted")
         if self.metrics:
             lines.append("Metrics:")
             lines.extend(f"  {key}: {value}" for key, value in self.metrics.items())
@@ -111,17 +116,18 @@ def validate_file(
     v2 = False
     try:
         with source.open("rb") as stream:
-            size = fstat(stream.fileno()).st_size
-            if size > MAX_FILE_BYTES:
-                return _file_error("json.limit", "tracking file exceeds the byte limit")
-            if size:
-                with mmap.mmap(stream.fileno(), size, access=mmap.ACCESS_READ) as data:
-                    v2, error = _preflight(data)
+            info = fstat(stream.fileno())
+            if stat.S_ISREG(info.st_mode) and info.st_size:
+                with mmap.mmap(stream.fileno(), info.st_size, access=mmap.ACCESS_READ) as data:
+                    v2, error = _inspect_json(data)
                     if error is not None:
                         return error
                     raw = data[:]
             else:
-                raw = b""
+                raw = stream.read()
+                v2, error = _inspect_json(raw)
+                if error is not None:
+                    return error
             decoded = raw.decode("utf-8")
             del raw
             if not v2:
@@ -135,6 +141,8 @@ def validate_file(
             raise
         return _file_error("json.syntax", "tracking file must be UTF-8")
     except RecursionError:
+        if not v2:
+            raise
         return _file_error("json.limit", "JSON nesting is too deep")
     except OSError as error:
         report = ValidationReport()
@@ -176,7 +184,14 @@ def _file_error(code: str, message: str) -> ValidationReport:
     return report
 
 
-def _preflight(data: mmap.mmap) -> tuple[bool, ValidationReport | None]:
+def _inspect_json(data: mmap.mmap | bytes) -> tuple[bool, ValidationReport | None]:
+    # An escaped spelling of the version key necessarily contains a backslash.
+    if data.find(b"schema_version") < 0 and data.find(b"\\") < 0:
+        return False, None
+    return _preflight(data)
+
+
+def _preflight(data: mmap.mmap | bytes) -> tuple[bool, ValidationReport | None]:
     depth = 0
     containers: list[tuple[int, int]] = []
     string_start: int | None = None
@@ -188,6 +203,7 @@ def _preflight(data: mmap.mmap) -> tuple[bool, ValidationReport | None]:
     version_found = False
     invalid_version = False
     limit_error = None
+    oversized_object = False
     for token in _JSON_TOKEN.finditer(data):
         start, end = token.span()
         first = data[start]
@@ -245,16 +261,20 @@ def _preflight(data: mmap.mmap) -> tuple[bool, ValidationReport | None]:
             containers[-1] = kind, commas
             cap = MAX_FRAMES if depth == 2 else MAX_ENTITIES
             if kind == ord("{"):
-                cap = 7  # Largest permitted object is an entity.
-            if commas >= cap:
+                oversized_object |= commas >= 7  # Largest permitted object is an entity.
+            elif commas >= cap:
                 limit_error = "JSON container exceeds the item limit"
         elif end - start > 4096:
             limit_error = "JSON scalar exceeds the token limit"
 
         if version_found and invalid_version:
             return True, _file_error("schema.version", "schema_version must be the JSON integer 2")
+        if version_found and len(data) > MAX_FILE_BYTES:
+            return True, _file_error("json.limit", "tracking file exceeds the byte limit")
         if version_found and limit_error:
             return True, _file_error("json.limit", limit_error)
+        if version_found and oversized_object:
+            return True, _file_error("structure.extra_fields", "unexpected fields")
 
     if version_found and array_counts.get("segments", 0) > array_counts.get("frames", 0):
         return True, _file_error("segments.structure", "segments cannot outnumber frames")

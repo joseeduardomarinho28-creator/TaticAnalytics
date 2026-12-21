@@ -1,9 +1,11 @@
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +19,16 @@ EXAMPLES = ROOT / "docs/reference/examples"
 
 def _v2_payload():
     return json.loads((EXAMPLES / "tracking-v2-example.json").read_text(encoding="utf-8"))
+
+
+def _run_validator(path):
+    return subprocess.run(
+        [sys.executable, validator.__file__, str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
 
 
 class ValidateOutputV2Test(unittest.TestCase):
@@ -114,34 +126,113 @@ class ValidateOutputV2Test(unittest.TestCase):
                 assert not validator.validate_payload(v2).is_valid
 
     def test_invalid_v2_fields(self):
+        calibration = ("frames", 0, "calibration")
+        entity = ("frames", 0, "entities", 0)
+        frame = ("frames", 0)
+        usable = ("segments", 0)
+        unusable = ("segments", 1)
         cases = [
-            (("frames", 0, "calibration"), "source", "future"),
-            (("frames", 0, "calibration"), "disagreement_metres", 0.5),
-            (("frames", 0), "calibration", None),
-            (("frames", 0, "entities", 0), "observed", True),
-            (("frames", 0, "entities", 0), "clamped", 1),
-            (("frames", 0, "entities", 1), "team_id", 1.0),
-            (("frames", 0, "entities", 1), "id", 2**31),
-            (("segments", 1), "reason", "future"),
-            (("segments", 1), "start_frame", 2),
-            (("segments", 1), "start_frame", 4),
-            (("segments", 1), "end_frame", 5),
-            (("segments", 1), "end_frame", 4),
-            (("segments", 0), "end_frame", 3),
-            (("segments", 0), "usable", 1),
-            (("match_info",), "calibration_file", "../calibration.json"),
-            (("match_info",), "calibration_file", "Calibration.json:stream"),
-            (("match_info",), "calibration_file", "cOm1.json"),
-            (("match_info",), "calibration_file", "calibration.json "),
+            (calibration, "source", "future", "calibration.source"),
+            (calibration, "disagreement_metres", 0.5, "calibration.disagreement"),
+            (frame, "calibration", None, "frame.uncalibrated"),
+            (frame, "frame_id", 2**31, "frame.id_range"),
+            (frame, "timestamp", -0.001, "frame.timestamp_type"),
+            (entity, "observed", True, "structure.extra_fields"),
+            (entity, "clamped", 1, "entity.clamped"),
+            (("frames", 0, "entities", 1), "team_id", 1.0, "entity.player_team"),
+            (("frames", 0, "entities", 1), "id", 2**31, "entity.id"),
+            (unusable, "reason", "future", "segment.reason"),
+            (unusable, "start_frame", 2, "segment.bounds"),
+            (unusable, "start_frame", 4, "segment.bounds"),
+            (unusable, "end_frame", 5, "segment.bounds"),
+            (unusable, "end_frame", 4, "segment.calibration"),
+            (usable, "end_frame", 3, "segment.calibration"),
+            (usable, "reason", "shot", "segment.reason"),
+            (usable, "usable", 1, "segment.reason"),
         ]
-        for location, field, value in cases:
-            with self.subTest(location=location):
+        cases.extend(
+            (("match_info",), "calibration_file", value, "match_info.calibration_file")
+            for value in (17, "../calibration.json", "a.json:stream", "cOm1.json", "a.json ")
+        )
+        for location, field, value, code in cases:
+            with self.subTest(location=location, field=field, value=value):
                 v2 = _v2_payload()
                 obj = v2
                 for key in location:
                     obj = obj[key]
                 obj[field] = value
-                assert not validator.validate_payload(v2).is_valid
+                report = validator.validate_payload(v2)
+                assert code in {issue.code for issue in report.errors}, report.format()
+
+    def test_entity_count_in_payload(self):
+        v2 = _v2_payload()
+        frame = v2["frames"][0]
+        frame["entities"] = [frame["entities"][0]] * 257
+        report = validator.validate_payload(v2)
+        assert [(issue.code, issue.path) for issue in report.errors] == [
+            ("json.limit", "$.frames[0].entities")
+        ]
+
+    def test_v2_diagnostics_cap_and_sanitization(self):
+        v2 = _v2_payload()
+        v2["private\nfield"] = None
+        v2.pop("segments")
+        v2["frames"] = [
+            {
+                "frame_id": i,
+                "timestamp": round(i / 30, 3),
+                "calibration": None,
+                "entities": [],
+                "private\nfield": None,
+            }
+            for i in range(1, 71)
+        ]
+        report = validator.validate_payload(v2)
+        assert len(report.errors) == 50
+        assert all(issue.message == "unexpected fields" for issue in report.errors)
+        assert "... 22 additional messages omitted" in report.format()
+
+    def test_v2_warning_cap(self):
+        v2 = _v2_payload()
+        v2.pop("segments")
+        frame = v2["frames"][0]
+        entity = dict(frame["entities"][0], x=52.543)
+        v2["frames"] = [
+            dict(frame, frame_id=i, timestamp=round(i / 30, 3), entities=[entity])
+            for i in range(1, 71)
+        ]
+        report = validator.validate_payload(v2)
+        assert report.is_valid
+        assert len(report.warnings) == 50
+        assert "... 21 additional messages omitted" in report.format()
+
+    def test_escaped_version_key_still_dispatches_v2(self):
+        raw = (EXAMPLES / "tracking-v2-example.json").read_bytes()
+        raw = raw.replace(b'"schema_version"', rb'"schema_\u0076ersion"', 1)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "escaped-version.json"
+            path.write_bytes(raw)
+            with patch.object(validator, "MAX_FILE_BYTES", 16):
+                assert validator.validate_file(path).errors[0].code == "json.limit"
+            assert validator.validate_file(path).is_valid
+
+    def test_observed_file_diagnostic(self):
+        v2 = _v2_payload()
+        v2["frames"][0]["entities"][0]["observed"] = True
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "observed.json"
+            path.write_text(json.dumps(v2), encoding="utf-8")
+            assert validator.validate_file(path).errors[0].code == "structure.extra_fields"
+
+    def test_segments_count_enforced_before_decoding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "segments.json"
+            path.write_text(
+                '{"segments":[{},{}],"frames":[{}],"schema_version":2}', encoding="utf-8"
+            )
+            with patch.object(validator, "_unique_object", side_effect=AssertionError("decoded")):
+                report = validator.validate_file(path)
+            assert report.errors[0].code == "segments.structure"
 
     def test_v2_parser_limits(self):
         cases = [
@@ -150,6 +241,7 @@ class ValidateOutputV2Test(unittest.TestCase):
             (b'{"match_info":{"a":1,"\\u0061":1},"schema_version":2}', "json.duplicate_key"),
             (b'{"x":' + b"[" * 17 + b"0" + b"]" * 17 + b',"schema_version":2}', "json.limit"),
             (b'{"x":"' + b"a" * 4097 + b'","schema_version":2}', "json.limit"),
+            (b'{"x":' + b"1" * 4097 + b',"schema_version":2}', "json.limit"),
             (
                 b'{"frames":[' + b'{"entities":[' + b"0," * 256 + b'0]}],"schema_version":2}',
                 "json.limit",
@@ -170,10 +262,85 @@ class ValidateOutputV2Test(unittest.TestCase):
                 path.write_text('{"frames":[0,0,0],"schema_version":2}', encoding="utf-8")
                 assert validator.validate_file(path).errors[0].code == "json.limit"
 
-    def test_size_limit_enforced_before_decoding(self):
+    def test_size_limit_applies_only_to_v2(self):
         with tempfile.TemporaryDirectory() as directory:
-            tmp_path = Path(directory)
+            path = Path(directory) / "oversize.json"
             with patch.object(validator, "MAX_FILE_BYTES", 16):
-                path = tmp_path / "oversize.json"
-                path.write_bytes(b"x" * 17)
+                path.write_text('{"frames":[],"schema_version":2}', encoding="utf-8")
                 assert validator.validate_file(path).errors[0].code == "json.limit"
+                path.write_bytes((EXAMPLES / "tracking-v1-example.json").read_bytes())
+                assert validator.validate_file(path).is_valid
+
+    def test_v1_duplicate_keys_keep_last_value(self):
+        raw = (EXAMPLES / "tracking-v1-example.json").read_bytes()
+        raw = raw.replace(b'"frames":', b'"frames":null,"frames":', 1)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "duplicate.json"
+            path.write_bytes(raw)
+            assert validator.validate_file(path).is_valid
+
+    def test_invalid_v1_cli_matches_legacy_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid.json"
+            path.write_bytes(b'{\r  "frames": [}\r}')
+            result = _run_validator(path)
+            assert result.returncode == 1
+            assert result.stderr == ""
+            assert result.stdout == (
+                "Tracking JSON validation: INVALID\n"
+                "Errors: 1\n"
+                "Warnings: 0\n"
+                "Error categories: json.syntax=1\n"
+                f"ERROR [json.syntax] {path}: Invalid JSON at line 2, column 14: Expecting value\n"
+            )
+            path.write_text("{}", encoding="utf-8")
+            result = _run_validator(path)
+            assert result.returncode == 1
+            assert result.stderr == ""
+            assert result.stdout == (
+                "Tracking JSON validation: INVALID\n"
+                "Errors: 3\n"
+                "Warnings: 0\n"
+                "Error categories: structure.frames=1, structure.match_info=1, "
+                "structure.missing_fields=1\n"
+                "ERROR [structure.missing_fields] $: missing fields: frames, match_info\n"
+                "ERROR [structure.match_info] $.match_info: must be an object\n"
+                "ERROR [structure.frames] $.frames: must be a list\n"
+            )
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows named pipes")
+    def test_v1_accepts_windows_named_pipe(self):
+        pipe = f"ta200-{uuid.uuid4().hex}"
+        fixture = EXAMPLES / "tracking-v1-example.json"
+        producer = """
+$server = [System.IO.Pipes.NamedPipeServerStream]::new(
+    $env:TA200_TEST_PIPE, [System.IO.Pipes.PipeDirection]::Out)
+try {
+    $server.WaitForConnection()
+    $bytes = [System.IO.File]::ReadAllBytes($env:TA200_TEST_FIXTURE)
+    $server.Write($bytes, 0, $bytes.Length)
+} finally {
+    $server.Dispose()
+}
+"""
+        env = dict(os.environ, TA200_TEST_PIPE=pipe, TA200_TEST_FIXTURE=str(fixture))
+        with subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", producer],
+            env=env,
+        ) as server:
+            try:
+                # The server process may still be starting when the first open runs.
+                for _ in range(10):
+                    result = _run_validator(rf"\\.\pipe\{pipe}")
+                    if "file.read" not in result.stdout:
+                        break
+                assert server.wait(timeout=10) == 0
+            finally:
+                if server.poll() is None:
+                    server.kill()
+        expected = _run_validator(fixture)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            expected.returncode,
+            expected.stdout,
+            expected.stderr,
+        )
