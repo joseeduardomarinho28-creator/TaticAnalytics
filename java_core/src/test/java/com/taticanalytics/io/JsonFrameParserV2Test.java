@@ -855,6 +855,24 @@ public class JsonFrameParserV2Test {
         assertEquals(1, parser.loadFromFile(file).size());
     }
 
+    /**
+     * Documented trade-off (TA-199): a v1 upload with a bad first frame fails only after the whole (bounded)
+     * stream was read, because "schema_version" may still come last. The message is the one origin/main gives.
+     */
+    @Test
+    void v1UploadWithBadFirstFrameFailsAfterReadingTheWholeStreamWithTheMainMessage() throws Exception {
+        String valid = ",{\"frame_id\":2,\"timestamp\":0.067,\"entities\":[]}";
+        ByteArrayInputStream input = new ByteArrayInputStream(
+                ("{\"frames\":[{\"frame_id\":1}" + valid.repeat(2_000) + "]}").getBytes(StandardCharsets.UTF_8));
+
+        InvalidTrackingDataException e = assertThrows(InvalidTrackingDataException.class,
+                () -> new JsonFrameParser().parseUpload(input));
+
+        assertEquals("Failed to parse uploaded tracking JSON: "
+                + "Frame (frame_id=1) is missing the required field \"timestamp\"", e.getMessage());
+        assertEquals(0, input.available());
+    }
+
     private static final class CloseTrackingStream extends java.io.FilterInputStream {
         private boolean closed;
 
