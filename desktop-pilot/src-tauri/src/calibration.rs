@@ -848,6 +848,38 @@ mod tests {
     }
 
     #[test]
+    fn presentation_times_require_tracking_to_cover_every_video_frame() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let movie = video_timeline::tests::four_frame_fixture();
+        fs::write(file.path(), &movie).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&movie));
+        let entry = json!({});
+        let mut tracking = tracking();
+        tracking.match_info.frame_rate = 25.0;
+        for count in [2, 4] {
+            let mut calibration: Calibration = serde_json::from_str(EXAMPLE).unwrap();
+            calibration.video.frame_count = 4;
+            calibration.video.fps = 25.0;
+            calibration.video_sha256.clone_from(&digest);
+            for frame_id in tracking.frames.len() + 1..=count {
+                tracking.frames.push(TrackingFrame { frame_id });
+            }
+            let response =
+                verified_response(calibration, &tracking, &entry, Some(file.reopen().unwrap()))
+                    .unwrap();
+            let wire = serde_json::to_value(response).unwrap();
+            assert_eq!(wire["status"], "available");
+            assert_eq!(wire["videoVerified"], true);
+            let expected = if count == 4 {
+                json!([0.0, 0.04, 0.08, 0.12])
+            } else {
+                Value::Null
+            };
+            assert_eq!(wire["presentationTimes"], expected);
+        }
+    }
+
+    #[test]
     fn reopens_and_validates_the_library_revision() {
         let temp = tempfile::tempdir().unwrap();
         let entry = safe_path(temp.path()).unwrap();

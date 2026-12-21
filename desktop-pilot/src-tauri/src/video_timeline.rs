@@ -289,7 +289,7 @@ fn check(moov: &[u8], frame_count: usize) -> Option<Vec<f64>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Cursor;
 
@@ -332,6 +332,7 @@ mod tests {
     struct Movie {
         movie_matrix: [u32; 9],
         matrix: [u32; 9],
+        media_scale: u32,
         durations: Vec<(u32, u32)>,
         offsets: (u32, Vec<(u32, u32)>),
         edits: Vec<u8>,
@@ -343,6 +344,7 @@ mod tests {
             Movie {
                 movie_matrix: IDENTITY,
                 matrix: IDENTITY,
+                media_scale: 2500,
                 durations: vec![(4, 100)],
                 offsets: (0, vec![]),
                 edits: vec![],
@@ -364,7 +366,7 @@ mod tests {
             let mut handler = words(&[0, 0]);
             handler.extend_from_slice(b"vide");
             let media = [
-                atom("mdhd", words(&[0, 0, 0, 2500, 400])),
+                atom("mdhd", words(&[0, 0, 0, self.media_scale, 400])),
                 atom("hdlr", handler),
                 atom("minf", atom("stbl", stbl)),
             ]
@@ -375,9 +377,17 @@ mod tests {
             [atom("mvhd", movie), atom("trak", track), self.extra.clone()].concat()
         }
 
-        fn verified(&self) -> bool {
-            accepts(&[atom("ftyp", b"isom"), atom("moov", self.moov())].concat())
+        fn file(&self) -> Vec<u8> {
+            [atom("ftyp", b"isom"), atom("moov", self.moov())].concat()
         }
+
+        fn verified(&self) -> bool {
+            accepts(&self.file())
+        }
+    }
+
+    pub(crate) fn four_frame_fixture() -> Vec<u8> {
+        Movie::default().file()
     }
 
     fn accepts(file: &[u8]) -> bool {
@@ -418,6 +428,44 @@ mod tests {
         let times = check(&movie.moov(), 4).unwrap();
         for (actual, expected) in times.into_iter().zip([0.04, 0.08, 0.12, 0.17]) {
             assert!((actual - expected).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn refuses_duplicate_presentation_times() {
+        let movie = Movie {
+            offsets: (0, vec![(1, 100), (3, 0)]),
+            ..Movie::default()
+        };
+        assert!(!movie.verified());
+    }
+
+    #[test]
+    fn requires_more_than_two_microseconds_between_presentation_times() {
+        for (interval, accepted) in [(1, false), (2, false), (3, true)] {
+            let movie = Movie {
+                media_scale: 1_000_000,
+                durations: vec![(1, interval), (3, 40_000)],
+                ..Movie::default()
+            };
+            assert_eq!(movie.verified(), accepted, "interval: {interval} µs");
+        }
+    }
+
+    #[test]
+    fn refuses_multiple_media_edits_and_non_unit_playback_rates() {
+        let segmented = Movie {
+            edits: edts(&[(80, 0), (80, 200)]),
+            ..Movie::default()
+        };
+        assert!(!segmented.verified());
+
+        for rate in [0, 0x0000_8000, 0x0002_0000] {
+            let movie = Movie {
+                edits: atom("edts", atom("elst", words(&[0, 1, 160, 0, rate]))),
+                ..Movie::default()
+            };
+            assert!(!movie.verified(), "rate: {rate:#x}");
         }
     }
 
