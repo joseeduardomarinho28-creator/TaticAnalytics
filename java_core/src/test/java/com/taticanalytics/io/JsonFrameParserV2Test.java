@@ -600,6 +600,103 @@ public class JsonFrameParserV2Test {
         assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(validV2 + " {}"));
     }
 
+    @Test
+    void enforcesReorderedV2TimestampAndLimitsAcrossAllEntryPoints(@org.junit.jupiter.api.io.TempDir Path tempDir)
+            throws Exception {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        // 1. Valid v2 with frames -> match_info -> schema_version
+        String reorderedValid = """
+                {
+                  "frames": [{
+                    "frame_id": 1,
+                    "timestamp": 0.033,
+                    "calibration": { "source": "keyframe", "disagreement_metres": null },
+                    "entities": [
+                      { "id": 0, "type": "ball", "team_id": null, "x": 52.5, "y": 34.0, "confidence": 0.9, "clamped": false }
+                    ]
+                  }],
+                  "match_info": {
+                    "video_name": "clip.mp4",
+                    "frame_rate": 30,
+                    "resolution": { "width": 1920, "height": 1080 }
+                  },
+                  "schema_version": 2
+                }""";
+        Path validFile = tempDir.resolve("reordered-v2.json");
+        java.nio.file.Files.writeString(validFile, reorderedValid, StandardCharsets.UTF_8);
+
+        assertEquals(1, parser.parseJsonString(reorderedValid).size());
+        assertEquals(1, parser.parseUpload(new ByteArrayInputStream(reorderedValid.getBytes(StandardCharsets.UTF_8))).size());
+        parser.validateUpload(new ByteArrayInputStream(reorderedValid.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(1, parser.loadFromFile(validFile).size());
+
+        // 2. Invalid schema_version at the end still yields version diagnostic across all entry points
+        String invalidVersionAtEnd = reorderedValid.replace("\"schema_version\": 2", "\"schema_version\": \"2\"");
+        Path invalidVerFile = tempDir.resolve("invalid-ver-end.json");
+        java.nio.file.Files.writeString(invalidVerFile, invalidVersionAtEnd, StandardCharsets.UTF_8);
+
+        for (java.util.concurrent.Callable<?> call : List.<java.util.concurrent.Callable<?>>of(
+                () -> parser.parseJsonString(invalidVersionAtEnd),
+                () -> parser.parseUpload(new ByteArrayInputStream(invalidVersionAtEnd.getBytes(StandardCharsets.UTF_8))),
+                () -> { parser.validateUpload(new ByteArrayInputStream(invalidVersionAtEnd.getBytes(StandardCharsets.UTF_8))); return null; },
+                () -> parser.loadFromFile(invalidVerFile))) {
+            InvalidTrackingDataException ex = assertThrows(InvalidTrackingDataException.class, call::call);
+            assertTrue(ex.getMessage().toLowerCase().contains("schema_version"), ex.getMessage());
+        }
+
+        // 3. Absolute timestamp rejected even when match_info comes after frames across all entry points
+        String reorderedAbsTs = reorderedValid.replace("\"timestamp\": 0.033", "\"timestamp\": 150.0");
+        Path absTsFile = tempDir.resolve("reordered-abs-ts.json");
+        java.nio.file.Files.writeString(absTsFile, reorderedAbsTs, StandardCharsets.UTF_8);
+
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(reorderedAbsTs));
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseUpload(new ByteArrayInputStream(reorderedAbsTs.getBytes(StandardCharsets.UTF_8))));
+        assertThrows(InvalidTrackingDataException.class, () -> parser.validateUpload(new ByteArrayInputStream(reorderedAbsTs.getBytes(StandardCharsets.UTF_8))));
+        assertThrows(InvalidTrackingDataException.class, () -> parser.loadFromFile(absTsFile));
+
+        // 4. 4097-char video_name rejected in v2 across all entry points
+        String longVideoName = "{\"schema_version\": 2, \"match_info\": {\"video_name\": \"" + "v".repeat(4097)
+                + "\", \"frame_rate\": 30, \"resolution\": {\"width\": 1920, \"height\": 1080}}, "
+                + "\"frames\": [{\"frame_id\": 1, \"timestamp\": 0.033, \"calibration\": null, \"entities\": []}]}";
+        Path longVideoFile = tempDir.resolve("long-video-v2.json");
+        java.nio.file.Files.writeString(longVideoFile, longVideoName, StandardCharsets.UTF_8);
+
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(longVideoName));
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseUpload(new ByteArrayInputStream(longVideoName.getBytes(StandardCharsets.UTF_8))));
+        assertThrows(InvalidTrackingDataException.class, () -> parser.validateUpload(new ByteArrayInputStream(longVideoName.getBytes(StandardCharsets.UTF_8))));
+        assertThrows(InvalidTrackingDataException.class, () -> parser.loadFromFile(longVideoFile));
+    }
+
+    @Test
+    void preservesV1BigWidthAndSegmentsUnexpectedFieldError() throws Exception {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        // 23-digit integer in match_info.resolution.width accepted in v1
+        String v1BigWidth = """
+                {
+                  "match_info": {
+                    "video_name": "a.mp4",
+                    "frame_rate": 30,
+                    "resolution": { "width": 12345678901234567890123, "height": 1080 }
+                  },
+                  "frames": [{ "frame_id": 1, "timestamp": 0.033, "entities": [] }]
+                }""";
+        List<FrameData> frames = parser.parseUpload(new ByteArrayInputStream(v1BigWidth.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(1, frames.size());
+
+        // v1 with segments before frames reports unexpected root field "segments"
+        String v1SegmentsFirst = """
+                {
+                  "match_info": { "video_name": "a.mp4" },
+                  "segments": [],
+                  "frames": [{ "frame_id": 1, "timestamp": 0.033, "entities": [] }]
+                }""";
+        InvalidTrackingDataException ex = assertThrows(InvalidTrackingDataException.class,
+                () -> parser.parseUpload(new ByteArrayInputStream(v1SegmentsFirst.getBytes(StandardCharsets.UTF_8))));
+        assertTrue(ex.getMessage().contains("unexpected field \"segments\""), ex.getMessage());
+    }
+
     private static byte[] prependBom(String content) {
         byte[] body = content.getBytes(StandardCharsets.UTF_8);
         byte[] out = new byte[body.length + 3];

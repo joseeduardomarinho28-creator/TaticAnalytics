@@ -19,7 +19,6 @@ import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.CharConversionException;
 import java.io.FileNotFoundException;
@@ -27,7 +26,7 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.io.Reader;
 import java.net.JarURLConnection;
 import java.net.URL;
@@ -88,9 +87,9 @@ import org.springframework.stereotype.Component;
 // PURPOSE (TA-80 / TA-199):
 // Single unified tracking JSON reader used by both the REST API (`AnalyticsController`) and the
 // standalone console entry point (`Main`), as well as Java callers reading from disk or raw strings.
-// Dispatches Tracking JSON v1 (absent `schema_version`) and v2 (`schema_version: 2`) independently
-// of root key order while keeping historical v1 behaviour unchanged and enforcing strict v2
-// validation and structural limits.
+// Uses a two-pass design: Pass 1 probes only the root object for `schema_version` (and optional
+// `match_info.frame_rate`) independently of key order; Pass 2 runs either the unchanged v1 reader
+// or the strict v2 reader built on the v2-constrained factory.
 @Component
 public class JsonFrameParser {
 
@@ -98,7 +97,6 @@ public class JsonFrameParser {
 
     private static final Logger logger = LoggerFactory.getLogger(JsonFrameParser.class);
 
-    // Bound detailed warnings per parse to match CoordinateSanitizer and FrameIntegrityChecker.
     private static final int MAX_DETAILED_UNKNOWN_TYPE_WARNINGS = 10;
     private static final int MAX_V2_ENUM_WARNINGS = 10;
     private static final int MAX_V2_ENUM_WARN_MESSAGE_LENGTH = 256;
@@ -206,9 +204,9 @@ public class JsonFrameParser {
         }
 
         String sourcePrefix = "Failed to load tracking data from classpath resource '" + resourceName + "'";
-        try (InputStream inputStream = openClasspathStream(resource, resourceName)) {
-            return parseInputStream(inputStream, sourcePrefix, resourceName, false);
-        }
+        return parseReReadableSource(
+                () -> openClasspathStream(resource, resourceName),
+                sourcePrefix, resourceName, false, true, null);
     }
 
     public List<FrameData> loadFromFile(Path filePath) throws IOException {
@@ -220,9 +218,9 @@ public class JsonFrameParser {
         }
 
         String sourcePrefix = "Failed to load tracking data from " + filePath;
-        try (InputStream inputStream = openFileStream(filePath)) {
-            return parseInputStream(inputStream, sourcePrefix, filePath.toString(), false);
-        }
+        return parseReReadableSource(
+                () -> openFileStream(filePath),
+                sourcePrefix, filePath.toString(), false, true, null);
     }
 
     public List<FrameData> parseJsonString(String jsonContent) throws IOException {
@@ -235,7 +233,7 @@ public class JsonFrameParser {
             ProbeResult probe;
             try (JsonParser probeParser = v1ObjectMapper.createParser(
                     hasLeadingBomChar ? jsonContent.substring(1) : jsonContent)) {
-                probe = probeRootSchemaVersion(probeParser);
+                probe = probeRootSchemaVersion(probeParser, false);
             } catch (JsonProcessingException ignored) {
                 probe = ProbeResult.V1;
             }
@@ -256,6 +254,112 @@ public class JsonFrameParser {
             }
         } catch (JsonProcessingException e) {
             throw new InvalidTrackingDataException("Invalid tracking JSON: " + formatJacksonError(e), e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface StreamOpener {
+        InputStream open() throws IOException;
+    }
+
+    private List<FrameData> parseReReadableSource(StreamOpener opener, String sourcePrefix, String sourceToken,
+                                                  boolean requireEndOfInput, boolean retainFrames,
+                                                  DoubleConsumer frameRate) throws IOException {
+        try {
+            byte[] header = new byte[4];
+            int headerLen;
+            ProbeResult probe;
+            try (InputStream probeRaw = new BoundedInputStream(opener.open(), MAX_FILE_BYTES)) {
+                java.io.PushbackInputStream pushback = new java.io.PushbackInputStream(probeRaw, 4);
+                headerLen = peekHeader(pushback, header);
+                try (JsonParser probeParser = v1ObjectMapper.createParser(pushback)) {
+                    probe = probeRootSchemaVersion(probeParser, false);
+                } catch (JsonProcessingException | CharConversionException | CharacterCodingException ignored) {
+                    probe = ProbeResult.V1;
+                }
+            }
+
+            if (probe.isV2()) {
+                validateHeaderStrictUtf8WithoutBom(header, headerLen);
+                try (InputStream v2In = new BoundedInputStream(opener.open(), MAX_FILE_BYTES);
+                     Reader utf8Reader = new InputStreamReader(
+                             v2In,
+                             StandardCharsets.UTF_8.newDecoder()
+                                     .onMalformedInput(CodingErrorAction.REPORT)
+                                     .onUnmappableCharacter(CodingErrorAction.REPORT));
+                     JsonParser json = v2ObjectMapper.createParser(utf8Reader)) {
+                    json.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+                    return readV2Document(json, retainFrames, frameRate, probe.frameRate());
+                }
+            }
+
+            try (InputStream v1In = new BoundedInputStream(opener.open(), MAX_FILE_BYTES);
+                 JsonParser json = v1ObjectMapper.createParser(v1In)) {
+                return readV1Document(json, requireEndOfInput, retainFrames, frameRate);
+            }
+        } catch (JsonProcessingException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
+        } catch (CharConversionException | CharacterCodingException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
+        } catch (InvalidTrackingDataException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
+        } catch (FileNotFoundException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
+        }
+    }
+
+    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
+                                             boolean requireEndOfInput) throws IOException {
+        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, true);
+    }
+
+    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
+                                             boolean requireEndOfInput, boolean retainFrames) throws IOException {
+        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, retainFrames, null);
+    }
+
+    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
+                                             boolean requireEndOfInput, boolean retainFrames,
+                                             DoubleConsumer frameRate) throws IOException {
+        try (LazySpoolingSource spool = new LazySpoolingSource(inputStream, MAX_FILE_BYTES)) {
+            ProbeResult probe;
+            try (InputStream probeIn = spool.openReplayStream();
+                 JsonParser probeParser = v1ObjectMapper.createParser(probeIn)) {
+                probe = probeRootSchemaVersion(probeParser, true);
+            } catch (JsonProcessingException | CharConversionException | CharacterCodingException ignored) {
+                probe = ProbeResult.V1;
+            }
+
+            if (probe.isV2()) {
+                spool.validateStrictUtf8WithoutBom();
+                try (InputStream v2In = spool.openReplayStream();
+                     Reader utf8Reader = new InputStreamReader(
+                             v2In,
+                             StandardCharsets.UTF_8.newDecoder()
+                                     .onMalformedInput(CodingErrorAction.REPORT)
+                                     .onUnmappableCharacter(CodingErrorAction.REPORT));
+                     JsonParser json = v2ObjectMapper.createParser(utf8Reader)) {
+                    json.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+                    return readV2Document(json, retainFrames, frameRate, probe.frameRate());
+                }
+            }
+
+            try (InputStream v1In = spool.openReplayStream();
+                 JsonParser json = v1ObjectMapper.createParser(v1In)) {
+                return readV1Document(json, requireEndOfInput, retainFrames, frameRate);
+            }
+        } catch (JsonProcessingException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
+        } catch (CharConversionException | CharacterCodingException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
+        } catch (InvalidTrackingDataException e) {
+            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
+        } catch (FileNotFoundException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
         }
     }
 
@@ -293,36 +397,6 @@ public class JsonFrameParser {
         }
     }
 
-    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
-                                             boolean requireEndOfInput) throws IOException {
-        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, true);
-    }
-
-    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
-                                             boolean requireEndOfInput, boolean retainFrames) throws IOException {
-        return parseInputStream(inputStream, sourcePrefix, sourceToken, requireEndOfInput, retainFrames, null);
-    }
-
-    private List<FrameData> parseInputStream(InputStream inputStream, String sourcePrefix, String sourceToken,
-                                             boolean requireEndOfInput, boolean retainFrames,
-                                             DoubleConsumer frameRate) throws IOException {
-        BoundedInputStream bounded = new BoundedInputStream(inputStream, MAX_FILE_BYTES);
-        java.io.PushbackInputStream pushback = new java.io.PushbackInputStream(bounded, 4);
-        byte[] header = new byte[4];
-        int headerLen = peekHeader(pushback, header);
-        try (JsonParser json = v1ObjectMapper.createParser(pushback)) {
-            return readStreamingDocument(json, requireEndOfInput, retainFrames, frameRate, header, headerLen);
-        } catch (JsonProcessingException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": " + formatJacksonError(e), e);
-        } catch (CharConversionException | CharacterCodingException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": invalid UTF-8 character encoding", e);
-        } catch (InvalidTrackingDataException e) {
-            throw new InvalidTrackingDataException(sourcePrefix + ": " + e.getMessage(), e);
-        } catch (IOException e) {
-            throw new IOException(sourcePrefix + formatIoReason(e, sourceToken), e);
-        }
-    }
-
     private static int peekHeader(java.io.PushbackInputStream stream, byte[] header) throws IOException {
         int totalRead = 0;
         while (totalRead < header.length) {
@@ -357,282 +431,18 @@ public class JsonFrameParser {
         }
     }
 
-    private List<FrameData> readStreamingDocument(JsonParser json, boolean requireEndOfInput, boolean retainFrames,
-                                                  DoubleConsumer frameRateConsumer, byte[] header, int headerLen)
-            throws IOException {
-        JsonToken root = json.nextToken();
-        if (root == null) {
-            throw MismatchedInputException.from(json, TrackingFileDTO.class, "No content to map");
-        }
-        if (root == JsonToken.VALUE_NULL) {
-            throw missingFrames();
-        }
-        if (root != JsonToken.START_OBJECT) {
-            throw MismatchedInputException.from(json, TrackingFileDTO.class, "Expected a tracking JSON object");
-        }
-
-        boolean isV2 = false;
-        boolean sawSchemaVersion = false;
-        boolean sawMatchInfo = false;
-        boolean sawDuplicateRootFieldBeforeV2 = false;
-        String duplicateRootFieldNameBeforeV2 = null;
-        String deferredMatchInfoV2Error = null;
-        Double v2FrameRate = null;
-        String v2OnlyFieldSeenBeforeVersion = null;
-        Set<String> seenRootFields = new HashSet<>();
-
-        List<FrameData> frames = null;
-        int totalFrameCount = -1;
-        BitSet uncalibratedFrames = null;
-        List<TrackingSegment> segments = null;
-        V2EnumWarningTracker v2EnumWarnings = new V2EnumWarningTracker();
-
-        while (json.nextToken() != JsonToken.END_OBJECT) {
-            String field = json.currentName();
-            boolean duplicate = !seenRootFields.add(field);
-            if (isV2) {
-                readCheckedV2FieldName(json, "root");
-                if (duplicate) {
-                    throw new InvalidTrackingDataException(
-                            "Duplicate JSON key \"" + sanitizeField(field) + "\" at root");
-                }
-            } else if (duplicate && !sawDuplicateRootFieldBeforeV2) {
-                sawDuplicateRootFieldBeforeV2 = true;
-                duplicateRootFieldNameBeforeV2 = field;
-            }
-
-            JsonToken value = json.nextToken();
-            switch (field) {
-                case "schema_version" -> {
-                    if (sawSchemaVersion) {
-                        throw new InvalidTrackingDataException("Duplicate \"schema_version\" field");
-                    }
-                    sawSchemaVersion = true;
-                    parseAndValidateSchemaVersion(json, value);
-                    validateHeaderStrictUtf8WithoutBom(header, headerLen);
-                    if (sawDuplicateRootFieldBeforeV2) {
-                        throw new InvalidTrackingDataException(
-                                "Duplicate JSON key \"" + sanitizeField(duplicateRootFieldNameBeforeV2) + "\" at root");
-                    }
-                    if (deferredMatchInfoV2Error != null) {
-                        throw new InvalidTrackingDataException(deferredMatchInfoV2Error);
-                    }
-                    if (frames != null && v2OnlyFieldSeenBeforeVersion == null) {
-                        throw new InvalidTrackingDataException(
-                                "Frame entry at position 1 is missing the required field \"calibration\"");
-                    }
-                    isV2 = true;
-                    json.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
-                }
-                case "match_info" -> {
-                    sawMatchInfo = true;
-                    if (isV2) {
-                        v2FrameRate = readV2MatchInfo(json, value, frameRateConsumer);
-                    } else {
-                        PreVersionMatchInfoResult info = readPreVersionMatchInfo(json, value, frameRateConsumer);
-                        if (info.v2Error() != null && deferredMatchInfoV2Error == null) {
-                            deferredMatchInfoV2Error = info.v2Error();
-                        }
-                        if (info.frameRate() != null) {
-                            v2FrameRate = info.frameRate();
-                        }
-                    }
-                }
-                case "segments" -> {
-                    if (!isV2) {
-                        v2OnlyFieldSeenBeforeVersion = "segments";
-                    }
-                    int maxSegments = totalFrameCount >= 0 ? totalFrameCount : V2_MAX_FRAMES;
-                    segments = readV2Segments(json, value, maxSegments, v2EnumWarnings);
-                }
-                case "frames" -> {
-                    if (frames != null) {
-                        throw new InvalidTrackingDataException("duplicate \"frames\" field");
-                    }
-                    if (value == JsonToken.VALUE_NULL) {
-                        throw missingFrames();
-                    }
-                    if (value != JsonToken.START_ARRAY) {
-                        var error = MismatchedInputException.from(json, List.class, "Expected a frames array");
-                        error.prependPath(TrackingFileDTO.class, "frames");
-                        throw error;
-                    }
-                    if (isV2 || v2OnlyFieldSeenBeforeVersion != null) {
-                        uncalibratedFrames = new BitSet();
-                        V2FrameReadResult result = readV2FrameArray(
-                                json, retainFrames, v2FrameRate, uncalibratedFrames, v2EnumWarnings);
-                        frames = result.frames();
-                        totalFrameCount = result.totalFrameCount();
-                    } else {
-                        frames = readV1FrameArray(json, retainFrames);
-                        totalFrameCount = frames.size();
-                    }
-                }
-                default -> {
-                    List<Object> known = isV2
-                            ? List.of("schema_version", "match_info", "segments", "frames")
-                            : List.of("match_info", "frames");
-                    throw UnrecognizedPropertyException.from(json, TrackingFileDTO.class, field, known);
-                }
-            }
-        }
-
-        if ((requireEndOfInput || isV2) && json.nextToken() != null) {
-            throw new InvalidTrackingDataException("unexpected content after the tracking JSON object"
-                    + formatLocation(json.currentTokenLocation()));
-        }
-        if (!isV2 && v2OnlyFieldSeenBeforeVersion != null) {
-            throw UnrecognizedPropertyException.from(
-                    json, TrackingFileDTO.class, v2OnlyFieldSeenBeforeVersion, List.of("match_info", "frames"));
-        }
-        if (frames == null) {
-            throw missingFrames();
-        }
-        if (isV2) {
-            if (!sawMatchInfo) {
-                throw new InvalidTrackingDataException(
-                        "Tracking JSON v2 is missing the required \"match_info\" object");
-            }
-            if (totalFrameCount < 1) {
-                throw new InvalidTrackingDataException(
-                        "Tracking JSON v2 \"frames\" array must contain at least one frame");
-            }
-            if (segments != null) {
-                validateV2SegmentsAgainstFrames(segments, totalFrameCount, uncalibratedFrames);
-            }
-        }
-        return frames;
-    }
-
-    private record PreVersionMatchInfoResult(String v2Error, Double frameRate) {}
-
-    private static PreVersionMatchInfoResult readPreVersionMatchInfo(JsonParser json, JsonToken value,
-                                                                     DoubleConsumer frameRateConsumer)
-            throws IOException {
-        if (value != JsonToken.START_OBJECT) {
-            json.skipChildren();
-            return new PreVersionMatchInfoResult("Tracking JSON v2 \"match_info\" must be an object", null);
-        }
-        String v2Error = null;
-        Set<String> seen = new HashSet<>();
-        boolean hasVideoName = false;
-        Double frameRate = null;
-        boolean hasResolution = false;
-
-        while (json.nextToken() == JsonToken.FIELD_NAME) {
-            String name = json.currentName();
-            boolean dup = !seen.add(name);
-            JsonToken token = json.nextToken();
-            if (dup && v2Error == null) {
-                v2Error = "Duplicate JSON key \"" + sanitizeField(name) + "\" in \"match_info\"";
-            }
-            if (name != null && name.length() > V2_MAX_NAME_LENGTH && v2Error == null) {
-                v2Error = "JSON field name at match_info exceeds maximum length of " + V2_MAX_NAME_LENGTH;
-            }
-            switch (name) {
-                case "video_name" -> {
-                    hasVideoName = true;
-                    if (token != JsonToken.VALUE_STRING || json.getTextLength() > V2_MAX_STRING_LENGTH
-                            || json.getText().isBlank()) {
-                        if (v2Error == null) {
-                            v2Error = "Tracking JSON v2 \"match_info.video_name\" must be a non-empty string";
-                        }
-                    }
-                    json.skipChildren();
-                }
-                case "frame_rate" -> {
-                    if (token != null && token.isNumeric()) {
-                        double rate = json.getDoubleValue();
-                        frameRate = rate;
-                        if (frameRateConsumer != null) {
-                            frameRateConsumer.accept(rate);
-                        }
-                        if (!Double.isFinite(rate) || rate <= 0.0) {
-                            if (v2Error == null) {
-                                v2Error = "Tracking JSON v2 \"match_info.frame_rate\" must be a finite number > 0";
-                            }
-                        }
-                    } else if (v2Error == null) {
-                        v2Error = "Tracking JSON v2 \"match_info.frame_rate\" must be a finite number > 0";
-                    }
-                    json.skipChildren();
-                }
-                case "resolution" -> {
-                    hasResolution = true;
-                    if (token != JsonToken.START_OBJECT) {
-                        if (v2Error == null) {
-                            v2Error = "Tracking JSON v2 \"match_info.resolution\" must be an object";
-                        }
-                        json.skipChildren();
-                    } else {
-                        Set<String> resSeen = new HashSet<>();
-                        boolean hasW = false, hasH = false;
-                        while (json.nextToken() == JsonToken.FIELD_NAME) {
-                            String rf = json.currentName();
-                            boolean rdup = !resSeen.add(rf);
-                            JsonToken rv = json.nextToken();
-                            if (rdup && v2Error == null) {
-                                v2Error = "Duplicate JSON key \"" + sanitizeField(rf) + "\" in \"match_info.resolution\"";
-                            }
-                            if ("width".equals(rf)) {
-                                hasW = true;
-                                if (rv != JsonToken.VALUE_NUMBER_INT || json.getLongValue() <= 0 || json.getLongValue() > Integer.MAX_VALUE) {
-                                    if (v2Error == null) v2Error = "Tracking JSON v2 \"match_info.resolution.width\" must be a positive integer";
-                                }
-                            } else if ("height".equals(rf)) {
-                                hasH = true;
-                                if (rv != JsonToken.VALUE_NUMBER_INT || json.getLongValue() <= 0 || json.getLongValue() > Integer.MAX_VALUE) {
-                                    if (v2Error == null) v2Error = "Tracking JSON v2 \"match_info.resolution.height\" must be a positive integer";
-                                }
-                            } else if (v2Error == null) {
-                                v2Error = "unexpected field \"" + sanitizeField(rf) + "\" at match_info.resolution";
-                            }
-                            json.skipChildren();
-                        }
-                        if (v2Error == null && (!hasW || !hasH)) {
-                            v2Error = "Tracking JSON v2 \"match_info.resolution\" requires both \"width\" and \"height\"";
-                        }
-                    }
-                }
-                case "calibration_file" -> {
-                    if (token != JsonToken.VALUE_STRING || json.getTextLength() > V2_MAX_STRING_LENGTH
-                            || !isValidCalibrationFile(json.getText())) {
-                        if (v2Error == null) {
-                            v2Error = "Invalid \"match_info.calibration_file\"";
-                        }
-                    }
-                    json.skipChildren();
-                }
-                default -> {
-                    if (v2Error == null) {
-                        v2Error = "unexpected field \"" + sanitizeField(name) + "\" at match_info";
-                    }
-                    json.skipChildren();
-                }
-            }
-        }
-        if (v2Error == null) {
-            if (!hasVideoName) {
-                v2Error = "Tracking JSON v2 \"match_info\" is missing required field \"video_name\"";
-            } else if (frameRate == null) {
-                v2Error = "Tracking JSON v2 \"match_info\" is missing required field \"frame_rate\"";
-            } else if (!hasResolution) {
-                v2Error = "Tracking JSON v2 \"match_info\" is missing required field \"resolution\"";
-            }
-        }
-        return new PreVersionMatchInfoResult(v2Error, frameRate);
-    }
-
     private record ProbeResult(boolean isV2, Double frameRate) {
         static final ProbeResult V1 = new ProbeResult(false, null);
     }
 
     /**
-     * Key-order-independent root probe: scans only top-level keys to detect `schema_version`
-     * (and optional `match_info.frame_rate` so relative v2 timestamps can be validated even if
-     * `frames` appears before `match_info`).
+     * Pass 1 (probe): scans only top-level keys of the root object using skipChildren() to find
+     * `schema_version` (in any position) and `match_info.frame_rate`.
+     * When `earlyStopOnV1Frame` is true (one-shot InputStream), if `frames` appears before
+     * `schema_version` and frame 1 has no `calibration` key, probing stops at the end of frame 1
+     * so streaming v1 uploads still reject an invalid frame 1 without reading past it.
      */
-    private static ProbeResult probeRootSchemaVersion(JsonParser json) throws IOException {
+    private static ProbeResult probeRootSchemaVersion(JsonParser json, boolean earlyStopOnV1Frame) throws IOException {
         JsonToken root = json.nextToken();
         if (root != JsonToken.START_OBJECT) {
             return ProbeResult.V1;
@@ -657,6 +467,31 @@ public class JsonFrameParser {
                     }
                     json.skipChildren();
                 }
+            } else if (earlyStopOnV1Frame && !sawV2 && "frames".equals(field) && value == JsonToken.START_ARRAY) {
+                JsonToken first = json.nextToken();
+                if (first == JsonToken.START_OBJECT) {
+                    boolean hasCalibration = false;
+                    while (json.nextToken() != JsonToken.END_OBJECT) {
+                        String frameField = json.currentName();
+                        if ("calibration".equals(frameField)) {
+                            hasCalibration = true;
+                        }
+                        json.nextToken();
+                        json.skipChildren();
+                    }
+                    if (!hasCalibration) {
+                        return ProbeResult.V1;
+                    }
+                    // Frame 1 has "calibration" (reordered v2): skip remaining elements in frames array.
+                    while (json.nextToken() != JsonToken.END_ARRAY) {
+                        json.skipChildren();
+                    }
+                } else if (first != JsonToken.END_ARRAY) {
+                    json.skipChildren();
+                    while (json.nextToken() != JsonToken.END_ARRAY) {
+                        json.skipChildren();
+                    }
+                }
             } else {
                 json.skipChildren();
             }
@@ -664,7 +499,7 @@ public class JsonFrameParser {
         return sawV2 ? new ProbeResult(true, probedFrameRate) : ProbeResult.V1;
     }
 
-    // ==================== V1 READER (UNCHANGED HISTORICAL BEHAVIOUR) ====================
+    // ==================== V1 READER (UNCHANGED ORIGIN/MAIN BEHAVIOUR) ====================
 
     private List<FrameData> readV1Document(JsonParser json, boolean requireEndOfInput, boolean retainFrames,
                                            DoubleConsumer frameRate) throws IOException {
@@ -1908,104 +1743,120 @@ public class JsonFrameParser {
     }
 
     /**
-     * Bounded two-pass input source: keeps small payloads (<= 64 KiB) in memory and spills
-     * larger streams to a temporary file deleted on close, enforcing the 640 MiB cap while reading.
+     * Lazy, bounded two-pass source for one-shot InputStreams: reads from the underlying stream
+     * ONLY on demand, buffering up to 64 KiB in memory and spilling to a temp file beyond that,
+     * while enforcing the 640 MiB cap. Replay streams read buffered bytes first and then pull
+     * further bytes lazily from the underlying stream.
      */
-    private static final class SpoolingInputSource implements AutoCloseable {
-        private final byte[] inMemory;
-        private final Path tempFile;
-        private final byte[] header;
-        private final int headerLength;
+    private static final class LazySpoolingSource implements AutoCloseable {
+        private final BoundedInputStream upstream;
+        private ByteArrayOutputStream memBuf = new ByteArrayOutputStream(4096);
+        private byte[] memArray = new byte[0];
+        private Path tempFile;
+        private RandomAccessFile raf;
+        private long totalRecorded = 0;
+        private boolean upstreamEof = false;
+        private final byte[] header = new byte[4];
+        private int headerLen = 0;
 
-        private SpoolingInputSource(byte[] inMemory, Path tempFile, byte[] header, int headerLength) {
-            this.inMemory = inMemory;
-            this.tempFile = tempFile;
-            this.header = header;
-            this.headerLength = headerLength;
-        }
-
-        static SpoolingInputSource from(InputStream rawIn, long maxBytes) throws IOException {
-            BoundedInputStream in = new BoundedInputStream(rawIn, maxBytes);
-            ByteArrayOutputStream mem = new ByteArrayOutputStream(4096);
-            Path temp = null;
-            OutputStream fileOut = null;
-            byte[] header = new byte[4];
-            int headerLen = 0;
-            byte[] buf = new byte[8192];
-            try {
-                int n;
-                while ((n = in.read(buf)) >= 0) {
-                    if (headerLen < 4) {
-                        int copy = Math.min(4 - headerLen, n);
-                        System.arraycopy(buf, 0, header, headerLen, copy);
-                        headerLen += copy;
-                    }
-                    if (fileOut == null) {
-                        if (mem.size() + n <= SPOOL_MEMORY_THRESHOLD_BYTES) {
-                            mem.write(buf, 0, n);
-                        } else {
-                            temp = Files.createTempFile("tracking-json-", ".tmp");
-                            fileOut = Files.newOutputStream(temp);
-                            mem.writeTo(fileOut);
-                            mem = null;
-                            fileOut.write(buf, 0, n);
-                        }
-                    } else {
-                        fileOut.write(buf, 0, n);
-                    }
-                }
-                if (fileOut != null) {
-                    fileOut.close();
-                    fileOut = null;
-                    return new SpoolingInputSource(null, temp, header, headerLen);
-                }
-                return new SpoolingInputSource(mem.toByteArray(), null, header, headerLen);
-            } catch (IOException e) {
-                if (fileOut != null) {
-                    try {
-                        fileOut.close();
-                    } catch (IOException ignored) {
-                    }
-                }
-                if (temp != null) {
-                    try {
-                        Files.deleteIfExists(temp);
-                    } catch (IOException ignored) {
-                    }
-                }
-                throw e;
-            }
+        LazySpoolingSource(InputStream rawIn, long maxBytes) {
+            this.upstream = new BoundedInputStream(rawIn, maxBytes);
         }
 
         void validateStrictUtf8WithoutBom() throws InvalidTrackingDataException {
-            if (headerLength >= 3
-                    && (header[0] & 0xFF) == 0xEF
-                    && (header[1] & 0xFF) == 0xBB
-                    && (header[2] & 0xFF) == 0xBF) {
-                throw new InvalidTrackingDataException("Tracking JSON v2 must not start with a UTF-8 BOM");
-            }
-            if (headerLength >= 2) {
-                int b0 = header[0] & 0xFF;
-                int b1 = header[1] & 0xFF;
-                if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)
-                        || b0 == 0x00 || b1 == 0x00) {
-                    throw new InvalidTrackingDataException(
-                            "Tracking JSON v2 must be encoded as UTF-8 without BOM (non-UTF-8 encoding detected)");
-                }
-            }
+            validateHeaderStrictUtf8WithoutBom(header, headerLen);
         }
 
-        InputStream openStream() throws IOException {
-            if (inMemory != null) {
-                return new ByteArrayInputStream(inMemory);
+        InputStream openReplayStream() {
+            return new InputStream() {
+                private long pos = 0;
+
+                @Override
+                public int read() throws IOException {
+                    byte[] one = new byte[1];
+                    int n = read(one, 0, 1);
+                    return n < 0 ? -1 : (one[0] & 0xFF);
+                }
+
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    if (len == 0) {
+                        return 0;
+                    }
+                    if (pos < totalRecorded) {
+                        int avail = (int) Math.min(len, totalRecorded - pos);
+                        if (raf == null) {
+                            System.arraycopy(memArray, (int) pos, b, off, avail);
+                        } else {
+                            raf.seek(pos);
+                            avail = raf.read(b, off, avail);
+                        }
+                        if (avail > 0) {
+                            pos += avail;
+                        }
+                        return avail;
+                    }
+                    if (upstreamEof) {
+                        return -1;
+                    }
+                    int n = upstream.read(b, off, len);
+                    if (n < 0) {
+                        upstreamEof = true;
+                        return -1;
+                    }
+                    recordBytes(b, off, n);
+                    pos += n;
+                    return n;
+                }
+            };
+        }
+
+        private void recordBytes(byte[] b, int off, int len) throws IOException {
+            if (headerLen < 4) {
+                int copy = Math.min(4 - headerLen, len);
+                System.arraycopy(b, off, header, headerLen, copy);
+                headerLen += copy;
             }
-            return Files.newInputStream(tempFile);
+            if (raf == null) {
+                if (totalRecorded + len <= SPOOL_MEMORY_THRESHOLD_BYTES) {
+                    memBuf.write(b, off, len);
+                    memArray = memBuf.toByteArray();
+                } else {
+                    tempFile = Files.createTempFile("tracking-json-", ".tmp");
+                    raf = new RandomAccessFile(tempFile.toFile(), "rw");
+                    raf.write(memArray);
+                    raf.write(b, off, len);
+                    memBuf = null;
+                    memArray = null;
+                }
+            } else {
+                raf.seek(totalRecorded);
+                raf.write(b, off, len);
+            }
+            totalRecorded += len;
         }
 
         @Override
         public void close() throws IOException {
+            IOException first = null;
+            if (raf != null) {
+                try {
+                    raf.close();
+                } catch (IOException e) {
+                    first = e;
+                }
+            }
             if (tempFile != null) {
-                Files.deleteIfExists(tempFile);
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException e) {
+                    if (first == null) {
+                        first = e;
+                    }
+                }
+            }
+            if (first != null) {
+                throw first;
             }
         }
     }
