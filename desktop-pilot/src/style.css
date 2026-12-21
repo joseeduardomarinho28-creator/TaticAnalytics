@@ -174,7 +174,7 @@ button, select, .metadata-fields input, .video-alignment input, .radius-actions 
 }
 button, select { cursor: pointer; }
 button { display: inline-flex; align-items: center; gap: var(--space); }
-button:hover { background: #343b42; }
+button:hover { background: #343b42; border-color: #83919e; }
 nav button[aria-current="page"] { position: relative; }
 nav button[aria-current="page"]::after {
   content: '';
@@ -242,8 +242,8 @@ main { width: 100%; margin: 0; padding: var(--space-16) var(--page-gutter) var(-
 .compact-possession-table { max-height: 250px; overflow: auto; }
 .compact-possession-table tr[aria-current] { background: #323940; }
 .compact-possession-table :is(th, td) { padding-inline: var(--space-4); }
-.primary { background: #a8202b; border-color: #c33740; }
-.primary:hover { background: #bc2633; }
+.primary { background: #a8202b; border-color: #e0525c; }
+.primary:hover { background: #bc2633; border-color: #ff6b74; }
 button:disabled { opacity: .55; cursor: default; }
 .import-panel { overflow-wrap: anywhere; }
 .library-tools { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-bottom: var(--space-16); }
@@ -334,9 +334,10 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .zone-panel tr:last-child td { border-bottom: 0; }
 .ranking { overflow-x: auto; padding-bottom: 22px; }
 .ranking table { min-width: 660px; }
-.ranking :is(th, td) { padding: 10px 18px; }
+.ranking :is(th, td) { padding: var(--space-12) var(--space-16); }
 .ranking thead button { background: transparent; border-color: transparent; padding: 0; text-transform: inherit; }
 .ranking tbody tr:hover, .ranking tbody tr:focus-within { background: #323940; }
+.ranking { padding-bottom: var(--space-24); }
 .team { display: inline-flex; align-items: center; gap: var(--space-4); }
 .state { border-top: 1px solid var(--line); padding: var(--space-24) 0; }
 .state p { display: flex; align-items: center; gap: var(--space-8); margin: 0; }
@@ -411,7 +412,7 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
   .radius-form { border-top: 1px solid var(--line); padding-top: var(--space-12); }
 }
 @media (max-width: 480px) {
-  .possession-panel, .possession-summary, .zone-panel, .inbox-exports { padding: var(--space-12); }
+  .possession-panel, .possession-summary, .zone-panel { padding: var(--space-12); }
   .page-head { flex-wrap: wrap; }
   .possession-panel td { overflow-wrap: anywhere; }
 }
@@ -437,6 +438,9 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .inbox-exports {
   padding: var(--space-16);
   min-height: 220px;
+}
+@media (max-width: 480px) {
+  .inbox-exports { padding: var(--space-12); }
 }
 .inbox-exports h2 { border-bottom: 1px solid var(--line); padding-bottom: var(--space-12); }
 .inbox-runs { margin: 0; padding: 0; list-style: none; }
