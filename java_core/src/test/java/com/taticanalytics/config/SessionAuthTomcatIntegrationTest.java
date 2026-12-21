@@ -124,6 +124,25 @@ class SessionAuthTomcatIntegrationTest {
     }
 
     @Test
+    void realTomcatRequiresSessionProofForFramePositions() {
+        String path = "/api/v1/analytics/frames?from=1&to=2";
+        ResponseEntity<String> anonymous = restTemplate.getForEntity("http://127.0.0.1:" + port + path, String.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, anonymous.getStatusCode());
+
+        SessionKeys keys = doHandshake();
+        String bodySha = HandshakeService.sha256Hex(new byte[0]);
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(SessionAuthFilter.HEADER_SESSION, keys.sessionId());
+        headers.set(SessionAuthFilter.HEADER_COUNTER, "1");
+        headers.set(SessionAuthFilter.HEADER_BODY_SHA256, bodySha);
+        headers.set(SessionAuthFilter.HEADER_MAC, HexFormat.of().formatHex(HandshakeService.computeRequestMacBytes(
+                keys.reqKey(), "GET", path, "", 1L, bodySha)));
+        ResponseEntity<String> proven = restTemplate.exchange(
+                "http://127.0.0.1:" + port + path, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        assertEquals(HttpStatus.OK, proven.getStatusCode());
+    }
+
+    @Test
     void realTomcatReturnsSigned413WhenMultipartExceedsSizeLimit() throws Exception {
         SessionKeys keys = doHandshake();
 

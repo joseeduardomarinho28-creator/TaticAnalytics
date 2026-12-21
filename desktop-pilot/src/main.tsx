@@ -539,7 +539,8 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
         onEdit={(entry, refresh) => setEditing({ entry, refresh })}
         focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} /> :
         view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>
-        {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing} />}
+        {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing}
+          rings={{ session: match.session, colors: resolveMatchTeamColors(match.entry.metadata), teamName, selected: card?.id ?? selected, open: openCard }} />}
         <div className="possession-summary">
           <dl><BallTime /></dl>
           <PossessionRadius radius={possession.radius} apply={radius =>

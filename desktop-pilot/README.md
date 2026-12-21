@@ -78,6 +78,10 @@ ffmpeg -i anotado.mp4 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststar
 
 O Tauri mantém os vínculos em `video-links` no diretório local de dados do aplicativo ou na raiz indicada por `TATICANALYTICS_LIBRARY_DIRECTORY`. A CSP autoriza mídia apenas em `http://match-video.localhost`, protocolo interno do WebView2. Rust registra o caminho após a escolha nativa e resolve os pedidos por ID e variante, com leitura de até 1 MiB por resposta. O diálogo é chamado em Rust, sem permissões de diálogo ou de sistema de arquivos para JavaScript. A API Java entrega apenas os dados de rastreamento e os metadados de tempo.
 
+### Anéis dos jogadores (TA-182)
+
+Sobre o vídeo **Original**, um anel de 1 m de raio no gramado acompanha cada jogador (contínuo no time 1, tracejado no time 2) e abre o cartão do jogador ao clique. Exige a [calibração](../docs/reference/calibration-sidecar-v1.md) importada junto com a partida e o arquivo original verificado, com a mesma resolução e taxa de quadros. O vídeo anotado não é coberto pela calibração e não recebe anéis. Quadros ou jogadores sem posição ou calibração ficam sem anel. Partidas importadas antes de a calibração existir precisam ser excluídas e importadas de novo. As posições vêm de `GET /api/v1/analytics/frames?matchId=&from=&to=` (no máximo 300 quadros), exposto à interface só pela visão `frames` do comando `analytics`. Evidências sintéticas em [evidence/ta182.md](evidence/ta182.md).
+
 ## Pasta local
 
 **Pasta local** lista as exportações do pipeline em `~/.taticanalytics/inbox`. Use **Trocar pasta** para guardar outro diretório pelo seletor do Windows e **Atualizar** para verificar novas exportações. A variável `TATIC_INBOX_DIR` define o diretório inicial quando nenhuma pasta foi escolhida. Se a pasta estiver indisponível, reconecte-a ou use a importação manual.
