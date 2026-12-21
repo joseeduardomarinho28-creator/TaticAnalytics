@@ -926,6 +926,8 @@ Run the independent contract validator on every generated file:
 python src/validate_output.py output/tracking.json
 ```
 
+The validator selects v1 when the root has no `schema_version` and v2 when it contains the JSON integer `2`. Files are capped at 640 MiB. V2 adds strict checks for calibration, entity quality, optional segments and safe sidecar names, and rejects duplicate JSON keys. See the [v2 tracking contract](../docs/reference/tracking-json-v2.md) for the structural limits.
+
 It checks the exact schema, time sequence, ids (keeping v1 backwards compatibility with referee ids `>= 1000` while rejecting any id used with more than one entity type anywhere in the file), teams, field bounds, coordinate precision, maximum player and ball counts, physically implausible movement (above 40 km/h for players and referees, 100 km/h for the ball; for a file exported with another `export.max_ball_speed_kmh`, pass the same value in `--max-ball-speed-kmh`), repeated positions and empty-frame percentage. Errors produce exit code `1`; warnings are reported but keep exit code `0`, making the command suitable for automation.
 
 ### Measured file size
