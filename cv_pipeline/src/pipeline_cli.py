@@ -28,6 +28,7 @@ def add_pipeline_arguments(
     parser: argparse.ArgumentParser, *, output_required: bool = True
 ) -> None:
     """Attach the shared end-to-end pipeline CLI flags to an argument parser."""
+    parser.add_argument("--contract-version", type=int, choices=(1, 2), default=1)
     parser.add_argument(
         "--output",
         type=Path,
@@ -278,6 +279,7 @@ def run_from_args(
                 resume=args.resume,
                 summary_json=args.summary_json,
                 write_calibration_video=args.write_calibration_video,
+                contract_version=args.contract_version,
                 progress_every=args.progress_every,
             )
         except (

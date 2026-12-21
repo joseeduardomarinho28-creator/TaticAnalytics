@@ -28,6 +28,7 @@ from camera_motion import CameraCalibration
 from config import FULL_PIPELINE_CONFIG, PipelineConfig, PitchConfig
 from export_rules import MISSING_TEAM, ExportRulesReport, apply_export_rules
 from exporter import (
+    CalibrationProvenance,
     EntityObservation,
     ExportContractError,
     ExportSummary,
@@ -370,6 +371,7 @@ def _run_tracking_batches(
                                 "track_id": shifted_id,
                                 "class_name": cname,
                                 "confidence": float(track.detection.confidence),
+                                "clamped": decision.position.clamped,
                                 "confirmed": track.state is TrackState.CONFIRMED,
                                 "x_metres": float(decision.position.x_metres),
                                 "y_metres": float(decision.position.y_metres),
@@ -386,6 +388,10 @@ def _run_tracking_batches(
                     "calibrated": calibrated,
                     "tracks": serialized_tracks,
                 }
+                if calibrated:
+                    record["calibration_provenance"] = asdict(
+                        calibration.provenance.get(frame_index, CalibrationProvenance())
+                    )
                 frame_records.append(record)
                 current_batch.append(record)
 
@@ -462,14 +468,15 @@ def _classify_and_build_frames(
                 continue
             entity_type = resolve_entity_type(item["class_name"])
             tid = int(item["track_id"])
-            if entity_type == "ball":
-                team_id: int | None = None
-            elif entity_type == "player":
-                team_id = locked_teams.get(tid)
-                player_confidence[(frame_index, tid)] = float(item["confidence"])
-            else:
-                team_id = None
-                player_confidence[(frame_index, tid)] = float(item["confidence"])
+            team_id = locked_teams.get(tid) if entity_type == "player" else None
+            confidence = item.get("confidence")
+            if confidence is not None:
+                confidence = float(confidence)
+            if entity_type != "ball":
+                # Keep the export score nullable while ranking unrated tracks last.
+                player_confidence[(frame_index, tid)] = (
+                    confidence if confidence is not None else 0.0
+                )
             entities.append(
                 EntityObservation(
                     tracker_id=tid,
@@ -477,14 +484,23 @@ def _classify_and_build_frames(
                     team_id=team_id,
                     x_metres=float(item["x_metres"]),
                     y_metres=float(item["y_metres"]),
+                    confidence=confidence,
+                    clamped=item.get("clamped"),
                 )
             )
+        saved_provenance = record.get("calibration_provenance")
+        provenance = (
+            CalibrationProvenance(**saved_provenance)
+            if saved_provenance is not None
+            else calibration.provenance.get(frame_index, CalibrationProvenance())
+        )
         frame_results.append(
             FrameResult(
                 frame_index,
                 _calibrated_result(matrix, config.pitch),
                 tuple(entities),
                 pitch_config=config.pitch,
+                provenance=provenance,
             )
         )
     return classifier, frame_results, player_confidence, calibrated_count
@@ -526,6 +542,7 @@ def run_pipeline(
     resume: bool = False,
     summary_json: str | Path | None = None,
     write_calibration_video: bool = False,
+    contract_version: int = 1,
     progress_every: int = 25,
 ) -> PipelineSummary:
     """Execute the full CV pipeline and emit a validated contract-v1 tracking JSON."""
@@ -592,6 +609,7 @@ def run_pipeline(
             video_path=metadata.path,
             calibration_path=calib_source,
             output_path=out_path,
+            contract_version=contract_version,
             summary_path=summary_path,
             config_path=Path(config_path) if config_path is not None else None,
         )
