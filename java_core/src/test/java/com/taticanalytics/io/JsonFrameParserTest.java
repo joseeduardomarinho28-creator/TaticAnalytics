@@ -1036,7 +1036,11 @@ public class JsonFrameParserTest {
 
     @Test
     void validatesEachFrameBeforeReadingTheRestOfTheUpload() {
-        byte[] prefix = "{\"frames\":[{\"frame_id\":1},".getBytes(StandardCharsets.UTF_8);
+        // Only a header that already identifies the version allows failing early (TA-199): without
+        // schema_version ahead of frames, the whole root must be probed before choosing the reader.
+        byte[] prefix = ("{\"schema_version\":2,\"match_info\":{\"video_name\":\"a.mp4\",\"frame_rate\":30,"
+                + "\"resolution\":{\"width\":1,\"height\":1}},\"frames\":[{\"frame_id\":1},")
+                .getBytes(StandardCharsets.UTF_8);
         InputStream input = new InputStream() {
             private int offset;
 

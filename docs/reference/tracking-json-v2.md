@@ -1,6 +1,6 @@
 # Tracking JSON v2 contract
 
-**Status:** Frozen contract (approved on 2026-12-19, TA-160 / TA-198). **Not implemented yet:** no producer emits v2 and no reader accepts it. See [Implementation status](#12-implementation-status).
+**Status:** Frozen contract (approved on 2026-12-19, TA-160 / TA-198). The Python validator accepts v1 and v2 (TA-200). See [Implementation status](#12-implementation-status).
 **Previous version:** [Tracking JSON v1 contract](tracking-json-v1.md)
 **Design history:** [v2 proposal](tracking-json-v2-proposal.md) (superseded)
 **Evidence base:** [TA-195 — Observed vs. estimated positions](../../cv_pipeline/docs/research/ta195-observed-vs-estimated.md)
@@ -163,7 +163,7 @@ For the inbox layout see [Local inbox format v1](inbox-format-v1.md).
 
 | Reader \ File | v1 file (no `schema_version`) | v2 file (`schema_version: 2`) |
 | --- | --- | --- |
-| **v1 reader** (current `JsonFrameParser`, current `validate_output.py`) | Valid (existing behaviour). | **Rejected.** Java throws an `IOException` with `unexpected field`. Python accumulates `unexpected fields` errors in its validation report. No version diagnostic is guaranteed. |
+| **v1 reader** (legacy `JsonFrameParser`, legacy `validate_output.py`) | Valid (existing behaviour). | **Rejected.** Java throws an `IOException` with `unexpected field`. Python accumulates `unexpected fields` errors in its validation report. No version diagnostic is guaranteed. |
 | **v2 reader** | Valid. Defaults: `calibration = {source: "unknown", disagreement_metres: null}`, `confidence = null`, `clamped = null`, `segments = []`. | Valid. Full v2 validation. |
 
 Consequences:
@@ -179,7 +179,7 @@ With the exporter's current `indent=2` serialization, a v2 file is **about 45% l
 
 ## 12. Implementation status
 
-**Planned, not implemented.** No producer emits v2 and no reader accepts it; current v1 behaviour is unchanged.
+The Python validator accepts v1 and v2. The Java reader and v2 exporter are pending.
 
 | Step | Issue | Scope |
 | --- | --- | --- |
