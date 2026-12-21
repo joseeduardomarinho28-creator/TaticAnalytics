@@ -268,8 +268,13 @@ class ValidateOutputV2Test(unittest.TestCase):
             with patch.object(validator, "MAX_FILE_BYTES", 16):
                 path.write_text('{"frames":[],"schema_version":2}', encoding="utf-8")
                 assert validator.validate_file(path).errors[0].code == "json.limit"
-                path.write_bytes((EXAMPLES / "tracking-v1-example.json").read_bytes())
-                assert validator.validate_file(path).is_valid
+                raw = (EXAMPLES / "tracking-v1-example.json").read_bytes()
+                escaped = json.loads(raw)
+                escaped["match_info"]["video_name"] = r"clips\example.mp4"
+                for data in (raw, json.dumps(escaped).encode("utf-8")):
+                    with self.subTest(has_escape=b"\\" in data):
+                        path.write_bytes(data)
+                        assert validator.validate_file(path).is_valid
 
     def test_v1_duplicate_keys_keep_last_value(self):
         raw = (EXAMPLES / "tracking-v1-example.json").read_bytes()
@@ -338,6 +343,32 @@ try {
             finally:
                 if server.poll() is None:
                     server.kill()
+        expected = _run_validator(fixture)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            expected.returncode,
+            expected.stdout,
+            expected.stderr,
+        )
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
+    def test_v1_accepts_posix_fifo(self):
+        fixture = EXAMPLES / "tracking-v1-example.json"
+        producer = (
+            "from pathlib import Path; import sys; "
+            "Path(sys.argv[1]).write_bytes(Path(sys.argv[2]).read_bytes())"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            fifo = Path(directory) / "tracking.fifo"
+            os.mkfifo(fifo)
+            with subprocess.Popen(
+                [sys.executable, "-c", producer, str(fifo), str(fixture)]
+            ) as writer:
+                try:
+                    result = _run_validator(fifo)
+                    assert writer.wait(timeout=10) == 0
+                finally:
+                    if writer.poll() is None:
+                        writer.kill()
         expected = _run_validator(fixture)
         assert (result.returncode, result.stdout, result.stderr) == (
             expected.returncode,
