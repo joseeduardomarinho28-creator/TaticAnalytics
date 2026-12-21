@@ -1,4 +1,4 @@
-"""End-to-end CV pipeline from video + calibration to validated tracking JSON v1 (TA-63).
+"""End-to-end CV pipeline from video + calibration to validated tracking JSON (TA-63).
 
 Connects all stages in one reproducible, resumable command:
 1. Video inspection and frame mask (TA-51 / TA-115)
@@ -545,7 +545,7 @@ def run_pipeline(
     contract_version: int = 1,
     progress_every: int = 25,
 ) -> PipelineSummary:
-    """Execute the full CV pipeline and emit a validated contract-v1 tracking JSON."""
+    """Execute the full CV pipeline and emit validated tracking JSON."""
     if max_frames is not None and (isinstance(max_frames, bool) or max_frames < 1):
         raise ValueError(f"max_frames must be a positive integer, got {max_frames!r}")
     if isinstance(batch_size, bool) or batch_size < 1:
@@ -609,7 +609,6 @@ def run_pipeline(
             video_path=metadata.path,
             calibration_path=calib_source,
             output_path=out_path,
-            contract_version=contract_version,
             summary_path=summary_path,
             config_path=Path(config_path) if config_path is not None else None,
         )
@@ -764,6 +763,7 @@ def run_pipeline(
         if discard.reason == MISSING_TEAM
     }
     export_summary = export_tracking_json(
+        contract_version=contract_version,
         output_path=out_path,
         video_name=metadata.path.name,
         frame_rate=metadata.fps,

@@ -362,6 +362,7 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
 
         # Run 3: re-running with --resume when all batches exist makes 0 detector calls.
         det_zero = _FakeFootballDetector(self.frame_count)
+        v1 = json.loads(out_json.read_bytes())
         summary_cached = run_pipeline(
             self.video,
             self.calib,
@@ -372,10 +373,20 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
             work_dir=work_dir,
             batch_size=5,
             resume=True,
+            contract_version=2,
             progress_every=0,
         )
         self.assertEqual(self.frame_count, summary_cached.resumed_frames)
         self.assertEqual(0, det_zero.calls)
+        self.assertTrue(validate_file(out_json).is_valid)
+        v2 = json.loads(out_json.read_bytes())
+        self.assertEqual(2, v2.pop("schema_version"))
+        for frame in v2["frames"]:
+            frame.pop("calibration")
+            for entity in frame["entities"]:
+                self.assertIsNotNone(entity.pop("confidence"))
+                self.assertIsInstance(entity.pop("clamped"), bool)
+        self.assertEqual(v1, v2)
 
         # Incompatible parameter change on --resume must fail fast.
         with self.assertRaisesRegex(ValueError, "does not match current run parameters"):
