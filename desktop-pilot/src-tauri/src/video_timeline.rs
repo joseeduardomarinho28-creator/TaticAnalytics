@@ -247,11 +247,14 @@ fn check(moov: &[u8], frame_count: usize) -> Option<Vec<f64>> {
         decode = decode.checked_add(duration)?;
     }
     times.sort_unstable();
-    if times.windows(2).any(|pair| pair[0] == pair[1]) {
-        return None;
-    }
     let movie_scale = timescale(movie)?;
     let media_scale = timescale(media_header)?;
+    // Check the two-microsecond boundary in ticks before adding the edit delay or rounding.
+    if times.windows(2).any(|pair| {
+        (i128::from(pair[1]) - i128::from(pair[0])) * 1_000_000 <= 2 * i128::from(media_scale)
+    }) {
+        return None;
+    }
     let (delay, segment, start) = match edits {
         None => (0, None, 0),
         Some(edits) => {
@@ -442,13 +445,24 @@ pub(crate) mod tests {
 
     #[test]
     fn requires_more_than_two_microseconds_between_presentation_times() {
-        for (interval, accepted) in [(1, false), (2, false), (3, true)] {
-            let movie = Movie {
-                media_scale: 1_000_000,
-                durations: vec![(1, interval), (3, 40_000)],
-                ..Movie::default()
-            };
-            assert_eq!(movie.verified(), accepted, "interval: {interval} µs");
+        for delay in [0, 80] {
+            for (interval, accepted) in [(1, false), (2, false), (3, true)] {
+                let movie = Movie {
+                    media_scale: 1_000_000,
+                    durations: vec![(1, interval), (3, 40_000)],
+                    edits: if delay == 0 {
+                        edts(&[(160, 0)])
+                    } else {
+                        edts(&[(delay, -1), (160, 0)])
+                    },
+                    ..Movie::default()
+                };
+                assert_eq!(
+                    movie.verified(),
+                    accepted,
+                    "interval: {interval} µs, start delay: {delay} ms"
+                );
+            }
         }
     }
 
