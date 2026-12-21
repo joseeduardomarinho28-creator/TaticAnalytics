@@ -53,13 +53,16 @@ def test_checkpoint_quality_survives_reconstruction_and_renumbering(tmp_path, mo
             ],
             calibration_provenance={"source": "keyframe", "disagreement_metres": None},
         ),
+        frame(3, [track(10, "referee", confidence=0.42, clamped=True)]),
     ]
-    save_batch(tmp_path, 1, 2, records)
-    restored = load_resumed_batches(tmp_path, meta, target_frames=2, batch_size=2)
-    calibration = CameraCalibration(Lens(1920, 1080, 0), {1: np.eye(3), 2: np.eye(3)})
+    save_batch(tmp_path, 1, 3, records)
+    restored = load_resumed_batches(tmp_path, meta, target_frames=3, batch_size=3)
+    calibration = CameraCalibration(Lens(1920, 1080, 0), {index: np.eye(3) for index in (1, 2, 3)})
     _, frames, scores, _ = pipeline._classify_and_build_frames(
         restored, calibration, PipelineConfig()
     )
+    assert scores[(1, 10)] == 0.0
+    assert frames[0].entities[0].confidence is None
     ruled, _ = pipeline.apply_export_rules(
         frames, frame_rate=25, player_confidence=scores, min_player_trail_frames=1
     )
@@ -72,7 +75,7 @@ def test_checkpoint_quality_survives_reconstruction_and_renumbering(tmp_path, mo
         frames=(f.to_frame_observation() for f in ruled),
         contract_version=2,
     )
-    old, new = json.loads(path.read_bytes())["frames"]
+    old, new, retyped = json.loads(path.read_bytes())["frames"]
     assert old["calibration"] == {"source": "unknown", "disagreement_metres": None}
     assert old["entities"][0]["confidence"] is None
     assert old["entities"][0]["clamped"] is None
@@ -82,3 +85,14 @@ def test_checkpoint_quality_survives_reconstruction_and_renumbering(tmp_path, mo
         "referee": (1000000, 0.8, True),
         "ball": (0, 0.9, False),
     }
+    assert retyped["entities"] == [
+        {
+            "id": 1,
+            "type": "player",
+            "team_id": 1,
+            "x": 20.0,
+            "y": 15.0,
+            "confidence": 0.42,
+            "clamped": True,
+        }
+    ]

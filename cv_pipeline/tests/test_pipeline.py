@@ -335,8 +335,14 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
                 progress_every=0,
             )
         self.assertFalse(out_json.exists())
-        self.assertTrue((work_dir / "batches" / "batch_000001_000005.json").is_file())
-        self.assertTrue((work_dir / "batches" / "batch_000006_000010.json").is_file())
+        for filename in ("batch_000001_000005.json", "batch_000006_000010.json"):
+            batch_path = work_dir / "batches" / filename
+            batch = json.loads(batch_path.read_bytes())
+            for frame in batch["frames"]:
+                frame.pop("calibration_provenance", None)
+                for item in frame["tracks"]:
+                    item.pop("clamped")
+            batch_path.write_text(json.dumps(batch), encoding="utf-8")
 
         # Run 2: resume finishes frames 11..20 without re-running 1..10.
         det_resume = _FakeFootballDetector(self.frame_count)
@@ -362,7 +368,7 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
 
         # Run 3: re-running with --resume when all batches exist makes 0 detector calls.
         det_zero = _FakeFootballDetector(self.frame_count)
-        v1 = json.loads(out_json.read_bytes())
+        v1 = out_json.read_bytes()
         summary_cached = run_pipeline(
             self.video,
             self.calib,
@@ -381,12 +387,23 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertTrue(validate_file(out_json).is_valid)
         v2 = json.loads(out_json.read_bytes())
         self.assertEqual(2, v2.pop("schema_version"))
+        clamp_values = {"historical": [], "new": []}
         for frame in v2["frames"]:
             frame.pop("calibration")
+            batch_kind = "historical" if frame["frame_id"] <= 10 else "new"
             for entity in frame["entities"]:
                 self.assertIsNotNone(entity.pop("confidence"))
-                self.assertIsInstance(entity.pop("clamped"), bool)
-        self.assertEqual(v1, v2)
+                clamp_values[batch_kind].append(entity.pop("clamped"))
+        self.assertTrue(clamp_values["historical"])
+        self.assertTrue(clamp_values["new"])
+        self.assertTrue(all(value is None for value in clamp_values["historical"]))
+        self.assertTrue(all(isinstance(value, bool) for value in clamp_values["new"]))
+        stripped = self.root / "stripped.json"
+        stripped.write_text(
+            json.dumps(v2, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(v1, stripped.read_bytes())
 
         # Incompatible parameter change on --resume must fail fast.
         with self.assertRaisesRegex(ValueError, "does not match current run parameters"):

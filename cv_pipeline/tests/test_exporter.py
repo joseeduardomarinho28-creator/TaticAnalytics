@@ -365,4 +365,9 @@ def test_v2_adds_quality_without_changing_v1(tmp_path):
     assert third["entities"] == []
     assert [e.pop("confidence") for e in first["entities"]] == [0.876, None, 0.543, None]
     assert [e.pop("clamped") for e in first["entities"]] == [False, True, True, None]
-    assert payload == json.loads((tmp_path / "v1.json").read_bytes())
+    stripped = tmp_path / "stripped.json"
+    stripped.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    assert stripped.read_bytes() == (tmp_path / "v1.json").read_bytes()

@@ -33,7 +33,7 @@ def add_pipeline_arguments(
         "--output",
         type=Path,
         required=output_required,
-        help="Destination tracking JSON (v1 contract)",
+        help="Destination tracking JSON",
     )
     parser.add_argument(
         "--calibration",
@@ -189,7 +189,7 @@ def add_pipeline_arguments(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the end-to-end TaticAnalytics CV pipeline to produce tracking JSON v1."
+        description="Run the end-to-end TaticAnalytics CV pipeline to produce tracking JSON."
     )
     parser.add_argument("--video", required=True, type=Path, help="Path to the input video")
     add_pipeline_arguments(parser, output_required=True)
