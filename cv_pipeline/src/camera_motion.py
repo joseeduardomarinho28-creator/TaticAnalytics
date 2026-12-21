@@ -23,7 +23,7 @@ import copy
 import json
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from itertools import pairwise
 from math import isfinite
 from pathlib import Path
@@ -33,6 +33,7 @@ import numpy as np
 
 from calibration import _valid_matrix, load_calibration
 from config import CameraMotionConfig, load_config
+from exporter import CalibrationProvenance
 from field_model import FIELD_LENGTH, FIELD_POINTS, FIELD_POLYLINES, FIELD_WIDTH
 from keyframes import load_manifest, resolve_manifest_path, sha256_file, sha256_frame
 from video_io import FrameMask, PixelRect, open_frames
@@ -117,6 +118,7 @@ class CameraCalibration:
 
     lens: Lens
     matrices: dict[int, np.ndarray | None]  # undistorted pixel -> metre
+    provenance: dict[int, CalibrationProvenance] = field(default_factory=dict)
 
     def entities_to_metre(
         self, frame_index: int, boxes: Sequence[Sequence[float]]
@@ -1010,7 +1012,7 @@ def evaluate_validation(
 
 
 def load_camera_calibration(
-    path: str | Path, video_path: str | Path | None = None
+    path: str | Path, video_path: str | Path | None = None, *, external: bool = False
 ) -> CameraCalibration:
     """Read the lens and the per-frame matrices (None = omit that frame's entities).
 
@@ -1022,13 +1024,46 @@ def load_camera_calibration(
     if video_path is not None and sha256_file(Path(video_path)) != payload["video_sha256"]:
         raise ValueError("O vídeo não é o mesmo desta calibração")
     matrices = {}
+    provenance = {}
+    config = payload.get("config")
+    method = config.get("propagation_method") if isinstance(config, dict) else None
     for item in payload["frames"]:
         matrix = item["matrix_undistorted_pixel_to_metre"]
         index = item["frame_index"]
         if isinstance(index, bool) or not isinstance(index, int) or index != len(matrices) + 1:
             raise ValueError("Calibration frames must be consecutive, starting at 1")
         matrices[index] = None if matrix is None else _valid_matrix(np.asarray(matrix))
-    return CameraCalibration(Lens(**payload["lens"]), matrices)
+        if matrices[index] is not None:
+            provenance[index] = _report_provenance(item, method, external=external)
+    return CameraCalibration(Lens(**payload["lens"]), matrices, provenance)
+
+
+def _report_provenance(item: dict, method: object, *, external: bool) -> CalibrationProvenance:
+    if method == "orb_keyframe":
+        sides = item.get("sources")
+        if isinstance(sides, list) and sides and all(isinstance(side, dict) for side in sides):
+            if (
+                len(sides) == 1
+                and sides[0].get("keyframe") == item["frame_index"]
+                and sides[0].get("matches") == 0
+            ):
+                return CalibrationProvenance("keyframe")
+            weight = item.get("next_keyframe_weight")
+            if type(weight) in (int, float) and 0 < weight < 1 and len(sides) == 2:
+                disagreement = item.get("disagreement_metres")
+                if type(disagreement) not in (int, float) or not 0 <= disagreement <= 1000:
+                    disagreement = None
+                return CalibrationProvenance("propagated_blended", disagreement)
+            if weight is None and any(
+                type(side.get("inliers")) is int
+                and side["inliers"] > 0
+                and side.get("keyframe") != item["frame_index"]
+                for side in sides
+            ):
+                return CalibrationProvenance("propagated_single")
+    if external and method is None:
+        return CalibrationProvenance("precomputed")
+    return CalibrationProvenance()
 
 
 def uncalibrated_ranges(results: Sequence[FrameCalibration], fps: float) -> list[dict]:

@@ -1,4 +1,4 @@
-"""Export calibrated tracking observations using the CV-to-Java v1 contract."""
+"""Export calibrated tracking observations using the CV-to-Java tracking contract."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import ConfigError, load_config
-from validate_output import MAX_BALL_SPEED_KMH, validate_payload
+from validate_output import MAX_BALL_SPEED_KMH, validate_file, validate_payload
 
 FIELD_LENGTH_METRES = 105.0
 FIELD_WIDTH_METRES = 68.0
@@ -40,12 +40,18 @@ class EntityObservation:
     team_id: int | None
     x_metres: float
     y_metres: float
+    confidence: float | None = None
+    clamped: bool | None = None
 
     @classmethod
-    def from_mapping(cls, value: Mapping[str, object]) -> EntityObservation:
+    def from_mapping(
+        cls, value: Mapping[str, object], *, contract_version: int = 1
+    ) -> EntityObservation:
         required = {"tracker_id", "type", "team_id", "x", "y"}
         missing = required - value.keys()
         extra = value.keys() - required
+        if contract_version == 2:
+            extra -= {"confidence", "clamped"}
         if missing or extra:
             details = []
             if missing:
@@ -59,7 +65,15 @@ class EntityObservation:
             team_id=value["team_id"],
             x_metres=value["x"],
             y_metres=value["y"],
+            confidence=value.get("confidence"),
+            clamped=value.get("clamped"),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class CalibrationProvenance:
+    source: str = "unknown"
+    disagreement_metres: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +83,7 @@ class FrameObservation:
     entities: Sequence[EntityObservation | Mapping[str, object]] = ()
     calibration_reliable: bool = True
     frame_index: int | None = None
+    provenance: CalibrationProvenance = CalibrationProvenance()
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +110,7 @@ class ExportSummary:
 
 
 class TrackingJsonExporter:
-    """Build a contract-v1 document one decoded frame at a time."""
+    """Build a tracking document one decoded frame at a time."""
 
     def __init__(
         self,
@@ -107,6 +122,7 @@ class TrackingJsonExporter:
         team_ids_zero_based: bool = False,
         expected_total_frames: int | None = None,
         max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
+        contract_version: int = 1,
     ) -> None:
         if not isinstance(video_name, str) or not video_name.strip():
             raise ExportContractError("video_name must be a non-empty string")
@@ -130,6 +146,9 @@ class TrackingJsonExporter:
         if normalized_ball_speed is None or normalized_ball_speed <= 0:
             raise ExportContractError("max_ball_speed_kmh must be a positive finite number")
 
+        if not _is_integer(contract_version) or contract_version not in (1, 2):
+            raise ExportContractError("contract_version must be 1 or 2")
+        self.contract_version = contract_version
         self.video_name = video_name
         self.frame_rate = normalized_frame_rate
         self.width, self.height = resolution
@@ -149,6 +168,7 @@ class TrackingJsonExporter:
         *,
         calibration_reliable: bool = True,
         frame_index: int | None = None,
+        provenance: CalibrationProvenance | None = None,
     ) -> None:
         """Add exactly one decoded frame, using an empty list when calibration is unreliable."""
         if not isinstance(calibration_reliable, bool):
@@ -168,7 +188,7 @@ class TrackingJsonExporter:
 
         if calibration_reliable:
             for raw_entity in entities:
-                entity = _coerce_observation(raw_entity)
+                entity = _coerce_observation(raw_entity, self.contract_version)
                 normalized, clamped_count, was_discarded = self._normalize_entity(entity, frame_id)
                 clamped_coordinates += clamped_count
                 discarded_entities += int(was_discarded)
@@ -193,13 +213,23 @@ class TrackingJsonExporter:
         if not exported_entities:
             self._empty_frames += 1
 
-        self._frames.append(
-            {
-                "frame_id": frame_id,
-                "timestamp": round(frame_id / self.frame_rate, 3),
-                "entities": exported_entities,
-            }
-        )
+        frame = {
+            "frame_id": frame_id,
+            "timestamp": round(frame_id / self.frame_rate, 3),
+            "entities": exported_entities,
+        }
+        if self.contract_version == 2:
+            provenance = provenance or CalibrationProvenance()
+            disagreement = provenance.disagreement_metres
+            frame["calibration"] = (
+                {
+                    "source": provenance.source,
+                    "disagreement_metres": _round_quality(disagreement, 1000, 2),
+                }
+                if calibration_reliable
+                else None
+            )
+        self._frames.append(frame)
         self._clamped_coordinates += clamped_coordinates
         self._discarded_entities += discarded_entities
         self._unique_ids.update(unique_ids)
@@ -230,7 +260,10 @@ class TrackingJsonExporter:
             },
             "frames": self._frames,
         }
-        _validate_generated_payload(payload, self.max_ball_speed_kmh)
+        if self.contract_version == 2:
+            payload = {"schema_version": 2, **payload}
+        else:
+            _validate_generated_payload(payload, self.max_ball_speed_kmh)
 
         temporary_path: Path | None = None
         try:
@@ -247,6 +280,11 @@ class TrackingJsonExporter:
                 temporary.write("\n")
                 temporary.flush()
                 os.fsync(temporary.fileno())
+            if self.contract_version == 2:
+                report = validate_file(temporary_path, max_ball_speed_kmh=self.max_ball_speed_kmh)
+                if report.errors:
+                    details = ", ".join(issue.format() for issue in report.errors[:3])
+                    raise ExportContractError(f"Generated file failed validation: {details}")
             os.replace(temporary_path, destination)
         finally:
             if temporary_path is not None and temporary_path.exists():
@@ -300,17 +338,17 @@ class TrackingJsonExporter:
 
         x_value, x_clamped = x_result
         y_value, y_clamped = y_result
-        return (
-            {
-                "id": entity_id,
-                "type": entity_type,
-                "team_id": team_id,
-                "x": _round_coordinate(x_value),
-                "y": _round_coordinate(y_value),
-            },
-            int(x_clamped) + int(y_clamped),
-            False,
-        )
+        normalized = {
+            "id": entity_id,
+            "type": entity_type,
+            "team_id": team_id,
+            "x": _round_coordinate(x_value),
+            "y": _round_coordinate(y_value),
+        }
+        if self.contract_version == 2:
+            normalized["confidence"] = _round_quality(entity.confidence, 1, 3)
+            normalized["clamped"] = x_clamped or y_clamped or entity.clamped
+        return normalized, int(x_clamped) + int(y_clamped), False
 
     def _normalize_identity(
         self, entity: EntityObservation, frame_id: int
@@ -354,6 +392,7 @@ def export_tracking_json(
     team_ids_zero_based: bool = False,
     expected_total_frames: int | None = None,
     max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
+    contract_version: int = 1,
 ) -> ExportSummary:
     """Convenience API for exporting a complete sequence of decoded frames."""
     exporter = TrackingJsonExporter(
@@ -364,6 +403,7 @@ def export_tracking_json(
         team_ids_zero_based=team_ids_zero_based,
         expected_total_frames=expected_total_frames,
         max_ball_speed_kmh=max_ball_speed_kmh,
+        contract_version=contract_version,
     )
     for frame in frames:
         if not isinstance(frame, FrameObservation):
@@ -372,17 +412,19 @@ def export_tracking_json(
             frame.entities,
             calibration_reliable=frame.calibration_reliable,
             frame_index=frame.frame_index,
+            provenance=frame.provenance,
         )
     return exporter.write(output_path)
 
 
 def _coerce_observation(
     value: EntityObservation | Mapping[str, object],
+    contract_version: int,
 ) -> EntityObservation:
     if isinstance(value, EntityObservation):
         return value
     if isinstance(value, Mapping):
-        return EntityObservation.from_mapping(value)
+        return EntityObservation.from_mapping(value, contract_version=contract_version)
     raise ExportContractError("entities must contain EntityObservation or mapping values")
 
 
@@ -434,6 +476,15 @@ def _finite_float(value: object) -> float | None:
     except (OverflowError, ValueError):
         return None
     return numeric if math.isfinite(numeric) else None
+
+
+def _round_quality(value: float | None, maximum: float, digits: int) -> float | None:
+    if value is None:
+        return None
+    number = _finite_float(value)
+    if number is None or not 0 <= number <= maximum:
+        raise ExportContractError(f"Quality value must be a finite number in [0, {maximum}]")
+    return round(number, digits)
 
 
 def _is_integer(value: object) -> bool:
@@ -494,9 +545,10 @@ def _parse_cli_input(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Export calibrated observations using the CV-to-Java v1 contract"
+        description="Export calibrated observations using the CV-to-Java tracking contract"
     )
     parser.add_argument("--input", required=True, help="Intermediate observation JSON")
+    parser.add_argument("--contract-version", type=int, choices=(1, 2), default=1)
     parser.add_argument("--output", required=True, help="Destination tracking JSON")
     parser.add_argument("--config", type=Path, help="Pipeline configuration JSON")
     parser.add_argument(
@@ -526,6 +578,7 @@ def main() -> int:
         metadata, frames = _parse_cli_input(args.input)
         summary = export_tracking_json(
             output_path=args.output,
+            contract_version=args.contract_version,
             video_name=metadata["video_name"],
             frame_rate=metadata["frame_rate"],
             resolution=metadata["resolution"],

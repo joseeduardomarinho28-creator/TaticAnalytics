@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from exporter import (
     EXPORT_REFEREE_ID_BASE,
+    CalibrationProvenance,
     EntityObservation,
     ExportContractError,
     FrameObservation,
@@ -325,3 +326,48 @@ class TrackingJsonExporterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_v2_adds_quality_without_changing_v1(tmp_path):
+    frames = [
+        FrameObservation(
+            (
+                EntityObservation(9, "player", 1, 0.001, 2, 0.8765, False),
+                EntityObservation(8, "referee", None, -0.2, 5),
+                EntityObservation(3, "ball", None, 4, 5, 0.54321, True),
+                EntityObservation(4, "player", 2, 0, 3),
+            ),
+            provenance=CalibrationProvenance("propagated_blended", 0.537),
+        ),
+        FrameObservation(),
+        FrameObservation(calibration_reliable=False),
+    ]
+    for version in (1, 2):
+        output = tmp_path / f"v{version}.json"
+        export_tracking_json(
+            output_path=output,
+            video_name="test.mp4",
+            frame_rate=25,
+            resolution=(1920, 1080),
+            frames=frames,
+            contract_version=version,
+        )
+        assert validate_file(output).is_valid
+    payload = json.loads((tmp_path / "v2.json").read_bytes())
+    assert payload.pop("schema_version") == 2
+    first, second, third = payload["frames"]
+    assert first.pop("calibration") == {
+        "source": "propagated_blended",
+        "disagreement_metres": 0.54,
+    }
+    assert second.pop("calibration") == {"source": "unknown", "disagreement_metres": None}
+    assert third.pop("calibration") is None
+    assert third["entities"] == []
+    assert [e.pop("confidence") for e in first["entities"]] == [0.876, None, 0.543, None]
+    assert [e.pop("clamped") for e in first["entities"]] == [False, True, True, None]
+    stripped = tmp_path / "stripped.json"
+    stripped.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    assert stripped.read_bytes() == (tmp_path / "v1.json").read_bytes()

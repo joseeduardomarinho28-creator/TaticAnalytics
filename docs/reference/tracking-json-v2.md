@@ -168,7 +168,7 @@ For the inbox layout see [Local inbox format v1](inbox-format-v1.md).
 
 Consequences:
 
-- Producers MUST NOT hand a v2 file to a v1 consumer. The exporter keeps v1 as default until the rollout gate passes ([§12](#12-implementation-status)); `--contract-version {1, 2}` is planned for the exporter and does not exist yet. With `1` it strips v2 fields and validates against v1 rules.
+- Producers MUST NOT hand a v2 file to a v1 consumer. The exporter keeps v1 as default until the rollout gate passes ([§12](#12-implementation-status)); the pipeline and direct exporter accept `--contract-version {1, 2}`. With `1` it strips v2 fields and validates against v1 rules.
 - v2 readers keep `FAIL_ON_UNKNOWN_PROPERTIES = true` for both versions. The Java reader MUST NOT silently swallow typos.
 - Readers MUST preserve the source schema version when applying v1 defaults. Count those frames under unknown calibration and exclude defaulted calibration from calibrated coverage and overlay eligibility. Empty v1 frames receive the same default regardless of whether calibration was available. Historical default metrics MUST remain bit-identical.
 - `match.json` (`format_version: 1`) needs no bump: [inbox format v1](inbox-format-v1.md) requires consumers to ignore unknown fields.
@@ -179,7 +179,7 @@ With the exporter's current `indent=2` serialization, a v2 file is **about 45% l
 
 ## 12. Implementation status
 
-The Python validator accepts v1 and v2. The Java reader and v2 exporter are pending.
+The Python validator and Java reader accept v1 and v2. The pipeline and direct exporter can write both versions and default to v1.
 
 | Step | Issue | Scope |
 | --- | --- | --- |

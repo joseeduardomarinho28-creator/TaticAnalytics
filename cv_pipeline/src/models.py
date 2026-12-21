@@ -16,7 +16,7 @@ import numpy as np
 
 from calibration import CalibrationResult, bbox_foot_to_metre, pixel_to_metre
 from config import PitchConfig
-from exporter import EntityObservation, FrameObservation
+from exporter import CalibrationProvenance, EntityObservation, FrameObservation
 
 PERSON_CLASS = "person"
 BALL_CLASS = "sports ball"
@@ -112,6 +112,7 @@ class FrameResult:
     entities: tuple[EntityObservation, ...] = ()
     discarded: tuple[Discard, ...] = ()
     pitch_config: PitchConfig = field(default=PitchConfig(), kw_only=True)
+    provenance: CalibrationProvenance = field(default=CalibrationProvenance(), kw_only=True)
     calibration_reliable: bool = field(init=False)
 
     def __post_init__(self) -> None:
@@ -139,4 +140,5 @@ class FrameResult:
             self.entities if self.calibration_reliable else (),
             self.calibration_reliable,
             frame_index=self.frame_index,
+            provenance=self.provenance,
         )
