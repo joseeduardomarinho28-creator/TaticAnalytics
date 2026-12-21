@@ -26,6 +26,8 @@ public abstract class Entity {
     private final int id;
     private double x;
     private double y;
+    private Double confidence;
+    private Boolean clamped;
     private boolean frozen;
 
     // OOP CONCEPT: Constructor
@@ -56,6 +58,14 @@ public abstract class Entity {
         return this.y;
     }
 
+    public Double getConfidence() {
+        return this.confidence;
+    }
+
+    public Boolean getClamped() {
+        return this.clamped;
+    }
+
     // OOP CONCEPT: Encapsulation & Mutability (Setters)
     // These methods allow the outside world to modify the x and y coordinates.
     // Setters are available while building a frame. After `FrameData.freeze()` they throw
@@ -68,6 +78,16 @@ public abstract class Entity {
     public void setY(double y) {
         requireMutable();
         this.y = y;
+    }
+
+    public void setConfidence(Double confidence) {
+        requireMutable();
+        this.confidence = confidence;
+    }
+
+    public void setClamped(Boolean clamped) {
+        requireMutable();
+        this.clamped = clamped;
     }
 
     final void freeze() {
