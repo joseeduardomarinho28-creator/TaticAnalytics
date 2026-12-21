@@ -4,6 +4,7 @@ mod auth_http;
 mod calibration;
 mod inbox;
 mod video;
+mod video_timeline;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -465,24 +466,50 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
+// Largest frame range the positions view may request, matching the Java limit.
+const MAX_FRAME_WINDOW: u32 = 300;
+
+// Closed list of analytics routes: the WebView supplies only a view name and numbers.
+fn analytics_path(
+    view: &str,
+    player: Option<i32>,
+    from: Option<u32>,
+    to: Option<u32>,
+) -> Result<(String, Option<String>), String> {
+    let invalid = || Err("Consulta inválida".into());
+    match (view, player, from, to) {
+        (
+            "players" | "ball-in-play" | "possession/teams" | "possession/players",
+            None,
+            None,
+            None,
+        ) => Ok((view.to_owned(), None)),
+        ("stats" | "heatmap", Some(id), None, None) => Ok((format!("player/{id}/{view}"), None)),
+        ("frames", None, Some(from), Some(to))
+            if from >= 1 && to >= from && to - from < MAX_FRAME_WINDOW && to <= i32::MAX as u32 =>
+        {
+            Ok((view.to_owned(), Some(format!("from={from}&to={to}"))))
+        }
+        _ => invalid(),
+    }
+}
+
 #[tauri::command]
 async fn analytics(
     app: tauri::AppHandle,
     player: Option<i32>,
     match_id: Option<String>,
     radius: Option<f64>,
+    from: Option<u32>,
+    to: Option<u32>,
     view: String,
 ) -> Result<Value, String> {
-    let path = match (view.as_str(), player) {
-        ("players" | "ball-in-play", None) => view,
-        ("possession/teams" | "possession/players", None) => view,
-        ("stats" | "heatmap", Some(id)) => format!("player/{id}/{view}"),
-        _ => return Err("Consulta inválida".into()),
-    };
+    let (path, window) = analytics_path(&view, player, from, to)?;
     tauri::async_runtime::spawn_blocking(move || {
         let backend = app.state::<Backend>();
         let secret = ensure_spring(&app, &backend)?;
         let mut query = Vec::new();
+        query.extend(window);
         if let Some(id) = match_id {
             query.push(format!("matchId={}", percent_encode(&id)));
         }
@@ -916,6 +943,32 @@ mod tests {
     #[cfg(not(dev))]
     fn release_build_disables_dev_cfg() {
         assert!(!cfg!(dev));
+    }
+
+    #[test]
+    fn analytics_frames_view_accepts_only_a_bounded_numeric_window() {
+        assert_eq!(
+            analytics_path("frames", None, Some(1), Some(300)),
+            Ok(("frames".into(), Some("from=1&to=300".into())))
+        );
+        for (from, to) in [
+            (Some(0), Some(1)),
+            (Some(2), Some(1)),
+            (Some(1), Some(301)),
+            (Some(1), None),
+            (None, Some(1)),
+            (None, None),
+            (Some(u32::MAX), Some(u32::MAX)),
+        ] {
+            assert!(analytics_path("frames", None, from, to).is_err());
+        }
+        assert!(analytics_path("frames", Some(1), Some(1), Some(2)).is_err());
+        assert!(analytics_path("players", None, Some(1), Some(2)).is_err());
+        assert!(analytics_path("../library", None, None, None).is_err());
+        assert_eq!(
+            analytics_path("stats", Some(7), None, None),
+            Ok(("player/7/stats".into(), None))
+        );
     }
 
     #[test]

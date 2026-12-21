@@ -1,10 +1,14 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
-import { ArrowsIn, ArrowsOut, LinkSimple, Pause, Play, SpeakerHigh, SpeakerSlash,
+import { ArrowsIn, ArrowsOut, CircleDashed, LinkSimple, Pause, Play, SpeakerHigh, SpeakerSlash,
   UserFocus, VideoCamera, Warning } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { Language } from './copy'
 import type { TrackingTiming } from './library'
+import { ringCopy, ringReason } from './ring-data'
+import { RingOverlay, useCalibration } from './ring-overlay'
+import type { RingOptions } from './ring-overlay'
+import { teamColorVars } from './team-color-ui'
 import { playbackClock, segmentTiming, switchTime } from './video-timing'
 
 const labels = {
@@ -37,9 +41,12 @@ const variants = ['original', 'annotated'] as const
 type Variant = typeof variants[number]
 type Link = { name: string; available: boolean }
 type Info = Partial<Record<Variant, Link>> & { originalOffset: number | null; annotatedOffset: number | null }
+// The rings choice is kept in memory only, for as long as the window is open.
+let ringsWanted = true
 
-export function MatchVideo({ id, language, timing, importing = false, onBusy }: {
+export function MatchVideo({ id, language, timing, importing = false, onBusy, rings }: {
   id: string; language: Language; timing?: TrackingTiming; importing?: boolean; onBusy?: (busy: boolean) => void
+  rings?: RingOptions
 }) {
   const t = labels[language]
   const [info, setInfo] = useState<Info>()
@@ -64,6 +71,15 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
   const offset = offsetFor(variant)
   const linked = info?.[variant]
   const silent = sound.muted || sound.volume === 0
+  const [linkRevision, setLinkRevision] = useState(0)
+  const calibration = useCalibration(rings && id, linkRevision)
+  const [size, setSize] = useState<{ width: number; height: number }>()
+  const [showRings, setShowRings] = useState(ringsWanted)
+  const ringToggle = useRef<HTMLButtonElement>(null)
+  const unavailable = variant === 'original' && problem ? 'playback'
+    : ringReason({ variant, state: calibration, size, fps: timing?.fps,
+      frameCallbacks: 'requestVideoFrameCallback' in HTMLVideoElement.prototype })
+  const mounted = Boolean(linked?.available && !problem)
   const status = problem ? t[problem] : !info ? (failed ? undefined : t.loading) :
     !linked ? t.missing : !linked.available ? t.moved : loading ? t.loading : undefined
 
@@ -88,15 +104,18 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
 
   useEffect(() => {
     if (!fullscreen) return
+    // A dialog opened over the fullscreen player, such as a player card, keeps its own keys and focus.
+    const inDialog = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest('dialog[open]'))
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !inDialog(event.target)) {
         event.preventDefault()
         void toggleFullscreen(false)
       }
     }
     function keepFocus(event: FocusEvent) {
       const button = fullscreenButton.current
-      if (button && event.target instanceof Node && !playerShell.current?.contains(event.target)) button.focus()
+      if (button && event.target instanceof Node && !playerShell.current?.contains(event.target) &&
+          !inDialog(event.target)) button.focus()
     }
     document.addEventListener('keydown', escape)
     document.addEventListener('focusin', keepFocus)
@@ -117,6 +136,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
   function resetSource() {
     setProblem(undefined)
     setLoading(true)
+    setSize(undefined)
     setPlayback({ current: 0, duration: 0, playing: false })
     revise(crypto.randomUUID())
   }
@@ -154,7 +174,10 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
       if (changed === false) return
       if (reload) remember()
       setInfo(await invoke<Info>('video_info', { id }))
-      if (reload) resetSource()
+      if (reload) {
+        resetSource()
+        setLinkRevision(value => value + 1)
+      }
       setOffsetDraft(undefined)
     } catch {
       setFailed(true)
@@ -206,6 +229,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
               node.currentTime = switchTime(position.current ?? 0, offset, node.duration)
               Object.assign(node, sound)
               syncPlayback(node)
+              setSize({ width: node.videoWidth, height: node.videoHeight })
               if (resume.current) void node.play().catch(() => syncPlayback(node))
             }}
             onVolumeChange={event => setSound({ volume: event.currentTarget.volume, muted: event.currentTarget.muted })}
@@ -226,6 +250,10 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
                 if (player.current?.dataset.revision === sourceRevision) setProblem('codec')
               })
             }} data-revision={revision} />}
+          {rings && mounted && !unavailable && calibration.status === 'available' &&
+            // Stays mounted while hidden, so it keeps following the presented frames.
+            <RingOverlay key={revision} video={player} calibration={calibration.calibration}
+              language={language} options={rings} opener={ringToggle} hidden={!showRings} />}
           {status && <p className="video-status" role="status">
             {status !== t.loading && <Warning aria-hidden />}{status}
           </p>}
@@ -271,6 +299,23 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy }: 
               {fullscreen ? <ArrowsIn aria-hidden /> : <ArrowsOut aria-hidden />}
             </button>
           </div>
+        </div>}
+        {rings && <div className="video-rings">
+          <button type="button" ref={ringToggle} aria-pressed={showRings && !unavailable} disabled={Boolean(unavailable)}
+            onClick={() => {
+              ringsWanted = !showRings
+              setShowRings(ringsWanted)
+            }}><CircleDashed aria-hidden />{ringCopy[language].toggle}</button>
+          {unavailable ? <p role="status">{ringCopy[language].reasons[unavailable]}</p> : showRings && <>
+            <ul>{([1, 2] as const).map(team => <li key={team}>
+              <svg className={team === 2 ? 'ring ring-dashed' : 'ring'} style={teamColorVars(rings.colors[team])}
+                viewBox="0 0 28 14" width="28" height="14" aria-hidden="true">
+                <ellipse className="ring-outline" cx="14" cy="7" rx="11" ry="4.5" />
+                <ellipse className="ring-line" cx="14" cy="7" rx="11" ry="4.5" />
+              </svg>{ringCopy[language].team(rings.teamName(team), team === 2)}
+            </li>)}</ul>
+            <p>{ringCopy[language].keyboard}</p>
+          </>}
         </div>}
       </div>
       {association(variant)}

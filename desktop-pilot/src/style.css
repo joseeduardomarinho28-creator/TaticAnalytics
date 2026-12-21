@@ -58,6 +58,31 @@ p { margin: 4px 0 0; color: var(--muted); }
   overflow: hidden;
 }
 .video-surface video { position: absolute; width: 100%; height: 100%; }
+.ring-overlay { position: absolute; width: 100%; height: 100%; pointer-events: none; }
+.ring-overlay .ring { cursor: pointer; pointer-events: visiblePainted; }
+/* A transparent fill keeps the whole ellipse clickable. */
+.ring-overlay .ring path { fill: transparent; }
+.ring path, .ring ellipse { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ring ellipse { fill: none; }
+.ring .ring-outline { stroke: var(--team-outline, #16181a); stroke-width: 4.5px; }
+.ring .ring-line { stroke: var(--team-color, #f4f2ed); stroke-width: 2.5px; }
+.ring-dashed .ring-outline, .ring-dashed .ring-line { stroke-dasharray: 5 4; }
+.ring-dotted .ring-outline, .ring-dotted .ring-line { stroke-dasharray: 1.5 4; }
+.ring-overlay .ring .ring-marker { fill: var(--accent); stroke: #ffffff; stroke-width: 1.5px; }
+.ring-overlay .ring-selected .ring-line { stroke-width: 3.5px; }
+.ring-overlay .ring-selected .ring-outline { stroke-width: 6px; }
+.video-surface .ring-error { pointer-events: auto; position: absolute; bottom: var(--space); }
+.video-rings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space) 16px;
+  padding: var(--space);
+}
+.video-rings button[aria-pressed="true"] { border-color: var(--focus); }
+.video-rings p { margin: 0; flex: 1 1 14rem; }
+.video-rings ul { display: flex; flex-wrap: wrap; gap: var(--space) 16px; margin: 0; padding: 0; list-style: none; }
+.video-rings li { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; min-width: 0; }
 .video-fullscreen {
   position: fixed;
   inset: 0;
