@@ -367,9 +367,10 @@ public class JsonFrameParserV2Test {
             String hostileSource = "future_method\\nINJECTED_" + "x".repeat(300);
             for (int i = 1; i <= 15; i++) {
                 if (i > 1) frames.append(",");
+                double ts = Math.round((i / 30.0) * 1000.0) / 1000.0;
                 frames.append(String.format(java.util.Locale.ROOT,
                         "{\"frame_id\": %d, \"timestamp\": %.3f, \"calibration\": {\"source\": \"%s\", \"disagreement_metres\": null}, \"entities\": []}",
-                        i, i * 0.1, hostileSource));
+                        i, ts, hostileSource));
             }
             String json = MINIMAL_V2_PREFIX + "\"frames\": [" + frames + "]}";
 
@@ -382,10 +383,10 @@ public class JsonFrameParserV2Test {
             List<ILoggingEvent> warns = appender.list.stream()
                     .filter(e -> e.getLevel() == Level.WARN)
                     .toList();
-            // 10 detailed + 1 summary = 11
-            assertEquals(11, warns.size());
-            for (int i = 0; i < 10; i++) {
-                String msg = warns.get(i).getFormattedMessage();
+            // Contract §4: at most 10 sanitized WARN entries per parse, each <= 256 chars.
+            assertEquals(10, warns.size());
+            for (ILoggingEvent warn : warns) {
+                String msg = warn.getFormattedMessage();
                 assertTrue(msg.length() <= 256, "WARN message exceeded 256 chars: " + msg.length());
                 assertFalse(msg.contains("\n"));
                 assertFalse(msg.contains("\r"));
@@ -499,6 +500,104 @@ public class JsonFrameParserV2Test {
                   "frames": [{ "frame_id": 1, "timestamp": 0.033, "calibration": null, "entities": [] }]
                 }""";
         assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(reservedCalFile));
+
+        // Field name > 4096 chars
+        String longFieldName = "k".repeat(4100);
+        String tooLongField = MINIMAL_V2_PREFIX + "\"" + longFieldName + "\": 1, \"frames\": [{\"frame_id\": 1, \"timestamp\": 0.033, \"calibration\": null, \"entities\": []}]}";
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(tooLongField));
+    }
+
+    @Test
+    void preservesV1TolerancesForDeepMatchInfoAndLongStrings() throws Exception {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        // 17-level nested match_info + 12,000-char video_name + 12,000-char unknown entity type
+        StringBuilder deep = new StringBuilder("{\"a\":");
+        for (int i = 0; i < 16; i++) {
+            deep.append("{\"n\":");
+        }
+        deep.append("1");
+        for (int i = 0; i < 16; i++) {
+            deep.append("}");
+        }
+        deep.append("}");
+
+        String longStr = "x".repeat(12_000);
+        String v1Json = "{\"match_info\":{\"video_name\":\"" + longStr + "\",\"deep\":" + deep
+                + "},\"frames\":[{\"frame_id\":1,\"timestamp\":0.033,\"entities\":["
+                + "{\"id\":99,\"type\":\"" + longStr + "\",\"x\":10.0,\"y\":10.0,\"team_id\":null},"
+                + "{\"id\":0,\"type\":\"ball\",\"x\":50.0,\"y\":34.0,\"team_id\":null}"
+                + "]}]}";
+
+        List<FrameData> frames = parser.parseUpload(new ByteArrayInputStream(v1Json.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(1, frames.size());
+        assertEquals(FrameData.SCHEMA_VERSION_V1, frames.get(0).getSchemaVersion());
+        assertEquals(1, frames.get(0).getEntities().size());
+        assertEquals(0, frames.get(0).getEntities().get(0).getId());
+    }
+
+    @Test
+    void dispatchesV2IndependentlyOfRootKeyOrderAndRejectsDuplicateMatchInfoBeforeVersion() throws Exception {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        // frames and segments before schema_version and match_info
+        String reorderedV2 = """
+                {
+                  "segments": [{ "start_frame": 1, "end_frame": 1, "usable": true, "reason": null }],
+                  "frames": [{
+                    "frame_id": 1,
+                    "timestamp": 0.033,
+                    "calibration": { "source": "keyframe", "disagreement_metres": null },
+                    "entities": [
+                      { "id": 0, "type": "ball", "team_id": null, "x": 52.5, "y": 34.0, "confidence": 0.9, "clamped": false }
+                    ]
+                  }],
+                  "match_info": {
+                    "video_name": "clip.mp4",
+                    "frame_rate": 30,
+                    "resolution": { "width": 1920, "height": 1080 }
+                  },
+                  "schema_version": 2
+                }""";
+        List<FrameData> frames = parser.parseJsonString(reorderedV2);
+        assertEquals(1, frames.size());
+        assertEquals(FrameData.SCHEMA_VERSION_V2, frames.get(0).getSchemaVersion());
+
+        // Duplicate match_info before schema_version: 2 must be rejected
+        String dupMatchInfo = """
+                {
+                  "match_info": { "video_name": "a.mp4", "frame_rate": 30, "resolution": { "width": 1920, "height": 1080 } },
+                  "match_info": { "video_name": "b.mp4", "frame_rate": 30, "resolution": { "width": 1920, "height": 1080 } },
+                  "schema_version": 2,
+                  "frames": [{ "frame_id": 1, "timestamp": 0.033, "calibration": null, "entities": [] }]
+                }""";
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(dupMatchInfo));
+    }
+
+    @Test
+    void rejectsAbsoluteTimestampUtf16AndTrailingContentInV2() {
+        JsonFrameParser parser = new JsonFrameParser();
+
+        // Absolute timestamp (frame 1 at 30 fps should be ~0.033, not 150.0)
+        String absTimestamp = MINIMAL_V2_PREFIX + """
+                  "frames": [{ "frame_id": 1, "timestamp": 150.0, "calibration": null, "entities": [] }]
+                }""";
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(absTimestamp));
+
+        // UTF-16LE with BOM
+        String validV2 = MINIMAL_V2_PREFIX + """
+                  "frames": [{ "frame_id": 1, "timestamp": 0.033, "calibration": null, "entities": [] }]
+                }""";
+        byte[] utf16leBody = validV2.getBytes(StandardCharsets.UTF_16LE);
+        byte[] utf16leWithBom = new byte[utf16leBody.length + 2];
+        utf16leWithBom[0] = (byte) 0xFF;
+        utf16leWithBom[1] = (byte) 0xFE;
+        System.arraycopy(utf16leBody, 0, utf16leWithBom, 2, utf16leBody.length);
+        assertThrows(InvalidTrackingDataException.class,
+                () -> parser.parseUpload(new ByteArrayInputStream(utf16leWithBom)));
+
+        // Trailing content on parseJsonString
+        assertThrows(InvalidTrackingDataException.class, () -> parser.parseJsonString(validV2 + " {}"));
     }
 
     private static byte[] prependBom(String content) {
