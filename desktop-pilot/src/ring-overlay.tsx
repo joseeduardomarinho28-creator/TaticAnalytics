@@ -6,7 +6,7 @@ import type { Language } from './copy'
 import type { MatchSession } from './library'
 import { FrameWindows, frameForCurrentTime, frameForMediaTime, loadFrames, readCalibration, ringCopy } from './ring-data'
 import type { Calibration, CalibrationState } from './ring-data'
-import { createProjector, ringPath, RING_RADIUS_METRES } from './ring-projection'
+import { createProjector, markerPath, ringPath } from './ring-projection'
 import type { ResolvedTeamColors } from './team-colors'
 import { teamColorVars } from './team-color-ui'
 
@@ -115,16 +115,16 @@ export function RingOverlay({ video, calibration, language, options, opener }: {
           if (!path) return null
           const color = player.teamId ? options.colors[player.teamId] : undefined
           const selected = player.id === options.selected
-          // A second, wider ring marks the selected player without hiding the team pattern.
-          const halo = selected && ringPath(project, calibration, player.x, player.y, RING_RADIUS_METRES * 1.7)
+          // A shape no team uses marks the selected player and leaves the team pattern intact.
+          const marker = selected && markerPath(project, player.x, player.y)
           const pattern = player.teamId === 2 ? ' ring-dashed' : player.teamId ? '' : ' ring-dotted'
           return <g key={player.id} className={`ring${pattern}${selected ? ' ring-selected' : ''}`}
             style={color && teamColorVars(color)} data-player={player.id}
             onClick={() => options.open(player.id, opener.current)}>
             <title>{`${t.player} ${player.id} · ${options.teamName(player.teamId)}`}</title>
-            {halo && <><path className="ring-halo-outline" d={halo} /><path className="ring-halo" d={halo} /></>}
             <path className="ring-outline" d={path} />
             <path className="ring-line" d={path} />
+            {marker && <path className="ring-marker" d={marker} />}
           </g>
         })}
       </g>

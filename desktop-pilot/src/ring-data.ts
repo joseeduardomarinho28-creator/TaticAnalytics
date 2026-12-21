@@ -219,7 +219,7 @@ export const ringCopy: Record<Language, {
     reasons: {
       loading: 'Preparando os anéis…',
       annotated: 'Os anéis aparecem somente no vídeo Original.',
-      noCalibration: `Sem anéis: esta partida não tem calibração. Se ela foi importada antes de a calibração existir: ${reimport['pt-BR']}`,
+      noCalibration: `Sem anéis: esta partida não tem calibração. Se ela foi importada antes de a calibração existir, exclua a partida e importe de novo pela pasta local.`,
       notOriginal: 'Sem anéis: associe o arquivo do vídeo original usado na análise.',
       videoMismatch: 'Sem anéis: o vídeo associado não é o mesmo da calibração.',
       invalid: `Sem anéis: a calibração desta partida não confere com os dados. ${reimport['pt-BR']}`,
@@ -239,7 +239,7 @@ export const ringCopy: Record<Language, {
     reasons: {
       loading: 'Preparing the rings…',
       annotated: 'Rings appear only on the Original video.',
-      noCalibration: `No rings: this match has no calibration. If it was imported before calibration existed: ${reimport.en}`,
+      noCalibration: `No rings: this match has no calibration. If it was imported before calibration existed, delete and import the match again from the local folder.`,
       notOriginal: 'No rings: associate the original video file used in the analysis.',
       videoMismatch: 'No rings: the associated video is not the one that was calibrated.',
       invalid: `No rings: this match's calibration does not agree with its data. ${reimport.en}`,

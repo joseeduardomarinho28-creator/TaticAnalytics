@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createProjector, invert, ringPath } from '../src/ring-projection.ts'
+import { createProjector, invert, markerPath, ringPath } from '../src/ring-projection.ts'
 import { FrameWindows, frameForCurrentTime, frameForMediaTime, readCalibration, readFrames, ringCopy,
   ringReason, windowStart } from '../src/ring-data.ts'
 
@@ -68,6 +68,11 @@ test('a ring is a perspective ellipse, dropped when it cannot be seen', () => {
   assert.equal(ringPath(project, camera(0), 52.5, -60), null) // behind the camera
   assert.equal(ringPath(project, camera(0), 40, -3), null) // entirely below the image
   assert.ok(ringPath(project, camera(0), 30, 10))
+  // The selection marker sits above the ring, and is dropped with it behind the camera.
+  const top = Math.min(...points.map(p => p[1]))
+  const marker = markerPath(project, 52.5, 34).slice(1, -1).split('L').map(pair => Number(pair.split(' ')[1]))
+  assert.ok(marker.length === 3 && Math.max(...marker) < top, `${marker} ${top}`)
+  assert.equal(markerPath(project, 52.5, -60), null)
 })
 
 test('maps video time to the 1-based frame index at the edges', () => {
@@ -142,8 +147,8 @@ test('both languages cover the same copy, including the re-import advice', () =>
   const [pt, en] = [ringCopy['pt-BR'], ringCopy.en]
   assert.deepEqual(Object.keys(pt), Object.keys(en))
   assert.deepEqual(Object.keys(pt.reasons), Object.keys(en.reasons))
-  assert.match(pt.reasons.noCalibration, /Exclua a partida e importe de novo/)
-  assert.match(en.reasons.noCalibration, /Delete and import the match again/)
+  assert.match(pt.reasons.noCalibration, /existir, exclua a partida e importe de novo/)
+  assert.match(en.reasons.noCalibration, /existed, delete and import the match again/)
   assert.equal(pt.team('Azul', true), 'Azul: anel tracejado')
   assert.equal(en.team('Blue', false), 'Blue: solid ring')
 })

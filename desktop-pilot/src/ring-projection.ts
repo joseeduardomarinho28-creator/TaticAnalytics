@@ -83,3 +83,18 @@ export function ringPath(project: (x: number, y: number) => Point | null, camera
       Math.max(...ys) < -0.5 || Math.min(...ys) > camera.height - 0.5) return null
   return `M${points.map(([px, py]) => `${px.toFixed(2)} ${py.toFixed(2)}`).join('L')}Z`
 }
+
+/**
+ * Downward triangle floating above the player, sized by the ring's width on screen. The homography
+ * has no height, so the offset is that width: about twice the ring radius above the feet.
+ */
+export function markerPath(project: (x: number, y: number) => Point | null, x: number, y: number,
+  radius = RING_RADIUS_METRES) {
+  const [centre, west, east, south, north] = [[0, 0], [-radius, 0], [radius, 0], [0, -radius], [0, radius]]
+    .map(([dx, dy]) => project(x + dx, y + dy))
+  if (!centre || !west || !east || !south || !north) return null
+  const width = Math.max(Math.abs(east[0] - west[0]), Math.abs(north[0] - south[0]))
+  const [px, tip] = [centre[0], centre[1] - width * 0.8]
+  const half = width * 0.3, top = tip - width * 0.45
+  return `M${(px - half).toFixed(2)} ${top.toFixed(2)}L${(px + half).toFixed(2)} ${top.toFixed(2)}L${px.toFixed(2)} ${tip.toFixed(2)}Z`
+}

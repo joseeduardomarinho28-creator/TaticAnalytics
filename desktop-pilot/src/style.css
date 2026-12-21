@@ -68,8 +68,7 @@ p { margin: 4px 0 0; color: var(--muted); }
 .ring .ring-line { stroke: var(--team-color, #f4f2ed); stroke-width: 2.5px; }
 .ring-dashed .ring-outline, .ring-dashed .ring-line { stroke-dasharray: 5 4; }
 .ring-dotted .ring-outline, .ring-dotted .ring-line { stroke-dasharray: 1.5 4; }
-.ring-overlay .ring-selected .ring-halo-outline { stroke: #16181a; stroke-width: 4.5px; }
-.ring-overlay .ring-selected .ring-halo { stroke: #ffffff; stroke-width: 2.5px; }
+.ring-overlay .ring .ring-marker { fill: var(--accent); stroke: #ffffff; stroke-width: 1.5px; }
 .ring-overlay .ring-selected .ring-line { stroke-width: 3.5px; }
 .ring-overlay .ring-selected .ring-outline { stroke-width: 6px; }
 .video-surface .ring-error { pointer-events: auto; position: absolute; bottom: var(--space); }
