@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::{
     inbox::{plain_file, run_path, safe_path},
-    video,
+    video, video_timeline,
 };
 
 pub const NAME: &str = "calibration.json";
@@ -545,6 +545,12 @@ fn verified_response(
     entry: &Value,
     linked: Option<File>,
 ) -> Result<LibraryResponse, &'static str> {
+    // The clone shares the opened file, so the timeline is read from the bytes that were hashed.
+    let timeline = linked
+        .as_ref()
+        .map(File::try_clone)
+        .transpose()
+        .map_err(|_| "videoUnavailable")?;
     let hash = linked.map(video_hash).transpose()?;
     let source = &entry["sourceVideo"];
     let recorded = full_fingerprint(&source["fileSizeBytes"], &source["fingerprintSha256"]);
@@ -556,6 +562,13 @@ fn verified_response(
     } else {
         "none"
     };
+    let timeline_verified = timeline.is_some_and(|mut file| {
+        video_timeline::verify(
+            &mut file,
+            calibration.video.fps,
+            calibration.video.frame_count,
+        )
+    });
     let calibration =
         serde_json::value::to_raw_value(&calibration).map_err(|_| "invalidCalibration")?;
     // Reserve space for the fixed response fields as well as the sidecar.
@@ -565,6 +578,7 @@ fn verified_response(
     Ok(LibraryResponse::Available {
         calibration,
         video_verified: hash.is_some(),
+        timeline_verified,
         video_digest_comparison: compared,
     })
 }
@@ -642,6 +656,7 @@ pub enum LibraryResponse {
     Available {
         calibration: Box<RawValue>,
         video_verified: bool,
+        timeline_verified: bool,
         video_digest_comparison: &'static str,
     },
     Disabled {
@@ -811,6 +826,8 @@ mod tests {
                 serde_json::from_str(&serde_json::to_string(&response).unwrap()).unwrap();
             assert_eq!(wire["status"], "available");
             assert_eq!(wire["videoVerified"], verified);
+            // These bytes are not a movie, so the frame timeline cannot be proven.
+            assert_eq!(wire["timelineVerified"], false);
             assert_eq!(wire["videoDigestComparison"], comparison);
             assert!(wire["calibration"].is_object());
         }

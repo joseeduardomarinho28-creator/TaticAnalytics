@@ -5,7 +5,11 @@ camera is invented. The video is drawn with the pipeline's reference projection
 (``camera_motion.project`` and ``Lens.distort``), so the rings drawn by the app are checked against
 an implementation they do not share.
 
-    python desktop-pilot/evidence/ta182-synthetic.py <new empty directory>
+    python desktop-pilot/evidence/ta182-synthetic.py <new empty directory> [shifted|vfr|rotated]
+
+The optional variant alters the video before it is hashed, to show that the app refuses to draw rings
+when frames cannot be matched by presentation time: a first frame at 0.04 s, a variable frame rate
+or a 180 degree display rotation.
 
 Needs the cv_pipeline requirements and ffmpeg with libx264 on PATH. Writes the video, tracking and
 camera report under the directory and publishes one run to ``<directory>/inbox``.
@@ -77,7 +81,15 @@ def draw(matrix: np.ndarray, positions, index: int) -> np.ndarray:
     return image
 
 
-def main(target: Path) -> None:
+VARIANTS = {
+    "shifted": (["-i"], ["-c", "copy", "-output_ts_offset", "0.04"]),
+    "vfr": (["-i"], ["-vf", "setpts=(N+gte(N\\,100)*floor((N-100)/2))/25/TB", "-fps_mode", "vfr",
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p"]),
+    "rotated": (["-display_rotation", "180", "-i"], ["-c", "copy"]),
+}
+
+
+def main(target: Path, variant: str | None = None) -> None:
     target.mkdir(parents=True, exist_ok=True)
     video = target / "synthetic-original.mp4"
     encoder = subprocess.Popen(
@@ -111,6 +123,12 @@ def main(target: Path) -> None:
     encoder.stdin.close()
     if encoder.wait():
         raise SystemExit("ffmpeg failed")
+    if variant:
+        before, after = VARIANTS[variant]
+        altered = target / f"synthetic-{variant}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *before, str(video), *after, str(altered)],
+                       check=True)
+        video = altered
 
     (target / "tracking.json").write_text(json.dumps({
         "match_info": {"video_name": video.name, "frame_rate": FPS,
@@ -125,11 +143,11 @@ def main(target: Path) -> None:
     }), encoding="utf-8")
     result = publish_run(
         tracking_path=target / "tracking.json", source_video=video, inbox_dir=target / "inbox",
-        home_team="Sintético Claro", away_team="Sintético Ouro", competition="TA-182 (dados sintéticos)",
+        home_team=f"Sintético {variant}" if variant else "Sintético Claro", away_team="Sintético Ouro", competition="TA-182 (dados sintéticos)",
         home_team_id=1,
     )
     print(result)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(), *sys.argv[2:3])

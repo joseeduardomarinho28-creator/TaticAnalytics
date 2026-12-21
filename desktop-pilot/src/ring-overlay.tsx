@@ -4,7 +4,7 @@ import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import type { Language } from './copy'
 import type { MatchSession } from './library'
-import { FrameWindows, frameForCurrentTime, frameForMediaTime, loadFrames, readCalibration, ringCopy } from './ring-data'
+import { FrameWindows, frameForCurrentTime, loadFrames, presentedFrame, readCalibration, ringCopy } from './ring-data'
 import type { Calibration, CalibrationState } from './ring-data'
 import { createProjector, markerPath, ringPath } from './ring-projection'
 import type { ResolvedTeamColors } from './team-colors'
@@ -33,7 +33,8 @@ export function useCalibration(id: string | undefined, revision: number): Calibr
   return response?.key === key ? response.state : { status: 'loading' }
 }
 
-export function RingOverlay({ video, calibration, language, options, opener }: {
+export function RingOverlay({ video, calibration, language, options, opener, hidden }: {
+  hidden: boolean
   video: RefObject<HTMLVideoElement | null>
   calibration: Calibration
   language: Language
@@ -54,8 +55,7 @@ export function RingOverlay({ video, calibration, language, options, opener }: {
     windows.current = store
     let callback = 0
     function present(next: number | undefined) {
-      if (next === undefined || !node) return
-      store.update(next, node.playbackRate)
+      if (next !== undefined) store.update(next)
       setFrame(next)
     }
     const fromClock = () => {
@@ -63,18 +63,21 @@ export function RingOverlay({ video, calibration, language, options, opener }: {
         present(frameForCurrentTime(node.currentTime, calibration.fps))
       }
     }
-    const seeked = () => {
-      store.retry()
-      fromClock()
-    }
+    // With frame callbacks, only the presented frame says what is on screen.
+    const retry = () => store.retry()
     const frames = 'requestVideoFrameCallback' in node
     if (frames) {
       const onFrame: VideoFrameRequestCallback = (_, metadata) => {
         // Commit before this repaint so the rings do not trail the picture.
-        flushSync(() => present(frameForMediaTime(metadata.mediaTime, calibration.fps)))
+        flushSync(() => present(presentedFrame(metadata.mediaTime, calibration.fps)))
         callback = node.requestVideoFrameCallback(onFrame)
       }
       callback = node.requestVideoFrameCallback(onFrame)
+      // A paused frame shown before this subscription is presented again by seeking in place.
+      if (node.paused && node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        const time = node.currentTime
+        node.currentTime = time
+      }
     } else {
       const element: HTMLVideoElement = node
       const tick = () => {
@@ -83,16 +86,13 @@ export function RingOverlay({ video, calibration, language, options, opener }: {
       }
       callback = requestAnimationFrame(tick)
     }
-    node.addEventListener('seeked', seeked)
-    node.addEventListener('loadeddata', fromClock)
-    node.addEventListener('play', seeked)
-    fromClock()
+    node.addEventListener('seeked', retry)
+    node.addEventListener('play', retry)
     return () => {
       if (frames) node.cancelVideoFrameCallback(callback)
       else cancelAnimationFrame(callback)
-      node.removeEventListener('seeked', seeked)
-      node.removeEventListener('loadeddata', fromClock)
-      node.removeEventListener('play', seeked)
+      node.removeEventListener('seeked', retry)
+      node.removeEventListener('play', retry)
       store.dispose()
     }
   }, [video, calibration, session])
@@ -105,6 +105,7 @@ export function RingOverlay({ video, calibration, language, options, opener }: {
   return <>
     {/* Pointer shortcut only: keyboard and screen reader users reach the players through the lists. */}
     <svg className="ring-overlay" aria-hidden="true" focusable="false" data-frame={frame}
+      style={hidden ? { display: 'none' } : undefined}
       viewBox={`-0.5 -0.5 ${calibration.width} ${calibration.height}`} preserveAspectRatio="xMidYMid meet">
       <clipPath id={clip}>
         <rect x="-0.5" y="-0.5" width={calibration.width} height={calibration.height} />
@@ -129,7 +130,7 @@ export function RingOverlay({ video, calibration, language, options, opener }: {
         })}
       </g>
     </svg>
-    {failed && <p className="video-status ring-error" role="alert">{t.positionsFailed}
+    {failed && !hidden && <p className="video-status ring-error" role="alert">{t.positionsFailed}
       <button type="button" onClick={() => windows.current?.retry()}>{t.retry}</button></p>}
   </>
 }

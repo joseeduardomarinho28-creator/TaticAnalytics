@@ -6,6 +6,7 @@ import com.taticanalytics.model.Entity;
 import com.taticanalytics.model.FrameData;
 import com.taticanalytics.model.Player;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -13,6 +14,11 @@ import java.util.Locale;
 public record FrameWindow(List<Frame> frames) {
     /** Largest range of frame ids, and largest number of frames, one request can return. */
     public static final int MAX_FRAMES = 300;
+    /**
+     * Largest number of entities returned per frame: far above 22 players, a ball and the officials. With
+     * {@link #MAX_FRAMES} and fields of bounded length, it also keeps every response under 3 MiB.
+     */
+    public static final int MAX_ENTITIES_PER_FRAME = 64;
 
     public record Frame(@JsonProperty("frame_id") int frameId, double timestamp, List<Position> entities) {}
 
@@ -20,13 +26,22 @@ public record FrameWindow(List<Frame> frames) {
                            @JsonProperty("team_id") @JsonInclude(JsonInclude.Include.ALWAYS) Integer teamId,
                            double x, double y) {}
 
+    /**
+     * Reads only the requested positions of the list: the tracking contract numbers frames from 1 without
+     * gaps, so frame {@code n} is at index {@code n - 1}. A frame found elsewhere is left out, as the
+     * calibration of such a match is refused as well.
+     */
     public static FrameWindow of(List<FrameData> frames, int from, int to) {
-        return new FrameWindow(frames.stream()
-                .filter(frame -> frame.getFrameId() >= from && frame.getFrameId() <= to)
-                .limit(MAX_FRAMES)
-                .map(frame -> new Frame(frame.getFrameId(), frame.getTimestamp(),
-                        frame.getEntities().stream().map(FrameWindow::position).toList()))
-                .toList());
+        List<Frame> window = new ArrayList<>();
+        int last = Math.min(Math.min(to, frames.size()), from + MAX_FRAMES - 1);
+        for (int id = from; id <= last; id++) {
+            FrameData frame = frames.get(id - 1);
+            if (frame.getFrameId() == id) {
+                window.add(new Frame(id, frame.getTimestamp(), frame.getEntities().stream()
+                        .limit(MAX_ENTITIES_PER_FRAME).map(FrameWindow::position).toList()));
+            }
+        }
+        return new FrameWindow(window);
     }
 
     private static Position position(Entity entity) {

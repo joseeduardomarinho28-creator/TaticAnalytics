@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createProjector, invert, markerPath, ringPath } from '../src/ring-projection.ts'
-import { FrameWindows, frameForCurrentTime, frameForMediaTime, readCalibration, readFrames, ringCopy,
+import { FrameWindows, frameForCurrentTime, frameForMediaTime, presentedFrame, readCalibration, readFrames, ringCopy,
   ringReason, windowStart } from '../src/ring-data.ts'
 
 // Synthetic camera 25 m behind the touchline, 22 m high, f = 1100 px, 1280x720. Expected pixels were
@@ -34,6 +34,9 @@ const VECTORS = {
     [[0, 68], [75.98135248861445, 208.38270199862757]],
   ],
 }
+// (53.5, 34), (52.5, 35), (51.5, 34) and (52.5, 33) with k1 = 0, from the same Python functions.
+const CARDINAL = [[657.4739860998461, 334.04129793510305], [639.9999999999994, 328.0232558139533],
+  [622.5260139001531, 334.04129793510305], [639.9999999999995, 340.2395209580837]]
 const camera = k1 => ({ width: 1280, height: 720, k1: Number(k1) })
 
 test('projects pitch metres like the Python reference', () => {
@@ -56,6 +59,25 @@ test('rejects points behind the camera, outside the lens range and degenerate ma
   // The sign of the whole matrix is arbitrary in a homography.
   const negated = createProjector(MATRIX.map(row => row.map(value => -value)), camera(0))
   assert.ok(Math.abs(negated(30, 10)[0] - 31.402607412881366) < 1e-6)
+})
+
+test('the ring is a circle of exactly 1 m on the ground', () => {
+  const project = createProjector(MATRIX, camera(0))
+  const points = ringPath(project, camera(0), 52.5, 34).slice(1, -1).split('L').map(pair => pair.split(' ').map(Number))
+  // East, north, west and south of (52.5, 34) at 1 m, from the Python reference.
+  const cardinal = [[0, CARDINAL[0]], [12, CARDINAL[1]], [24, CARDINAL[2]], [36, CARDINAL[3]]]
+  for (const [index, expected] of cardinal) {
+    assert.ok(Math.hypot(points[index][0] - expected[0], points[index][1] - expected[1]) <= 0.01,
+      `${index}: ${points[index]}`)
+  }
+})
+
+test('trusts a presented time only on the constant-rate grid', () => {
+  assert.equal(presentedFrame(0, 25), 1)
+  assert.equal(presentedFrame(2, 25), 51)
+  assert.equal(presentedFrame(0.0400001, 25), 2)
+  assert.equal(presentedFrame(0.06, 25), undefined)
+  assert.equal(presentedFrame(-1, 25), undefined)
 })
 
 test('a ring is a perspective ellipse, dropped when it cannot be seen', () => {
@@ -93,7 +115,7 @@ test('maps video time to the 1-based frame index at the edges', () => {
 })
 
 const response = (patch = {}) => ({
-  status: 'available', videoVerified: true,
+  status: 'available', videoVerified: true, timelineVerified: true,
   calibration: {
     schema_version: 1, video_sha256: 'a'.repeat(64),
     video: { width: 1280, height: 720, fps: 25, frame_count: 2 }, lens: { width: 1280, height: 720, k1: 0 },
@@ -114,6 +136,10 @@ test('validates the calibration payload and leaves uncalibrated frames out', () 
     assert.deepEqual(readCalibration(response(patch)), { status: 'disabled', reason: 'invalidCalibration' })
   }
   assert.equal(readCalibration(null).status, 'disabled')
+  for (const calibration of [undefined, null, 'x']) {
+    assert.deepEqual(readCalibration({ status: 'available', videoVerified: true, calibration }),
+      { status: 'disabled', reason: 'invalidCalibration' })
+  }
 })
 
 test('draws only on a verified original with matching size and frame rate, with a reason otherwise', () => {
@@ -125,6 +151,8 @@ test('draws only on a verified original with matching size and frame rate, with 
     [{ ...good, variant: 'annotated' }, 'annotated'],
     [{ ...good, state: { status: 'loading' } }, 'loading'],
     [{ ...good, state: { ...state, verified: false } }, 'notOriginal'],
+    [{ ...good, state: { ...state, timeline: false } }, 'timeline'],
+    [disabled('toString'), 'invalid'],
     [{ ...good, size: undefined }, 'loading'],
     [{ ...good, size: { width: 1920, height: 1080 } }, 'sizeMismatch'],
     [{ ...good, fps: 30 }, 'fpsMismatch'],
@@ -176,26 +204,24 @@ function harness() {
 const settled = () => new Promise(resolve => setImmediate(resolve))
 const one = frame => new Map([[frame, []]])
 
-test('fetches the current window and the next one ahead of playback', async () => {
+test('fetches the current window and the one right after it', async () => {
   const { windows, requests } = harness()
   windows.update(1)
-  assert.deepEqual(requests.map(r => [r.from, r.to]), [[1, 300]])
-  windows.update(151)
+  assert.deepEqual(requests.map(r => [r.from, r.to]), [[1, 300], [301, 600]])
   windows.update(152)
-  assert.deepEqual(requests.map(r => r.from), [1, 301])
+  assert.equal(requests.length, 2)
   requests[0].resolve(one(152))
   await settled()
   assert.deepEqual(windows.players(152), [])
   assert.equal(windows.players(301), undefined)
-  windows.update(1, 2) // double speed looks a full window ahead
-  assert.equal(requests.length, 2)
+  windows.update(301)
+  assert.deepEqual(requests.map(r => r.from), [1, 301, 601])
 })
 
 test('cancels stale requests, ignores their results and bounds unfinished ones', async () => {
   const { windows, requests, changes } = harness()
   windows.update(1)
   windows.update(3001)
-  windows.update(6001)
   assert.deepEqual(requests.map(r => r.signal.aborted), [true, true, false])
   windows.update(9001)
   assert.equal(requests.length, 3) // no pile-up while scrubbing
@@ -203,23 +229,24 @@ test('cancels stale requests, ignores their results and bounds unfinished ones',
   await settled()
   assert.equal(windows.players(1), undefined)
   assert.equal(changes(), 0)
-  assert.deepEqual(requests.map(r => r.from), [1, 3001, 6001, 9001])
+  assert.deepEqual(requests.map(r => r.from), [1, 301, 3001, 9001])
 })
 
 test('a failed window is retried only when asked, and disposal silences late results', async () => {
   const { windows, requests, changes } = harness()
   windows.update(1)
   requests[0].reject(new Error('offline'))
+  requests[1].resolve(new Map())
   await settled()
   assert.equal(windows.failed(1), true)
   windows.update(2)
-  assert.equal(requests.length, 1)
-  windows.retry()
   assert.equal(requests.length, 2)
+  windows.retry()
+  assert.equal(requests.length, 3)
   windows.dispose()
-  assert.equal(requests[1].signal.aborted, true)
+  assert.equal(requests[2].signal.aborted, true)
   const before = changes()
-  requests[1].resolve(one(2))
+  requests[2].resolve(one(2))
   await settled()
   assert.equal(changes(), before)
   assert.equal(windows.players(2), undefined)

@@ -8,7 +8,7 @@ import type { Language } from './copy.ts'
 export type Calibration = Camera & { fps: number; matrices: ReadonlyMap<number, Matrix3> }
 export type CalibrationState =
   | { status: 'loading' }
-  | { status: 'available'; verified: boolean; calibration: Calibration }
+  | { status: 'available'; verified: boolean; timeline: boolean; calibration: Calibration }
   | { status: 'disabled'; reason: string }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -23,11 +23,12 @@ export function readCalibration(response: unknown): CalibrationState {
     return typeof value.reason === 'string' ? { status: 'disabled', reason: value.reason } : invalid
   }
   const data = value?.calibration
+  if (value?.status !== 'available' || !data || typeof data !== 'object') return invalid
   const { width, height, fps } = data?.video ?? {}
   const k1 = data?.lens?.k1
-  if (value?.status !== 'available' || data.schema_version !== 1 || !whole(width, 16384) || !whole(height, 16384) ||
+  if (data.schema_version !== 1 || !whole(width, 16384) || !whole(height, 16384) ||
       !finite(fps) || fps <= 0 || fps > 1000 || !finite(k1) || Math.abs(k1) > 0.25 ||
-      data.lens.width !== width || data.lens.height !== height ||
+      data.lens?.width !== width || data.lens.height !== height ||
       !Array.isArray(data.frames) || data.frames.length > 350000) return invalid
   const matrices = new Map<number, Matrix3>()
   for (const frame of data.frames) {
@@ -38,12 +39,12 @@ export function readCalibration(response: unknown): CalibrationState {
         !matrix.every(row => Array.isArray(row) && row.length === 3 && row.every(finite))) return invalid
     matrices.set(frame.frame_index, matrix)
   }
-  return { status: 'available', verified: value.videoVerified === true,
+  return { status: 'available', verified: value.videoVerified === true, timeline: value.timelineVerified === true,
     calibration: { width, height, k1, fps, matrices } }
 }
 
 export type RingReason = 'loading' | 'annotated' | 'noCalibration' | 'notOriginal' | 'videoMismatch'
-  | 'invalid' | 'tooLarge' | 'sizeMismatch' | 'fpsMismatch' | 'failed'
+  | 'invalid' | 'tooLarge' | 'sizeMismatch' | 'fpsMismatch' | 'failed' | 'timeline' | 'playback'
 
 const disabledReasons: Record<string, RingReason> = {
   missingCalibration: 'noCalibration', unknownMatch: 'noCalibration', videoUnavailable: 'notOriginal',
@@ -59,8 +60,11 @@ export function ringReason({ variant, state, size, fps }: {
 }): RingReason | null {
   if (variant !== 'original') return 'annotated'
   if (state.status === 'loading') return 'loading'
-  if (state.status === 'disabled') return disabledReasons[state.reason] ?? 'invalid'
+  if (state.status === 'disabled') {
+    return Object.hasOwn(disabledReasons, state.reason) ? disabledReasons[state.reason] : 'invalid'
+  }
   if (!state.verified) return 'notOriginal'
+  if (!state.timeline) return 'timeline'
   const { calibration } = state
   if (!finite(fps) || Math.abs(fps - calibration.fps) > 0.001) return 'fpsMismatch'
   if (!size) return 'loading'
@@ -73,7 +77,16 @@ export function frameForMediaTime(seconds: number, fps: number) {
   return Math.round(seconds * fps) + 1
 }
 
-/** Frame on screen at an arbitrary playback time, for seeks and engines without video frame callbacks. */
+/**
+ * Frame reported by a video frame callback. A time off the constant-rate grid gives no frame, so a
+ * file the engine plays differently from its sample table draws nothing.
+ */
+export function presentedFrame(mediaTime: number, fps: number) {
+  const frame = frameForMediaTime(mediaTime, fps)
+  return frame !== undefined && Math.abs(mediaTime * fps - (frame - 1)) <= 0.25 ? frame : undefined
+}
+
+/** Frame on screen at an arbitrary playback time, for engines without video frame callbacks. */
 export function frameForCurrentTime(seconds: number, fps: number) {
   if (!finite(seconds) || seconds < 0 || !finite(fps) || fps <= 0) return
   // The small margin absorbs times such as 0.1199999999 for the frame that starts at 0.12 s.
@@ -135,9 +148,9 @@ export class FrameWindows {
     this.changed = changed
   }
 
-  update(frame: number, rate = 1) {
-    const lead = Math.round(WINDOW_FRAMES / 2 * Math.max(1, finite(rate) ? rate : 1))
-    this.wanted = [...new Set([windowStart(frame), windowStart(frame + lead)])]
+  update(frame: number) {
+    // The window right after the current one, at any playback rate.
+    this.wanted = [windowStart(frame), windowStart(frame) + WINDOW_FRAMES]
     for (const [start, controller] of this.pending) {
       if (!this.wanted.includes(start)) {
         controller.abort()
@@ -227,6 +240,8 @@ export const ringCopy: Record<Language, {
       sizeMismatch: 'Sem anéis: a resolução do vídeo não confere com a calibração.',
       fpsMismatch: 'Sem anéis: a taxa de quadros da análise não confere com a calibração.',
       failed: 'Sem anéis: não foi possível ler a calibração.',
+      timeline: 'Sem anéis: não dá para confirmar que os quadros deste vídeo correspondem aos da calibração. É preciso um MP4 ou MOV de taxa constante, sem atraso no início nem rotação, e processar a partida com ele.',
+      playback: 'Sem anéis: o vídeo não pode ser reproduzido.',
     },
   },
   en: {
@@ -247,6 +262,8 @@ export const ringCopy: Record<Language, {
       sizeMismatch: 'No rings: the video resolution does not match the calibration.',
       fpsMismatch: 'No rings: the analysis frame rate does not match the calibration.',
       failed: 'No rings: the calibration could not be read.',
+      timeline: 'No rings: this video cannot be confirmed to match the calibrated frames. It needs a constant-rate MP4 or MOV, with no start delay or rotation, and the match processed from that file.',
+      playback: 'No rings: the video cannot be played.',
     },
   },
 }

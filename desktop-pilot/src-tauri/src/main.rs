@@ -4,6 +4,7 @@ mod auth_http;
 mod calibration;
 mod inbox;
 mod video;
+mod video_timeline;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,

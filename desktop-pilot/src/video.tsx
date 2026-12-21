@@ -76,7 +76,8 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
   const [size, setSize] = useState<{ width: number; height: number }>()
   const [showRings, setShowRings] = useState(ringsWanted)
   const ringToggle = useRef<HTMLButtonElement>(null)
-  const unavailable = ringReason({ variant, state: calibration, size, fps: timing?.fps })
+  const unavailable = variant === 'original' && problem ? 'playback'
+    : ringReason({ variant, state: calibration, size, fps: timing?.fps })
   const mounted = Boolean(linked?.available && !problem)
   const status = problem ? t[problem] : !info ? (failed ? undefined : t.loading) :
     !linked ? t.missing : !linked.available ? t.moved : loading ? t.loading : undefined
@@ -248,9 +249,10 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
                 if (player.current?.dataset.revision === sourceRevision) setProblem('codec')
               })
             }} data-revision={revision} />}
-          {rings && mounted && showRings && !unavailable && calibration.status === 'available' &&
+          {rings && mounted && !unavailable && calibration.status === 'available' &&
+            // Stays mounted while hidden, so it keeps following the presented frames.
             <RingOverlay key={revision} video={player} calibration={calibration.calibration}
-              language={language} options={rings} opener={ringToggle} />}
+              language={language} options={rings} opener={ringToggle} hidden={!showRings} />}
           {status && <p className="video-status" role="status">
             {status !== t.loading && <Warning aria-hidden />}{status}
           </p>}
