@@ -50,7 +50,8 @@ export function RingOverlay({ video, calibration, language, options, opener, hid
 
   useEffect(() => {
     const node = video.current
-    if (!node) return
+    const { times } = calibration
+    if (!node || !times) return
     const store = new FrameWindows((from, to) => loadFrames(session, from, to), () => setLoaded(value => value + 1))
     windows.current = store
     let callback = 0
@@ -62,7 +63,7 @@ export function RingOverlay({ video, calibration, language, options, opener, hid
     const retry = () => store.retry()
     const onFrame: VideoFrameRequestCallback = (_, metadata) => {
       // Commit before this repaint so the rings do not trail the picture.
-      flushSync(() => present(presentedFrame(metadata.mediaTime, calibration.fps)))
+      flushSync(() => present(presentedFrame(metadata.mediaTime, times)))
       callback = node.requestVideoFrameCallback(onFrame)
     }
     callback = node.requestVideoFrameCallback(onFrame)

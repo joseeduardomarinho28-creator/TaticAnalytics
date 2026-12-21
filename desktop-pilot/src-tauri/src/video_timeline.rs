@@ -1,7 +1,6 @@
-//! Proves the relation between presentation time and decoded frame that the calibration sidecar does
-//! not carry: in an MP4 or QuickTime file, frame `n` (1-based) must be presented at `(n - 1) / fps`,
-//! without any display transform. Anything that cannot be proven is refused, including other
-//! containers, fragments and, for compatibility's sake, 64-bit or open-ended sizes inside `moov`.
+//! Extracts the presentation timestamps of a single untransformed MP4/QuickTime video track.
+//! The pipeline numbers decoded pictures in presentation order. Only edits that preserve every
+//! picture in that order are supported. Fragmented and ambiguous timelines are refused.
 
 use std::{
     cell::Cell,
@@ -12,15 +11,11 @@ const MAX_MOOV: u64 = 64 * 1024 * 1024;
 const MAX_SAMPLES: usize = 1_000_000;
 /// Boxes looked at inside `moov`; a real movie has a few dozen on the paths read here.
 const MAX_BOXES: usize = 10_000;
-/// Largest distance, in frames, between a presentation time and its place on the frame grid.
-const TOLERANCE: f64 = 0.25;
 /// The identity display matrix of `mvhd` and `tkhd`: 16.16 values, with a 2.30 last column.
 const IDENTITY: [u32; 9] = [0x1_0000, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000];
 
-pub fn verify(file: &mut (impl Read + Seek), fps: f64, frame_count: usize) -> bool {
-    moov(file)
-        .and_then(|moov| check(&moov, fps, frame_count))
-        .is_some()
+pub fn presentation_times(file: &mut (impl Read + Seek), frame_count: usize) -> Option<Vec<f64>> {
+    check(&moov(file)?, frame_count)
 }
 
 fn moov(file: &mut (impl Read + Seek)) -> Option<Vec<u8>> {
@@ -140,9 +135,8 @@ fn samples(table: &[u8], value: impl Fn(u32) -> Option<i64>) -> Option<Vec<i64>>
     Some(values)
 }
 
-/// `(segment duration, media time)` of the single edit, at normal speed. An empty edit, or several,
-/// would shift the frames.
-fn edit(list: &[u8]) -> Option<(u64, i64)> {
+/// A single normal-speed media edit, optionally preceded by an empty edit.
+fn edit(list: &[u8]) -> Option<(u64, u64, i64)> {
     let version = *list.first()?;
     let width = match version {
         0 => 12,
@@ -150,17 +144,25 @@ fn edit(list: &[u8]) -> Option<(u64, i64)> {
         _ => return None,
     };
     let mut list = entries(list, width)?;
-    let entry = list.next()?;
-    let (segment, time, rate) = if version == 0 {
-        (
-            u64::from(be32(entry, 0)?),
-            i64::from(be32(entry, 4)? as i32),
-            be32(entry, 8)?,
-        )
-    } else {
-        (be64(entry, 0)?, be64(entry, 8)? as i64, be32(entry, 16)?)
+    let read = |entry: &[u8]| {
+        let (duration, time, rate) = if version == 0 {
+            (
+                u64::from(be32(entry, 0)?),
+                i64::from(be32(entry, 4)? as i32),
+                be32(entry, 8)?,
+            )
+        } else {
+            (be64(entry, 0)?, be64(entry, 8)? as i64, be32(entry, 16)?)
+        };
+        (duration > 0 && rate == 0x0001_0000).then_some((duration, time))
     };
-    (list.next().is_none() && time >= 0 && rate == 0x0001_0000).then_some((segment, time))
+    let (mut segment, mut start) = read(list.next()?)?;
+    let mut delay = 0;
+    if start == -1 {
+        delay = segment;
+        (segment, start) = read(list.next()?)?;
+    }
+    (list.next().is_none() && start >= 0).then_some((delay, segment, start))
 }
 
 /// Timescale of an `mvhd` or `mdhd` box.
@@ -188,8 +190,8 @@ fn untransformed(header: &[u8], version_0: usize, version_1: usize) -> Option<bo
     Some(true)
 }
 
-fn check(moov: &[u8], fps: f64, frame_count: usize) -> Option<()> {
-    if !(fps.is_finite() && fps > 0.0) {
+fn check(moov: &[u8], frame_count: usize) -> Option<Vec<f64>> {
+    if !(1..=MAX_SAMPLES).contains(&frame_count) {
         return None;
     }
     let budget = Cell::new(MAX_BOXES);
@@ -235,7 +237,7 @@ fn check(moov: &[u8], fps: f64, frame_count: usize) -> Option<()> {
         },
         None => vec![0; durations.len()],
     };
-    if durations.len() < frame_count || offsets.len() != durations.len() {
+    if durations.len() != frame_count || offsets.len() != durations.len() {
         return None;
     }
     let mut decode = 0i64;
@@ -245,27 +247,45 @@ fn check(moov: &[u8], fps: f64, frame_count: usize) -> Option<()> {
         decode = decode.checked_add(duration)?;
     }
     times.sort_unstable();
-    let start = match edits {
-        None => 0,
+    if times.windows(2).any(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    let movie_scale = timescale(movie)?;
+    let media_scale = timescale(media_header)?;
+    let (delay, segment, start) = match edits {
+        None => (0, None, 0),
         Some(edits) => {
             let [list] = find(edits, [b"elst"], &budget)?;
-            let (segment, start) = edit(list?)?;
-            // The edit must last long enough to present the final calibrated frame.
-            let frames = segment as f64 / f64::from(timescale(movie)?) * fps;
-            if frames < frame_count as f64 - 0.5 {
-                return None;
-            }
-            start
+            let (delay, segment, start) = edit(list?)?;
+            (delay, Some(segment), start)
         }
     };
-    let scale = f64::from(timescale(media_header)?);
-    for (index, time) in times.into_iter().enumerate() {
-        let frame = time.checked_sub(start)? as f64 / scale * fps;
-        if (frame - index as f64).abs() >= TOLERANCE {
-            return None;
-        }
+    // In the supported edit shape, the media edit starts exactly on the first picture.
+    // This excludes leading gaps inside the media edit that players can interpret differently.
+    if *times.first()? < start || (segment.is_some() && *times.first()? != start) {
+        return None;
     }
-    Some(())
+    let end = times.last()?.checked_sub(start)?;
+    let out_of_bounds = match segment {
+        Some(length) => {
+            i128::from(end) * i128::from(movie_scale)
+                >= i128::from(length) * i128::from(media_scale)
+        }
+        None => times.last()?.checked_sub(*times.first()?)? > decode,
+    };
+    if out_of_bounds {
+        return None;
+    }
+    let delay = delay as f64 / f64::from(movie_scale);
+    let times: Vec<_> = times
+        .into_iter()
+        .map(|time| (time - start) as f64 / f64::from(media_scale) + delay)
+        .collect();
+    // Leave room for the browser's microsecond timestamp rounding without ambiguous lookups.
+    times
+        .windows(2)
+        .all(|pair| pair[1] - pair[0] > 0.000002)
+        .then_some(times)
 }
 
 #[cfg(test)]
@@ -361,7 +381,7 @@ mod tests {
     }
 
     fn accepts(file: &[u8]) -> bool {
-        verify(&mut Cursor::new(file), 25.0, 4)
+        presentation_times(&mut Cursor::new(file), 4).is_some()
     }
 
     #[test]
@@ -388,21 +408,25 @@ mod tests {
     }
 
     #[test]
-    fn refuses_shifted_variable_transformed_or_unprovable_timelines() {
+    fn maps_shifted_variable_presentation_order() {
+        let movie = Movie {
+            durations: vec![(2, 100), (1, 150), (1, 100)],
+            offsets: (0, vec![(1, 100), (1, 200), (1, 0), (1, 75)]),
+            edits: edts(&[(40, -1), (180, 100)]),
+            ..Movie::default()
+        };
+        let times = check(&movie.moov(), 4).unwrap();
+        for (actual, expected) in times.into_iter().zip([0.04, 0.08, 0.12, 0.17]) {
+            assert!((actual - expected).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn refuses_transformed_or_unprovable_timelines() {
         let rotated = [0, 0x1_0000, 0, 0xFFFF_0000, 0, 0, 0, 0, 0x4000_0000];
         let mut moved = IDENTITY;
         moved[6] = 0x1_0000;
         for movie in [
-            // First frame presented at 0.04 s.
-            Movie {
-                offsets: (0, vec![(4, 100)]),
-                ..Movie::default()
-            },
-            // An empty edit delays the start.
-            Movie {
-                edits: edts(&[(40, -1), (160, 0)]),
-                ..Movie::default()
-            },
             // An edit that drops the first frame, and one that ends before the last.
             Movie {
                 edits: edts(&[(160, 100)]),
@@ -430,11 +454,6 @@ mod tests {
                         words(&[0x0100_0000, 1, 0, 160, 0x7FFF_FFFF, u32::MAX, 0x1_0000]),
                     ),
                 ),
-                ..Movie::default()
-            },
-            // Variable frame rate, a zero duration and one that would be negative if signed.
-            Movie {
-                durations: vec![(2, 100), (1, 150), (1, 100)],
                 ..Movie::default()
             },
             Movie {
@@ -489,7 +508,7 @@ mod tests {
             assert!(!movie.verified());
         }
         let good = [atom("ftyp", b"isom"), atom("moov", Movie::default().moov())].concat();
-        assert!(!verify(&mut Cursor::new(&good), 30.0, 4));
+        assert!(presentation_times(&mut Cursor::new(&good), 3).is_none());
         assert!(!accepts(&good[..good.len() - 3]));
         assert!(!accepts(b"\x1a\x45\xdf\xa3 webm"));
         assert!(!accepts(b""));
