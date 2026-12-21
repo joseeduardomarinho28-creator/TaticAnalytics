@@ -14,7 +14,7 @@
 - [JavaFX frontend](../frontend/README.md) covers running and developing the desktop client. [Visual identity](reference/identidade-visual.md) documents its design decisions.
 - [CV pipeline](../cv_pipeline/README.md) covers calibration, detection, tracking, export, and [Python tests](../cv_pipeline/README.md#tests). See [development inputs and licenses](../cv_pipeline/docs/inputs.md), the [ball annotation tool](../cv_pipeline/docs/guides/annotation-tool.md), and [identity evaluation](../cv_pipeline/docs/guides/identity-evaluation.md) for those workflows.
 - [Tracking JSON v1 contract](reference/tracking-json-v1.md) defines the exchange format between the Python exporter and Java importer.
-- [Tracking JSON v2 contract proposal (TA-160)](reference/tracking-json-v2-proposal.md) proposes `schema_version: 2` with per-frame calibration provenance, per-entity coordinate-quality signals, and compatibility rules.
+- [Tracking JSON v2 contract (TA-160, TA-198)](reference/tracking-json-v2.md) freezes `schema_version: 2` with per-frame calibration provenance, per-entity coordinate-quality signals, and compatibility rules. It is planned, not implemented. The [original proposal](reference/tracking-json-v2-proposal.md) is kept for history.
 - [Local inbox format v1 (TA-181)](reference/inbox-format-v1.md) defines the `match.json` descriptor and atomic publishing layout for finished pipeline runs.
 - [Contributing](#contributing) covers where to start in the Java code and how to maintain the docs. The [multilingual study guide](study-guide/README.md) walks through the code and data flow.
 
