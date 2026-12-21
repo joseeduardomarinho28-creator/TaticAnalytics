@@ -21,10 +21,15 @@ import java.util.Objects;
 // This is called Composition or Aggregation.
 public class FrameData {
     
+    public static final int SCHEMA_VERSION_V1 = 1;
+    public static final int SCHEMA_VERSION_V2 = 2;
+
     // SYNTAX & ENCAPSULATION:
     // `private` fields protect the internal state of the frame.
     private final int frameId;
     private final double timestamp;
+    private int schemaVersion = SCHEMA_VERSION_V1;
+    private FrameCalibration calibration = FrameCalibration.V1_DEFAULT;
     
     // OOP CONCEPT: Generics and Interfaces
     // `List<Entity>` uses Java Generics (the angle brackets `< >`). 
@@ -74,6 +79,16 @@ public class FrameData {
         this.gameStatus = Objects.requireNonNull(gameStatus, "gameStatus");
     }
 
+    public void setSchemaVersion(int schemaVersion) {
+        requireMutable();
+        this.schemaVersion = schemaVersion;
+    }
+
+    public void setCalibration(FrameCalibration calibration) {
+        requireMutable();
+        this.calibration = calibration;
+    }
+
     private void requireMutable() {
         if (frozen) {
             throw new UnsupportedOperationException("Published frames are read-only");
@@ -117,6 +132,14 @@ public class FrameData {
 
     public GameStatus getGameStatus() {
         return gameStatus;
+    }
+
+    public int getSchemaVersion() {
+        return schemaVersion;
+    }
+
+    public FrameCalibration getCalibration() {
+        return calibration;
     }
 
     // ENCAPSULATION CONCEPT: Unmodifiable view (TA-73)

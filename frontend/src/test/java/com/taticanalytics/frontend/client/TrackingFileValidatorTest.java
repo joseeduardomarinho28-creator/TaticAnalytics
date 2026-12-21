@@ -133,6 +133,50 @@ class TrackingFileValidatorTest {
     }
 
     @Test
+    void acceptsValidTrackingV2Envelope() throws Exception {
+        String v2Json = """
+                {
+                  "schema_version": 2,
+                  "match_info": {
+                    "video_name": "synthetic_clip.mp4",
+                    "frame_rate": 30,
+                    "resolution": { "width": 1920, "height": 1080 },
+                    "calibration_file": "calibration.json"
+                  },
+                  "segments": [
+                    { "start_frame": 1, "end_frame": 1, "usable": true, "reason": null }
+                  ],
+                  "frames": [
+                    {
+                      "frame_id": 1,
+                      "timestamp": 0.033,
+                      "calibration": { "source": "keyframe", "disagreement_metres": null },
+                      "entities": [
+                        { "id": 0, "type": "ball", "team_id": null, "x": 52.5, "y": 34.0, "confidence": 0.812, "clamped": false }
+                      ]
+                    }
+                  ]
+                }
+                """;
+        Path file = write("tracking-v2.json", v2Json);
+
+        ValidatedFile validated = TrackingFileValidator.validate(file);
+
+        assertEquals(file, validated.path());
+        assertEquals(Files.size(file), validated.size());
+    }
+
+    @Test
+    void rejectsTrackingV2WithoutFramesArrayClearly() throws IOException {
+        Path file = write("tracking-v2-invalid.json", "{\"schema_version\":2,\"match_info\":{}}");
+
+        var error = assertThrows(UploadValidationException.class, () -> TrackingFileValidator.validate(file));
+
+        assertEquals(INVALID_FILE, error.getKind());
+        assertEquals(text("upload.file.frames"), error.getMessage());
+    }
+
+    @Test
     void preservesInvalidJsonCause() throws IOException {
         Path file = write("malformed.json", "{\"frames\":[}");
 

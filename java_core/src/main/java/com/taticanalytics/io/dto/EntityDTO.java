@@ -42,4 +42,16 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 // player with no position showed up in the corner of the pitch and nobody noticed. With the wrappers
 // `Integer` / `Double`, a missing field becomes `null`, and the parser can reject it with a clear message
 // instead of inventing a value. Records are read-only, so `x()` still works like before.
-public record EntityDTO(@JsonProperty("type") String type, @JsonProperty("id") Integer id, @JsonProperty("x") Double x, @JsonProperty("y") Double y, @JsonProperty("team_id") Integer teamId) {}
+public record EntityDTO(
+        @JsonProperty("type") String type,
+        @JsonProperty("id") Integer id,
+        @JsonProperty("x") Double x,
+        @JsonProperty("y") Double y,
+        @JsonProperty("team_id") Integer teamId,
+        @JsonProperty("confidence") Double confidence,
+        @JsonProperty("clamped") Boolean clamped
+) {
+    public EntityDTO(String type, Integer id, Double x, Double y, Integer teamId) {
+        this(type, id, x, y, teamId, null, null);
+    }
+}

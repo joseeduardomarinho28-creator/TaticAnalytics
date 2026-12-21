@@ -35,6 +35,9 @@ public record FrameDataDTO(
     // @JsonProperty annotation is technically optional here, but keeping it 
     // is a good practice for consistency and clarity).
     @JsonProperty("timestamp") Double timestamp,
+
+    // Required key in v2 (object or null); absent in v1.
+    @JsonProperty("calibration") CalibrationDTO calibration,
     
     // DATA FLOW / NESTING:
     // This is the most powerful part of Jackson. When it sees the "entities" JSON array,
@@ -43,4 +46,8 @@ public record FrameDataDTO(
     // for each item, and pack them all into this Java List.
     @JsonProperty("entities") List<EntityDTO> entities
     
-) {}
+) {
+    public FrameDataDTO(Integer frameId, Double timestamp, List<EntityDTO> entities) {
+        this(frameId, timestamp, null, entities);
+    }
+}
