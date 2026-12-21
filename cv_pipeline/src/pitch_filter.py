@@ -337,6 +337,8 @@ def to_entity_observation(
         team_id=team_id,
         x_metres=position.x_metres,
         y_metres=position.y_metres,
+        confidence=float(track.detection.confidence),
+        clamped=position.clamped,
     )
 
 

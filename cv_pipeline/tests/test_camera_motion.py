@@ -1129,3 +1129,49 @@ class OutputCollisionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_report_provenance_tracks_accepted_matrices(tmp_path):
+    from exporter import CalibrationProvenance
+
+    path = tmp_path / "camera_calibration.json"
+    matrix = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    sides = [
+        {"keyframe": 1, "matches": 80, "inliers": 60},
+        {"keyframe": 5, "matches": 70, "inliers": 0},
+    ]
+    frames = [
+        {"sources": [{"keyframe": 1, "matches": 0, "inliers": 0}]},
+        {"sources": sides, "next_keyframe_weight": 0.25, "disagreement_metres": 1.234},
+        {"sources": sides},
+        {"sources": sides, "next_keyframe_weight": 0.75},
+    ]
+    for index, frame in enumerate(frames, 1):
+        frame["frame_index"] = index
+        frame["matrix_undistorted_pixel_to_metre"] = matrix if index < 4 else None
+    frames[1]["sources"] = [sides[0], {**sides[1], "inliers": 50}]
+    report = {
+        "schema_version": 1,
+        "lens": {"width": 1920, "height": 1080, "k1": 0},
+        "config": {"propagation_method": "orb_keyframe"},
+        "frames": frames,
+    }
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert load_camera_calibration(path, external=True).provenance == {
+        1: CalibrationProvenance("keyframe"),
+        2: CalibrationProvenance("propagated_blended", 1.234),
+        3: CalibrationProvenance("propagated_single"),
+    }
+
+    report["config"]["propagation_method"] = "ground_flow"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert load_camera_calibration(path, external=True).provenance == dict.fromkeys(
+        (1, 2, 3), CalibrationProvenance()
+    )
+
+    del report["config"]
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert load_camera_calibration(path).provenance[1] == CalibrationProvenance()
+    assert load_camera_calibration(path, external=True).provenance[1] == CalibrationProvenance(
+        "precomputed"
+    )

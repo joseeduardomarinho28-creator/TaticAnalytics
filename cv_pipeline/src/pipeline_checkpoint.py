@@ -124,7 +124,7 @@ def resolve_calibration(
     """Load a TA-109 calibration JSON or compute it from a TA-121 keyframe folder."""
     kind = detect_calibration_kind(calibration_path)
     if kind == "camera_calibration":
-        return load_camera_calibration(calibration_path, video_path=video_path), kind
+        return load_camera_calibration(calibration_path, video_path=video_path, external=True), kind
 
     if work_dir is not None:
         calib_out = work_dir / "camera_motion"

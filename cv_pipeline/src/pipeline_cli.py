@@ -28,11 +28,12 @@ def add_pipeline_arguments(
     parser: argparse.ArgumentParser, *, output_required: bool = True
 ) -> None:
     """Attach the shared end-to-end pipeline CLI flags to an argument parser."""
+    parser.add_argument("--contract-version", type=int, choices=(1, 2), default=1)
     parser.add_argument(
         "--output",
         type=Path,
         required=output_required,
-        help="Destination tracking JSON (v1 contract)",
+        help="Destination tracking JSON",
     )
     parser.add_argument(
         "--calibration",
@@ -188,7 +189,7 @@ def add_pipeline_arguments(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the end-to-end TaticAnalytics CV pipeline to produce tracking JSON v1."
+        description="Run the end-to-end TaticAnalytics CV pipeline to produce tracking JSON."
     )
     parser.add_argument("--video", required=True, type=Path, help="Path to the input video")
     add_pipeline_arguments(parser, output_required=True)
@@ -278,6 +279,7 @@ def run_from_args(
                 resume=args.resume,
                 summary_json=args.summary_json,
                 write_calibration_video=args.write_calibration_video,
+                contract_version=args.contract_version,
                 progress_every=args.progress_every,
             )
         except (
