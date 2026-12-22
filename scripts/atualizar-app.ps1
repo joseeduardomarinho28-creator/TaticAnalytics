@@ -68,16 +68,22 @@ function Invoke-GitCommand {
 
     $proc = New-Object System.Diagnostics.Process
     $proc.StartInfo = $psi
-    $proc.Start() | Out-Null
-    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-    $stderrTask = $proc.StandardError.ReadToEndAsync()
-    $proc.WaitForExit()
-    $stdout = $stdoutTask.GetAwaiter().GetResult()
-    $stderr = $stderrTask.GetAwaiter().GetResult()
+    try {
+        $proc.Start() | Out-Null
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        $exitCode = $proc.ExitCode
+    }
+    finally {
+        $proc.Dispose()
+    }
 
-    if ($proc.ExitCode -ne 0) {
+    if ($exitCode -ne 0) {
         $details = @($stderr, $stdout) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() }
-        throw "Falha ao executar 'git $($Arguments -join ' ')' (código $($proc.ExitCode)): $($details -join ' | ')"
+        throw "Falha ao executar 'git $($Arguments -join ' ')' (código $exitCode): $($details -join ' | ')"
     }
     return $stdout.Trim()
 }
@@ -126,17 +132,19 @@ function Resolve-ValidatedInstallDir {
     if (Test-PathHasReparsePoint -Path $canonicalTarget) {
         throw "Diretório de instalação contém link simbólico ou junção (reparse point): $canonicalTarget"
     }
-    $expectedDefaultDir = [System.IO.Path]::GetFullPath((Join-Path $canonicalBase $ProductName)).TrimEnd('\', '/')
-    if (-not $canonicalTarget.Equals($expectedDefaultDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-        if (Test-Path -LiteralPath $canonicalTarget) {
-            $hasItems = @(Get-ChildItem -LiteralPath $canonicalTarget -Force -ErrorAction SilentlyContinue).Count -gt 0
-            if ($hasItems) {
-                $existingExe = Join-Path $canonicalTarget "taticanalytics-pilot.exe"
-                $hasOurExe = Test-Path -LiteralPath $existingExe -PathType Leaf
-                $hasOurReg = Test-UninstallRegistryMatches -ProductName $ProductName -ExpectedInstallDir $canonicalTarget
-                if (-not ($hasOurExe -and $hasOurReg)) {
-                    throw "Diretório personalizado '$canonicalTarget' não está vazio e não contém uma instalação registrada de '$ProductName'."
-                }
+    if (Test-Path -LiteralPath $canonicalTarget) {
+        try {
+            $items = @(Get-ChildItem -LiteralPath $canonicalTarget -Force -ErrorAction Stop)
+        }
+        catch {
+            throw "Não foi possível enumerar o diretório de instalação '$canonicalTarget': $($_.Exception.Message)"
+        }
+        if ($items.Count -gt 0) {
+            $existingExe = Join-Path $canonicalTarget "taticanalytics-pilot.exe"
+            $hasOurExe = Test-Path -LiteralPath $existingExe -PathType Leaf
+            $hasOurReg = Test-UninstallRegistryMatches -ProductName $ProductName -ExpectedInstallDir $canonicalTarget
+            if (-not ($hasOurExe -and $hasOurReg)) {
+                throw "Diretório de instalação '$canonicalTarget' não está vazio e não contém uma instalação registrada de '$ProductName'."
             }
         }
     }
@@ -245,19 +253,27 @@ function Invoke-SilentInstaller {
     if ($TargetInstallDir -match '["\r\n]') {
         throw "Diretório de instalação contém caracteres inválidos: $TargetInstallDir"
     }
-    # No NSIS, /D= precisa ser o último argumento e não deve ter aspas em volta do caminho.
-    $process = Start-Process -FilePath $InstallerPath -ArgumentList "/S /D=$TargetInstallDir" -Wait -PassThru
+    # No NSIS do Tauri, /NS desabilita a criação de atalhos pelo instalador (área de trabalho e menu Iniciar),
+    # deixando apenas o helper deste script gerenciar atalhos. /D= precisa ser o último argumento sem aspas.
+    $process = Start-Process -FilePath $InstallerPath -ArgumentList "/S /NS /D=$TargetInstallDir" -Wait -PassThru
     if ($process.ExitCode -ne 0) {
         throw "Instalador NSIS falhou com código $($process.ExitCode)."
     }
 }
 
 function Test-IsOurPilotTarget {
-    param([string]$TargetPath)
+    param(
+        [string]$TargetPath,
+        [string]$KnownTargetPath
+    )
     if ([string]::IsNullOrWhiteSpace($TargetPath)) {
         return $false
     }
     $cleanTarget = $TargetPath.Trim().Trim('"')
+    if (-not [string]::IsNullOrWhiteSpace($KnownTargetPath) -and
+        $cleanTarget.Equals($KnownTargetPath.Trim().Trim('"'), [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
     $leaf = Split-Path -Leaf $cleanTarget
     return $leaf.Equals("taticanalytics-pilot.exe", [System.StringComparison]::OrdinalIgnoreCase)
 }
@@ -357,8 +373,8 @@ function Set-AppShortcut {
     if (Test-Path -LiteralPath $ShortcutPath -PathType Leaf) {
         $existing = $wsh.CreateShortcut($ShortcutPath)
         $existingTarget = [string]$existing.TargetPath
-        if (-not [string]::IsNullOrWhiteSpace($existingTarget) -and -not (Test-IsOurPilotTarget -TargetPath $existingTarget)) {
-            Write-Warning "Atalho homônimo '$ShortcutPath' aponta para outro programa ('$existingTarget') e foi preservado."
+        if (-not (Test-IsOurPilotTarget -TargetPath $existingTarget -KnownTargetPath $TargetExePath)) {
+            Write-Warning "Atalho homônimo '$ShortcutPath' aponta para outro destino ('$existingTarget') e foi preservado."
             return $false
         }
     }

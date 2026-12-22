@@ -53,6 +53,10 @@ Describe 'Atualizar App (scripts/atualizar-app.ps1)' {
         'outro' | Set-Content -Path (Join-Path $otherAppDir 'outro.exe') -Encoding UTF8
         { Resolve-ValidatedInstallDir -TargetInstallDir $otherAppDir -AllowedBaseDir $script:allowedBase -ProductName 'TaticAnalytics Pilot' } | Should Throw 'não está vazio'
 
+        'ocupado' | Set-Content -Path (Join-Path $script:installDir 'outro-arquivo.txt') -Encoding UTF8
+        { Resolve-ValidatedInstallDir -TargetInstallDir $script:installDir -AllowedBaseDir $script:allowedBase -ProductName 'TaticAnalytics Pilot' } | Should Throw 'não está vazio'
+        Remove-Item -LiteralPath (Join-Path $script:installDir 'outro-arquivo.txt') -Force
+
         $junctionTarget = Join-Path $script:baseDir 'real-target'
         New-Item -ItemType Directory -Force -Path $junctionTarget | Out-Null
         $junctionPath = Join-Path $script:allowedBase 'JunctionApp'
@@ -181,6 +185,51 @@ Describe 'Atualizar App (scripts/atualizar-app.ps1)' {
 
         $after = $wsh.CreateShortcut($homonymLink)
         $after.TargetPath | Should Be $otherExe
+    }
+
+    It 'preserva atalho homônimo de outro programa no fluxo completo de atualização' {
+        $homonymLink = Join-Path $script:desktopDir 'TaticAnalytics Pilot.lnk'
+        $otherExe = Join-Path $script:baseDir 'outro-programa.exe'
+        'other' | Set-Content -Path $otherExe -Encoding UTF8
+        $wsh = New-Object -ComObject WScript.Shell
+        $sc = $wsh.CreateShortcut($homonymLink)
+        $sc.TargetPath = $otherExe
+        $sc.WorkingDirectory = $script:baseDir
+        $sc.Save()
+
+        Mock Invoke-GitCommand {
+            if ($Arguments -contains '--is-shallow-repository') { return 'false' }
+            if ($Arguments -contains '--count') { return '224' }
+            if ($Arguments -contains 'HEAD') { return 'dddddddddddddddddddddddddddddddddddddddd' }
+        }
+        Mock Test-UninstallRegistryMatches { return $true }
+        Mock Invoke-InstallerBuild {}
+        Mock Invoke-SilentInstaller {
+            New-Item -ItemType File -Force -Path (Join-Path $TargetInstallDir 'taticanalytics-pilot.exe') | Out-Null
+        }
+
+        $result = Update-TaticAnalyticsApp -SkipPull -RepoRoot $script:repo -InstallDir $script:installDir -AllowedInstallBaseDir $script:allowedBase -UserDataDir $script:userDataDir -DesktopDir $script:desktopDir -StartMenuProgramsDir $script:startMenuDir -WarningAction SilentlyContinue
+        $result.Status | Should Be 'Updated'
+
+        $after = $wsh.CreateShortcut($homonymLink)
+        $after.TargetPath | Should Be $otherExe
+    }
+
+    It 'falha sem gravar marcador quando o registro HKCU não corresponde após o NSIS' {
+        $commitFile = Join-Path $script:userDataDir 'installed-commit.txt'
+        Mock Invoke-GitCommand {
+            if ($Arguments -contains '--is-shallow-repository') { return 'false' }
+            if ($Arguments -contains '--count') { return '225' }
+            if ($Arguments -contains 'HEAD') { return 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' }
+        }
+        Mock Test-UninstallRegistryMatches { return $false }
+        Mock Invoke-InstallerBuild {}
+        Mock Invoke-SilentInstaller {
+            New-Item -ItemType File -Force -Path (Join-Path $TargetInstallDir 'taticanalytics-pilot.exe') | Out-Null
+        }
+
+        { Update-TaticAnalyticsApp -SkipPull -RepoRoot $script:repo -InstallDir $script:installDir -AllowedInstallBaseDir $script:allowedBase -UserDataDir $script:userDataDir -DesktopDir $script:desktopDir -StartMenuProgramsDir $script:startMenuDir } | Should Throw 'registro não aponta'
+        (Test-Path -LiteralPath $commitFile) | Should Be $false
     }
 
     It 'remove apenas o atalho exato quebrado e ignora outros nomes' {
