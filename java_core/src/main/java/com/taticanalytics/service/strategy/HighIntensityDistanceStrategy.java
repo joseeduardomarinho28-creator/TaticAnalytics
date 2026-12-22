@@ -11,13 +11,27 @@ import com.taticanalytics.model.FrameData;
  */
 public class HighIntensityDistanceStrategy implements MetricCalculationStrategy<Double> {
 
+    private final boolean timeWeighted;
+
+    public HighIntensityDistanceStrategy() {
+        this(false);
+    }
+
+    public HighIntensityDistanceStrategy(boolean timeWeighted) {
+        this.timeWeighted = timeWeighted;
+    }
+
+    public boolean isTimeWeighted() {
+        return timeWeighted;
+    }
+
     private static final double EPSILON = 1e-12;
 
     @Override
     public Double calculate(List<FrameData> frames, MetricParams params) {
         double threshold = params.highIntensitySpeedThresholdMps();
         validateThreshold(threshold);
-        List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(frames, params.entityId());
+        List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(frames, params.entityId(), timeWeighted);
         return calculateFromSpeedSeries(speedSeries, threshold);
     }
 

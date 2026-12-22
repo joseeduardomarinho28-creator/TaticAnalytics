@@ -186,15 +186,14 @@ nav button[aria-current="page"]::after {
   border-radius: 2px 2px 0 0;
 }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.page-title[tabindex="-1"]:focus { outline: none; }
+.page-title { overflow-wrap: anywhere; }
 .toolbar {
   background: var(--toolbar);
   min-height: 68px;
   padding: var(--space-8) var(--page-gutter);
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-8) var(--space-32);
+  gap: var(--space-8) var(--space-24);
   border-bottom: 1px solid var(--line);
 }
 .brand { font-size: 22px; display: flex; gap: var(--space-12); align-items: center; }
@@ -209,7 +208,27 @@ nav button[aria-current="page"]::after {
     linear-gradient(var(--accent), var(--accent)) 7px 14px / 5px 5px;
   background-repeat: no-repeat;
 }
-nav { display: flex; flex-wrap: wrap; gap: var(--space); }
+.toolbar nav { display: flex; gap: var(--space-8); }
+.toolbar nav button { white-space: nowrap; }
+.match-tabs {
+  display: flex;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--space-16);
+}
+.match-tabs button {
+  background: transparent;
+  border-color: transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.match-tabs button:hover { background: var(--button); }
+.match-tabs [aria-selected="true"] {
+  background: var(--button);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.match-tab-heading { margin-bottom: var(--space-12); }
 .toolbar select { margin-left: auto; }
 main { width: 100%; margin: 0; padding: var(--space-16) var(--page-gutter) var(--space-32); }
 .page-head { display: flex; justify-content: space-between; align-items: start; gap: var(--space-12); margin-bottom: var(--space-12); }
@@ -353,8 +372,11 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 }
 @media (max-width: 600px) {
   :root { --page-gutter: var(--space-16); }
-  .toolbar { column-gap: var(--space-12); }
-  nav { order: 1; width: 100%; }
+  .toolbar { gap: var(--space-8); }
+  .toolbar .brand { display: none; }
+  .toolbar nav { gap: var(--space-4); }
+  .toolbar nav button, .toolbar select { padding-inline: var(--space-8); }
+  .toolbar nav svg { display: none; }
   .legend li { min-width: auto; }
 }
 
@@ -379,7 +401,6 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 }
 .possession-summary dl { margin: 0; }
 .radius-form p { margin: var(--space-4) 0 0; font-size: 12px; }
-.sample-action { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-bottom: var(--space-12); }
 .possession-team dt { overflow-wrap: anywhere; }
 .radius-actions input {
   width: 6rem;
