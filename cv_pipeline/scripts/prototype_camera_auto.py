@@ -157,6 +157,7 @@ class Evidence:
     tracks: tuple[np.ndarray, np.ndarray]  # previous frame, this frame
     landmarks: tuple[np.ndarray, np.ndarray]  # pixels, metres
     circle: np.ndarray  # pixels on the centre circle
+    hidden: np.ndarray | None = None  # part of the image that must not be used
 
 
 def _finite(value: object, low: float, high: float) -> bool:
@@ -324,19 +325,22 @@ def landmark_rows(evidence: Evidence, camera: Camera, lens: Lens, sigma: float =
     return Rows.join(parts)
 
 
-def visible_samples(camera: Camera, lens: Lens, template: Template = TEMPLATE):
+def visible_samples(camera: Camera, lens: Lens, hidden: np.ndarray | None = None):
     """Template indices inside the image and their pixels in the video."""
-    ideal, depth = project_metres(camera, template.points)
+    ideal, depth = project_metres(camera, TEMPLATE.points)
     size = np.array([lens.width, lens.height])
     near = np.flatnonzero((depth > 0) & (np.abs(ideal - size / 2) < 0.75 * size).all(axis=1))
     pixels = lens.distort(ideal[near])
     inside = ((pixels > 12) & (pixels < size - 12)).all(axis=1)
+    if hidden is not None:
+        columns, rows = np.where(inside[:, None], pixels, 0).astype(int).T
+        inside &= ~hidden[rows, columns]
     return near[inside], pixels[inside]
 
 
 def find_lines(evidence: Evidence, camera: Camera, lens: Lens, window: int):
     """Nearest white line across each visible sample: (visible, found indices, pixels)."""
-    index, pixels = visible_samples(camera, lens)
+    index, pixels = visible_samples(camera, lens, evidence.hidden)
     if not len(index):
         return index, index, np.empty((0, 2))
     ahead = lens.distort(
@@ -573,52 +577,69 @@ def search_view(evidence: Evidence, position, lens: Lens, keep: int = 24) -> lis
     best first, to be refined and compared.
     """
     shrink = 8
-    marks = (evidence.lines > 18).astype(np.uint8)
-    height, width = marks.shape
-    small = cv2.resize(
-        marks * 255, (width // shrink, height // shrink), interpolation=cv2.INTER_AREA
-    )
+    height, width = evidence.lines.shape
+    marks = (evidence.lines > 18).astype(np.uint8) * 255
+    small = cv2.resize(marks, (width // shrink, height // shrink), interpolation=cv2.INTER_AREA)
     if (small > 0).sum() < 20:
         return []
     away = cv2.distanceTransform(np.where(small > 25, 0, 255).astype(np.uint8), cv2.DIST_L2, 3)
     near = np.exp(-0.5 * (away / 2.5) ** 2).astype(np.float32)
-    background = float(near.mean())
-    template = pitch_template(1.5)
-    world = np.c_[template.points, np.ones(len(template.points))]
-    views, scores = [], []
+    usable = np.ones(near.shape, bool)
+    if evidence.hidden is not None:
+        usable = ~evidence.hidden[::shrink, ::shrink][: near.shape[0], : near.shape[1]]
+    background = float(near[usable].mean())
+    across = pitch_template(1.5).points - position[:2]
+
+    def score(pan: np.ndarray, tilt: np.ndarray, focal: np.ndarray) -> np.ndarray:
+        """Lines under the projected pitch, above what chance would give."""
+        c, s, ct, st, f = (
+            v[:, None] for v in (np.cos(pan), np.sin(pan), np.cos(tilt), np.sin(tilt), focal)
+        )
+        ahead = s * across[:, 0] - c * across[:, 1]
+        depth = np.maximum(ahead * ct + position[2] * st, 1.0)
+        u = (f * (c * across[:, 0] + s * across[:, 1]) / depth + width / 2) / shrink
+        v = (f * (position[2] * ct - ahead * st) / depth + height / 2) / shrink
+        inside = (depth > 1) & (u >= 1) & (u < near.shape[1] - 1)
+        inside &= (v >= 1) & (v < near.shape[0] - 1)
+        row, column = (np.where(inside, w, 0).astype(int) for w in (v, u))
+        inside &= usable[row, column]
+        count = inside.sum(axis=1)
+        total = np.where(inside, near[row, column] - background, 0).sum(axis=1)
+        return np.where(count >= 25, total / np.sqrt(np.maximum(count, 1)), -np.inf)
+
+    rough = []
     tilts = np.radians(np.arange(8, 44, 1.0))
     for focal in np.exp(np.arange(math.log(1300), math.log(8000), 0.08)):
-        half = math.atan(width / 2 / focal)
-        pans = np.arange(-1.0, 1.0, max(half / 14, 0.012))
+        pans = np.arange(-1.0, 1.0, max(math.atan(width / 2 / focal) / 14, 0.012))
         for tilt in tilts:
-            # At roll 0 a pan only rotates the ground, so all pans share one projection.
-            across = world[:, :2] - position[:2]
-            c, s = np.cos(pans)[:, None], np.sin(pans)[:, None]
-            right = c * across[:, 0] + s * across[:, 1]
-            ahead = s * across[:, 0] - c * across[:, 1]
-            depth = ahead * math.cos(tilt) + position[2] * math.sin(tilt)
-            down = -ahead * math.sin(tilt) + position[2] * math.cos(tilt)
-            safe = np.where(depth > 1, depth, 1)
-            u = (focal * right / safe + width / 2) / shrink
-            v = (focal * down / safe + height / 2) / shrink
-            inside = (depth > 1) & (u >= 1) & (u < width / shrink - 2)
-            inside &= (v >= 1) & (v < height / shrink - 2)
-            count = inside.sum(axis=1)
-            values = near[np.where(inside, v, 0).astype(int), np.where(inside, u, 0).astype(int)]
-            total = np.where(inside, values - background, 0).sum(axis=1)
-            score = np.where(count >= 25, total / np.sqrt(np.maximum(count, 1)), -np.inf)
-            for i in np.argsort(-score)[:3]:
-                if np.isfinite(score[i]):
-                    views.append(np.array([pans[i], tilt, 0.0, math.log(focal)]))
-                    scores.append(score[i])
+            values = score(pans, np.full(len(pans), tilt), np.full(len(pans), focal))
+            rough.extend((values[k], pans[k], tilt, focal) for k in np.argsort(-values)[:3])
+    rough = [r for r in rough if np.isfinite(r[0])]
+    rough.sort(key=lambda r: -r[0])
+
     chosen: list[np.ndarray] = []
-    for i in np.argsort(-np.array(scores)):
-        close = (np.abs((views[i] - c) / [0.03, 0.02, 1, 0.1]).max() < 1 for c in chosen)
-        if not any(close):
-            chosen.append(views[i])
+
+    def is_new(view: np.ndarray, others: list[np.ndarray], size) -> bool:
+        return all((np.abs(view - o) / size).max() >= 1 for o in others)
+
+    for _, pan, tilt, focal in rough:
+        view = np.array([pan, tilt, 0.0, math.log(focal)])
+        if is_new(view, chosen, [0.03, 0.02, 1, 0.1]):
+            chosen.append(view)
         if len(chosen) == keep:
             break
-    return chosen
+    # The grid is coarse (a step is up to 50 px), so each candidate climbs before refining.
+    around = np.linspace(-1, 1, 5)
+    moves = np.stack(np.meshgrid(around, around, around), -1).reshape(-1, 3)
+    climbed: list[np.ndarray] = []
+    for view in chosen:
+        for reach in (1.0, 0.5, 0.25):
+            tried = view[[0, 1, 3]] + moves * np.array([0.02, 0.0175, 0.06]) * reach
+            best = tried[score(tried[:, 0], tried[:, 1], np.exp(tried[:, 2])).argmax()]
+            view = np.array([best[0], best[1], 0.0, best[2]])
+        if is_new(view, climbed, [0.004, 0.004, 1, 0.02]):
+            climbed.append(view)
+    return climbed
 
 
 def relocate(evidence: Evidence, position, lens: Lens) -> tuple[np.ndarray, Quality] | None:
@@ -626,7 +647,8 @@ def relocate(evidence: Evidence, position, lens: Lens) -> tuple[np.ndarray, Qual
     found = []
     for start in search_view(evidence, position, lens):
         view, quality = refine(evidence, position, start, lens, (40, 20, 10, 6))
-        if quality.accepted:
+        # Stricter than usual: no other clue supports this pose.
+        if quality.accepted and quality.supported >= 0.6 * quality.visible:
             found.append((view, quality))
     if not found:
         return None
@@ -956,15 +978,10 @@ def without_midfield(evidence: Evidence, camera: Camera, lens: Lens) -> Evidence
     metres = camera.to_ground(lens.undistort(np.c_[columns.ravel(), rows.ravel()]))
     hidden = np.abs(metres[:, 0] - CENTER_X) <= MIDFIELD_METRES
     small = hidden.reshape(columns.shape).astype(np.uint8)
-    full = cv2.resize(small, (width, height), interpolation=cv2.INTER_NEAREST)
+    full = cv2.resize(small, (width, height), interpolation=cv2.INTER_NEAREST) > 0
     none = np.empty((0, 2))
-    return Evidence(
-        evidence.index,
-        np.where(full > 0, 0, evidence.lines).astype(np.uint8),
-        evidence.tracks,
-        (none, none),
-        none,
-    )
+    lines = np.where(full, 0, evidence.lines).astype(np.uint8)
+    return Evidence(evidence.index, lines, evidence.tracks, (none, none), none, full)
 
 
 def ground_difference(first: Camera, second: Camera, lens: Lens) -> np.ndarray:
