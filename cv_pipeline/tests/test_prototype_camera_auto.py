@@ -172,6 +172,16 @@ class PositionTest(unittest.TestCase):
         self.assertLess(np.linalg.norm(np.array(found["position"]) - POSITION), 0.6)
         self.assertAlmostEqual(found["k1"], LENS.k1, delta=0.004)
 
+    def test_position_is_found_with_white_lines_only(self):
+        frames = []
+        for i, start in enumerate((MIDFIELD, LEFT_AREA, MIDFIELD, LEFT_AREA, MIDFIELD)):
+            e = evidence(turned(start, 2.0 * i - 4), i + 1)
+            frames.append(replace(e, landmarks=(EMPTY, EMPTY), circle=EMPTY))
+        with mock.patch.object(auto, "LINE_STARTS", auto.LINE_STARTS[:1]):
+            found = auto.estimate_position_from_lines(frames, SIZE)
+        self.assertLess(np.linalg.norm(np.array(found["position"]) - POSITION), 0.6)
+        self.assertAlmostEqual(found["k1"], LENS.k1, delta=0.004)
+
     def test_clip_without_midfield_asks_for_a_known_camera(self):
         frames = [
             replace(evidence(LEFT_AREA, i), landmarks=(EMPTY, EMPTY), circle=EMPTY) for i in (1, 2)

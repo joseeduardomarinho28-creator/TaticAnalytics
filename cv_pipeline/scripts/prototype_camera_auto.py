@@ -6,7 +6,8 @@ one lens per clip, plus pan, tilt, roll and focal length per frame.
 - ``extract`` decodes the video once and stores, per frame, the white-line evidence and
   the motion of the grass. No neural network.
 - ``solve`` reads that evidence and the landmarks already detected, and writes a
-  calibration in the format of ``camera_motion``. A frame that fails a check has no
+  calibration in the format of ``camera_motion``. Without ``--landmarks`` it uses only the
+  white lines: no neural network at all. A frame that fails a check has no
   matrix: nothing is copied, interpolated or smoothed.
 - ``ablate`` repeats the start of isolated frames without anything from midfield.
 
@@ -757,6 +758,7 @@ def raw_line_rows(evidence: Evidence, camera: Camera, lens: Lens, window: int) -
     return Rows(metres[::5], pixels[::5], normals[::5], np.full(len(found[::5]), 2.0))
 
 
+LINE_STARTS = ((52.5, 120.0, 35.0), (52.5, 150.0, 60.0))
 STARTS = ((52.5, 95.0, 20.0), (52.5, 125.0, 35.0), (52.5, 160.0, 55.0))
 
 
@@ -820,6 +822,58 @@ def estimate_position(frames: Sequence[Evidence], size: tuple[int, int]) -> dict
     }
 
 
+def estimate_position_from_lines(frames: Sequence[Evidence], size: tuple[int, int]) -> dict:
+    """Same as ``estimate_position`` without any detected landmark, only white lines.
+
+    Each start is a guess of where a main camera stands. Directions are searched from it,
+    then position, lens and directions move together. Starts that end in different places
+    are reported by ``distance_between_starts_m``.
+    """
+    by_index = {e.index: e for e in frames}
+    attempts = []
+    for start in LINE_STARTS:
+        position, lens, views, history = np.array(start), Lens(*size, 0.0), {}, []
+        for e in frames:
+            candidates = [
+                refine(e, position, view, lens, (40, 20, 10))
+                for view in search_view(e, position, lens, 12)
+            ]
+            if candidates:
+                views[e.index] = max(candidates, key=lambda c: c[1].score)[0]
+        for window in (40, 20, 20, 10, 6, 6):
+            if len(views) < 4:
+                break
+
+            def build(k, camera, lens_, window=window):
+                return raw_line_rows(by_index[k], camera, lens_, window)
+
+            position, lens, views, _ = fit_position(build, views, position, lens, 10)
+            history.append(
+                {"stage": f"lines {window} px", "position": position.tolist(), "k1": lens.k1}
+            )
+            if window <= 20:  # a wrong direction must not pull the others
+                views = {
+                    k: v
+                    for k, v in views.items()
+                    if (q := measure_quality(by_index[k], position, v, lens)).accepted
+                    and q.supported >= 0.6 * q.visible
+                }
+        score = sum(measure_quality(by_index[k], position, v, lens).score for k, v in views.items())
+        if len(views) >= 4:
+            attempts.append((score, position, lens, sorted(views), history))
+    if not attempts:
+        raise ValueError("The white lines do not agree with any camera position")
+    _, position, lens, used, history = max(attempts, key=lambda a: a[0])
+    return {
+        "position": position.tolist(),
+        "k1": lens.k1,
+        "frames_with_landmarks": 0,
+        "frames_with_lines": used,
+        "distance_between_starts_m": [float(np.linalg.norm(a[1] - position)) for a in attempts],
+        "history": history,
+    }
+
+
 # The whole clip
 
 
@@ -839,8 +893,12 @@ def solve_frames(
                 view, quality = refine(e, position, start, lens)
                 if quality.accepted:
                     found.append((quality.score, origin, view, quality))
-        if not found and search and (relocated := relocate(e, position, lens)):
-            found.append((0.0, "search", *relocated))
+        # Following the motion alone could keep a wrong pose alive: ask for more support.
+        weak = starts["landmarks"] is None and not any(
+            q.supported >= 0.6 * q.visible for *_, q in found
+        )
+        if (weak or not found) and search and (relocated := relocate(e, position, lens)):
+            found.append((relocated[1].score, "search", *relocated))
         if found:
             _, origins[e.index], views[e.index], qualities[e.index] = max(
                 found, key=lambda item: item[0]
@@ -929,8 +987,11 @@ def solve(args, clip: dict, landmarks: dict, mask: FrameMask) -> dict:
     if args.camera:
         camera = json.loads(args.camera.read_text(encoding="utf-8"))
     else:
-        wanted = set(np.linspace(1, frames, args.sample).astype(int).tolist())
-        camera = estimate_position(list(read_evidence(args.work, landmarks, wanted)), size)
+        count, estimate = args.sample, estimate_position
+        if not args.landmarks:
+            count, estimate = 12, estimate_position_from_lines
+        wanted = set(np.linspace(1, frames, count).astype(int).tolist())
+        camera = estimate(list(read_evidence(args.work, landmarks, wanted)), size)
         camera["size"] = list(size)
     position, lens = parse_camera(camera, size)
     views, qualities, origins, motions = solve_frames(
@@ -1051,7 +1112,7 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--video", type=Path, required=True)
             command.add_argument("--threads", type=int, default=2)
             continue
-        command.add_argument("--landmarks", type=Path, required=True, help="JSON Lines file")
+        command.add_argument("--landmarks", type=Path, help="JSON Lines file")
         command.add_argument("--output", type=Path, required=True, help="result folder")
         if name == "solve":
             command.add_argument("--camera", type=Path, help="reuse the position of this file")
@@ -1066,7 +1127,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     cv2.setNumThreads(2)
     clip = load_clip(args.work)
-    landmarks = load_landmarks(args.landmarks, clip["frames"], clip["size"])
+    if args.landmarks:
+        landmarks = load_landmarks(args.landmarks, clip["frames"], clip["size"])
+    else:
+        none = np.empty((0, 2))
+        landmarks = {i: ((none, none), none) for i in range(1, clip["frames"] + 1)}
     if args.command == "solve":
         report = solve(args, clip, landmarks, FrameMask(roi=args.roi, ignored=tuple(args.ignore)))
     else:
