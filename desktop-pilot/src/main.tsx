@@ -18,6 +18,7 @@ import { cleanMetadata, dateAdded, isValidOptionalColor, deleteEntry, editEntry,
   MatchSession, matchTitle, openEntry, teamLabel, trackingTeamIds, validMetadata, visibleEntries } from './library.ts'
 import type { ActiveMatch as SavedMatch, Entry, MatchSelection, Metadata } from './library.ts'
 import { libraryCopy } from './library-copy'
+import { nextTabIndex } from './match-tabs.ts'
 import { copy } from './copy'
 import type { Language } from './copy'
 import { parseCssColor, resolveMatchTeamColors } from './team-colors'
@@ -254,6 +255,13 @@ function Ranking({ players, open, openCard }: {
   </div>
 }
 
+const matchViews = ['match', 'profile', 'ranking'] as const
+type MatchView = typeof matchViews[number]
+
+function isMatchView(view: View): view is MatchView {
+  return matchViews.some(tab => tab === view)
+}
+
 type View = 'match' | 'ranking' | 'profile' | 'import' | 'library' | 'inbox'
 
 function BallTime() {
@@ -414,18 +422,15 @@ function TopNav({ language, setLanguage, view, navigate, busy }: {
 }) {
   const { t } = useCopy()
   return <header className="toolbar">
-    <span className="brand"><i aria-hidden="true" />TaticAnalytics</span>
+    <span className="brand"><i aria-hidden="true" /><span>TaticAnalytics</span></span>
     <nav aria-label="TaticAnalytics">
       <Button disabled={busy} aria-current={view === 'library' ? 'page' : undefined} onClick={() => navigate('library')}><Books />{t.library}</Button>
       {isTauri() && <Button disabled={busy} aria-current={view === 'inbox' ? 'page' : undefined}
         onClick={() => navigate('inbox')}><FolderSimple />{inboxCopy[language].tab}</Button>}
-      <Button disabled={busy} aria-current={view === 'match' ? 'page' : undefined} onClick={() => navigate('match')}><SoccerBall />{t.match}</Button>
-      <Button disabled={busy} aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('profile')}><User />{t.profile}</Button>
-      <Button disabled={busy} aria-current={view === 'ranking' ? 'page' : undefined} onClick={() => navigate('ranking')}><ChartBar />{t.rank}</Button>
       <Button className="primary" disabled={busy} aria-current={view === 'import' ? 'page' : undefined} onClick={() => navigate('import')}><UploadSimple />{t.importTitle}</Button>
     </nav>
     <select aria-label={t.language} value={language} onChange={event => setLanguage(event.target.value as Language)}>
-      <option value="pt-BR" lang="pt-BR">Português</option><option value="en" lang="en">English</option>
+      <option value="pt-BR" lang="pt-BR">Português</option><option value="en" lang="en" aria-label="English">EN</option>
     </select>
   </header>
 }
@@ -475,7 +480,6 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
 }) {
   const { t } = useCopy()
   const match = useContext(ActiveMatch)
-  const registration = match?.registration
   const teamName = useTeamLabel()
   const [load] = useState(() => () => loadPlayers(match?.session))
   const { result, retry } = useQuery(load)
@@ -485,11 +489,12 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
   const previous = useRef<View>('match')
   const [selected, select] = useState<number>()
   const [card, setCard] = useState<{ id: number; opener: HTMLElement | null; cached?: PlayerCardCached }>()
+  const tabList = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<View>(match || sample ? 'match' : 'library')
   const [possession, setPossession] = useState<{ radius?: number; revision: number }>({ revision: 0 })
   const heading = useRef<HTMLHeadingElement>(null)
   const playerSearch = useRef<HTMLInputElement>(null)
-  const focusHeading = useRef(false)
+  const focusHeading = useRef(Boolean(match || sample))
   function navigate(next: View) {
     if (next === view || busy) return
     if (next === 'import') previous.current = view
@@ -497,11 +502,18 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
     setView(next)
   }
   useEffect(() => {
-    if (focusHeading.current || registration) (view === 'profile' ? playerSearch.current ?? heading.current : heading.current)?.focus()
+    if (focusHeading.current) (view === 'profile' ? playerSearch.current ?? heading.current : heading.current)?.focus()
     focusHeading.current = false
-  }, [view, registration])
+  }, [view])
   const name = match ? matchTitle(match.entry.metadata) : t.sample
-  const viewTitle = { match: match ? name : t.match, ranking: t.ranking, profile: t.profile,
+  const inMatch = (match || sample) && isMatchView(view)
+  const tabLabels = { match: t.match, profile: t.playerTab, ranking: t.rank }
+  function selectTab(next: MatchView, moveFocus = false) {
+    if (busy) return
+    setView(next)
+    if (moveFocus) tabList.current?.querySelector<HTMLButtonElement>('#match-tab-' + next)?.focus()
+  }
+  const viewTitle = { match: name, ranking: t.ranking, profile: t.profile,
     import: t.importTitle, library: t.matches, inbox: inboxCopy[language].title }[view]
   const open = (id: number) => { select(id); navigate('profile') }
   const openCard = (id: number, opener?: HTMLElement | null, cached?: PlayerCardCached) => {
@@ -518,27 +530,34 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
     <main>
       <div className="page-head">
         <div>
-          <h1 className="page-title" ref={heading} tabIndex={-1}>{view !== 'profile' ? viewTitle : player ? `${t.player} ${player.id} · ${name}` : `${t.profile} · ${name}`}</h1>
-          {view === 'import' ? <p>{t.importHelp}</p> : view === 'profile' && player ?
-            <p>{teamName(player.team_id)}</p> : view === 'ranking' || view === 'match' && !match ? <p>{name}</p> :
-              view === 'match' && match?.entry.metadata.competition ? <p>{match.entry.metadata.competition}</p> : null}
+          <h1 className="page-title" ref={heading} tabIndex={-1}>{inMatch ? name : viewTitle}</h1>
+          {view === 'import' ? <p>{t.importHelp}</p> :
+            inMatch && match?.entry.metadata.competition ? <p>{match.entry.metadata.competition}</p> : null}
         </div>
         {view === 'inbox' ? <Button onClick={() => navigate('import')} disabled={busy}>
-          <FileText />{inboxCopy[language].manual}</Button> : view === 'library' ? <Button disabled={busy} onClick={() => match ? showSample() : navigate('match')}><SoccerBall />{t.showSample}</Button> :
-          view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : view === 'match' ? <Button onClick={() => navigate('ranking')}><ChartBar />{t.ranking}</Button> : player && (view === 'ranking' ?
-          <Button onClick={() => navigate('profile')}><ArrowLeft />{t.profile}</Button> :
-          <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} openCard={openCard} />)}
+          <FileText />{inboxCopy[language].manual}</Button> : view === 'library' ?
+          <Button disabled={busy} onClick={() => sample ? navigate('match') : showSample()}><SoccerBall />{t.showSample}</Button> :
+          view === 'import' ? <Button disabled={busy} onClick={() => navigate(previous.current)}><ArrowLeft />{t.back}</Button> : null}
       </div>
-      {match && view !== 'import' && view !== 'library' && view !== 'inbox' && <div className="sample-action">
-        <Button onClick={showSample}><ArrowLeft />{t.showSample}</Button>
-        {view === 'ranking' && <Button onClick={configureTeams}><PencilSimple />{t.setTeams}</Button>}
+      {inMatch && <div className="match-tabs" ref={tabList} role="tablist" aria-label={t.matchViews}>
+        {matchViews.map((tab, index) => <Button key={tab} id={'match-tab-' + tab} role="tab"
+          aria-selected={view === tab} aria-controls={'match-panel-' + tab} tabIndex={view === tab ? 0 : -1}
+          onClick={() => selectTab(tab)} onKeyDown={event => {
+            const next = nextTabIndex(event.key, index, matchViews.length)
+            if (next === undefined) return
+            event.preventDefault()
+            selectTab(matchViews[next], true)
+          }}>{tabLabels[tab]}</Button>)}
       </div>}
       {view === 'inbox' ? <InboxPanel language={language} setBusy={setBusy} replaced={removeActiveEntry}
         fields={(value, change, disabled) => <MetadataFields {...{ value, change, disabled }} />} />
         : view === 'library' ? <LibraryPanel {...{ activate, setBusy }} editing={Boolean(editing)}
         onEdit={(entry, refresh) => setEditing({ entry, refresh })}
         focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} /> :
-        view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : view === 'match' ? <>
+        view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : null}
+      {inMatch && matchViews.map(tab => <section key={tab} role="tabpanel" id={'match-panel-' + tab}
+        aria-labelledby={'match-tab-' + tab} tabIndex={0} hidden={view !== tab}>
+        {view === tab && (tab === 'match' ? <>
         {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing}
           rings={{ session: match.session, colors: resolveMatchTeamColors(match.entry.metadata), teamName, selected: card?.id ?? selected, open: openCard }} />}
         <div className="possession-summary">
@@ -550,10 +569,21 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
           <PossessionPanel teams players={players} open={open} radius={possession.radius} configureTeams={configureTeams} />
           <PossessionPanel players={players} open={open} openCard={openCard} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
         </div>
-      </> : result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !player ?
-        <StatePanel state="empty" /> : view === 'ranking' ?
-        <Ranking players={players} open={open} openCard={openCard} /> :
-        <Profile player={player} players={players} configureTeams={configureTeams} />}
+        </> : <>
+          {tab === 'ranking' && configureTeams && <div className="match-tab-heading">
+            <Button onClick={configureTeams}><PencilSimple />{t.setTeams}</Button>
+          </div>}
+          {result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !player ?
+            <StatePanel state="empty" /> : tab === 'ranking' ?
+            <Ranking players={players} open={open} openCard={openCard} /> : <>
+              <div className="page-head match-tab-heading">
+                <div><h2>{t.player} {player.id}</h2><p>{teamName(player.team_id)}</p></div>
+                <PlayerPicker players={players} player={player} select={select} inputRef={playerSearch} openCard={openCard} />
+              </div>
+              <Profile player={player} players={players} configureTeams={configureTeams} />
+            </>}
+        </>)}
+      </section>)}
       {card && (() => {
         const cardPlayer = players.find(entry => entry.id === card.id)
         return cardPlayer ? <PlayerCardDialog player={cardPlayer} teamName={teamName(cardPlayer.team_id)}
@@ -952,7 +982,6 @@ function App() {
   const sample = selection === 'sample'
   const focusAfterReset = useRef(false)
   function showSample() {
-    focusAfterReset.current = true
     setSelection('sample')
   }
   function removeActiveEntry(id: string) {
