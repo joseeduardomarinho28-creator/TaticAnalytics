@@ -562,23 +562,26 @@ fn verified_response(
     } else {
         "none"
     };
-    let timeline_verified = timeline.is_some_and(|mut file| {
-        video_timeline::verify(
-            &mut file,
-            calibration.video.fps,
-            calibration.video.frame_count,
-        )
-    });
+    let presentation_times = timeline
+        .filter(|_| tracking.frames.len() == calibration.video.frame_count)
+        .and_then(|mut file| {
+            video_timeline::presentation_times(&mut file, calibration.video.frame_count)
+        })
+        .map(|times| serde_json::value::to_raw_value(&times))
+        .transpose()
+        .map_err(|_| "invalidCalibration")?;
     let calibration =
         serde_json::value::to_raw_value(&calibration).map_err(|_| "invalidCalibration")?;
     // Reserve space for the fixed response fields as well as the sidecar.
     if calibration.get().len() > MAX_IPC_BYTES - 256 {
         return Err("calibrationTooLarge");
     }
+    let presentation_times = presentation_times
+        .filter(|times| times.get().len() <= MAX_IPC_BYTES - 256 - calibration.get().len());
     Ok(LibraryResponse::Available {
         calibration,
         video_verified: hash.is_some(),
-        timeline_verified,
+        presentation_times,
         video_digest_comparison: compared,
     })
 }
@@ -656,7 +659,7 @@ pub enum LibraryResponse {
     Available {
         calibration: Box<RawValue>,
         video_verified: bool,
-        timeline_verified: bool,
+        presentation_times: Option<Box<RawValue>>,
         video_digest_comparison: &'static str,
     },
     Disabled {
@@ -827,7 +830,7 @@ mod tests {
             assert_eq!(wire["status"], "available");
             assert_eq!(wire["videoVerified"], verified);
             // These bytes are not a movie, so the frame timeline cannot be proven.
-            assert_eq!(wire["timelineVerified"], false);
+            assert!(wire["presentationTimes"].is_null());
             assert_eq!(wire["videoDigestComparison"], comparison);
             assert!(wire["calibration"].is_object());
         }
@@ -842,6 +845,38 @@ mod tests {
             .err(),
             Some("videoMismatch"),
         );
+    }
+
+    #[test]
+    fn presentation_times_require_tracking_to_cover_every_video_frame() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let movie = video_timeline::tests::four_frame_fixture();
+        fs::write(file.path(), &movie).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&movie));
+        let entry = json!({});
+        let mut tracking = tracking();
+        tracking.match_info.frame_rate = 25.0;
+        for count in [2, 4] {
+            let mut calibration: Calibration = serde_json::from_str(EXAMPLE).unwrap();
+            calibration.video.frame_count = 4;
+            calibration.video.fps = 25.0;
+            calibration.video_sha256.clone_from(&digest);
+            for frame_id in tracking.frames.len() + 1..=count {
+                tracking.frames.push(TrackingFrame { frame_id });
+            }
+            let response =
+                verified_response(calibration, &tracking, &entry, Some(file.reopen().unwrap()))
+                    .unwrap();
+            let wire = serde_json::to_value(response).unwrap();
+            assert_eq!(wire["status"], "available");
+            assert_eq!(wire["videoVerified"], true);
+            let expected = if count == 4 {
+                json!([0.0, 0.04, 0.08, 0.12])
+            } else {
+                Value::Null
+            };
+            assert_eq!(wire["presentationTimes"], expected);
+        }
     }
 
     #[test]

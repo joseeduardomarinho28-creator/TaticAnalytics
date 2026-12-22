@@ -5,10 +5,10 @@ import type { MatchSession } from './library.ts'
 import type { Camera, Matrix3 } from './ring-projection.ts'
 import type { Language } from './copy.ts'
 
-export type Calibration = Camera & { fps: number; matrices: ReadonlyMap<number, Matrix3> }
+export type Calibration = Camera & { fps: number; times?: readonly number[]; matrices: ReadonlyMap<number, Matrix3> }
 export type CalibrationState =
   | { status: 'loading' }
-  | { status: 'available'; verified: boolean; timeline: boolean; calibration: Calibration }
+  | { status: 'available'; verified: boolean; calibration: Calibration }
   | { status: 'disabled'; reason: string }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -39,8 +39,12 @@ export function readCalibration(response: unknown): CalibrationState {
         !matrix.every(row => Array.isArray(row) && row.length === 3 && row.every(finite))) return invalid
     matrices.set(frame.frame_index, matrix)
   }
-  return { status: 'available', verified: value.videoVerified === true, timeline: value.timelineVerified === true,
-    calibration: { width, height, k1, fps, matrices } }
+  const times = value.presentationTimes
+  const frameCount = data.video.frame_count
+  const validTimes = whole(frameCount, 350000) && Array.isArray(times) && times.length === frameCount &&
+    times.every((time, index) => finite(time) && time >= 0 && (index === 0 || time - times[index - 1] > 0.000002))
+  return { status: 'available', verified: value.videoVerified === true,
+    calibration: { width, height, k1, fps, matrices, times: validTimes ? times : undefined } }
 }
 
 export type RingReason = 'loading' | 'annotated' | 'noCalibration' | 'notOriginal' | 'videoMismatch'
@@ -67,26 +71,25 @@ export function ringReason({ variant, state, size, fps, frameCallbacks }: {
     return Object.hasOwn(disabledReasons, state.reason) ? disabledReasons[state.reason] : 'invalid'
   }
   if (!state.verified) return 'notOriginal'
-  if (!state.timeline) return 'timeline'
+  if (!state.calibration.times) return 'timeline'
   const { calibration } = state
   if (!finite(fps) || Math.abs(fps - calibration.fps) > 0.001) return 'fpsMismatch'
   if (!size) return 'loading'
   return size.width === calibration.width && size.height === calibration.height ? null : 'sizeMismatch'
 }
 
-/** Decoded frame (1-based, equal to `frame_id`) from the exact presentation time of a frame: (n - 1) / fps. */
-export function frameForMediaTime(seconds: number, fps: number) {
-  if (!finite(seconds) || seconds < 0 || !finite(fps) || fps <= 0) return
-  return Math.round(seconds * fps) + 1
-}
-
-/**
- * Frame reported by a video frame callback. A time off the constant-rate grid gives no frame, so a
- * file the engine plays differently from its sample table draws nothing.
- */
-export function presentedFrame(mediaTime: number, fps: number) {
-  const frame = frameForMediaTime(mediaTime, fps)
-  return frame !== undefined && Math.abs(mediaTime * fps - (frame - 1)) <= 0.25 ? frame : undefined
+/** Finds the reported PTS, allowing one microsecond for browser timestamp rounding. */
+export function presentedFrame(mediaTime: number, times: readonly number[]) {
+  if (!finite(mediaTime) || mediaTime < 0) return
+  const tolerance = 0.000001
+  let low = 0
+  let high = times.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (times[middle] < mediaTime - tolerance) low = middle + 1
+    else high = middle
+  }
+  return times[low] <= mediaTime + tolerance ? low + 1 : undefined
 }
 
 export type Position = { id: number; teamId: 1 | 2 | null; x: number; y: number }
@@ -236,7 +239,7 @@ export const ringCopy: Record<Language, {
       sizeMismatch: 'Sem anéis: a resolução do vídeo não confere com a calibração.',
       fpsMismatch: 'Sem anéis: a taxa de quadros da análise não confere com a calibração.',
       failed: 'Sem anéis: não foi possível ler a calibração.',
-      timeline: 'Sem anéis: não dá para confirmar que os quadros deste vídeo correspondem aos da calibração. É preciso um MP4 ou MOV de taxa constante, sem atraso no início nem rotação, e processar a partida com ele.',
+      timeline: 'Sem anéis: não dá para confirmar que os quadros deste vídeo correspondem aos da calibração. Use um MP4 ou MOV sem rotação, com tempos de apresentação e contagem de quadros verificáveis.',
       playback: 'Sem anéis: o vídeo não pode ser reproduzido.',
       unsupported: 'Sem anéis: este componente de vídeo não informa qual quadro está na tela. Atualize o Microsoft Edge WebView2.',
     },
@@ -259,7 +262,7 @@ export const ringCopy: Record<Language, {
       sizeMismatch: 'No rings: the video resolution does not match the calibration.',
       fpsMismatch: 'No rings: the analysis frame rate does not match the calibration.',
       failed: 'No rings: the calibration could not be read.',
-      timeline: 'No rings: this video cannot be confirmed to match the calibrated frames. It needs a constant-rate MP4 or MOV, with no start delay or rotation, and the match processed from that file.',
+      timeline: 'No rings: this video cannot be confirmed to match the calibrated frames. Use an MP4 or MOV without rotation and with verifiable presentation times and frame count.',
       playback: 'No rings: the video cannot be played.',
       unsupported: 'No rings: this video component does not report which frame is on screen. Update Microsoft Edge WebView2.',
     },

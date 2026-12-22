@@ -332,7 +332,7 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .zone-panel :is(th, td):last-child { text-align: right; }
 .zone-panel td:last-child { font-weight: 600; }
 .zone-panel tr:last-child td { border-bottom: 0; }
-.ranking { overflow-x: auto; padding-bottom: 22px; }
+.ranking { position: relative; overflow-x: auto; padding-bottom: 22px; }
 .ranking table { min-width: 660px; }
 .ranking :is(th, td) { padding: var(--space-12) var(--space-16); }
 .ranking thead button { background: transparent; border-color: transparent; padding: 0; text-transform: inherit; }

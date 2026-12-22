@@ -221,7 +221,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
         role={fullscreen ? 'dialog' : undefined} aria-modal={fullscreen || undefined}
         aria-label={fullscreen ? t.title : undefined}>
         <div className="video-surface">
-          {linked?.available && !problem && <video key={revision} ref={player} preload="metadata" playsInline
+          {linked?.available && !problem && <video key={`video:${revision}`} ref={player} preload="metadata" playsInline
             disablePictureInPicture lang={language} aria-label={`${t.title} · ${t[variant]}`}
             src={`${convertFileSrc(`${id}/${variant}`, 'match-video').replace('%2F', '/')}?v=${revision}`}
             onLoadedMetadata={event => {
@@ -252,7 +252,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
             }} data-revision={revision} />}
           {rings && mounted && !unavailable && calibration.status === 'available' &&
             // Stays mounted while hidden, so it keeps following the presented frames.
-            <RingOverlay key={revision} video={player} calibration={calibration.calibration}
+            <RingOverlay key={`rings:${revision}`} video={player} calibration={calibration.calibration}
               language={language} options={rings} opener={ringToggle} hidden={!showRings} />}
           {status && <p className="video-status" role="status">
             {status !== t.loading && <Warning aria-hidden />}{status}
