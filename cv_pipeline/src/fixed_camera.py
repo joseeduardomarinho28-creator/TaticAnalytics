@@ -14,7 +14,8 @@ and OpenCV only: no clicks, neural network, weights, saved detections or GPL cod
 
 A frame that fails a check has no matrix: nothing is copied, interpolated or smoothed.
 The LK tracks both start a frame and check it, so the time check is not independent
-evidence. See ``docs/research/ta221-camera-hibrida.md`` for the measurements and limits.
+evidence. A wrong camera can still pass every check, for example across cuts or on textured
+turf: see ``docs/research/ta222-verificacoes.md``.
 """
 
 from __future__ import annotations

@@ -972,7 +972,7 @@ The rule acts after the speed check, keeps its references and records `stationar
 
 ## Automatic fixed camera, without clicks (TA-222)
 
-Optional and **off by default**. With `--config configs/camera.fixed_camera.json` and no `--calibration`, `camera_motion.py` and the end-to-end pipeline estimate one camera position and one `k1` per clip from the white lines only. Frames without confidence stay without a matrix. How to turn it on, where the starting points come from, what happens on failure and the limits: [docs/guides/camera-fixa.md](docs/guides/camera-fixa.md) (in Portuguese).
+Optional and **off by default**. With `--config configs/camera.fixed_camera.json` and no `--calibration`, `camera_motion.py` and the end-to-end pipeline estimate one camera position and one `k1` per clip from the white lines only. Frames that fail a check stay without a matrix, but **the checks can accept a wrong camera** in other stadiums or across cuts, so always look at the verification video ([measurements](docs/research/ta222-verificacoes.md), in Portuguese). How to turn it on, where the starting points come from, what happens on failure and the limits: [docs/guides/camera-fixa.md](docs/guides/camera-fixa.md) (in Portuguese).
 
 <a name="pipeline-ponta-a-ponta-ta-63"></a>
 

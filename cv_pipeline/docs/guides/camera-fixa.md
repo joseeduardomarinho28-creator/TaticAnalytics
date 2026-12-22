@@ -2,7 +2,7 @@
 
 Método **opcional e desligado por padrão** (TA-222). Calibra o clipe só com as linhas brancas do campo, sem cliques. É a variante "só com linhas" da [TA-221](../research/ta221-camera-hibrida.md).
 
-**Quando usar:** câmera principal parada, em um ponto alto atrás da lateral de baixo (`y > 68 m`), campo de 105 × 68 m e clipe sem cortes. **Fora disso, use os quadros-chave.** O método só foi medido em três clipes de cerca de 1 min, todos desse tipo.
+**Quando usar:** câmera principal parada, em um ponto alto atrás da lateral de baixo (`y > 68 m`), campo de 105 × 68 m e clipe sem cortes. **Fora disso, use os quadros-chave:** nos testes com outros estádios e com cortes, o método falhou, e em parte deles sem avisar.
 
 ## Como ligar
 
@@ -87,8 +87,12 @@ O arquivo inteiro difere porque o formato do relatório é outro; a comparação
 
 ## Limites
 
-- **A verificação temporal não é independente.** O mesmo movimento LK inicia e confere cada quadro. Com a medida ORB, a Noruega teve 95,8% de cobertura e uma lacuna de 1,03 s, acima da meta de 0,5 s. O uso do LK foi decidido pelo José Eduardo em 22/12/2026.
-- **Câmera quase parada pode não iniciar.** Em clipes sintéticos com só 5° a 14° de giro, a estimativa da posição falhou em parte dos testes; em geral parou com erro. Um clipe real desse tipo não foi testado.
-- **Grama com textura muito contrastada** pode ser confundida com linha. Isso apareceu em um clipe sintético.
-- Limites em pixels foram ajustados para vídeos de 1920 × 1200 ou parecidos. Outras resoluções não foram medidas.
-- O efeito em jogadores por quadro, bola e posse ainda não foi medido.
+Medições completas em [ta222-verificacoes.md](../research/ta222-verificacoes.md).
+
+- **Pode aceitar câmera errada sem avisar.** Aconteceu em um trecho de outro estádio, com grama sintética texturizada: 113 de 750 quadros aceitos, todos errados. Olhe sempre o vídeo de verificação e desconfie de cobertura baixa. Para gerar o vídeo, rode `camera_motion.py` sem `--no-video`.
+- **Cortes não são detectados.** Em dois de três clipes emendados, um dos lados saiu errado (até 3,5 m). Corte o vídeo antes e calibre cada trecho à parte.
+- **Câmeras baixas e próximas não iniciam.** Os palpites supõem câmera a 120 m ou 150 m em `y` e 35 m ou 60 m de altura. Seis de sete trechos do SoccerNet-GSR, com câmera perto de 80 a 95 m e 8 a 17 m de altura, pararam com erro.
+- **Trecho que mostra só uma área pode não iniciar.** Aconteceu com linhas desenhadas, mesmo com 20° de giro. Vendo o meio-campo, iniciou até com a câmera parada.
+- **A verificação temporal não é independente.** O mesmo movimento LK inicia e confere cada quadro. Com a medida ORB, a Argentina passou em todos os quadros, e a Noruega teve 96,3% de cobertura e uma lacuna de 1,20 s, acima da meta de 0,5 s. O uso do LK foi decidido pelo José Eduardo em 22/12/2026.
+- **Resolução:** o resultado se manteve em 1920 × 1080 e 1280 × 720, a partir de vídeos nítidos. Gravações em 720p com muita compressão não foram medidas.
+- O efeito em jogadores por quadro, bola e posse ainda não foi medido. O [passo a passo do Colab](colab-camera-fixa.md) compara os dois métodos.
