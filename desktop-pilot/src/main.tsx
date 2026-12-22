@@ -559,7 +559,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
       {inMatch && matchViews.map(tab => <section key={tab} role="tabpanel" id={'match-panel-' + tab}
         aria-labelledby={'match-tab-' + tab} tabIndex={0} hidden={view !== tab}>
         {tab === 'match' ? <>
-          {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing}
+          {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing} active={view === tab}
             rings={{ session: match.session, colors: resolveMatchTeamColors(match.entry.metadata), teamName, selected: card?.id ?? selected, open: openCard }} />}
           <div className="possession-summary">
             <dl><BallTime /></dl>
