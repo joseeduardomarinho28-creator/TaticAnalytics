@@ -8,10 +8,10 @@ Refinamento da regra opt-in da TA-158 ([`ta158-two-neighbour-jump-check.md`](ta1
 
 - Novo parâmetro `apply_export_rules(..., two_neighbour_continuity_check=False)`. Só vale junto com `two_neighbour_jump_check=True` (senão `ValueError`). Com os dois desligados nada muda; com só o da TA-158 ligado, o comportamento da TA-158 é idêntico.
 - Depois da checagem por dois vizinhos, cada trilha sobrevivente é conferida inteira (`_break_stretches`):
-  1. Marca como *ancorados* os pontos que a regra do último ponto exportado (TA-122) manteria. Esses nunca são omitidos por esta etapa.
-  2. Qualquer outro ponto só sobrevive se for alcançável (<= 40 km/h, contando os quadros decorridos) a partir do ponto mantido imediatamente antes e do próximo ponto ancorado. Um trecho recuperado que exigiria um degrau é omitido por inteiro.
-- Efeito: a regra nunca deixa um degrau acima de 40 km/h entre observações vizinhas que a TA-122 já não deixasse.
-- Primeira tentativa, descartada: manter o trecho mais longo de cada lado de uma quebra. Recuperava lacunas, mas descartava 8.502 observações (`teste_partida`) e 2.127 (`noruega`) que a TA-122 mantém; por isso passou a ancorar na TA-122.
+  1. Marca como *ancorados* os pontos que uma passada "primeiro ponto como referência, depois último ponto mantido" (a ideia da TA-122) manteria **na trilha que sobrou da checagem da TA-158**. Essas âncoras são recalculadas ali: não são o conjunto exportado pela TA-122, porque a referência inicial (o primeiro ponto sobrevivente, sem a regra de início não confirmado) e o limite de jogadores por quadro (aplicado só depois, em ponto fixo) são diferentes.
+  2. Os pontos ancorados nunca são omitidos por esta etapa. Qualquer outro ponto só sobrevive se for alcançável (<= 40 km/h, contando os quadros decorridos) a partir do ponto mantido imediatamente antes e do próximo ponto ancorado. Um trecho recuperado que exigiria um degrau é omitido por inteiro.
+- Efeito medido: nenhum degrau novo acima de 40 km/h nos dois jogos. **Não** há garantia de que a regra mantenha tudo o que a TA-122 mantém: ela pode descartar um ponto que a TA-122 exporta (ver "Descartes" abaixo).
+- Primeira tentativa, descartada: manter o trecho mais longo de cada lado de uma quebra. Recuperava lacunas, mas descartava 8.502 observações (`teste_partida`) e 2.127 (`noruega`) que a TA-122 mantém; por isso passou a ancorar em uma passada no estilo da TA-122 (com as ressalvas acima).
 
 ## Medição
 
@@ -58,10 +58,11 @@ Dados e vídeos ficam só locais; abaixo há apenas números agregados.
 
 ## Leitura
 
-- Critério "nenhum degrau novo acima de 40 km/h": **cumprido**. Os passos consecutivos > 40 km/h ficam exatamente iguais aos da TA-122 (5 e 2), e a velocidade máxima bruta não sobe (40,48 e 40,60 km/h).
+- Critério "nenhum degrau novo acima de 40 km/h": **cumprido**. Os passos consecutivos > 40 km/h ficam exatamente iguais aos da TA-122 (5 e 2), e a velocidade máxima bruta não sobe (40,48 e 40,60 km/h). Essas métricas "brutas" usam as coordenadas em metros sem arredondar, como saem de `apply_export_rules`; as coordenadas do JSON exportado são arredondadas e podem dar valores ligeiramente diferentes.
 - O custo é que quase todo o ganho da TA-158 some: a regra refinada recupera 7 posições em `teste_partida` (de 617) e 4 em `noruega` (de 97), e as lacunas caem só de 566 para 563 e de 898 para 894. A distância sobe 0,05% e 0,02%.
 - Interpretação (hipótese, não verificada): quase todas as posições que a TA-158 recuperava estão em trechos deslocados que só se encaixam com um degrau na borda; sem o degrau, não há como aceitá-los sem verdade de campo. Não investiguei por que a maioria dos 268 e 25 pontos "plausíveis" da TA-158 também é rejeitada aqui.
-- Os 4 descartes frente à TA-122 (em cada jogo) vêm da checagem por dois vizinhos da TA-158, não da etapa nova.
+- Descartes frente à TA-122 (4 em cada jogo), atribuídos conferindo os conjuntos de pontos: em `teste_partida`, os 4 são os mesmos da TA-158. Em `noruega`, 3 são também da TA-158 e **1 é novo desta regra**: o tracker 279 no quadro 916, exportado pela TA-122 e pela TA-158 e descartado como `speed_jump` pela TA-191. Ou seja, a regra pode descartar um ponto que a TA-122 mantém, porque as âncoras são recalculadas na trilha da TA-158 (referência inicial e limite de jogadores diferentes do padrão). Isso não é a promessa original; está registrado, não corrigido.
+- Proposta (não implementada, muda semântica): derivar as âncoras da passada real da TA-122 (`_movement_pass`) em vez de recalculá-las, o que restauraria a garantia de nunca omitir um ponto da TA-122. Fica para decisão do José Eduardo junto com a habilitação.
 - Decisão pendente: o ganho da regra refinada é pequeno; cabe ao José Eduardo decidir se vale habilitar. Padrão mantido: desligada.
 
 ## Pendente (item 3 da TA-191)

@@ -766,9 +766,14 @@ class ExportRulesTest(unittest.TestCase):
 
     def test_continuity_is_off_by_default(self):
         frames = trail(10.0, 10.1, 50.0, 50.1, 10.4, 10.5)
-        default, _ = self.apply(frames)
+        default, default_report = self.apply(frames)
+        explicit, explicit_report = self.apply(
+            frames, two_neighbour_jump_check=False, two_neighbour_continuity_check=False
+        )
         opt_in, _ = self.apply(frames, two_neighbour_jump_check=True)
 
+        self.assertEqual(default, explicit)
+        self.assertEqual(default_report, explicit_report)
         self.assertEqual([10.0, 10.1, None, None, 10.4, 10.5], exported_x(default))
         self.assertEqual([10.0, 10.1, 50.0, 50.1, 10.4, 10.5], exported_x(opt_in))
 

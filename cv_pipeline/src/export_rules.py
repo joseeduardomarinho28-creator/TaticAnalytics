@@ -539,10 +539,10 @@ def _two_neighbour_jumps(
     - Interior observations are omitted only if they exceed the limit against both
       immediate neighbours.
 
-    With ``continuity`` (TA-191) the surviving trail is then checked as a whole: survivors
-    the last-exported-position check would not keep are recovered only where they are
-    reachable from the observation before and the next one the check keeps, so the rule
-    never creates a step above the limit between neighbouring observations.
+    With ``continuity`` (TA-191) the surviving trail is then checked as a whole (see
+    ``_break_stretches``): survivors that a last-position pass over this trail would not keep
+    are recovered only where they create no step above the limit between neighbours. The
+    result is not guaranteed to contain everything the default rules export.
     """
     trails: dict[tuple[str, int], list[tuple[_Slot, tuple[int, _Point]]]] = {}
     for position, frame in enumerate(frames):
@@ -574,9 +574,13 @@ def _break_stretches(
 ) -> set[_Slot]:
     """Slots to omit so the trail has no step above the limit between neighbours (TA-191).
 
-    Observations the last-exported-position check would keep (``anchored``) are never
-    omitted. Any other observation survives only if it is reachable from the observation
-    kept before it and from the anchored one that follows, so recovering it creates no step.
+    Observations that a last-position pass over this (already two-neighbour filtered)
+    trail would keep (``anchored``) are never omitted by this step. They are recomputed
+    here, so they can differ from what the default rules export: the first survivor is
+    the initial reference and the player limit has not been applied yet. Any other
+    observation survives only if it is reachable from the observation kept before it and
+    from the anchored one that follows, so recovering it creates no step. This step can
+    therefore omit an observation the default rules export (measured once on ``noruega``).
     """
     anchored: set[_Slot] = set()
     reference: tuple[int, _Point] | None = None
