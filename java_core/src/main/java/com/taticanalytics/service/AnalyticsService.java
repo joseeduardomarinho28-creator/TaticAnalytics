@@ -31,8 +31,6 @@ import com.taticanalytics.service.strategy.PossessionStrategy;
 import com.taticanalytics.service.strategy.SprintStrategy;
 import com.taticanalytics.util.MatchConstants;
 
-// LIBRARY & FRAMEWORK: Spring Boot
-
 // PURPOSE:
 // This is the "front door" of the analytics. Controllers, the `Main` class and the tests call it to get
 // distance, speed, possession and heatmaps.
@@ -54,11 +52,7 @@ import com.taticanalytics.util.MatchConstants;
 // calculation, or subscribed with `addPossessionObserver` to receive the changes of every calculation.
 // See `PossessionObserver` and `PossessionChangeEvent` in the `event` package.
 //
-// SPRING BOOT CONCEPT: @Service annotation
-// By placing @Service here, we tell the Spring Framework:
-// "Hey Spring, please create exactly one instance (a Singleton) of this class
-// when the app starts, and automatically hand it to anyone who needs it."
-// This is called Dependency Injection (Inversion of Control).
+// The Spring application creates a singleton for its controllers.
 public class AnalyticsService {
 
     // The strategies this service delegates to. `final`: chosen once, in the constructor, never changed.
