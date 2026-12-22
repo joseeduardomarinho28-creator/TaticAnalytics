@@ -38,7 +38,7 @@ export const copy = {
     loading: 'Carregando dados da partida…', error: 'O serviço local de análise não respondeu.',
     retry: 'Tentar novamente', empty: 'Nenhum jogador encontrado nesta partida.',
     noZones: 'Nenhuma permanência registrada no campo.', open: 'Abrir perfil', position: 'Pos.',
-    language: 'Idioma', matchViews: 'Visualiza??es da partida', playerTab: 'Jogador', unavailable: 'Indisponível', sortDistance: 'Ordenar por distância',
+    language: 'Idioma', matchViews: 'Visualizações da partida', playerTab: 'Jogador', unavailable: 'Indisponível', sortDistance: 'Ordenar por distância',
     sortSpeed: 'Ordenar por velocidade máxima',
     playerCard: 'Cartão do jogador', openCard: 'Ver cartão', close: 'Fechar',
     sprints: 'Sprints', highIntensityDistance: 'Distância em alta intensidade',

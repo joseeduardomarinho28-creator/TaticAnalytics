@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { copy } from '../src/copy.ts'
 import { nextTabIndex } from '../src/match-tabs.ts'
 
 test('arrow keys wrap and Home and End jump to the edges', () => {
@@ -25,4 +26,14 @@ test('match views wire one tab stop and reciprocal panel relationships', () => {
   assert.match(source, /id=\{'match-tab-' \+ tab\} role="tab"/)
   assert.match(source, /aria-selected=\{view === tab\} aria-controls=\{'match-panel-' \+ tab\} tabIndex=\{view === tab \? 0 : -1\}/)
   assert.match(source, /role="tabpanel" id=\{'match-panel-' \+ tab\}\s+aria-labelledby=\{'match-tab-' \+ tab\} tabIndex=\{0\} hidden=\{view !== tab\}/)
+})
+
+test('localized match navigation copy has intact accents and no replacement characters', () => {
+  assert.equal(copy['pt-BR'].matchViews, 'Visualiza\u00e7\u00f5es da partida')
+  assert.equal(copy.en.matchViews, 'Match views')
+  for (const locale of Object.values(copy)) {
+    for (const value of Object.values(locale)) {
+      if (typeof value === 'string') assert.doesNotMatch(value, /\p{L}\?+\p{L}|\uFFFD/u)
+    }
+  }
 })

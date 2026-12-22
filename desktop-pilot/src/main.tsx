@@ -430,7 +430,8 @@ function TopNav({ language, setLanguage, view, navigate, busy }: {
       <Button className="primary" disabled={busy} aria-current={view === 'import' ? 'page' : undefined} onClick={() => navigate('import')}><UploadSimple />{t.importTitle}</Button>
     </nav>
     <select aria-label={t.language} value={language} onChange={event => setLanguage(event.target.value as Language)}>
-      <option value="pt-BR" lang="pt-BR">Português</option><option value="en" lang="en" aria-label="English">EN</option>
+      <option value="pt-BR" lang="pt-BR" aria-label="Português">PT</option>
+      <option value="en" lang="en" aria-label="English">EN</option>
     </select>
   </header>
 }
@@ -557,19 +558,19 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
         view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : null}
       {inMatch && matchViews.map(tab => <section key={tab} role="tabpanel" id={'match-panel-' + tab}
         aria-labelledby={'match-tab-' + tab} tabIndex={0} hidden={view !== tab}>
-        {view === tab && (tab === 'match' ? <>
-        {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing}
-          rings={{ session: match.session, colors: resolveMatchTeamColors(match.entry.metadata), teamName, selected: card?.id ?? selected, open: openCard }} />}
-        <div className="possession-summary">
-          <dl><BallTime /></dl>
-          <PossessionRadius radius={possession.radius} apply={radius =>
-            setPossession(previous => ({ radius, revision: previous.revision + 1 }))} />
-        </div>
-        <div className="possession-layout" key={possession.revision}>
-          <PossessionPanel teams players={players} open={open} radius={possession.radius} configureTeams={configureTeams} />
-          <PossessionPanel players={players} open={open} openCard={openCard} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
-        </div>
-        </> : <>
+        {tab === 'match' ? <>
+          {match && isTauri() && <MatchVideo key={match.entry.id} id={match.entry.id} language={language} timing={match.timing}
+            rings={{ session: match.session, colors: resolveMatchTeamColors(match.entry.metadata), teamName, selected: card?.id ?? selected, open: openCard }} />}
+          <div className="possession-summary">
+            <dl><BallTime /></dl>
+            <PossessionRadius radius={possession.radius} apply={radius =>
+              setPossession(previous => ({ radius, revision: previous.revision + 1 }))} />
+          </div>
+          <div className="possession-layout" key={possession.revision}>
+            <PossessionPanel teams players={players} open={open} radius={possession.radius} configureTeams={configureTeams} />
+            <PossessionPanel players={players} open={open} openCard={openCard} radius={possession.radius} playerStatus={result.status} retryPlayers={retry} />
+          </div>
+        </> : view === tab && <>
           {tab === 'ranking' && configureTeams && <div className="match-tab-heading">
             <Button onClick={configureTeams}><PencilSimple />{t.setTeams}</Button>
           </div>}
@@ -582,7 +583,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
               </div>
               <Profile player={player} players={players} configureTeams={configureTeams} />
             </>}
-        </>)}
+        </>}
       </section>)}
       {card && (() => {
         const cardPlayer = players.find(entry => entry.id === card.id)
