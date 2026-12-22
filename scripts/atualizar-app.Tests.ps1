@@ -43,10 +43,29 @@ Describe 'Atualizar App (scripts/atualizar-app.ps1)' {
         Test-IsBrokenPilotTempTarget -TargetPath $normalExe | Should Be $false
     }
 
-    It 'valida caminho absoluto e contido na pasta permitida do usuário' {
+    It 'valida caminho absoluto, pasta permitida, diretório personalizado com outro app e reparse point' {
         { Resolve-ValidatedInstallDir -TargetInstallDir 'TaticAnalytics Pilot' -AllowedBaseDir $script:allowedBase } | Should Throw 'absoluto'
         { Resolve-ValidatedInstallDir -TargetInstallDir (Join-Path $script:baseDir 'fora\TaticAnalytics Pilot') -AllowedBaseDir $script:allowedBase } | Should Throw 'deve ficar sob'
         Resolve-ValidatedInstallDir -TargetInstallDir $script:installDir -AllowedBaseDir $script:allowedBase | Should Be $script:installDir
+
+        $otherAppDir = Join-Path $script:allowedBase 'OutroApp'
+        New-Item -ItemType Directory -Force -Path $otherAppDir | Out-Null
+        'outro' | Set-Content -Path (Join-Path $otherAppDir 'outro.exe') -Encoding UTF8
+        { Resolve-ValidatedInstallDir -TargetInstallDir $otherAppDir -AllowedBaseDir $script:allowedBase -ProductName 'TaticAnalytics Pilot' } | Should Throw 'não está vazio'
+
+        $junctionTarget = Join-Path $script:baseDir 'real-target'
+        New-Item -ItemType Directory -Force -Path $junctionTarget | Out-Null
+        $junctionPath = Join-Path $script:allowedBase 'JunctionApp'
+        & cmd /c "mklink /J `"$junctionPath`" `"$junctionTarget`"" 2>&1 | Out-Null
+        try {
+            { Resolve-ValidatedInstallDir -TargetInstallDir $junctionPath -AllowedBaseDir $script:allowedBase } | Should Throw 'reparse point'
+            Test-SafeShortcutPath -ShortcutPath (Join-Path $junctionPath 'TaticAnalytics Pilot.lnk') -AllowedDir $junctionPath | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $junctionPath) {
+                & cmd /c "rmdir `"$junctionPath`"" 2>&1 | Out-Null
+            }
+        }
     }
 
     It 'não reconstrói quando commit, executável e registro coincidem' {
@@ -144,6 +163,26 @@ Describe 'Atualizar App (scripts/atualizar-app.ps1)' {
         Get-InstalledCommit -CommitFilePath $commitFile | Should Be $oldCommit
     }
 
+    It 'preserva atalho homônimo que aponta para outro programa' {
+        $homonymLink = Join-Path $script:desktopDir 'TaticAnalytics Pilot.lnk'
+        $otherExe = Join-Path $script:baseDir 'outro-programa.exe'
+        'other' | Set-Content -Path $otherExe -Encoding UTF8
+        $wsh = New-Object -ComObject WScript.Shell
+        $sc = $wsh.CreateShortcut($homonymLink)
+        $sc.TargetPath = $otherExe
+        $sc.WorkingDirectory = $script:baseDir
+        $sc.Save()
+
+        $ourExe = Join-Path $script:installDir 'taticanalytics-pilot.exe'
+        'ours' | Set-Content -Path $ourExe -Encoding UTF8
+
+        $written = Set-AppShortcut -ShortcutPath $homonymLink -AllowedDir $script:desktopDir -TargetExePath $ourExe -WorkingDirectory $script:installDir -WarningAction SilentlyContinue
+        $written | Should Be $false
+
+        $after = $wsh.CreateShortcut($homonymLink)
+        $after.TargetPath | Should Be $otherExe
+    }
+
     It 'remove apenas o atalho exato quebrado e ignora outros nomes' {
         $exactLink = Join-Path $script:desktopDir 'TaticAnalytics Pilot.lnk'
         $otherLink = Join-Path $script:desktopDir 'Outro Atalho.lnk'
@@ -215,7 +254,7 @@ Describe 'Atualizar App - fluxo real de git pull --ff-only' {
                 $ErrorActionPreference = $prevEap
             }
 
-            Mock Test-UninstallRegistryMatches { return $false }
+            Mock Test-UninstallRegistryMatches { return $true }
             Mock Invoke-InstallerBuild {}
             Mock Invoke-SilentInstaller {
                 New-Item -ItemType File -Force -Path (Join-Path $TargetInstallDir 'taticanalytics-pilot.exe') | Out-Null
@@ -241,13 +280,18 @@ Describe 'Atualizar App - fluxo real de git pull --ff-only' {
             { Update-TaticAnalyticsApp -RepoRoot $script:localRepo -InstallDir $script:installDir -AllowedInstallBaseDir $script:allowedBase -UserDataDir $script:userDataDir -DesktopDir $script:desktopDir -StartMenuProgramsDir $script:startMenuDir } | Should Throw "branch 'main'"
         }
 
-        It 'recusa main à frente ou divergente do upstream antes do pull' {
+        It 'recusa main divergente do upstream antes do pull' {
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
+                'remote-only' | Set-Content -Path (Join-Path $script:seedRepo 'remote.txt') -Encoding UTF8
+                & git -C $script:seedRepo add -A
+                & git -C $script:seedRepo commit -m "feat: remote diverge" 2>&1 | Out-Null
+                & git -C $script:seedRepo push origin main 2>&1 | Out-Null
+
                 'local-only' | Set-Content -Path (Join-Path $script:localRepo 'local.txt') -Encoding UTF8
                 & git -C $script:localRepo add -A
-                & git -C $script:localRepo commit -m "feat: local commit" 2>&1 | Out-Null
+                & git -C $script:localRepo commit -m "feat: local diverge" 2>&1 | Out-Null
             }
             finally {
                 $ErrorActionPreference = $prevEap

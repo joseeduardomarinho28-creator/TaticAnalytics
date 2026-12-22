@@ -55,22 +55,31 @@ function Invoke-GitCommand {
     if (-not $gitCmd) {
         throw "Comando 'git' não encontrado no PATH."
     }
-    $previousEap = $ErrorActionPreference
-    try {
-        # No PowerShell 5.1, com ErrorActionPreference=Stop, stderr de comandos nativos bem-sucedidos
-        # (como mensagens de progresso do git) gera erro terminante. Controlamos apenas pelo ExitCode.
-        $ErrorActionPreference = "Continue"
-        $output = & $gitCmd.Source -C $RepositoryPath @Arguments 2>&1
-        $exitCode = $LASTEXITCODE
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $gitCmd.Source
+    $quotedArgs = @("-C", $RepositoryPath) + $Arguments | ForEach-Object {
+        if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
     }
-    finally {
-        $ErrorActionPreference = $previousEap
+    $psi.Arguments = $quotedArgs -join " "
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    $proc.Start() | Out-Null
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
+
+    if ($proc.ExitCode -ne 0) {
+        $details = @($stderr, $stdout) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() }
+        throw "Falha ao executar 'git $($Arguments -join ' ')' (código $($proc.ExitCode)): $($details -join ' | ')"
     }
-    if ($exitCode -ne 0) {
-        $details = ($output | Out-String).Trim()
-        throw "Falha ao executar 'git $($Arguments -join ' ')' (código $exitCode): $details"
-    }
-    return (($output | Out-String).Trim())
+    return $stdout.Trim()
 }
 
 function Test-PathHasReparsePoint {
@@ -96,7 +105,8 @@ function Test-PathHasReparsePoint {
 function Resolve-ValidatedInstallDir {
     param(
         [Parameter(Mandatory = $true)][string]$TargetInstallDir,
-        [Parameter(Mandatory = $true)][string]$AllowedBaseDir
+        [Parameter(Mandatory = $true)][string]$AllowedBaseDir,
+        [string]$ProductName = "TaticAnalytics Pilot"
     )
     if ([string]::IsNullOrWhiteSpace($TargetInstallDir)) {
         throw "Diretório de instalação inválido."
@@ -115,6 +125,20 @@ function Resolve-ValidatedInstallDir {
     }
     if (Test-PathHasReparsePoint -Path $canonicalTarget) {
         throw "Diretório de instalação contém link simbólico ou junção (reparse point): $canonicalTarget"
+    }
+    $expectedDefaultDir = [System.IO.Path]::GetFullPath((Join-Path $canonicalBase $ProductName)).TrimEnd('\', '/')
+    if (-not $canonicalTarget.Equals($expectedDefaultDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if (Test-Path -LiteralPath $canonicalTarget) {
+            $hasItems = @(Get-ChildItem -LiteralPath $canonicalTarget -Force -ErrorAction SilentlyContinue).Count -gt 0
+            if ($hasItems) {
+                $existingExe = Join-Path $canonicalTarget "taticanalytics-pilot.exe"
+                $hasOurExe = Test-Path -LiteralPath $existingExe -PathType Leaf
+                $hasOurReg = Test-UninstallRegistryMatches -ProductName $ProductName -ExpectedInstallDir $canonicalTarget
+                if (-not ($hasOurExe -and $hasOurReg)) {
+                    throw "Diretório personalizado '$canonicalTarget' não está vazio e não contém uma instalação registrada de '$ProductName'."
+                }
+            }
+        }
     }
     return $canonicalTarget
 }
@@ -228,21 +252,27 @@ function Invoke-SilentInstaller {
     }
 }
 
-function Test-IsBrokenPilotTempTarget {
+function Test-IsOurPilotTarget {
     param([string]$TargetPath)
     if ([string]::IsNullOrWhiteSpace($TargetPath)) {
+        return $false
+    }
+    $cleanTarget = $TargetPath.Trim().Trim('"')
+    $leaf = Split-Path -Leaf $cleanTarget
+    return $leaf.Equals("taticanalytics-pilot.exe", [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-IsBrokenPilotTempTarget {
+    param([string]$TargetPath)
+    if (-not (Test-IsOurPilotTarget -TargetPath $TargetPath)) {
         return $false
     }
     $cleanTarget = $TargetPath.Trim().Trim('"')
     if ($cleanTarget -inotmatch '[\\/]orca[\\/]acp-temp[\\/]') {
         return $false
     }
-    $leaf = Split-Path -Leaf $cleanTarget
-    if (-not $leaf.Equals("taticanalytics-pilot.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $false
-    }
     # Só considera quebrado se o executável alvo não existir mais.
-    return (-not (Test-Path -LiteralPath $cleanTarget))
+    return (-not (Test-Path -LiteralPath $cleanTarget -PathType Leaf))
 }
 
 function Test-SafeShortcutPath {
@@ -268,15 +298,13 @@ function Test-SafeShortcutPath {
             return $false
         }
         try {
-            $owner = (Get-Acl -LiteralPath $canonicalShortcut).Owner
-            $currentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-            if (-not [string]::IsNullOrWhiteSpace($owner) -and -not [string]::IsNullOrWhiteSpace($currentIdentity)) {
-                $ownerLeaf = ($owner -split '\\')[-1]
-                $currentLeaf = ($currentIdentity -split '\\')[-1]
-                if (-not $owner.Equals($currentIdentity, [System.StringComparison]::OrdinalIgnoreCase) -and
-                    -not $ownerLeaf.Equals($currentLeaf, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    return $false
-                }
+            $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+            if (-not $currentUser -or -not $currentUser.User) {
+                return $false
+            }
+            $ownerSid = (Get-Acl -LiteralPath $canonicalShortcut).GetOwner([System.Security.Principal.SecurityIdentifier])
+            if (-not $ownerSid -or -not $ownerSid.Equals($currentUser.User)) {
+                return $false
             }
         }
         catch {
@@ -326,12 +354,26 @@ function Set-AppShortcut {
         throw "Caminho de atalho recusado por segurança: $ShortcutPath"
     }
     $wsh = New-Object -ComObject WScript.Shell
+    if (Test-Path -LiteralPath $ShortcutPath -PathType Leaf) {
+        $existing = $wsh.CreateShortcut($ShortcutPath)
+        $existingTarget = [string]$existing.TargetPath
+        if (-not [string]::IsNullOrWhiteSpace($existingTarget) -and -not (Test-IsOurPilotTarget -TargetPath $existingTarget)) {
+            Write-Warning "Atalho homônimo '$ShortcutPath' aponta para outro programa ('$existingTarget') e foi preservado."
+            return $false
+        }
+    }
     $shortcut = $wsh.CreateShortcut($ShortcutPath)
     $shortcut.TargetPath = $TargetExePath
     $shortcut.WorkingDirectory = $WorkingDirectory
     $shortcut.IconLocation = "$TargetExePath,0"
     $shortcut.Description = $Description
     $shortcut.Save()
+
+    $verified = $wsh.CreateShortcut($ShortcutPath)
+    if (-not ([string]$verified.TargetPath).Equals($TargetExePath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Falha ao verificar o destino do atalho gravado: $ShortcutPath"
+    }
+    return $true
 }
 
 function Update-TaticAnalyticsApp {
@@ -355,7 +397,7 @@ function Update-TaticAnalyticsApp {
         if ($currentBranch -ne "main") {
             throw "O repositório precisa estar na branch 'main' para atualizar (atual: '$currentBranch'). Use -SkipPull para testar outra branch."
         }
-        $dirtyStatus = Invoke-GitCommand -RepositoryPath $resolvedRepoRoot -Arguments @("status", "--porcelain")
+        $dirtyStatus = Invoke-GitCommand -RepositoryPath $resolvedRepoRoot -Arguments @("-c", "status.showUntrackedFiles=all", "-c", "diff.ignoreSubmodules=none", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
         if (-not [string]::IsNullOrWhiteSpace($dirtyStatus)) {
             throw "A árvore de trabalho possui alterações não commitadas. Limpe ou guarde as alterações antes de atualizar."
         }
@@ -388,17 +430,22 @@ function Update-TaticAnalyticsApp {
 
     $baseInstallDir = if ($AllowedInstallBaseDir) { $AllowedInstallBaseDir } else { Get-DefaultInstallBaseDir }
     $rawInstallDir = if ($InstallDir) { $InstallDir } else { Join-Path $baseInstallDir $productName }
-    $resolvedInstallDir = Resolve-ValidatedInstallDir -TargetInstallDir $rawInstallDir -AllowedBaseDir $baseInstallDir
+    $resolvedInstallDir = Resolve-ValidatedInstallDir -TargetInstallDir $rawInstallDir -AllowedBaseDir $baseInstallDir -ProductName $productName
 
     $resolvedUserDataDir = if ($UserDataDir) { $UserDataDir } else { Get-DefaultUserDataDir }
     $commitFile = Join-Path $resolvedUserDataDir "installed-commit.txt"
     $installedExe = Join-Path $resolvedInstallDir "taticanalytics-pilot.exe"
 
+    $isShallow = Invoke-GitCommand -RepositoryPath $resolvedRepoRoot -Arguments @("rev-parse", "--is-shallow-repository")
+    if ($isShallow -eq "true") {
+        throw "Repositório em clone raso (shallow clone) detectado. Execute 'git fetch --unshallow' para gerar uma versão monotônica válida."
+    }
+
     $headCommit = Invoke-GitCommand -RepositoryPath $resolvedRepoRoot -Arguments @("rev-parse", "HEAD")
     $shortCommit = if ($headCommit.Length -ge 7) { $headCommit.Substring(0, 7) } else { $headCommit }
     $installedCommit = Get-InstalledCommit -CommitFilePath $commitFile
 
-    $isInstalledExePresent = Test-Path -LiteralPath $installedExe
+    $isInstalledExePresent = Test-Path -LiteralPath $installedExe -PathType Leaf
     $isRegistryMatching = Test-UninstallRegistryMatches -ProductName $productName -ExpectedInstallDir $resolvedInstallDir
 
     if (-not $Force -and $installedCommit -eq $headCommit -and $isInstalledExePresent -and $isRegistryMatching) {
@@ -408,11 +455,6 @@ function Update-TaticAnalyticsApp {
             Commit     = $headCommit
             InstallDir = $resolvedInstallDir
         }
-    }
-
-    $isShallow = Invoke-GitCommand -RepositoryPath $resolvedRepoRoot -Arguments @("rev-parse", "--is-shallow-repository")
-    if ($isShallow -eq "true") {
-        throw "Repositório em clone raso (shallow clone) detectado. Execute 'git fetch --unshallow' para gerar uma versão monotônica válida."
     }
 
     $commitCountRaw = Invoke-GitCommand -RepositoryPath $resolvedRepoRoot -Arguments @("rev-list", "--count", "HEAD")
@@ -433,28 +475,29 @@ function Update-TaticAnalyticsApp {
     Write-Host "==> Instalando silenciosamente em '$resolvedInstallDir'..."
     Invoke-SilentInstaller -InstallerPath $installerPath -TargetInstallDir $resolvedInstallDir
 
-    if (-not (Test-Path -LiteralPath $installedExe)) {
+    if (-not (Test-Path -LiteralPath $installedExe -PathType Leaf)) {
         throw "Executável instalado não encontrado após a instalação: $installedExe"
+    }
+    if (-not (Test-UninstallRegistryMatches -ProductName $productName -ExpectedInstallDir $resolvedInstallDir)) {
+        throw "O aplicativo foi instalado em '$resolvedInstallDir', mas a entrada de desinstalação no registro não aponta para esse diretório (marcador não atualizado)."
     }
 
     Write-Host "==> Atualizando atalhos..."
     $shortcutFileName = "$productName.lnk"
     $shortcutDirs = @($DesktopDir, $StartMenuProgramsDir)
-    Remove-BrokenTempShortcuts -Directories $shortcutDirs -ShortcutFileName $shortcutFileName | Out-Null
-
     try {
+        Remove-BrokenTempShortcuts -Directories $shortcutDirs -ShortcutFileName $shortcutFileName | Out-Null
         if (-not [string]::IsNullOrWhiteSpace($DesktopDir)) {
-            Set-AppShortcut -ShortcutPath (Join-Path $DesktopDir $shortcutFileName) -AllowedDir $DesktopDir -TargetExePath $installedExe -WorkingDirectory $resolvedInstallDir -Description $productName
+            Set-AppShortcut -ShortcutPath (Join-Path $DesktopDir $shortcutFileName) -AllowedDir $DesktopDir -TargetExePath $installedExe -WorkingDirectory $resolvedInstallDir -Description $productName | Out-Null
         }
         if (-not [string]::IsNullOrWhiteSpace($StartMenuProgramsDir)) {
-            Set-AppShortcut -ShortcutPath (Join-Path $StartMenuProgramsDir $shortcutFileName) -AllowedDir $StartMenuProgramsDir -TargetExePath $installedExe -WorkingDirectory $resolvedInstallDir -Description $productName
+            Set-AppShortcut -ShortcutPath (Join-Path $StartMenuProgramsDir $shortcutFileName) -AllowedDir $StartMenuProgramsDir -TargetExePath $installedExe -WorkingDirectory $resolvedInstallDir -Description $productName | Out-Null
         }
+        Set-InstalledCommit -CommitFilePath $commitFile -CommitHash $headCommit
     }
     catch {
-        throw "O aplicativo foi instalado em '$resolvedInstallDir', mas falhou ao recriar os atalhos (marcador não atualizado): $($_.Exception.Message)"
+        throw "O aplicativo foi instalado em '$resolvedInstallDir', mas falhou na etapa pós-instalação (atalhos/marcador): $($_.Exception.Message)"
     }
-
-    Set-InstalledCommit -CommitFilePath $commitFile -CommitHash $headCommit
 
     Write-Host "Aplicativo atualizado com sucesso: v$installerVersion (commit $shortCommit) em '$resolvedInstallDir'."
     return [PSCustomObject]@{
