@@ -17,6 +17,20 @@ import com.taticanalytics.util.MatchConstants;
  */
 public class AccelerationStrategy implements MetricCalculationStrategy<AccelerationMetrics> {
 
+    private final boolean timeWeighted;
+
+    public AccelerationStrategy() {
+        this(false);
+    }
+
+    public AccelerationStrategy(boolean timeWeighted) {
+        this.timeWeighted = timeWeighted;
+    }
+
+    public boolean isTimeWeighted() {
+        return timeWeighted;
+    }
+
     private static final double EPSILON = 1e-12;
 
     @Override
@@ -27,7 +41,7 @@ public class AccelerationStrategy implements MetricCalculationStrategy<Accelerat
                 params.accelerationMinDurationSeconds(),
                 params.accelerationMaxGapSeconds());
 
-        List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(frames, params.entityId());
+        List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(frames, params.entityId(), timeWeighted);
         return calculateFromSpeedSeries(
                 speedSeries,
                 params.accelerationThresholdMps2(),

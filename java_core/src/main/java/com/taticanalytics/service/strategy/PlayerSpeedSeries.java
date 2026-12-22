@@ -55,6 +55,10 @@ public final class PlayerSpeedSeries {
     private record Observation(int frameId, double timestamp, double x, double y) {}
 
     public static List<Sample> compute(List<FrameData> frames, int entityId) {
+        return compute(frames, entityId, false);
+    }
+
+    public static List<Sample> compute(List<FrameData> frames, int entityId, boolean timeWeighted) {
         List<Sample> samples = new ArrayList<>();
         if (frames == null || frames.isEmpty()) {
             return samples;
@@ -67,7 +71,7 @@ public final class PlayerSpeedSeries {
 
         for (FrameData frame : frames) {
             if (frame.getGameStatus() != GameStatus.IN_PLAY) {
-                if (emitStretch(stretch, samples, stoppageSinceLastSample)) {
+                if (emitStretch(stretch, samples, stoppageSinceLastSample, timeWeighted)) {
                     stoppageSinceLastSample = false;
                 }
                 stretch.clear();
@@ -86,7 +90,7 @@ public final class PlayerSpeedSeries {
                 int frameId = frame.getFrameId();
                 boolean consecutive = hasPrevious && (long) frameId - previousFrameId == 1;
                 if (!consecutive && !stretch.isEmpty()) {
-                    if (emitStretch(stretch, samples, stoppageSinceLastSample)) {
+                    if (emitStretch(stretch, samples, stoppageSinceLastSample, timeWeighted)) {
                         stoppageSinceLastSample = false;
                     }
                     stretch.clear();
@@ -99,11 +103,12 @@ public final class PlayerSpeedSeries {
             }
         }
 
-        emitStretch(stretch, samples, stoppageSinceLastSample);
+        emitStretch(stretch, samples, stoppageSinceLastSample, timeWeighted);
         return List.copyOf(samples);
     }
 
-    private static boolean emitStretch(List<Observation> stretch, List<Sample> output, boolean afterStoppage) {
+    private static boolean emitStretch(List<Observation> stretch, List<Sample> output, boolean afterStoppage,
+                                       boolean timeWeighted) {
         int size = stretch.size();
         if (size < 2) {
             return false;
@@ -154,12 +159,21 @@ public final class PlayerSpeedSeries {
             }
         }
 
+        TimeWeightedSmoothing.Position[] weighted = timeWeighted
+                ? TimeWeightedSmoothing.compute(size, i -> stretch.get(i).timestamp(),
+                        i -> stretch.get(i).x(), i -> stretch.get(i).y())
+                : null;
         double limit = SMOOTHING_HALF_WINDOW_SECONDS + TIMESTAMP_TOLERANCE_SECONDS;
         double[] smoothedX = new double[size];
         double[] smoothedY = new double[size];
         int left = 0;
         int right = 0;
         for (int center = 0; center < size; center++) {
+            if (weighted != null && weighted[center] != null) {
+                smoothedX[center] = weighted[center].x();
+                smoothedY[center] = weighted[center].y();
+                continue;
+            }
             double time = stretch.get(center).timestamp();
             if (!Double.isFinite(time)) {
                 smoothedX[center] = stretch.get(center).x();

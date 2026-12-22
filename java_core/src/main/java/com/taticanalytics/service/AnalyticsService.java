@@ -32,6 +32,8 @@ import com.taticanalytics.service.strategy.SprintStrategy;
 import com.taticanalytics.util.MatchConstants;
 
 // LIBRARY & FRAMEWORK: Spring Boot
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 // PURPOSE:
@@ -76,15 +78,19 @@ public class AnalyticsService {
 
     // JAVA CONCEPT: Constructor chaining with `this(...)`
     // The no-arg constructor builds the default strategies and passes them to the constructor below.
-    // We keep it public because `new AnalyticsService()` is used by `Main` and by all the tests, and because
-    // Spring uses it when it creates the @Service singleton (with two constructors and no @Autowired,
-    // Spring picks the no-arg one).
+    // We keep it public because `new AnalyticsService()` is used by `Main` and by tests.
+    // Spring uses the property-aware constructor below.
     public AnalyticsService() {
+        this(false);
+    }
+
+    @Autowired
+    public AnalyticsService(@Value("${taticanalytics.speed.time-weighted:false}") boolean timeWeighted) {
         this(
-            new DistanceSpeedStrategy(),
-            new SprintStrategy(),
-            new AccelerationStrategy(),
-            new HighIntensityDistanceStrategy(),
+            new DistanceSpeedStrategy(timeWeighted),
+            new SprintStrategy(timeWeighted),
+            new AccelerationStrategy(timeWeighted),
+            new HighIntensityDistanceStrategy(timeWeighted),
             PossessionStrategy.perPlayer(),
             PossessionStrategy.perTeam(),
             new HeatmapStrategy()
@@ -234,14 +240,19 @@ public class AnalyticsService {
 
         boolean shareSeries = sprintStrategy.getClass() == SprintStrategy.class
                 && accelerationStrategy.getClass() == AccelerationStrategy.class
-                && highIntensityDistanceStrategy.getClass() == HighIntensityDistanceStrategy.class;
+                && highIntensityDistanceStrategy.getClass() == HighIntensityDistanceStrategy.class
+                && ((SprintStrategy) sprintStrategy).isTimeWeighted()
+                        == ((AccelerationStrategy) accelerationStrategy).isTimeWeighted()
+                && ((SprintStrategy) sprintStrategy).isTimeWeighted()
+                        == ((HighIntensityDistanceStrategy) highIntensityDistanceStrategy).isTimeWeighted();
 
         int sprints;
         AccelerationMetrics accel;
         double highIntensityDistance;
 
         if (shareSeries) {
-            List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(frames, entityId);
+            List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(
+                    frames, entityId, ((SprintStrategy) sprintStrategy).isTimeWeighted());
             sprints = SprintStrategy.countSprints(
                     speedSeries, sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds);
             accel = AccelerationStrategy.calculateFromSpeedSeries(

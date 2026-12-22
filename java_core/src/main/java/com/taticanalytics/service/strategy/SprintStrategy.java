@@ -18,6 +18,20 @@ import com.taticanalytics.model.FrameData;
  */
 public class SprintStrategy implements MetricCalculationStrategy<Integer> {
 
+    private final boolean timeWeighted;
+
+    public SprintStrategy() {
+        this(false);
+    }
+
+    public SprintStrategy(boolean timeWeighted) {
+        this.timeWeighted = timeWeighted;
+    }
+
+    public boolean isTimeWeighted() {
+        return timeWeighted;
+    }
+
     private static final double EPSILON = 1e-12;
 
     @Override
@@ -36,7 +50,7 @@ public class SprintStrategy implements MetricCalculationStrategy<Integer> {
             throw new IllegalArgumentException("sprintMaxGapSeconds must be a finite number >= 0");
         }
 
-        List<PlayerSpeedSeries.Sample> series = PlayerSpeedSeries.compute(frames, params.entityId());
+        List<PlayerSpeedSeries.Sample> series = PlayerSpeedSeries.compute(frames, params.entityId(), timeWeighted);
         return countSprints(series, threshold, minDuration, maxGap);
     }
 
