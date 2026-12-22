@@ -66,6 +66,14 @@ def build_parser() -> argparse.ArgumentParser:
             "the run folder (e.g. annotated.mp4 for Kaggle bundles)"
         ),
     )
+    parser.add_argument(
+        "--fixed-camera-reviewed",
+        action="store_true",
+        help=(
+            "Confirm that you watched the result of a fixed_camera run and the pitch lines "
+            "match; without it such a run is not published"
+        ),
+    )
     parser.add_argument("--home-team", default=None, help="Optional home team name")
     parser.add_argument("--away-team", default=None, help="Optional away team name")
     parser.add_argument("--competition", default=None, help="Optional competition name")
@@ -95,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
             away_team=args.away_team,
             competition=args.competition,
             home_team_id=args.home_team_id,
+            fixed_camera_reviewed=args.fixed_camera_reviewed,
         )
     except (InboxPublishError, ValueError, OSError) as error:
         print(f"ERROR: {error}", file=sys.stderr)

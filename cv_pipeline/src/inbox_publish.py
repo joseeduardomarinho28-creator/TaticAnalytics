@@ -58,6 +58,14 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 )
 
 
+FIXED_CAMERA_WARNING = (
+    "fixed_camera is experimental: it can accept a wrong camera without any error, "
+    "for example in clips with cuts or from other stadiums"
+)
+# Written beside the tracking file, which does not say how the camera was found.
+FIXED_CAMERA_MARKER_SUFFIX = ".fixed_camera_run.json"
+
+
 class InboxPublishError(RuntimeError):
     """Raised when a pipeline run cannot be safely published to the inbox."""
 
@@ -366,6 +374,48 @@ def _verify_tracking_json_readable(tracking_path: Path) -> dict[str, Any]:
     return payload
 
 
+def is_fixed_camera_report(path: str | Path | None) -> bool:
+    """Whether a camera report says that ``fixed_camera`` (TA-222) made it."""
+    if path is None:
+        return False
+    try:
+        report = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(report, dict):
+        return False
+    config = report.get("config")
+    return "fixed_camera" in report or (
+        isinstance(config, dict) and config.get("propagation_method") == "fixed_camera"
+    )
+
+
+def _fixed_camera_marker(tracking_path: Path) -> Path:
+    return tracking_path.with_name(tracking_path.name + FIXED_CAMERA_MARKER_SUFFIX)
+
+
+def mark_fixed_camera_run(tracking_path: Path, fixed_camera: bool) -> None:
+    """Record whether this exact tracking file came from ``fixed_camera``."""
+    if not fixed_camera:
+        _fixed_camera_marker(tracking_path).unlink(missing_ok=True)
+        return
+    _atomic_write_json(
+        _fixed_camera_marker(tracking_path),
+        {
+            "propagation_method": "fixed_camera",
+            "tracking_sha256": compute_sha256(tracking_path),
+        },
+    )
+
+
+def _is_marked_fixed_camera_run(tracking_path: Path) -> bool:
+    # Bound to the digest: a later run of another method on the same path is not affected.
+    marker = _fixed_camera_marker(tracking_path)
+    return marker.is_file() and compute_sha256(tracking_path) in marker.read_text(
+        encoding="utf-8", errors="replace"
+    )
+
+
 def _publish_calibration(
     source: Path, destination: Path, tracking: dict[str, Any], source_video: Path
 ) -> None:
@@ -430,6 +480,7 @@ def publish_run(
     away_team: str | None = None,
     competition: str | None = None,
     home_team_id: int | None = None,
+    fixed_camera_reviewed: bool = False,
     now_utc: dt.datetime | None = None,
 ) -> PublishResult:
     """Publish a finished pipeline run into a new subfolder of the local inbox.
@@ -443,6 +494,9 @@ def publish_run(
     printed to stderr, and the run is still published with
     ``annotated_video_path: null``. Interrupts (``BaseException`` such as
     ``KeyboardInterrupt``) propagate and leave the run without ``match.json``.
+
+    A run calibrated with ``fixed_camera`` is refused, before anything is written, unless
+    ``fixed_camera_reviewed`` says that a person looked at the result.
     """
     annotated_modes = sum(
         mode is not None for mode in (annotated_video, annotated_video_relative, annotate_fn)
@@ -455,6 +509,23 @@ def publish_run(
     if not src_tracking.is_file():
         raise InboxPublishError(f"Tracking JSON not found: {src_tracking}")
     validated_home_team_id = _validate_home_team_id(home_team_id)
+
+    calibration = None
+    if camera_calibration is not None:
+        calibration = Path(camera_calibration).expanduser()
+    elif discover_camera_calibration:
+        candidates = (
+            src_tracking.with_name("camera_calibration.json"),
+            src_tracking.parent / "work/camera_motion/camera_calibration.json",
+        )
+        calibration = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if not fixed_camera_reviewed and (
+        is_fixed_camera_report(calibration) or _is_marked_fixed_camera_run(src_tracking)
+    ):
+        raise InboxPublishError(
+            f"Not published: {FIXED_CAMERA_WARNING}. Watch the verification or annotated video "
+            "to the end and, if the pitch lines match, publish with --fixed-camera-reviewed"
+        )
 
     annotated_rel_normalized: str | None = None
     if annotated_video_relative is not None:
@@ -537,15 +608,6 @@ def publish_run(
             "competition": _normalize_optional_text(competition),
             "home_team_id": validated_home_team_id,
         }
-        calibration = None
-        if camera_calibration is not None:
-            calibration = Path(camera_calibration).expanduser()
-        elif discover_camera_calibration:
-            candidates = (
-                src_tracking.with_name("camera_calibration.json"),
-                src_tracking.parent / "work/camera_motion/camera_calibration.json",
-            )
-            calibration = next((candidate for candidate in candidates if candidate.is_file()), None)
         if calibration is not None:
             try:
                 _publish_calibration(

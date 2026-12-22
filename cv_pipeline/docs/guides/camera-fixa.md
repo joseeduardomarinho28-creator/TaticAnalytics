@@ -1,6 +1,6 @@
 # Câmera fixa automática (`fixed_camera`)
 
-Método **opcional e desligado por padrão** (TA-222). Calibra o clipe só com as linhas brancas do campo, sem cliques. É a variante "só com linhas" da [TA-221](../research/ta221-camera-hibrida.md).
+Método **experimental, opcional e desligado por padrão** (TA-222). Calibra o clipe só com as linhas brancas do campo, sem cliques. É a variante "só com linhas" da [TA-221](../research/ta221-camera-hibrida.md).
 
 **Quando usar:** câmera principal parada, em um ponto alto atrás da lateral de baixo (`y > 68 m`), campo de 105 × 68 m e clipe sem cortes. **Fora disso, use os quadros-chave:** nos testes com outros estádios e com cortes, o método falhou, e em parte deles sem avisar.
 
@@ -16,12 +16,32 @@ python src/camera_motion.py --video <clipe.mp4> --config configs/camera.fixed_ca
 # Pipeline completo
 python scripts/run_pipeline.py --video <clipe.mp4> --config configs/camera.fixed_camera.json `
   --roi 0,60,1920,1140 --model <pessoas.pt> --ball-model <bola.pt> `
-  --work-dir <pasta-de-trabalho> --output <tracking.json>
+  --work-dir <pasta-de-trabalho> --output <tracking.json> --write-calibration-video
 ```
+
+## Como publicar no app
+
+**O resultado só é publicado depois que você confirmar que olhou.** O método pode aceitar uma câmera errada sem dar erro.
+
+1. Rode o pipeline como acima. Com `--publish-inbox`, `--inbox-dir` ou `--annotate`, os arquivos são gerados, mas a execução avisa `NOT PUBLISHED` e termina com código 0.
+2. Assista até o fim a `<pasta-de-trabalho>/camera_motion/verification.mp4`. As linhas desenhadas precisam ficar sobre as linhas do campo no clipe todo.
+3. Se estiver certo, publique com `--fixed-camera-reviewed`:
+
+   ```powershell
+   python scripts/publish_run.py --video <clipe.mp4> --tracking <tracking.json> `
+     --camera-calibration <pasta-de-trabalho>\camera_motion\camera_calibration.json `
+     --fixed-camera-reviewed
+   ```
+
+- A mesma opção existe em `run_pipeline.py`, para repetir a execução com `--resume`. **Não a use na primeira execução:** ainda não há nada para revisar.
+- A trava também vale para um `camera_calibration.json` deste método passado com `--calibration`. O pipeline grava `<tracking.json>.fixed_camera_run.json` ao lado do resultado, para o `publish_run.py` reconhecer a execução mesmo sem o relatório da câmera.
+- Com `--annotate`, o vídeo anotado sai ao lado do resultado, como `<nome>.annotated.mp4`. Sem `--work-dir`, a calibração é guardada ali também.
+- **O que a trava não cobre:** copiar arquivos à mão para a caixa de entrada, abrir o `tracking.json` direto em um aplicativo ou levar só o `tracking.json` para outra pasta, sem os arquivos ao lado.
+
+## Detalhes
 
 - A `--roi` do exemplo é a dos clipes da Noruega e da Argentina. Ajuste-a ao seu vídeo e use `--ignore` para cobrir placar e marcas d'água.
 - O `camera_calibration.json` gerado pode ser reaproveitado com `--calibration`, sem o `--config`.
-- Para publicar no app com a calibração, use `--work-dir` ou o arquivo pronto.
 - Para desligar, retire o `--config` ou volte `camera_motion.propagation_method` para `orb_keyframe`.
 
 `lens_k1` precisa ficar `null`, porque o método estima a lente. Das outras opções de `camera_motion`, só `max_continuity_metres` (0,20 m) tem efeito.
@@ -45,7 +65,7 @@ Os dois palpites vieram do protótipo da TA-221. **O critério usado para escolh
 - **Quadro sem confiança:** fica sem matriz, com o motivo em `reason`, e sai com `entities: []`. Nada é copiado, interpolado ou suavizado.
 - **Nenhum quadro aceito:** a execução para com erro.
 
-**Retomada (`--resume`), em qualquer método:** cada lote salvo guarda o SHA-256 da lente e das matrizes que o produziram. Um relatório trocado na pasta de trabalho é recalculado. Se a calibração nova for diferente da usada nos lotes, a execução para e pede outra `--work-dir`. Pastas de trabalho criadas antes desta mudança não podem ser retomadas.
+**Retomada (`--resume`), em qualquer método:** cada lote salvo guarda o SHA-256 da lente e das matrizes que o produziram. Um relatório trocado na pasta de trabalho é recalculado. Se a calibração nova for diferente da usada nos lotes, a execução para e pede outra `--work-dir`. Pastas de trabalho criadas antes desta mudança (checkpoint v3) são incompatíveis com o formato atual (v4) e não podem ser retomadas.
 
 ## Lente (`k1`)
 
@@ -89,7 +109,7 @@ O arquivo inteiro difere porque o formato do relatório é outro; a comparação
 
 Medições completas em [ta222-verificacoes.md](../research/ta222-verificacoes.md).
 
-- **Pode aceitar câmera errada sem avisar.** Aconteceu em um trecho de outro estádio, com grama sintética texturizada: 113 de 750 quadros aceitos, todos errados. Olhe sempre o vídeo de verificação e desconfie de cobertura baixa. Para gerar o vídeo, rode `camera_motion.py` sem `--no-video`.
+- **Pode aceitar câmera errada sem avisar.** Aconteceu em um trecho de outro estádio, com grama sintética texturizada: 113 de 750 quadros aceitos, todos errados. Olhe sempre o vídeo de verificação e desconfie de cobertura baixa. Por isso a publicação exige `--fixed-camera-reviewed`.
 - **Cortes não são detectados.** Em dois de três clipes emendados, um dos lados saiu errado (até 3,5 m). Corte o vídeo antes e calibre cada trecho à parte.
 - **Câmeras baixas e próximas não iniciam.** Os palpites supõem câmera a 120 m ou 150 m em `y` e 35 m ou 60 m de altura. Seis de sete trechos do SoccerNet-GSR, com câmera perto de 80 a 95 m e 8 a 17 m de altura, pararam com erro.
 - **Trecho que mostra só uma área pode não iniciar.** Aconteceu com linhas desenhadas, mesmo com 20° de giro. Vendo o meio-campo, iniciou até com a câmera parada.

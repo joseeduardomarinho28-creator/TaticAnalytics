@@ -1494,6 +1494,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         config = load_config(args.config).camera_motion if args.config else None
+        if config is not None and config.propagation_method == "fixed_camera":
+            print(
+                "AVISO: fixed_camera é experimental e pode aceitar uma câmera errada sem erro, "
+                "por exemplo em clipes com cortes ou de outros estádios. Confira o vídeo de "
+                "verificação.",
+                file=sys.stderr,
+            )
         report = process_video(
             args.video,
             args.calibration,
