@@ -4,7 +4,9 @@
 
 **Na Noruega–França, o protótipo passa em todos os itens da meta se o movimento entre quadros for medido por pontos seguidos na grama (Lucas-Kanade, LK).** Com essa medida, a cobertura é de 100%, sem lacuna. **Com a medida ORB da TA-218, o item da lacuna reprova:** a cobertura é de 95,8%, com uma lacuna de 1,03 s. Além disso, o quadro clicado 1738 ficaria sem câmera.
 
-Há duas ressalvas. O mesmo movimento LK inicia e verifica a câmera, então a verificação não é uma prova independente. E **isto ainda não é aceite:** os cliques já tinham sido vistos em tarefas anteriores, e os três clipes são parecidos. Nenhum clique entrou no ajuste, e a melhor variante dispensa o código GPL.
+Há duas ressalvas. O mesmo movimento LK inicia e verifica a câmera, então a verificação não é uma prova independente. E **isto ainda não é aceite:** os cliques da Noruega já tinham sido vistos em tarefas anteriores, e os três clipes são parecidos. Nenhum clique entrou no ajuste, e a melhor variante dispensa o código GPL.
+
+**Com cliques novos, a Argentina–Argélia passou no mesmo critério**, com as calibrações congeladas: pior mediana de 0,22 m, pior clique de 0,55 m e pior par de 3,08% nos 8 quadros da TA-131 (seção 6). A cobertura desse clipe só foi medida com LK. Os 3 quadros novos da Noruega ainda não foram clicados.
 
 | Noruega–França, 12 quadros clicados | Meta | Com as detecções salvas | Só com as linhas brancas |
 |---|---:|---:|---:|
@@ -20,7 +22,7 @@ Há duas ressalvas. O mesmo movimento LK inicia e verifica a câmera, então a v
 - **Quadro 1717:** o salto não acontece mais. A verificação temporal também rejeita o 1717 antigo da TA-65, e só ele.
 - **Licença:** os pesos do PnLCalib podem ser usados sem código GPL. Melhor ainda, a rede neural não foi necessária: as linhas brancas bastaram.
 
-**Recomendação:** seguir com a versão que usa só as linhas brancas, e avaliá-la em 11 quadros novos (3 da Noruega e os 8 da TA-131 na Argentina, seção 6) antes de qualquer decisão de uso. O método está congelado até lá (seção 5). Nada mudou no pipeline.
+**Recomendação:** seguir com a versão que usa só as linhas brancas, e completar a validação com os 3 quadros novos da Noruega (seção 6) antes de qualquer decisão de uso. O método está congelado até lá (seção 5). Nada mudou no pipeline.
 
 ---
 
@@ -97,7 +99,7 @@ As três usam a marca central, que também é o pior clique (1,26 m no quadro 57
 
 ### Argentina–Argélia
 
-Não há cliques, então **não há erro em metros**. Em três quadros conferidos a olho (447, 1341 e 1640), o desenho cai sobre as linhas.
+Os 8 quadros da TA-131 passaram no critério; os números estão na seção 6. Antes disso, em três quadros conferidos a olho (447, 1341 e 1640), o desenho cai sobre as linhas.
 
 ## 4. Os pontos fracos
 
@@ -176,7 +178,9 @@ São 11 quadros obrigatórios: 3 da Noruega e 8 da Argentina.
 - **Argentina:** são os 8 quadros de validação da TA-131. Assim, os mesmos cliques servem às duas tarefas, e **ninguém precisa clicar duas vezes**. O SHA-256 do vídeo local é igual ao da calibração da TA-131 e ao da nossa evidência (`9e6f2ffb…b10f`).
 - **Quadros de ajuste excluídos:** os 14 da TA-131 são 1, 121, 181, 271, 401, 541, 751, 961, 1061, 1121, 1201, 1381, 1581 e 1789. Nenhum está entre os 8. O nosso ajuste não usa clique nenhum.
 
-A coleta da Argentina pela TA-131 já estava em andamento quando este texto foi escrito. Dela, só foram lidos os números dos quadros de ajuste e a identificação do vídeo. **Nenhum clique foi aberto.**
+A TA-131 já estava coletando cliques na Argentina quando o método foi congelado. Até ali, só tinham sido lidos os números dos quadros de ajuste e a identificação do vídeo. **Nenhum clique tinha sido aberto.**
+
+**Situação:** a Argentina foi avaliada (resultado no fim desta seção). A Noruega está pendente.
 
 | Clipe | Quadro | Pontos sugeridos | Pares para o item das distâncias |
 |---|---:|---|---|
@@ -199,7 +203,7 @@ Os pontos visíveis foram previstos pela câmera, sem conferir jogadores na fren
 
 O critério é o da TA-217, sem mudança: mediana até 1,0 m e máximo até 2,0 m em cada quadro, pares da tabela com erro até 5%, cobertura de 95% e lacuna até 0,5 s.
 
-**Coletar.** O bloco da Argentina só é necessário se a TA-131 ainda não tiver esses cliques. Na mesma pasta de saída, o programa pula os quadros já salvos. Não rode os dois ao mesmo tempo.
+**Coletar.** Falta só a Noruega. O bloco da Argentina já foi cumprido pela TA-131 e fica aqui como registro. Na mesma pasta de saída, o programa pula os quadros já salvos. Não rode os dois ao mesmo tempo.
 
 ```powershell
 cd "<pasta do seu checkout do TaticAnalytics>\cv_pipeline"  # ajuste antes de colar
@@ -242,13 +246,47 @@ Get-FileHash "$cam\noruega-l\camera_calibration.json", "$cam\argentina-l\camera_
   --validation "$base\validation\argentina-argelia-60s" --video $arg --json-output "$base\ta221\argentina.json"
 ```
 
-Os dois blocos foram executados no PowerShell com os vídeos reais e cliques simulados, sem abrir janelas: os 14 quadros foram salvos e avaliados em uma pasta temporária. Para não abrir os cliques da Argentina, o teste usou uma cópia vazia da pasta de calibração dela. As janelas de clique não foram testadas.
+Os dois blocos foram executados no PowerShell com os vídeos reais e cliques simulados, sem abrir janelas: os 14 quadros foram salvos e avaliados em uma pasta temporária. Para não abrir os cliques da Argentina, o teste usou uma cópia vazia da pasta de calibração dela. As janelas de clique não foram testadas nesse ensaio.
+
+### Resultado da Argentina, com os cliques da TA-131
+
+**A Argentina passou em todos os itens do critério, com a cobertura medida por LK.** Código, parâmetros e calibrações são os congelados na seção 5, com os mesmos hashes. Nenhum clique foi retirado ou refeito.
+
+| Item | Meta | Só linhas (candidata principal) | Com detecções |
+|---|---:|---:|---:|
+| Pior mediana de um quadro | até 1,0 m | 0,22 m | 0,22 m |
+| Pior erro de um clique | até 2,0 m | 0,55 m | 0,54 m |
+| Pior erro nos 18 pares da tabela | até 5% | 3,08% | 3,09% |
+| Quadros clicados sem câmera | 0 | 0 | 0 |
+| Cobertura, medida LK | 95% | 100% | 100% |
+| Maior lacuna, medida LK | até 0,5 s | nenhuma | nenhuma |
+| Cobertura e lacuna, medida ORB | 95% e 0,5 s | não medido | não medido |
+
+Por quadro, na variante só com linhas:
+
+| Quadro | Cliques | Mediana / máximo (m) | Pares |
+|---:|---:|---:|---|
+| 151 | 7 | 0,19 / 0,38 | 8–9: 0,22% |
+| 331 | 10 | 0,15 / 0,43 | 8–9: 0,15%; 13–21: 1,31% |
+| 471 | 10 | 0,20 / 0,38 | 8–9: 0,25%; 13–21: 1,13% |
+| 861 | 10 | 0,22 / 0,55 | 8–9: 0,12%; 13–21: 1,18% |
+| 1091 | 9 | 0,16 / 0,36 | 8–9: 0,09%; 13–21: 0,70% |
+| 1291 | 11 | 0,18 / 0,42 | 8–9: 0,31%; 27–35: 1,41%; 36–28: 3,08% |
+| 1481 | 10 | 0,20 / 0,37 | 8–9: 0,47%; 27–35: 1,89%; 36–28: 3,07% |
+| 1691 | 11 | 0,18 / 0,43 | 8–9: 0,17%; 27–35: 0,78%; 36–28: 3,06% |
+
+- **Todas as distâncias:** nenhuma das 78 conhecidas passa de 5%. A pior dá 3,58% (32–33 no quadro 1691).
+- **Pontos diferentes dos sugeridos:** no 861 entrou o 15 no lugar do 22. O 1291 ganhou 13 e 32; o 1481, 32; o 1691, 32 e 33. Os 78 cliques entraram na conta. O pior deles é o 15 do 861.
+- **Erro que se repete:** o par 36–28 dá cerca de 3,1% nos três quadros em que aparece. Passa na meta, mas a repetição sugere um desvio sistemático naquela área, não ruído de clique. A causa não foi investigada.
+- **Ordem no tempo:** o congelamento foi registrado em `f0b22ba`, às 14:34. Pelas datas dos arquivos locais, a pasta de cliques foi criada às 14:46 e salva pela última vez às 14:58. Essas datas não podem ser conferidas pelo Git.
+- **Arquivo avaliado:** `validation_points.json`, SHA-256 `83c2ce4c823db2d00c091c0a1fc4ed0755963588f675d11462fc5457975527c6`.
+- **O que isto não prova:** a Argentina usa o mesmo tipo de câmera e de transmissão dos outros clipes. O resultado também não resolve a escolha entre LK e ORB.
 
 ## 7. Recomendação e próximos passos
 
-1. **Clicar os 3 quadros da Noruega, aproveitar os 8 da TA-131 na Argentina** e avaliar a variante só com linhas, sem mexer no código.
+1. **Clicar os 3 quadros novos da Noruega** (611, 1171 e 1748) e avaliar a variante só com linhas, sem mexer no código.
 2. **Testar um clipe diferente:** com corte, replay, outra câmera ou outro estádio. É o maior risco em aberto.
-3. **Se passar, decidir a troca da medida de movimento** (seção 4b) e criar o método no pipeline, opcional e desligado por padrão.
+3. **Se a Noruega também passar, decidir a troca da medida de movimento** (seção 4b) e criar o método no pipeline, opcional e desligado por padrão.
 4. **Deixar o PnLCalib como reserva.** Só vale reescrever a leitura dos pesos se as linhas falharem em algum clipe.
 
 ## Limitações
