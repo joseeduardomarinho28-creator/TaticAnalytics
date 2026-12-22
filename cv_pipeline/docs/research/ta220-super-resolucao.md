@@ -10,13 +10,13 @@ Pesquisa feita em 22/12/2026, só com leitura de texto. Nenhum peso foi baixado,
 
 **Recomendação.**
 
-1. **Não** ampliar o quadro inteiro. O detector de pessoas já **reduz** o quadro de 1920 para 1280 de largura; ampliar antes e reduzir depois não acrescenta nada.
+1. **Não** ampliar o quadro inteiro. O detector de pessoas já **reduz** o quadro de 1920 para 1280 de largura; ampliar antes e reduzir depois tende a não acrescentar detalhe útil (não testado).
 2. Se quisermos testar, testar **só na bola**, ampliando cada recorte de 640 px para 1280 px.
 3. Começar pelo que não inventa pixels: pedir `imgsz=1280` sobre o mesmo recorte (ampliação bilinear, só mudança de configuração) e ampliação bicúbica.
 4. Só depois testar SR: um transformer (SwinIR x2) e, para comparar, o Real-ESRGAN x2. A SR precisa ganhar **da melhor ampliação simples**, não apenas do pipeline atual.
 5. Fazer no Kaggle, nunca no notebook.
 
-**Custo.** Estimativa minha, não medida: o SwinIR médio levaria da ordem de 3 s por recorte e de 27 s por quadro (8 recortes); o HAT, muito mais (seção 4). Nos dois jogos inteiros isso é cerca de um dia de GPU ou mais, só para a bola.
+**Custo.** Não há estimativa calibrada para os pesos que proponho testar numa T4. A única referência que tenho é uma extrapolação do SwinIR **clássico x4** numa **RTX 2080 Ti**: da ordem de 3 s por recorte e 27 s por quadro (8 recortes), cerca de um dia de GPU para a bola nos dois jogos. O peso de mundo real x2 na T4 pode ficar bem longe disso; o piloto precisa medir (seção 4).
 
 **Expectativa honesta.** Na amostra da TA-56 o detector atual acertou a bola em 26 de 27 quadros em que ela estava visível. Se isso se repetir no gabarito, sobra pouco para melhorar, e SR não resolve bola escondida nem escolha errada entre candidatos.
 
@@ -27,7 +27,7 @@ Pesquisa feita em 22/12/2026, só com leitura de texto. Nenhum peso foi baixado,
 | Jogadores ([`pipeline.py`](../../src/pipeline.py), `imgsz=1280`) | quadro inteiro, reduzido pela Ultralytics | 1280/1920 = 0,67 (**encolhe**) |
 | Bola ([`ball_detector.py`](../../src/ball_detector.py), configuração padrão) | 8 recortes de 640 px (64 px de sobreposição mínima), com `ball_imgsz=640` | 1,0 (pixels originais) |
 
-A redução e a ampliação da Ultralytics usam interpolação bilinear por padrão ([código, v8.4.0](https://github.com/ultralytics/ultralytics/blob/v8.4.0/ultralytics/data/augment.py); usamos a 8.4.163 e não conferi essa versão).
+A redução e a ampliação da Ultralytics usam interpolação bilinear por padrão ([código da versão 8.4.163](https://github.com/ultralytics/ultralytics/blob/v8.4.163/ultralytics/data/augment.py), a que está fixada no projeto).
 
 Consequências:
 
@@ -54,7 +54,7 @@ A ampliação fica **dentro** do caminho da bola. Calibração, máscaras, métr
 
 | Trabalho | O que relata | Leitura |
 | --- | --- | --- |
-| [Seweryn e outros, 2024: SR em futebol (SoccerNet)](https://arxiv.org/abs/2402.00163) | Faster R-CNN com SR [RLFN](https://arxiv.org/abs/2205.07514) (rede convolucional com atenção). Em 320×240 ampliado x4, mAP@0,50:0,95 sobe de 24,3 para 27,3; em 1280×720, de 29,5 para até 30,6 | texto (ver ressalvas abaixo) |
+| [Seweryn e outros, 2024: SR em futebol (SoccerNet)](https://arxiv.org/abs/2402.00163) | Faster R-CNN com SR [RLFN](https://arxiv.org/abs/2205.07514) (rede convolucional com atenção). Em 320×240 ampliado x4, mAP@0,50:0,95 sobe de 24,3 para 27,3; em 1280×720, de 29,5 para até 30,6 (RLFN x4 treinado em UHDSR8K) | texto (ver ressalvas abaixo) |
 | [Task-Driven SR, 2018](https://arxiv.org/abs/1803.11316) | SR treinada **junto com o detector** melhora a detecção em imagens de baixa resolução | resumo |
 | [Dai e outros, 2015](https://arxiv.org/abs/1509.07009) | SR ajuda outras tarefas de visão quando a entrada é de baixa resolução (não testa detecção) | resumo |
 | [Shermeyer e Van Etten, 2018: satélite](https://arxiv.org/abs/1812.04098) | O maior ganho foi ampliar imagens de 30 cm para 15 cm (13% a 36% em mAP); em resoluções piores, o ganho é pequeno. Os detectores foram treinados com as imagens ampliadas | resumo |
@@ -95,7 +95,17 @@ A SR de vídeo ([BasicVSR++](https://arxiv.org/abs/2104.13371), [VRT](https://ar
 
 ## 3. Modelos e repositórios
 
-"Mantido" é a data do último envio de código (*push*) segundo a API do GitHub em 22/12/2026. Isso não garante manutenção ativa. Pesos ficam em geral no GitHub Releases ou no Google Drive e, salvo indicação, **não têm licença separada**: a licença do código não libera automaticamente pesos e dados.
+"Mantido" é a data do último envio de código (*push*) segundo a API do GitHub em 22/12/2026. Isso não garante manutenção ativa. As licenças das tabelas abaixo (Apache 2.0, BSD-3-Clause etc.) são as **do código**. Elas não liberam automaticamente os pesos nem os dados de treino.
+
+Para os três pesos do experimento (seção 6), a situação nas releases consultadas é esta:
+
+| Braço | Arquivo do peso | Release consultada | Licença do código | Licença do peso |
+| --- | --- | --- | --- | --- |
+| D | `002_lightweightSR_DIV2K_s64w8_SwinIR-S_x2.pth` | [SwinIR v0.0](https://github.com/JingyunLiang/SwinIR/releases/tag/v0.0) | Apache 2.0 | **não localizada** |
+| E | `003_realSR_BSRGAN_DFO_s64w8_SwinIR-M_x2_PSNR.pth` | [SwinIR v0.0](https://github.com/JingyunLiang/SwinIR/releases/tag/v0.0) | Apache 2.0 | **não localizada** |
+| F | `RealESRGAN_x2plus.pth` | [Real-ESRGAN v0.2.1](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.1) | BSD-3-Clause | **não localizada** |
+
+"Não localizada" quer dizer que a descrição e a lista de arquivos da release não trazem licença para o peso; não quer dizer que o uso esteja liberado ou proibido. Para os demais modelos, não conferi a licença de cada peso.
 
 ### 3.1 Transformers para uma imagem
 
@@ -138,12 +148,12 @@ A SR de vídeo ([BasicVSR++](https://arxiv.org/abs/2104.13371), [VRT](https://ar
 | ATD, IPG, PFT x4 | 867, 1060 e 852 ms nas mesmas condições | idem |
 | RLFN (versão do desafio) | 27,11 ms; o README não diz a GPU nem o tamanho | [README](https://github.com/bytedance/RLFN) |
 
-**Minhas estimativas, não medidas.** Supõem tempo proporcional ao número de pixels de entrada, o mesmo tempo para x2 e x4 e uma T4 não mais rápida que as placas acima. Podem errar por várias vezes.
+**Extrapolações minhas, não medidas.** Partem dos números x4 acima, obtidos em outras placas (SwinIR clássico na RTX 2080 Ti; HAT na RTX 4090), e supõem tempo proporcional ao número de pixels de entrada. **Não são estimativas calibradas** para pesos x2 nem para a T4: em especial, não há número calibrado para o SwinIR-M de mundo real x2 (braço E) na T4. Podem errar por várias vezes e servem só para planejar o piloto.
 
 | Modelo | Por recorte 640×640 | Por quadro (8 recortes) | Os 3.015 quadros dos dois jogos |
 | --- | --- | --- | --- |
-| SwinIR médio | ~3 s | ~27 s | ~23 h |
-| HAT | ~18 s | ~145 s | ~120 h |
+| SwinIR clássico x4, escalado da RTX 2080 Ti | ~3 s | ~27 s | ~23 h |
+| HAT x4, escalado da RTX 4090 | ~18 s | ~145 s | ~120 h |
 | SwinIR leve, Real-ESRGAN | menor; **não estimo sem medir** | medir no piloto | medir no piloto |
 
 Para comparar: o pipeline completo leva cerca de 1,3 s por quadro na T4 ([custos](custo-de-processamento.md)). O HAT está descartado para o vídeo inteiro. No notebook (sem GPU NVIDIA), nenhum desses testes deve ser rodado.
@@ -182,7 +192,15 @@ Uma SR treinada com quadros de futebol, ou junto com o detector, é o caso com m
 
 Nota sobre o braço B: é a mesma coisa que configurar `ball_imgsz=1280`. O detector foi provavelmente ajustado em recortes de 640 px (o [`roboflow/sports`](https://github.com/roboflow/sports/blob/main/examples/soccer/main.py) o usa assim); uma bola duas vezes maior pode **piorar** o resultado. Isso faz parte do teste.
 
-**Antes do tempo de GPU:** cronometrar 10 recortes em cada braço da fase 2 e registrar o pico de memória. Se um braço passar de 6 h para os 600 quadros, rodar só em metade das janelas (sorteada antes) e dizer isso no resultado.
+**Antes do tempo de GPU:** cronometrar 10 recortes em cada braço da fase 2, registrar o pico de memória e projetar o tempo para os 4.800 recortes.
+
+**Se precisar reduzir a amostra** (algum braço com projeção acima de 6 h):
+
+- A redução vale para **todos** os braços, de A a F: a comparação usa sempre exatamente as mesmas janelas. Resultados de A, B e C nas 5 janelas podem ser publicados à parte, mas não entram na comparação com a SR.
+- Metade de 5 é arredondada **para cima**: 3 janelas em cada jogo (6 no total, 360 quadros, 2.880 recortes por braço).
+- As 3 janelas de cada jogo são sorteadas antes de ver qualquer resultado, com a semente registrada.
+- Com menos de 5 janelas por jogo a amostra é **insuficiente** e o desfecho é **exploratório**: nenhum braço é aprovado nem reprovado; o resultado só serve para decidir se vale rodar as 5 janelas.
+- Se um braço não couber no tempo nem com 3 janelas, registrar que ele não foi avaliado.
 
 **Métricas**, por jogo, separadamente:
 
@@ -196,18 +214,18 @@ Nota sobre o braço B: é a mesma coisa que configurar `ball_imgsz=1280`. O dete
 | Detecções novas em relação a A | contar as certas e as erradas; conferir no quadro **original** se há algo ali (detalhe inventado) |
 | Custo | segundos por quadro e pico de memória da GPU |
 
-As notas de confiança mudam quando a imagem muda. Salvar todos os candidatos com limiar baixo (0,05), mostrar a curva precisão × recall e fixar o limiar principal em 0,4 (o atual) para todos; não escolher limiar olhando os quadros de teste.
+As notas de confiança mudam quando a imagem muda. Salvar todos os candidatos brutos com limiar baixo (0,05). Cada ponto da curva precisão × recall é obtido aplicando o limiar aos candidatos brutos **antes** da remoção de duplicatas e da seleção da bola, como o pipeline faz, e depois repetindo essas duas etapas. O limiar principal fica em 0,4 (o atual) para todos; não escolher limiar olhando os quadros de teste.
 
 **Regra de decisão (fixar antes de ver os resultados):**
 
-- A incerteza segue a TA-219: reamostrar as janelas com reposição, 1.000 vezes, somando VP, FP e FN.
-- Um braço de SR só passa se, **nos dois jogos**, o F1 ficar pelo menos 2 pontos acima do melhor entre A, B e C, com o intervalo da diferença acima de zero, sem perder recall nem aumentar falsas bolas por quadro, e com tempo total até 2 vezes o atual. Com o custo estimado, é improvável que a SR cumpra o limite de tempo sobre todos os recortes.
+- A incerteza segue a TA-219: em cada jogo, separadamente, cada janela de 60 quadros é um bloco. Sortear os blocos com reposição (tantos quantos foram avaliados), usar **o mesmo sorteio em todos os braços**, somar VP, FP e FN e calcular o F1 e as diferenças. Repetir 1.000 vezes, com a semente registrada.
+- Só com as 5 janelas por jogo: um braço de SR passa somente se, **nos dois jogos**, o F1 ficar pelo menos 2 pontos acima do melhor entre A, B e C, com o intervalo da diferença acima de zero, sem perder recall nem aumentar falsas bolas por quadro, e com tempo total até 2 vezes o atual. Pela extrapolação da seção 4, parece difícil a SR cumprir o limite de tempo sobre todos os recortes, mas isso precisa ser medido.
 - Passar no piloto **não** muda o pipeline: exige amostra nova de confirmação, como na TA-219. Se só o custo impedir, a opção a estudar é aplicar SR apenas em regiões candidatas, o que é outro experimento.
 - Se B ou C passarem e a SR não, adotar a ampliação simples (também depois da confirmação).
 
 ## 7. O que não foi verificado
 
-- Nenhum modelo foi baixado ou executado. Os tempos da seção 4 marcados como estimativa não têm medição.
+- Nenhum modelo foi baixado ou executado. Os tempos extrapolados na seção 4 não têm medição nem calibração para a T4.
 - Não sei quanto da perda de bola nos nossos jogos se deve ao tamanho. O tamanho da bola em pixels não foi medido estatisticamente.
 - Li só o resumo dos artigos marcados com "resumo" na seção 2 e dos artigos citados nas seções 2.3, 2.4 e 3 apenas como referência do modelo. Do estudo de futebol li o texto; do artigo do PFT, só o trecho de tempo de inferência.
 - Os dados de treino marcados como "não conferidos" e os termos de vários conjuntos ficaram sem checagem. Licenças vêm dos arquivos e da API do GitHub, não de parecer jurídico.
