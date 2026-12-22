@@ -31,9 +31,6 @@ import com.taticanalytics.service.strategy.PossessionStrategy;
 import com.taticanalytics.service.strategy.SprintStrategy;
 import com.taticanalytics.util.MatchConstants;
 
-// LIBRARY & FRAMEWORK: Spring Boot
-import org.springframework.stereotype.Service;
-
 // PURPOSE:
 // This is the "front door" of the analytics. Controllers, the `Main` class and the tests call it to get
 // distance, speed, possession and heatmaps.
@@ -55,12 +52,7 @@ import org.springframework.stereotype.Service;
 // calculation, or subscribed with `addPossessionObserver` to receive the changes of every calculation.
 // See `PossessionObserver` and `PossessionChangeEvent` in the `event` package.
 //
-// SPRING BOOT CONCEPT: @Service annotation
-// By placing @Service here, we tell the Spring Framework:
-// "Hey Spring, please create exactly one instance (a Singleton) of this class
-// when the app starts, and automatically hand it to anyone who needs it."
-// This is called Dependency Injection (Inversion of Control).
-@Service
+// The Spring application creates a singleton for its controllers.
 public class AnalyticsService {
 
     // The strategies this service delegates to. `final`: chosen once, in the constructor, never changed.
@@ -76,15 +68,17 @@ public class AnalyticsService {
 
     // JAVA CONCEPT: Constructor chaining with `this(...)`
     // The no-arg constructor builds the default strategies and passes them to the constructor below.
-    // We keep it public because `new AnalyticsService()` is used by `Main` and by all the tests, and because
-    // Spring uses it when it creates the @Service singleton (with two constructors and no @Autowired,
-    // Spring picks the no-arg one).
+    // We keep it public because `new AnalyticsService()` is used by `Main` and by tests.
     public AnalyticsService() {
+        this(false);
+    }
+
+    public AnalyticsService(boolean timeWeighted) {
         this(
-            new DistanceSpeedStrategy(),
-            new SprintStrategy(),
-            new AccelerationStrategy(),
-            new HighIntensityDistanceStrategy(),
+            new DistanceSpeedStrategy(timeWeighted),
+            new SprintStrategy(timeWeighted),
+            new AccelerationStrategy(timeWeighted),
+            new HighIntensityDistanceStrategy(timeWeighted),
             PossessionStrategy.perPlayer(),
             PossessionStrategy.perTeam(),
             new HeatmapStrategy()
@@ -234,14 +228,19 @@ public class AnalyticsService {
 
         boolean shareSeries = sprintStrategy.getClass() == SprintStrategy.class
                 && accelerationStrategy.getClass() == AccelerationStrategy.class
-                && highIntensityDistanceStrategy.getClass() == HighIntensityDistanceStrategy.class;
+                && highIntensityDistanceStrategy.getClass() == HighIntensityDistanceStrategy.class
+                && ((SprintStrategy) sprintStrategy).isTimeWeighted()
+                        == ((AccelerationStrategy) accelerationStrategy).isTimeWeighted()
+                && ((SprintStrategy) sprintStrategy).isTimeWeighted()
+                        == ((HighIntensityDistanceStrategy) highIntensityDistanceStrategy).isTimeWeighted();
 
         int sprints;
         AccelerationMetrics accel;
         double highIntensityDistance;
 
         if (shareSeries) {
-            List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(frames, entityId);
+            List<PlayerSpeedSeries.Sample> speedSeries = PlayerSpeedSeries.compute(
+                    frames, entityId, ((SprintStrategy) sprintStrategy).isTimeWeighted());
             sprints = SprintStrategy.countSprints(
                     speedSeries, sprintSpeedThresholdMps, sprintMinDurationSeconds, sprintMaxGapSeconds);
             accel = AccelerationStrategy.calculateFromSpeedSeries(

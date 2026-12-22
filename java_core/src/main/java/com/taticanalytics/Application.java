@@ -1,5 +1,6 @@
 package com.taticanalytics;
 
+import com.taticanalytics.service.AnalyticsService;
 import com.taticanalytics.service.HandshakeService;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -8,8 +9,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 // SPRING BOOT IMPORTS
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
 
 // SPRING BOOT CONCEPT: @SpringBootApplication
 // This is a "meta-annotation" that combines three crucial Spring Boot annotations under the hood:
@@ -47,6 +50,11 @@ public class Application {
         // registers components like @Service and @Component classes, and spins up 
         // the embedded web server (Tomcat on port 8080).
         SpringApplication.run(Application.class, args);
+    }
+
+    @Bean
+    AnalyticsService analyticsService(@Value("${taticanalytics.speed.time-weighted:false}") boolean timeWeighted) {
+        return new AnalyticsService(timeWeighted);
     }
 
     private static void watchDesktopProcess() {

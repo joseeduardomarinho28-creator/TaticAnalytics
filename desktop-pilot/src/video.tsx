@@ -44,9 +44,10 @@ type Info = Partial<Record<Variant, Link>> & { originalOffset: number | null; an
 // The rings choice is kept in memory only, for as long as the window is open.
 let ringsWanted = true
 
-export function MatchVideo({ id, language, timing, importing = false, onBusy, rings }: {
+export function MatchVideo({ id, language, timing, importing = false, onBusy, rings, active = true }: {
   id: string; language: Language; timing?: TrackingTiming; importing?: boolean; onBusy?: (busy: boolean) => void
   rings?: RingOptions
+  active?: boolean
 }) {
   const t = labels[language]
   const [info, setInfo] = useState<Info>()
@@ -90,6 +91,12 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [id])
+
+  useEffect(() => {
+    if (active) return
+    resume.current = false
+    player.current?.pause()
+  }, [active])
 
   async function toggleFullscreen(enabled: boolean) {
     setFullscreenFailed(false)
@@ -230,7 +237,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
               Object.assign(node, sound)
               syncPlayback(node)
               setSize({ width: node.videoWidth, height: node.videoHeight })
-              if (resume.current) void node.play().catch(() => syncPlayback(node))
+              if (active && resume.current) void node.play().catch(() => syncPlayback(node))
             }}
             onVolumeChange={event => setSound({ volume: event.currentTarget.volume, muted: event.currentTarget.muted })}
             onTimeUpdate={event => syncPlayback(event.currentTarget)}

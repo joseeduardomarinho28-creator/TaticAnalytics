@@ -506,6 +506,15 @@ class ExportRulesTest(unittest.TestCase):
                 ("two_neighbour_jump_check", one, {"two_neighbour_jump_check": bad})
                 for bad in (1, "yes", None)
             ),
+            *(
+                (
+                    "two_neighbour_continuity_check",
+                    one,
+                    {"two_neighbour_jump_check": True, "two_neighbour_continuity_check": bad},
+                )
+                for bad in (1, "yes", None)
+            ),
+            ("requires", one, {"two_neighbour_continuity_check": True}),
         ]
         for message, frames, kwargs in cases:
             with self.subTest(message, **kwargs), self.assertRaisesRegex(ValueError, message):
@@ -680,6 +689,93 @@ class ExportRulesTest(unittest.TestCase):
         res_bad, rep_bad = self.apply(frames_bad, two_neighbour_jump_check=True)
         self.assertEqual(2, rep_bad.count(SPEED_JUMP))
         self.assertEqual([None, None], exported_x(res_bad))
+
+    def continuity(self, frames, **kwargs):
+        return self.apply(
+            frames,
+            two_neighbour_jump_check=True,
+            two_neighbour_continuity_check=True,
+            **kwargs,
+        )
+
+    def test_continuity_drops_shifted_stretch_that_would_create_a_step(self):
+        frames = trail(10.0, 10.1, 50.0, 50.1, 10.4, 10.5)
+        plain, _ = self.apply(frames, two_neighbour_jump_check=True)
+        results, report = self.continuity(frames)
+
+        self.assertEqual([10.0, 10.1, 50.0, 50.1, 10.4, 10.5], exported_x(plain))
+        self.assertEqual([10.0, 10.1, None, None, 10.4, 10.5], exported_x(results))
+        self.assertEqual(2, report.count(SPEED_JUMP))
+
+    def test_continuity_matches_plain_rule_when_nothing_creates_a_step(self):
+        for xs in (
+            (50.0, 10.0, 10.1, 10.2),
+            (10.0, 10.1, 10.2, 50.0),
+            (10.0, 10.1, 50.0, 90.0, 10.4, 10.5),
+            (10.0, 10.1, None, 50.0, None, 10.5, 10.6),
+            (10.0,),
+        ):
+            with self.subTest(xs=xs):
+                plain, _ = self.apply(trail(*xs), two_neighbour_jump_check=True)
+                refined, _ = self.continuity(trail(*xs))
+                self.assertEqual(exported_x(plain), exported_x(refined))
+
+    def test_continuity_drops_one_flank_across_unreachable_gap(self):
+        results, report = self.continuity(trail(10.0, 10.1, None, None, 30.0, 30.1))
+
+        self.assertEqual([10.0, 10.1, None, None, None, None], exported_x(results))
+        self.assertEqual(2, report.count(SPEED_JUMP))
+
+    def test_continuity_keeps_what_the_last_position_check_keeps(self):
+        # The later stretch is longer, but the first one was exported first and stays.
+        frames = trail(10.0, 10.1, 50.0, 50.1, 50.2, 50.3)
+        baseline, _ = self.apply(frames)
+        results, _ = self.continuity(frames)
+
+        self.assertEqual([10.0, 10.1, None, None, None, None], exported_x(baseline))
+        self.assertEqual(exported_x(baseline), exported_x(results))
+
+    def test_continuity_leaves_a_smooth_trail_untouched(self):
+        # 0.3 m per frame is 32.4 km/h at 30 fps, under the limit.
+        step = 0.3  # 0.3 m per frame = 32.4 km/h at 30 fps
+        frames = trail(10.0, 10.0 + step, 10.0 + 2 * step, 10.0 + 3 * step)
+        plain, _ = self.apply(frames, two_neighbour_jump_check=True)
+        results, report = self.continuity(frames)
+
+        self.assertEqual(exported_x(plain), exported_x(results))
+        self.assertEqual(0, report.count(SPEED_JUMP))
+
+    def test_continuity_respects_player_cap_and_is_deterministic(self):
+        stable = [player(n, 2.0 + n * 2.0, 20.0) for n in range(1, 22)]
+        track_a = [10.0, 10.1, 50.0, 50.1, 10.4]
+        raw = [[*stable, player(22, xa, 30.0), player(23, 60.0, 40.0)] for xa in track_a]
+        confidence = {(f, n): 0.9 for f in range(1, 6) for n in range(1, 22)}
+        confidence.update({(f, 22): 0.5 for f in range(1, 6)})
+        confidence.update({(f, 23): 0.1 for f in range(1, 6)})
+
+        res1, rep1 = self.continuity(sequence(*raw), player_confidence=confidence)
+        res2, rep2 = self.continuity(
+            sequence(*[list(reversed(f)) for f in raw]), player_confidence=confidence
+        )
+
+        for frame in res1:
+            self.assertLessEqual(len(frame.entities), MAX_PLAYERS_PER_FRAME)
+        self.assertEqual(rep1.count(PLAYER_LIMIT), rep2.count(PLAYER_LIMIT))
+        self.assertEqual(len(res1), len(res2))
+        self.assertEqual([], self.validate(res1).errors)
+
+    def test_continuity_is_off_by_default(self):
+        frames = trail(10.0, 10.1, 50.0, 50.1, 10.4, 10.5)
+        default, default_report = self.apply(frames)
+        explicit, explicit_report = self.apply(
+            frames, two_neighbour_jump_check=False, two_neighbour_continuity_check=False
+        )
+        opt_in, _ = self.apply(frames, two_neighbour_jump_check=True)
+
+        self.assertEqual(default, explicit)
+        self.assertEqual(default_report, explicit_report)
+        self.assertEqual([10.0, 10.1, None, None, 10.4, 10.5], exported_x(default))
+        self.assertEqual([10.0, 10.1, 50.0, 50.1, 10.4, 10.5], exported_x(opt_in))
 
 
 if __name__ == "__main__":

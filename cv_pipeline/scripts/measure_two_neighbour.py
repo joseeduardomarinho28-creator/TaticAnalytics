@@ -168,46 +168,67 @@ def measure_match(
         min_player_trail_frames=min_trail,
         two_neighbour_jump_check=True,
     )
+    refined_frames, refined_rep = apply_export_rules(
+        frames,
+        frame_rate=fps,
+        player_confidence=conf,
+        clamp_tolerance_metres=clamp_tolerance_metres,
+        min_player_trail_frames=min_trail,
+        two_neighbour_jump_check=True,
+        two_neighbour_continuity_check=True,
+    )
 
     before_tracks = extract_player_tracks(before_frames, dict(before_rep.player_ids))
-    after_tracks = extract_player_tracks(after_frames, dict(after_rep.player_ids))
     before_set = {(tid, f) for tid, obs in before_tracks.items() for f, _, _ in obs}
-    after_set = {(tid, f) for tid, obs in after_tracks.items() for f, _, _ in obs}
-    recovered = after_set - before_set
-    newly_dropped = before_set - after_set
 
-    after_pos = {(tid, f): (x, y) for tid, obs in after_tracks.items() for f, x, y in obs}
-    step_over_40 = 0
-    plausible = 0
-    for tid, f in recovered:
-        x, y = after_pos[(tid, f)]
-        bad = any(
-            (tid, nf) in after_pos
-            and math.hypot(x - after_pos[(tid, nf)][0], y - after_pos[(tid, nf)][1]) * fps * 3.6
-            > 40.0
-            for nf in (f - 1, f + 1)
-        )
-        if bad:
-            step_over_40 += 1
-        else:
-            plausible += 1
+    def compare(candidate_frames, candidate_rep) -> dict[str, object]:
+        tracks = extract_player_tracks(candidate_frames, dict(candidate_rep.player_ids))
+        kept = {(tid, f) for tid, obs in tracks.items() for f, _, _ in obs}
+        recovered = kept - before_set
+        pos = {(tid, f): (x, y) for tid, obs in tracks.items() for f, x, y in obs}
+        step_over_40 = 0
+        plausible = 0
+        for tid, f in recovered:
+            x, y = pos[(tid, f)]
+            bad = any(
+                (tid, nf) in pos
+                and math.hypot(x - pos[(tid, nf)][0], y - pos[(tid, nf)][1]) * fps * 3.6 > 40.0
+                for nf in (f - 1, f + 1)
+            )
+            if bad:
+                step_over_40 += 1
+            else:
+                plausible += 1
+        return {
+            "speed_jump_player": candidate_rep.omitted.get(SPEED_JUMP, {}).get("player", 0),
+            "unconfirmed_start_player": candidate_rep.omitted.get(UNCONFIRMED_START, {}).get(
+                "player", 0
+            ),
+            "recovered": len(recovered),
+            "recovered_kinematically_plausible": plausible,
+            "recovered_step_over_40_kmh": step_over_40,
+            "newly_dropped": len(before_set - kept),
+            "metrics": compute_metrics(tracks, fps),
+        }
 
+    two_neighbour = compare(after_frames, after_rep)
+    refined = compare(refined_frames, refined_rep)
     return {
         "frames": len(frames),
         "before_speed_jump_player": before_rep.omitted.get(SPEED_JUMP, {}).get("player", 0),
         "before_unconfirmed_start_player": before_rep.omitted.get(UNCONFIRMED_START, {}).get(
             "player", 0
         ),
-        "after_speed_jump_player": after_rep.omitted.get(SPEED_JUMP, {}).get("player", 0),
-        "after_unconfirmed_start_player": after_rep.omitted.get(UNCONFIRMED_START, {}).get(
-            "player", 0
-        ),
-        "recovered": len(recovered),
-        "recovered_kinematically_plausible": plausible,
-        "recovered_step_over_40_kmh": step_over_40,
-        "newly_dropped": len(newly_dropped),
+        "after_speed_jump_player": two_neighbour["speed_jump_player"],
+        "after_unconfirmed_start_player": two_neighbour["unconfirmed_start_player"],
+        "recovered": two_neighbour["recovered"],
+        "recovered_kinematically_plausible": two_neighbour["recovered_kinematically_plausible"],
+        "recovered_step_over_40_kmh": two_neighbour["recovered_step_over_40_kmh"],
+        "newly_dropped": two_neighbour["newly_dropped"],
         "before": compute_metrics(before_tracks, fps),
-        "after": compute_metrics(after_tracks, fps),
+        "after": two_neighbour["metrics"],
+        # TA-191: same inputs with the continuity refinement; the keys above are unchanged.
+        "refined": refined,
     }
 
 

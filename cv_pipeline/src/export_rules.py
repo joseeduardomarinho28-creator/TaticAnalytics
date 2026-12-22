@@ -109,6 +109,7 @@ def apply_export_rules(
     max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
     stationary_ball_min_seconds: int = ExportConfig().stationary_ball_min_seconds,
     two_neighbour_jump_check: bool = False,
+    two_neighbour_continuity_check: bool = False,
 ) -> tuple[tuple[FrameResult, ...], ExportRulesReport]:
     """Filter and renumber a whole sequence.
 
@@ -133,6 +134,10 @@ def apply_export_rules(
     validate_stationary_ball_min_seconds(stationary_ball_min_seconds)
     if not isinstance(two_neighbour_jump_check, bool):
         raise ValueError("two_neighbour_jump_check must be a boolean")
+    if not isinstance(two_neighbour_continuity_check, bool):
+        raise ValueError("two_neighbour_continuity_check must be a boolean")
+    if two_neighbour_continuity_check and not two_neighbour_jump_check:
+        raise ValueError("two_neighbour_continuity_check requires two_neighbour_jump_check")
     frames = tuple(frames)
     original = _validated_entities(frames)
     entities, retyped = _stable_types(original)
@@ -170,6 +175,7 @@ def apply_export_rules(
         frame_rate,
         max_ball_speed_kmh,
         two_neighbour_jump_check=two_neighbour_jump_check,
+        two_neighbour_continuity_check=two_neighbour_continuity_check,
     )
     if stationary_ball_min_seconds:
         _omit_stationary_ball(
@@ -416,6 +422,7 @@ def _filter_movement_and_limit(
     max_ball_speed_kmh: float,
     *,
     two_neighbour_jump_check: bool = False,
+    two_neighbour_continuity_check: bool = False,
 ) -> dict[_Slot, str]:
     """Add the speed, start and player limit omissions to ``omitted``.
 
@@ -427,7 +434,14 @@ def _filter_movement_and_limit(
     """
     if two_neighbour_jump_check:
         return _filter_two_neighbour_and_limit(
-            frames, entities, points, omitted, confidence, frame_rate, max_ball_speed_kmh
+            frames,
+            entities,
+            points,
+            omitted,
+            confidence,
+            frame_rate,
+            max_ball_speed_kmh,
+            continuity=two_neighbour_continuity_check,
         )
     ignored: set[_Slot] = set()
     tried: list[set[_Slot]] = []
@@ -457,6 +471,8 @@ def _filter_two_neighbour_and_limit(
     confidence: Mapping[tuple[int, int], float],
     frame_rate: float,
     max_ball_speed_kmh: float,
+    *,
+    continuity: bool = False,
 ) -> dict[_Slot, str]:
     """Apply ball speed, two-neighbour person jump check, and player cap until fixed point.
 
@@ -479,7 +495,9 @@ def _filter_two_neighbour_and_limit(
 
     while True:
         changed = False
-        jumps = _two_neighbour_jumps(frames, entities, points, set(result), frame_rate)
+        jumps = _two_neighbour_jumps(
+            frames, entities, points, set(result), frame_rate, continuity=continuity
+        )
         if jumps:
             for slot in jumps:
                 result[slot] = SPEED_JUMP
@@ -509,6 +527,8 @@ def _two_neighbour_jumps(
     points: Mapping[_Slot, _Point],
     ignored: set[_Slot],
     frame_rate: float,
+    *,
+    continuity: bool = False,
 ) -> set[_Slot]:
     """Return person slots whose speed exceeds the limit against both immediate neighbours.
 
@@ -518,6 +538,11 @@ def _two_neighbour_jumps(
     - Last observation is omitted if it exceeds the limit from its left neighbour.
     - Interior observations are omitted only if they exceed the limit against both
       immediate neighbours.
+
+    With ``continuity`` (TA-191) the surviving trail is then checked as a whole (see
+    ``_break_stretches``): survivors that a last-position pass over this trail would not keep
+    are recovered only where they create no step above the limit between neighbours. The
+    result is not guaranteed to contain everything the default rules export.
     """
     trails: dict[tuple[str, int], list[tuple[_Slot, tuple[int, _Point]]]] = {}
     for position, frame in enumerate(frames):
@@ -538,7 +563,45 @@ def _two_neighbour_jumps(
             right_ok = index + 1 < count and _reachable(sample, trail[index + 1][1], frame_rate)
             if not left_ok and not right_ok:
                 jumps.add(slot)
+    if continuity:
+        for trail in trails.values():
+            jumps |= _break_stretches([item for item in trail if item[0] not in jumps], frame_rate)
     return jumps
+
+
+def _break_stretches(
+    trail: list[tuple[_Slot, tuple[int, _Point]]], frame_rate: float
+) -> set[_Slot]:
+    """Slots to omit so the trail has no step above the limit between neighbours (TA-191).
+
+    Observations that a last-position pass over this (already two-neighbour filtered)
+    trail would keep (``anchored``) are never omitted by this step. They are recomputed
+    here, so they can differ from what the default rules export: the first survivor is
+    the initial reference and the player limit has not been applied yet. Any other
+    observation survives only if it is reachable from the observation kept before it and
+    from the anchored one that follows, so recovering it creates no step. This step can
+    therefore omit an observation the default rules export (measured once on ``noruega``).
+    """
+    anchored: set[_Slot] = set()
+    reference: tuple[int, _Point] | None = None
+    for slot, sample in trail:
+        if reference is None or _reachable(reference, sample, frame_rate):
+            anchored.add(slot)
+            reference = sample
+
+    kept: list[tuple[_Slot, tuple[int, _Point]]] = []
+    for item in trail:
+        if item[0] in anchored:
+            while (
+                kept
+                and kept[-1][0] not in anchored
+                and not _reachable(kept[-1][1], item[1], frame_rate)
+            ):
+                kept.pop()
+            kept.append(item)
+        elif not kept or _reachable(kept[-1][1], item[1], frame_rate):
+            kept.append(item)
+    return {slot for slot, _ in trail} - {slot for slot, _ in kept}
 
 
 def _movement_pass(
