@@ -4,7 +4,7 @@
 
 **Hipótese principal para o 1687:** a distorção da lente, tratada como zero (`k1 = 0`), pesa mais na borda direita, longe dos pontos clicados no quadro-chave 1767. Um reajuste local, em quadros isolados, corrobora a hipótese, mas não separa quanto do erro vem da propagação.
 
-**A calibração de câmera fixa da TA-65 passou em todos os itens medidos com os mesmos cliques:** 6 de 6 quadros, máximo de 0,41 m e 100% de cobertura. Ela tem um salto isolado no quadro 1717 e depende de código GPL. Nos 6 quadros novos ela passou de novo (máximo de 0,36 m), já com o 1717 rejeitado. O `ground_flow` reprovou de novo, pelos mesmos dois motivos. A recomendação é usar a câmera fixa neste clipe, se o José Eduardo aceitar a condição da GPL.
+**A calibração de câmera fixa da TA-65 passou em todos os itens medidos com os mesmos cliques:** 6 de 6 quadros, máximo de 0,41 m e 100% de cobertura. Ela tem um salto isolado no quadro 1717 e depende de código GPL. Nos 6 quadros novos ela passou de novo (máximo de 0,36 m), já com o 1717 rejeitado. O `ground_flow` reprovou de novo, pelos mesmos dois motivos. A câmera física da TA-218, que não usa código GPL, também passou na precisão (máximo de 0,61 m), mas tem uma lacuna de 1,10 s. A recomendação é usar a câmera fixa neste clipe, se o José Eduardo aceitar a condição da GPL, e seguir com a câmera física como caminho sem GPL.
 
 O `ground_flow` continua opcional. Nenhum padrão, limite ou métrica mudou, e nenhum vídeo foi processado para esta análise.
 
@@ -195,26 +195,27 @@ O ponto 7 é o centro do campo. O motivo das trocas não foi registrado. Nenhum 
 Erros em metros, mediana / máximo:
 
 | Quadro | Homografia original (`orb_keyframe`) | `ground_flow` | Câmera fixa, sem o 1717 | Câmera física (TA-218) |
-|---:|---:|---:|---:|---|
-| 724 | sem calibração | 0,23 / 0,85 | 0,16 / 0,33 | pendente |
-| 1212 | sem calibração | sem calibração | 0,14 / 0,20 | pendente |
-| 1366 | sem calibração | 0,10 / 0,90 | 0,15 / 0,32 | pendente |
-| 1526 | sem calibração | 0,11 / 0,33 | 0,14 / 0,33 | pendente |
-| 1680 | sem calibração | 0,25 / **3,24** | 0,20 / 0,36 | pendente |
-| 1738 | sem calibração | 0,19 / 1,14 | 0,23 / 0,34 | pendente |
+|---:|---:|---:|---:|---:|
+| 724 | sem calibração | 0,23 / 0,85 | 0,16 / 0,33 | 0,11 / 0,23 |
+| 1212 | sem calibração | sem calibração | 0,14 / 0,20 | 0,14 / 0,61 |
+| 1366 | sem calibração | 0,10 / 0,90 | 0,15 / 0,32 | 0,09 / 0,22 |
+| 1526 | sem calibração | 0,11 / 0,33 | 0,14 / 0,33 | 0,09 / 0,22 |
+| 1680 | sem calibração | 0,25 / **3,24** | 0,20 / 0,36 | 0,14 / 0,31 |
+| 1738 | sem calibração | 0,19 / 1,14 | 0,23 / 0,34 | 0,21 / 0,37 |
 
-| Item do critério | Homografia original | `ground_flow` | Câmera fixa, sem o 1717 |
-|---|---|---|---|
-| 1. Erro por quadro | sem medida | **reprovado** no 1680 | passa nos 6 |
-| 2. Nenhum quadro sem medida | **não atendido**: faltam os 6 | **não atendido**: falta o 1212 | atendido |
-| 3. Nove pares, erro ≤ 5% | **não atendido**: 0 medidos | **não atendido**: 7 medidos, até 2,16% | atendido: 9 medidos, até 1,87% |
-| 4. Cobertura ≥ 95% e lacunas ≤ 0,5 s | **não atendido**: 35,0% e 5,43 s | **não atendido**: 93,0% e 3,54 s | atendido: 1.766 de 1.767 (99,9%) e 0,03 s |
-| **Resultado** | **não aprovada** | **reprovado** | **passa nos quatro itens** |
+| Item do critério | Homografia original | `ground_flow` | Câmera fixa, sem o 1717 | Câmera física (TA-218) |
+|---|---|---|---|---|
+| 1. Erro por quadro | sem medida | **reprovado** no 1680 | passa nos 6 | passa nos 6 |
+| 2. Nenhum quadro sem medida | **não atendido**: faltam os 6 | **não atendido**: falta o 1212 | atendido | atendido |
+| 3. Nove pares, erro ≤ 5% | **não atendido**: 0 medidos | **não atendido**: 7 medidos, até 2,16% | atendido: 9 medidos, até 1,87% | atendido: 9 medidos, até 1,85% |
+| 4. Cobertura ≥ 95% e lacunas ≤ 0,5 s | **não atendido**: 35,0% e 5,43 s | **não atendido**: 93,0% e 3,54 s | atendido: 1.766 de 1.767 (99,9%) e 0,03 s | **não atendido**: 1.705 de 1.767 (96,5%), mas lacuna de 1,10 s |
+| **Resultado** | **não aprovada** | **reprovado** | **passa nos quatro itens** | **precisão aprovada, cobertura pendente** |
 
 - **Homografia original:** os seis quadros caem em trechos que ela não calibra. Este teste mostra falta de cobertura e não diz nada sobre a precisão dela onde calibra.
 - **`ground_flow`:** o 1680 repete o padrão do 1687, com o maior erro no ponto 5 (3,24 m) e os outros oito até 1,13 m. Isso confirma a falha no trecho final com cliques novos, mas não testa a hipótese da lente. Fora dos nove pares, duas distâncias do 1680 passam de 5% (7,6% e 6,3%), ambas com o ponto 5.
 - **Câmera fixa:** nenhum ponto passa de 0,36 m, e nenhuma das 56 distâncias conhecidas passa de 5%. As ressalvas da seção anterior continuam: três passos entre quadros sem medida, dependência GPL e imagens já usadas no ajuste por quadro.
-- **Câmera física da TA-218:** o arquivo de calibração ainda não existia nesta avaliação. Ela fica pendente, sem resultado. Quando for gerada, deve ser avaliada com os mesmos cliques e o mesmo critério.
+- **Câmera física da TA-218:** foi gerada pelo trabalho da TA-218 a partir dos 12 quadros-chave, com `k1 = -0,0259`. Refiz a avaliação e o resultado é igual ao que a TA-218 salvou. Só a lacuna falha: 32 quadros seguidos (596–627), rejeitados pela verificação temporal de 0,20 m. A segunda maior tem 14 quadros (1749–1762, 0,48 s). O pior ponto é o 5 do 1212 (0,61 m), e nenhuma das 56 distâncias passa de 5%. Pelo critério, quando só a cobertura falha, a precisão pode ser aprovada e a decisão de usar é do José Eduardo.
+- **Ordem dos arquivos:** a calibração da câmera física foi salva às 13h35, dois minutos depois dos cliques (13h33). O relatório da TA-218 proíbe usar esses cliques no ajuste e o arquivo declara só os 12 quadros-chave, mas não refiz a geração para confirmar.
 
 ## Passo a passo dos cliques (concluído em 22/12)
 
@@ -266,10 +267,10 @@ O comando `points.by_frame` mostra a mediana e o máximo de cada quadro. A tabel
 
 ## Recomendação
 
-1. **Usar a câmera fixa neste clipe**, com o quadro 1717 rejeitado e sem preenchimento. É a única das três avaliadas que passou nos quatro itens, e não exige quadros-chave. Falta o José Eduardo decidir se aceita a condição da GPL: o arquivo pode ser usado localmente como calibração externa, mas o código não entra no repositório.
-2. **Não adotar o `ground_flow` nem a homografia original neste clipe.** O `ground_flow` continua opcional e nenhum padrão muda.
-3. **Avaliar a câmera física da TA-218 antes de investir no plano B.** Se ela passar, compare também a licença e a cobertura.
-4. **Alternativa sem GPL, se a TA-218 não passar: plano B do `ground_flow`.** Começar pela lente, sem cliques novos: rodar de novo com `camera_motion.lens_k1` em −0,032. Ainda não se sabe se a lacuna de 1148–1250 continua com o novo `k1`, porque ela só foi medida com `k1 = 0`. Meça a cobertura dessa rodada primeiro; os quadros-chave abaixo foram escolhidos com as lacunas de `k1 = 0` e só devem ser clicados onde a lacuna permanecer ou, no caso do 1650, se o trecho final continuar sem conferência entre dois quadros-chave.
+1. **Para este clipe, usar a câmera fixa**, com o quadro 1717 rejeitado e sem preenchimento. É a única das quatro que passou em todos os itens, e não exige quadros-chave. Falta o José Eduardo decidir se aceita a condição da GPL: o arquivo pode ser usado localmente como calibração externa, mas o código não entra no repositório.
+2. **Para o produto, ou se a GPL não for aceita, seguir com a câmera física da TA-218.** Ela tem precisão parecida e não usa código GPL. Falta resolver a lacuna de 596–627 sem afrouxar o limite de 0,20 m nem preencher quadros. Usá-la já, com essa lacuna, é decisão do José Eduardo.
+3. **Não adotar o `ground_flow` nem a homografia original neste clipe.** O `ground_flow` continua opcional e nenhum padrão muda.
+4. **Deixar o plano B do `ground_flow` como último recurso.** Se for usado, começar pela lente, sem cliques novos: rodar de novo com `camera_motion.lens_k1` em −0,032. Ainda não se sabe se a lacuna de 1148–1250 continua com o novo `k1`, porque ela só foi medida com `k1 = 0`. Meça a cobertura dessa rodada primeiro; os quadros-chave abaixo foram escolhidos com as lacunas de `k1 = 0` e só devem ser clicados onde a lacuna permanecer ou, no caso do 1650, se o trecho final continuar sem conferência entre dois quadros-chave.
 
 **Os 12 quadros de validação já foram vistos.** Qualquer método ajustado depois destes resultados precisa de quadros novos; estes servem só como teste de regressão. A independência dos 6 novos é dos **cliques**: eles estão fora dos quadros-chave atuais e propostos e do ajuste global da câmera fixa. As imagens deles não são inéditas: já alimentaram o ajuste por quadro da câmera fixa e o fluxo do `ground_flow`.
 
@@ -333,7 +334,7 @@ O `calibrate` abre só os quadros pendentes. Ele não sugere pontos por quadro: 
 
 ## Não verificado
 
-- Câmera física da TA-218: pendente, porque a calibração ainda não foi gerada.
+- Geração da câmera física da TA-218: avaliei o arquivo salvo, sem refazer o ajuste.
 - Precisão da homografia original nos seis quadros novos: ela não calibra nenhum deles.
 - Precisão do plano B: não foi rodado.
 - Precisão em imagens que os métodos nunca viram: as dos seis quadros novos já alimentaram o ajuste por quadro da câmera fixa e o fluxo do `ground_flow`.
