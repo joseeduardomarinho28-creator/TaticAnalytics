@@ -1,12 +1,12 @@
 # TA-217: `ground_flow` no clipe Noruega–França
 
-**Resultado:** com os mesmos 12 quadros-chave, o `ground_flow` calibrou **1.643 de 1.767 quadros (93,0%)**, contra 618 (35,0%) do método padrão. O limite `max_continuity_metres` continuou em 0,20 m. **A precisão em metros ainda não foi validada**: faltam os cliques independentes do José Eduardo.
+**Resultado: o `ground_flow` está reprovado neste clipe, na configuração testada.** Com os mesmos 12 quadros-chave, ele calibrou 1.643 de 1.767 quadros (93,0%), contra 618 (35,0%) do método padrão, com `max_continuity_metres` em 0,20 m. Nos cliques independentes do José Eduardo, 4 dos 6 quadros passaram, o 1687 reprovou (máximo de 3,20 m) e o 1205 não tem calibração.
 
-A deriva dos quadros-chave é baixa (pior mediana de 0,26 m), mas ela é só um diagnóstico.
+**Causa principal do 1687:** a distorção da lente foi tratada como zero (`k1 = 0`), e a borda direita desse quadro fica longe dos pontos clicados no quadro-chave 1767.
 
-**O método ainda não pode ser aceito como está.** Pelo critério registrado antes da medição, a cobertura ficou abaixo de 95%, há uma lacuna de 3,5 s, e um dos seis quadros de validação (1205) caiu dentro dela. A proposta é acrescentar 5 quadros-chave nesses pontos, menos do que os 6 a 8 previstos na TA-216. Nada disso foi implementado.
+**A calibração de câmera fixa da TA-65 passou em todos os itens medidos com os mesmos cliques:** 6 de 6 quadros, máximo de 0,41 m e 100% de cobertura. Ela tem um salto isolado no quadro 1717 e depende de código GPL. A recomendação é confirmá-la com quadros novos antes de gastar cliques no plano B.
 
-O `ground_flow` continua opcional. Nenhum padrão, limite ou métrica mudou, e o pipeline completo não foi rodado.
+O `ground_flow` continua opcional. Nenhum padrão, limite ou métrica mudou, e nenhum vídeo foi processado para esta análise.
 
 ## Critério de aceite (registrado antes de medir qualquer erro)
 
@@ -115,18 +115,67 @@ python scripts/measure_ground_flow_drift.py --video <clipe.mp4> \
   --calibration <pasta-dos-quadros-chave> --roi 0,60,1920,1140 [--keyframes 1285]
 ```
 
-## Situação de cada item do critério
+## Resultado da validação independente
 
-| Item | Situação |
+Erros de posição nos 51 cliques, em metros, contra o critério registrado antes:
+
+| Quadro | Cliques | Mediana | Máximo | Resultado |
+|---:|---:|---:|---:|---|
+| 82 | 9 | 0,10 | 0,87 | passa |
+| 403 | 9 | 0,08 | 1,13 | passa |
+| 563 | 9 | 0,08 | 1,31 | passa |
+| 884 | 9 | 0,13 | 1,08 | passa |
+| 1205 | 6 | – | – | **não aprovado**: sem calibração |
+| 1687 | 9 | 0,28 | **3,20** | **reprovado**: máximo acima de 2,0 m |
+
+| Item do critério | Situação |
 |---|---|
-| 1. Erro por quadro | **Pendente** dos cliques |
-| 2. Nenhum quadro sem medida | **Não atendido**: o quadro 1205 está sem calibração |
-| 3. Distâncias conhecidas | **Pendente**; os dois pares do quadro 1205 não podem ser medidos agora |
+| 1. Erro por quadro | **Reprovado** no 1687; o 1205 não pôde ser medido |
+| 2. Nenhum quadro sem medida | **Não atendido** (1205) |
+| 3. Distâncias conhecidas | **Não atendido**: 7 dos 9 pares passam, com erro de até 2,23%; os 2 pares do 1205 ficaram sem medida |
 | 4. Cobertura | **Não atendido**: 93,0% e lacunas de 3,5 s e 0,58 s |
 
-O quadro 1205 não foi trocado por outro mais fácil. Os cliques nele continuam úteis: servem para validar esse trecho se ele receber novos quadros-chave.
+Erro relativo dos pares: no 403, 0,52%, 1,34% e 1,40%; no 884, 0,86%, 1,33% e 2,23% (ordem 8–9, 27–35, 36–28); no 1687, 1,56% (13–21). Fora dos nove pares, duas distâncias do 1687 passam de 5% (7,3% e 6,1%), ambas com o ponto 5.
 
-## Passo a passo dos cliques (José Eduardo)
+## Por que o 1687 falha
+
+- **O erro está de um lado só.** Os cinco pontos da área esquerda e o ponto 9 erram até 0,29 m. O canto 1 erra 0,78 m, o ponto 8, 1,16 m, e o ponto 5 (linha do meio no alto, à direita), 3,20 m.
+- **Só o quadro-chave 1767 o calibra.** Há um passo perdido em 1615, então o 1606 não chega até ele e não existe conferência entre os dois lados.
+- **O ponto 5 fica longe dos cliques do 1767.** Levado para a imagem do 1767, ele cai cerca de 500 px fora da região clicada e já fora da imagem. Ali a calibração é extrapolada.
+- **Ruído comum de clique não basta.** Uma simulação com 2 px de ruído nos cliques do 1767 dá erro de até 1,55 m nesse ponto em 95% dos casos. Retirar qualquer clique do 1767, inclusive a tangente 10, mantém o erro em 3,0 m ou mais.
+- **A lente explica a maior parte.** Ajustei a calibração do próprio quadro só com os outros cliques e medi o ponto deixado de fora, sem propagação nenhuma:
+
+| Ponto deixado de fora | Erro com `k1 = 0` | Erro com `k1 = -0,032` |
+|---|---:|---:|
+| Canto 2, nos quadros 82, 403, 563 e 884 | 0,97 a 1,29 m | 0,10 a 0,13 m |
+| Ponto 5, no 1687 (sem 5, 8 e 1) | 2,43 m | 0,92 m |
+
+O valor −0,032 vem da TA-65 e não foi escolhido com estes cliques. Ele também explica por que o canto 2 é o pior ponto dos quatro quadros aprovados. Há uma ressalva: os cliques dos 12 quadros-chave, sozinhos, preferem um valor menor (−0,012 a −0,016) e quase não distinguem os dois, porque nenhum deles está num canto do campo. O que sobra do erro (extrapolação, clique ou propagação) não foi separado.
+
+## Comparação com a câmera fixa da TA-65
+
+O arquivo de 11/12 ainda existe. Ele foi avaliado com o mesmo comando `evaluate` e os mesmos cliques; nenhuma calibração foi gerada.
+
+| Quadro | `ground_flow`: mediana / máximo | Câmera fixa: mediana / máximo |
+|---:|---:|---:|
+| 82 | 0,10 / 0,87 | 0,16 / 0,33 |
+| 403 | 0,08 / 1,13 | 0,15 / 0,41 |
+| 563 | 0,08 / 1,31 | 0,19 / 0,32 |
+| 884 | 0,13 / 1,08 | 0,13 / 0,38 |
+| 1205 | sem calibração | 0,15 / 0,22 |
+| 1687 | 0,28 / 3,20 | 0,21 / 0,32 |
+| **Cobertura** | 93,0% | **100%** |
+| **Nove pares** | 7 medidos, até 2,23% | 9 medidos, até 1,94% |
+
+- **Diferença de método:** ela supõe uma câmera parada, que só gira e aproxima. Uma posição de câmera e um `k1` (−0,032) valem para o clipe inteiro.
+- **Os cliques não entraram no ajuste.** O arquivo é de 11/12 e os cliques são de 22/12. As **imagens** dos 6 quadros entraram: o método procura as linhas brancas em cada quadro. O 1205 também estava na amostra de 200 quadros usada para estimar a posição e o `k1`; os outros cinco, não.
+- **Um defeito encontrado:** nos dados salvos, o passo entre quadros vizinhos fica acima de 0,20 m em 1717 e 1718 (1,33 m e 1,48 m), o que indica erro no quadro 1717. Outros três passos não têm medida. Esse arquivo não passou pela verificação temporal do pipeline, então o 1717 precisa ser rejeitado antes do uso, sem preenchimento.
+- **Dependência GPL:** o experimento usa o detector e as tabelas de pontos e linhas do PnLCalib (GPL-2.0 ou posterior). O código não pode entrar no repositório sem reescrever essa parte e resolver a licença. O arquivo foi usado só localmente, como calibração externa; se isso basta para um uso além do teste é decisão do José Eduardo.
+- **O pipeline já rodou com esse arquivo** em 11/12: 1.767 quadros calibrados e 2 quadros vazios.
+
+O critério foi escrito para o `ground_flow`. Aqui ele serve como comparação, não como aceite formal da câmera fixa.
+
+## Passo a passo dos cliques (concluído em 22/12)
 
 São 6 quadros e 51 cliques. A ferramenta não mostra nenhuma linha da calibração, para não influenciar os cliques. Os quadros-chave não são alterados.
 
@@ -174,28 +223,76 @@ $r.camera_motion_independent.uncalibrated_validation_frames
 
 O comando `points.by_frame` mostra a mediana e o máximo de cada quadro. A tabela `distances.measurements` mostra as distâncias; para o item 3, valem só os nove pares do critério, com `rel_error_pct` até 5. O último comando deve listar o 1205, que está sem calibração. **Não refaça cliques depois de ver os erros**; se um clique parecer errado, registre o motivo antes.
 
-## Proposta: plano B reduzido (não implementado)
+## Recomendação
 
-A TA-216 previa de 6 a 8 quadros-chave novos espalhados pelos trechos ruins. Com o `ground_flow`, só as lacunas precisam deles. A simulação abaixo usa os passos perdidos já medidos e supõe que nenhum quadro novo seja rejeitado depois, então é um teto:
+**Os 6 quadros já foram vistos.** Eles orientaram este diagnóstico e não servem mais, sozinhos, como validação independente do plano B nem da câmera fixa. Podem ser usados só como teste de regressão.
 
-| Quadros-chave novos | Cobertura máxima | Maior lacuna |
-|---|---:|---:|
-| nenhum (hoje) | 93,0% (medida) | 3,5 s |
-| 1167, 1190, 1225 | 96,7% | 0,76 s |
-| 183, 1167, 1190, 1225, 1240 | 97,3% | 0,41 s |
+1. **Clicar 6 quadros novos de validação** (52 cliques, comando abaixo). Eles servem para as duas opções.
+2. **Opção preferida: câmera fixa neste clipe**, com o quadro 1717 rejeitado, se passar nos quadros novos e o José Eduardo aceitar a condição da GPL. Não exige quadros-chave.
+3. **Alternativa sem GPL: plano B do `ground_flow`.** Começar pela lente, sem cliques novos: rodar de novo com `camera_motion.lens_k1` em −0,032. A lente não resolve a lacuna de 1148–1250, então os quadros-chave abaixo continuam necessários.
 
-Ordem sugerida:
+O critério continua o mesmo: mediana ≤ 1,0 m e máximo ≤ 2,0 m em cada quadro, nenhum quadro sem medida, nove pares com erro ≤ 5%, cobertura ≥ 95% e lacunas ≤ 0,5 s.
 
-1. José Eduardo clica os 6 quadros de validação.
-2. Se os 5 quadros mensuráveis passarem, acrescentar os 5 quadros-chave em uma **cópia** da pasta de calibração, com `keyframes.py extract --append`, e rodar o `ground_flow` de novo.
-3. Avaliar os 6 quadros com a calibração nova e aplicar o critério acima por inteiro.
-4. Só então rodar o pipeline completo no Kaggle.
+### Validação nova
 
-Se algum dos 5 quadros mensuráveis falhar, a causa precisa ser investigada antes de ampliar a cobertura, e será preciso outro conjunto de validação. Os quadros 724, 1366 e 1526 podem ser reservados para isso.
+| Quadro | Motivo | Pontos |
+|---:|---|---|
+| 724 | trecho com um só quadro-chave | 2, 5, 6, 8, 9, 27, 28, 35, 36 |
+| 1212 | dentro da lacuna | 5, 6, 8, 9, 13, 21, 27 |
+| 1366 | meio de 1285–1446 | 1, 5, 6, 8, 9, 12, 13, 14, 21, 22 |
+| 1526 | meio de 1446–1606 | 1, 5, 8, 9, 12, 13, 14, 21, 22 |
+| 1680 | trecho que falhou | 1, 5, 8, 9, 13, 14, 18, 21, 22 |
+| 1738 | fim do clipe | 1, 8, 9, 13, 14, 18, 21, 22 |
+
+Nove pares: 8–9, 27–35 e 36–28 no 724; 8–9 e 9–6 no 1212; 8–9 e 13–21 no 1366; 13–21 no 1526 e no 1738.
+
+```powershell
+$repo = "<pasta do seu checkout do TaticAnalytics>"  # ajuste antes de colar
+cd "$repo\cv_pipeline"
+$python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
+$clip = "$env:USERPROFILE\Downloads\noruega-franca-60s.mp4"
+$chaves = "$env:USERPROFILE\.taticanalytics\calibration\noruega-franca-60s"
+$valid2 = "$env:USERPROFILE\.taticanalytics\validation\noruega-franca-60s-v2"
+& $python src/validate_calibration.py collect --video $clip --calibration $chaves --output $valid2 `
+  --frames 724,1212,1366,1526,1680,1738 `
+  --frame-points "724:2,5,6,8,9,27,28,35,36" `
+  --frame-points "1212:5,6,8,9,13,21,27" `
+  --frame-points "1366:1,5,6,8,9,12,13,14,21,22" `
+  --frame-points "1526:1,5,8,9,12,13,14,21,22" `
+  --frame-points "1680:1,5,8,9,13,14,18,21,22" `
+  --frame-points "1738:1,8,9,13,14,18,21,22"
+```
+
+### Quadros-chave do plano B (só se a alternativa for escolhida)
+
+São 6 quadros novos e 46 cliques. **É preciso, sim, um quadro-chave perto do fim: o 1650.** Ele fica depois do passo perdido em 1615 e dá um segundo lado de conferência a quase todo o trecho 1616–1767. O 1196 substitui o 1190 da proposta anterior porque mostra mais pontos fora da linha do meio.
+
+| Quadro | Para que serve | Pontos |
+|---:|---|---|
+| 183 | lacuna 176–192 | 2, 5, 6, 8, 9, 27, 28, 36 |
+| 1167 | lacuna 1148–1250 | 5, 6, 8, 9, 27, 35, 36 |
+| 1196 | lacuna 1148–1250 | 5, 6, 8, 9, 13, 21, 27 |
+| 1225 | lacuna 1148–1250 | 5, 6, 8, 9, 13, 21, 22, 27 |
+| 1240 | lacuna 1148–1250 | 5, 6, 8, 9, 13, 21, 22, 27 |
+| 1650 | fim do clipe | 1, 5, 8, 9, 13, 14, 19, 21 |
+
+Teto de cobertura simulado: 97,4% (1.721 quadros), com lacuna máxima de 0,41 s. Os pontos visíveis no 1212 e em 183, 1167, 1196, 1225, 1240 e 1650 foram estimados pelas calibrações salvas, sem abrir o vídeo; no quadro, use `C` para trocar o que não aparecer.
+
+Na mesma janela do comando anterior:
+
+```powershell
+$planob = "$env:USERPROFILE\.taticanalytics\calibration\noruega-franca-60s-planob"
+if (Test-Path $planob) { Write-Host "A pasta do plano B já existe; não copie de novo." } else { Copy-Item $chaves $planob -Recurse }
+& $python src/keyframes.py extract --video $clip --output $planob --append --frames 183,1167,1196,1225,1240,1650
+& $python src/keyframes.py calibrate $planob
+```
+
+O `calibrate` abre só os quadros pendentes. Ele não sugere pontos por quadro: digite os números da tabela. A pasta original não é alterada.
 
 ## Não verificado
 
-- Erro em metros com cliques independentes.
+- Precisão da câmera fixa e do plano B em quadros ainda não vistos.
+- Efeito de `lens_k1` no `ground_flow`: só foi medido em quadros isolados, sem rodar a propagação.
 - Efeito nas métricas do jogo, na bola, nos IDs e nos anéis do app, porque o pipeline não foi rodado de novo.
 - Cobertura real com os quadros-chave propostos.
 - Só este clipe foi medido. Vídeos, quadros, cliques e JSONs ficaram na máquina local.
