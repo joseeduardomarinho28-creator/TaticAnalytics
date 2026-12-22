@@ -154,7 +154,7 @@ Para os três pesos do experimento (seção 6), a situação nas releases consul
 | --- | --- | --- | --- |
 | SwinIR clássico x4, escalado da RTX 2080 Ti | ~3 s | ~27 s | ~23 h |
 | HAT x4, escalado da RTX 4090 | ~18 s | ~145 s | ~120 h |
-| SwinIR leve, Real-ESRGAN | menor; **não estimo sem medir** | medir no piloto | medir no piloto |
+| SwinIR leve, Real-ESRGAN | **não estimo sem medir** | medir no piloto | medir no piloto |
 
 Para comparar: o pipeline completo leva cerca de 1,3 s por quadro na T4 ([custos](custo-de-processamento.md)). O HAT está descartado para o vídeo inteiro. No notebook (sem GPU NVIDIA), nenhum desses testes deve ser rodado.
 
@@ -221,7 +221,8 @@ As notas de confiança mudam quando a imagem muda. Salvar todos os candidatos br
 - A incerteza segue a TA-219: em cada jogo, separadamente, cada janela de 60 quadros é um bloco. Sortear os blocos com reposição (tantos quantos foram avaliados), usar **o mesmo sorteio em todos os braços**, somar VP, FP e FN e calcular o F1 e as diferenças. Repetir 1.000 vezes, com a semente registrada.
 - Só com as 5 janelas por jogo: um braço de SR passa somente se, **nos dois jogos**, o F1 ficar pelo menos 2 pontos acima do melhor entre A, B e C, com o intervalo da diferença acima de zero, sem perder recall nem aumentar falsas bolas por quadro, e com tempo total até 2 vezes o atual. Pela extrapolação da seção 4, parece difícil a SR cumprir o limite de tempo sobre todos os recortes, mas isso precisa ser medido.
 - Passar no piloto **não** muda o pipeline: exige amostra nova de confirmação, como na TA-219. Se só o custo impedir, a opção a estudar é aplicar SR apenas em regiões candidatas, o que é outro experimento.
-- Se B ou C passarem e a SR não, adotar a ampliação simples (também depois da confirmação).
+- B e C são aprovados contra A pelo mesmo critério, também só com as 5 janelas por jogo: **nos dois jogos**, F1 pelo menos 2 pontos acima de A, com o intervalo da diferença (B − A ou C − A) acima de zero, sem perder recall nem aumentar falsas bolas por quadro em relação a A, e com tempo total até 2 vezes o de A.
+- Se B ou C forem aprovados e nenhum braço de SR for, a ampliação simples é a candidata a adoção (também depois da confirmação). Se os dois forem aprovados, fica o de maior ganho de F1 no jogo em que ganhar menos; em caso de empate, B, que só muda configuração.
 
 ## 7. O que não foi verificado
 
