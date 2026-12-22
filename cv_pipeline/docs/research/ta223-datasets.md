@@ -33,7 +33,7 @@ Logo, a base ideal tem vídeo contínuo de transmissão, verdade sobre o campo o
 
 | Base | Vídeo? | Câmera | Anotações | Licença dos dados | Acesso | Tamanho | Câmera auto.? |
 |---|---|---|---|---|---|---|---|
-| SoccerNet-GSR | Sim (imagens em sequência) | Transmissão principal | Linhas, câmera, caixas, IDs, posições | GPL-3.0 na página (ambígua) | Aberto | 35 GB | **Sim** |
+| SoccerNet-GSR | Sim (imagens em sequência) | Transmissão principal | Linhas, câmera, caixas, IDs, posições | GPL-3.0 na página (ambígua) | Aberto | 35 GB | **Sim**, se a posição, o lado e a continuidade baterem |
 | SoccerNet Raw HQ | Sim, jogos inteiros | Transmissão, com cortes | Cortes e tipo de câmera (à parte) | NDA, só pesquisa | Pedido e aprovação | 995 GB em 720p | **Sim**, sem verdade em metros |
 | SoccerNet Tracking | Sim | Transmissão principal | Caixas e IDs | Não declarada na página | Aberto | 23,6 GB | Só para ver se aceita |
 | SoccerNet Calibração | Imagens soltas | Transmissão | Linhas | Não declarada na página | Aberto | 4,0 GB | Não (sem sequência) |
@@ -61,8 +61,8 @@ Logo, a base ideal tem vídeo contínuo de transmissão, verdade sobre o campo o
 **Game State Reconstruction (GSR).**
 
 - 200 trechos de 30 s, com 9,37 milhões de pontos de linha e 2,36 milhões de posições de atletas ([artigo](https://arxiv.org/abs/2404.11335)). Imagens de 1920×1080 a 25 quadros por segundo, com caixa, papel, camisa, time, ID e posição no campo (mesmo artigo).
-- Os arquivos das edições [2024](https://huggingface.co/datasets/SoccerNet/SN-GSR-2024) e [2025](https://huggingface.co/datasets/SoccerNet/SN-GSR-2025) têm os mesmos tamanhos. Abri só o índice dos zips: `train` tem 57 trechos, `valid` 58 e `test` 49, todos com um JSON, e cada trecho ocupa de 117 a 306 MB. Não conferi o conteúdo dos JSON.
-- A calibração é a melhor entre métodos automáticos e uma ferramenta industrial, sobre as linhas marcadas; a posição do atleta é o ponto de baixo da caixa projetado no campo ([artigo](https://arxiv.org/abs/2404.11335)). Quadros com poucas linhas podem ficar mal calibrados.
+- Os arquivos das edições [2024](https://huggingface.co/datasets/SoccerNet/SN-GSR-2024) e [2025](https://huggingface.co/datasets/SoccerNet/SN-GSR-2025) têm os mesmos tamanhos. Abri só o índice dos zips: `train` tem 57 trechos, `valid` 58 e `test` 49, todos com um JSON (164 anotados), e cada um ocupa de 117 a 306 MB. O `challenge` tem 36 trechos sem JSON, o que completa os 200 do artigo. Não conferi o conteúdo dos JSON.
+- A calibração é a melhor entre métodos automáticos e uma ferramenta industrial, sobre as linhas marcadas; a posição do atleta é o ponto de baixo da caixa projetado no campo ([artigo](https://arxiv.org/abs/2404.11335)). As linhas são marcadas à mão em quadros-chave e **interpoladas** nos demais, quando apropriado (mesmo artigo). Quadros com poucas linhas podem ficar mal calibrados.
 - **Dá para testar:** câmera automática (erro nas linhas e nas posições, cobertura), detecção, rastreamento, times.
 - **Não dá:** cortes e replays, métricas de um jogo inteiro, precisão absoluta, bola no ar.
 - A [edição 2027](https://huggingface.co/datasets/SoccerNet/SN-GSR-2027) (sequências longas) exige NDA.
@@ -125,7 +125,7 @@ Servem para testar o Java (distância, velocidade, posse, mapas), convertendo pa
 
 ## 4. Quais servem para a câmera automática
 
-- **Servem:** SoccerNet-GSR (com verdade de campo) e SoccerNet Raw HQ (cortes, sem verdade em metros).
+- **Servem, com condições:** SoccerNet-GSR (com referência de campo) e SoccerNet Raw HQ (cortes, sem verdade em metros). Vale só para segmentos contínuos, filmados da mesma posição física e do lado esperado; clipes incompatíveis ou sem inicialização são reportados.
 - **Servem em parte:** SoccerNet Tracking, SportsMOT, TS-WorldCup e DFL têm transmissão, mas faltam sequência longa, verdade de campo ou termos claros.
 - **Não servem como está:** SoccerTrack, TeamTrack e Alfheim (olho de peixe, drone, grande-angular ou panorama), SynLoc, WorldCup e a calibração do SoccerNet (imagens soltas) e todas as sem vídeo.
 
@@ -136,32 +136,47 @@ Uma tarefa pesada por vez. Nada de vídeo, quadro ou anotação entra no Git; s�
 ### Fase A: seis trechos da GSR (sem treinar nada)
 
 1. **Congelar** código e parâmetros da câmera automática e anotar o commit.
-2. **Sortear** com semente fixa seis trechos do `test`, de jogos diferentes, **antes** de ver qualquer resultado. Os trechos são lidos um a um de dentro do zip por HTTP, sem baixar os 8,8 GB (testei só a leitura do índice).
-3. **Preparar:** juntar as imagens em um vídeo de 25 quadros por segundo, com pouca perda, porque o protótipo lê vídeo. Converter o campo: o da GSR tem origem no centro, então o nosso é x + 52,5 e y + 34. Conferir o sentido dos eixos em um quadro antes de medir.
+2. **Fixar** a revisão do conjunto (hoje, `ce84ee7d9acb2f9fe999ceed2b38e303ffa5efb9` no [SN-GSR-2025](https://huggingface.co/datasets/SoccerNet/SN-GSR-2025)) e **sortear** com semente fixa seis trechos do `test`, **antes** de ver qualquer resultado; anotar os IDs (`SNGS-…`). Sortear de jogos diferentes **se os JSON trouxerem um identificador de jogo** (o exemplo do [artigo](https://arxiv.org/abs/2404.11335) mostra `game_id`; não conferi os arquivos). Sem ele, registrar que os jogos podem se repetir. Também conferir se há linhas, caixas e posições antes de planejar cada métrica. Os trechos são lidos um a um de dentro do zip por HTTP, sem baixar os 8,8 GB (testei só a leitura do índice).
+3. **Preparar:** juntar as imagens em um vídeo de 25 quadros por segundo, com pouca perda, porque o protótipo lê vídeo. **Se os JSON confirmarem** origem no centro do campo e os mesmos eixos, o nosso é x + 52,5 e y + 34. Verificar a convenção em um quadro, sobre a imagem, antes de medir.
 4. **Rodar** a câmera automática, só com linhas, em cada trecho.
 5. **Medir:**
 
 | Métrica | Como | Meta proposta |
 |---|---|---|
-| Erro nas linhas (principal) | distância em pixels entre os pontos marcados à mão e o campo projetado pela nossa câmera | mediana até 5 px |
-| Erro nas posições | metros entre o pé projetado por nós e a posição da GSR | mediana até 1,0 m; p95 até 2,0 m |
+| Reprojeção das linhas (**principal**) | distância em pixels entre os pontos marcados à mão e o campo projetado pela nossa câmera | mediana até 5 px |
+| Diferença de posições | metros entre as duas projeções do pé da mesma caixa anotada | mediana até 1,0 m; p95 até 2,0 m |
 | Cobertura e lacuna | quadros com câmera aceita | 95% e até 0,5 s |
-| Aceite errado | quadros aceitos com mediana acima de 2 m | zero |
+| Discordância (diagnóstico) | quadros aceitos com diferença mediana acima de 2 m para a GSR | sem meta; contar e inspecionar |
 
-As metas são propostas minhas, baseadas no critério da [TA-221](ta221-camera-hibrida.md). O erro nas posições compara duas calibrações: quando reprovar, olhar as linhas para saber quem errou.
+As metas são propostas minhas, baseadas no critério da [TA-221](ta221-camera-hibrida.md). A **métrica principal é a reprojeção das linhas marcadas à mão**, que não passa pela calibração da GSR (parte dos pontos é interpolada entre quadros-chave).
+
+Para os metros, o pé é o mesmo nos dois lados: o ponto de baixo da **caixa anotada** da GSR, não a de um detector. A posição da GSR também vem de uma calibração, e o [artigo](https://arxiv.org/abs/2404.11335) exclui da avaliação quadros sem calibração confiável. Por isso, diferença acima de 2 m é **discordância a investigar**, não erro comprovado da nossa câmera. Quadros sem referência (sem linhas ou sem posição) são contados à parte e não entram como acerto nem erro; a cobertura usa todos os quadros.
+
+Trechos incompatíveis com a suposição de câmera (outro lado, mais de uma vista) ou em que ela **não consegue se inicializar** entram no relatório, sem troca por outro trecho.
 
 6. **Depois**, se a câmera passar: detecção (precisão e revocação nas caixas) e identidade (HOTA e IDF1) nos mesmos trechos.
 
 ### Fase B: cortes (depois do NDA)
 
-1. Um tempo de um jogo em 720p (cerca de 1 GB). Usar 10 min.
-2. Medir a **taxa de aceite fora da câmera principal** (close, replay, outra câmera): o esperado é zero. Medir também a cobertura nos trechos de câmera principal em tempo real.
-3. Antes, conferir no vídeo como o instante marcado se relaciona com o corte e se o tempo do arquivo 720p bate com o da anotação.
-4. Risco: os limites do detector de linhas foram ajustados em imagens maiores. Falha em 720p não deve ser confundida com falha por corte.
+A câmera automática só se aplica a segmentos contínuos da **mesma posição física**, do lado esperado (y maior que 68 m). O nome "câmera principal" na anotação não garante isso: conferir no vídeo.
+
+1. Um tempo de um jogo em 720p (cerca de 1 GB). Usar uma janela de 10 min escolhida **pelas anotações, antes de rodar**, com positivos (câmera principal em tempo real) e negativos (close, replay, outra câmera) anotados.
+2. Antes, conferir no vídeo como o instante marcado se relaciona com o corte e se o tempo do arquivo 720p bate com o da anotação. Em seguida, **demarcar o início e o fim de cada transição** e excluir os quadros de transição das taxas, contando-os à parte.
+3. **Reiniciar a cada mudança de vista:** cortar o vídeo nas transições e tratar cada segmento à parte, sem levar movimento nem direção de um para o outro. A posição só é reaproveitada (`--camera`) em segmentos da mesma câmera física. O protótipo não detecta cortes sozinho; este passo é do roteiro de teste.
+4. Medir a **taxa de aceite fora da câmera principal** (close, replay, outra câmera): o esperado é zero. Medir também a cobertura nos segmentos compatíveis. Segmentos incompatíveis ou sem inicialização são listados e contados, não descartados em silêncio.
+5. **Risco:** os limites do detector de linhas foram ajustados em imagens maiores. Falha em 720p não deve ser confundida com falha por corte.
 
 ### Fase C: métricas do Java (independente, sem cadastro)
 
-Converter um jogo da IDSSE para o nosso JSON e conferir distância, velocidade e posse contra um cálculo direto dos dados originais. Testa as contas, não a visão.
+Converter um jogo da IDSSE para o nosso JSON e comparar o Java com um cálculo independente (*oracle*) sobre **o mesmo JSON**, para testar as contas e não a visão. O erro da conversão contra os dados originais é medido à parte (proposta: até 0,01 m por coordenada).
+
+O *oracle* segue as regras atuais do Java:
+
+- **Estado do jogo:** a [inferência de bola parada](../../../java_core/src/main/java/com/taticanalytics/io/GameStatusClassifier.java) fica desligada, como no padrão; todos os quadros contam como jogo em andamento, nos dois lados.
+- **[Distância e velocidade](../../../java_core/src/main/java/com/taticanalytics/service/strategy/DistanceSpeedStrategy.java):** só trechos de quadros consecutivos; distância sobre média móvel de ±0,1 s; velocidade máxima sobre posições sem suavizar, em janelas a partir de 0,5 s (tolerância de 1 ms).
+- **[Posse](../../../java_core/src/main/java/com/taticanalytics/service/strategy/PossessionStrategy.java):** jogador mais próximo da bola, raio de 2,0 m, confirmação de 0,3 s, falha de bola tolerada de até 0,2 s; árbitro não conta; a posse de time usa a mesma regra, com o time como chave.
+
+Tolerâncias propostas, por jogador e por time: 0,01 m na distância, 0,01 m/s na velocidade e um quadro (0,04 s) na posse.
 
 ### Custo
 
@@ -183,9 +198,10 @@ Para a fase A:
 Para a fase B:
 
 2. Criar ou usar uma conta no [Hugging Face](https://huggingface.co/join).
-3. Pedir acesso ao [SoccerNet Raw HQ](https://huggingface.co/datasets/SoccerNet/SoccerNet_raw_HQ), informando nome, afiliação e uso pretendido.
-4. **Ler e aceitar o NDA** e esperar a aprovação.
-5. Entrar na conta no computador com `hf auth login`, sem colar o token em conversa nem no repositório.
+3. **Ler o [NDA](https://docs.google.com/document/d/1Efz8yP-baa8CtcMB7SYIID7Bn5sH7sGTB4-u1YdVRf4/export?format=pdf) e os [termos de direitos autorais da ficha](https://huggingface.co/datasets/SoccerNet/SoccerNet_raw_HQ) antes de enviar o pedido**, porque o envio já declara o aceite.
+4. Aceitar e enviar o pedido de acesso ao Raw HQ, informando nome, afiliação e uso pretendido.
+5. Esperar a **revisão manual** e o **PDF personalizado do NDA**, enviado ao e-mail da conta ([ficha do Raw HQ](https://huggingface.co/datasets/SoccerNet/SoccerNet_raw_HQ)). Conferir o texto recebido.
+6. Só depois de aprovado, entrar na conta no computador com `hf auth login`, sem colar o token em conversa nem no repositório.
 
 Para a fase C: nada, só manter o crédito à DFL e ao artigo.
 
