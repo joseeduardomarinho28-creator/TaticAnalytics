@@ -2,9 +2,10 @@
 
 ``camera_motion`` does not report ``leave_one_out`` for ``ground_flow``. For each keyframe
 that has a neighbour on both sides, this script tracks the pitch again from the previous to
-the next keyframe without using anything from the removed one (neither its matrix, nor its
-features for the lens, nor its mask), and compares the propagated calibration with the clicks
-of the removed keyframe.
+the next keyframe and compares the propagated calibration with the clicks of the removed one.
+Nothing from the removed keyframe enters the propagated matrices or the lens estimate. As in
+the pipeline, its calibration only re-centres the mask that selects grass pixels, so the
+tracked steps are the same ones the pipeline uses.
 
 Removing a keyframe doubles the distance to propagate, usually beyond
 ``max_single_source_frames``. The limit is lifted here, in memory, only to be able to measure:
@@ -46,6 +47,8 @@ from ground_flow import compose_results, empty_edge, track_edge  # noqa: E402
 from keyframes import resolve_manifest_path, sha256_file  # noqa: E402
 from video_io import FrameMask, open_frames  # noqa: E402
 
+THREADS = 2
+
 
 def click_errors(matrix: np.ndarray, lens: Lens, keyframe: Keyframe) -> dict[str, float | int]:
     """Distance from every click of ``keyframe`` (outliers included) to its known position."""
@@ -81,6 +84,7 @@ def leave_one_out(
     )
     truth = keyframes[removed]
     first, last = before.frame_index, after.frame_index
+    mask_matrix = truth.matrix
 
     edges = [empty_edge("primeiro quadro")]
     approximate, previous = before.matrix, None
@@ -96,6 +100,8 @@ def leave_one_out(
                 if edge.matrix is not None:
                     approximate = approximate @ np.linalg.inv(edge.matrix)
                     approximate /= approximate[2, 2]
+            if index == truth.frame_index:
+                approximate = mask_matrix  # same reset as the pipeline; selects grass only
             previous = current
     if len(edges) != last - first + 1:
         raise ValueError(f"O vídeo termina antes do quadro {last}")
@@ -131,7 +137,7 @@ def leave_one_out(
 
 
 def _worker(arguments: tuple) -> dict[str, Any]:
-    cv2.setNumThreads(1)
+    cv2.setNumThreads(THREADS)
     return leave_one_out(*arguments)
 
 
@@ -157,11 +163,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument("--roi", type=_parse_rect)
     parser.add_argument("--ignore", type=_parse_rect, action="append", default=[])
-    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument(
+        "--keyframes", type=int, nargs="+", help="Measure only these keyframes (default: all)."
+    )
+    parser.add_argument(
+        "--workers", type=int, default=1, help="Processes; each one needs a few hundred MB."
+    )
     parser.add_argument("--json", type=Path, help="Write the aggregates here.")
     args = parser.parse_args(argv)
     if args.workers < 1:
         parser.error("--workers must be at least 1")
+    cv2.setNumThreads(THREADS)
     mask = FrameMask.from_rects(args.roi, args.ignore)
     config = CameraMotionConfig(propagation_method="ground_flow")
     try:
@@ -174,12 +186,21 @@ def main(argv: list[str] | None = None) -> int:
         manifest, estimator, keyframes = load_keyframes(args.calibration, mask, config)
         if sha256_file(args.video) != manifest["video"]["sha256"]:
             raise ValueError("O vídeo não é o mesmo usado para extrair os quadros-chave")
+        interior = {k.frame_index: i for i, k in enumerate(keyframes)}
+        for end in (keyframes[0], keyframes[-1]):
+            interior.pop(end.frame_index, None)
+        chosen = sorted(set(args.keyframes or interior))
+        if unknown := [index for index in chosen if index not in interior]:
+            raise ValueError(f"Sem quadro-chave com vizinhos dos dois lados em: {unknown}")
         jobs = [
-            (args.video, estimator.image_size, mask, config, keyframes, i)
-            for i in range(1, len(keyframes) - 1)
+            (args.video, estimator.image_size, mask, config, keyframes, interior[index])
+            for index in chosen
         ]
-        with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            rows = list(pool.map(_worker, jobs))
+        if args.workers == 1:
+            rows = [_worker(job) for job in jobs]
+        else:
+            with ProcessPoolExecutor(max_workers=args.workers) as pool:
+                rows = list(pool.map(_worker, jobs))
     except (OSError, ValueError, RuntimeError) as error:
         print(f"ERRO: {error}", file=sys.stderr)
         return 1
