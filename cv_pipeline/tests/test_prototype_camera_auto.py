@@ -1,5 +1,6 @@
 """Synthetic checks of the TA-221 research prototype: every expected value is known."""
 
+import argparse
 import json
 import math
 import sys
@@ -222,6 +223,34 @@ class TimeTest(unittest.TestCase):
 
     def test_limits_are_the_ones_of_the_pipeline(self):
         self.assertEqual(self.estimator.config, auto.CameraMotionConfig(lens_k1=LENS.k1))
+
+    def test_compare_keeps_the_poses_and_reports_each_measure_apart(self):
+        grass = self.motions()
+        orb = [{"index": i, "motion": m} for i, m in grass.items()]
+        shift = np.array([[1.0, 0, 60], [0, 1, 0], [0, 0, 1]])
+        orb[29] = {"index": 30, "motion": shift @ grass[30]}
+        stream = [auto.Evidence(i, None, (i, i), (EMPTY, EMPTY), EMPTY) for i in grass]
+        clip = {"size": SIZE, "frames": 60, "video_sha256": "synthetic"}
+        frames = [{"frame_index": i, "view": v.tolist()} for i, v in self.views.items()]
+        with tempfile.TemporaryDirectory() as folder:
+            args = argparse.Namespace(
+                output=Path(folder), work=Path(folder), matches=Path(folder), fps=30.0
+            )
+            path = Path(folder) / "camera_calibration.json"
+            auto.write_calibration(path, clip, POSITION, LENS, frames)
+            with (
+                mock.patch("prototype_camera_motion_3d.load_matches", return_value=orb),
+                mock.patch("prototype_camera_motion_3d.lens_motion", side_effect=lambda m, *_: m),
+                mock.patch.object(auto, "read_evidence", return_value=stream),
+                mock.patch.object(auto, "ground_motion", side_effect=lambda t, _: grass[t[0]]),
+            ):
+                report = auto.compare(args, clip, {}, self.mask)
+                with self.assertRaises(ValueError):
+                    auto.compare(args, clip | {"video_sha256": "other"}, {}, self.mask)
+        self.assertEqual(report["limit_m"], 0.2)
+        self.assertEqual(report["grass_tracks"]["accepted"], 60)
+        self.assertEqual(report["orb"]["steps_above_limit"], 1)
+        self.assertLess(report["orb"]["accepted"], 60)
 
     def test_follow_uses_the_motion_of_the_grass(self):
         old, new = (auto.camera_of(POSITION, self.views[k], LENS) for k in (1, 20))

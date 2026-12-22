@@ -10,6 +10,12 @@ one lens per clip, plus pan, tilt, roll and focal length per frame.
   white lines: no neural network at all. A frame that fails a check has no
   matrix: nothing is copied, interpolated or smoothed.
 - ``ablate`` repeats the start of isolated frames without anything from midfield.
+- ``compare`` repeats only the time check of a finished ``solve`` with two measures of the
+  motion: the tracked grass points (Lucas-Kanade) and the ORB matches saved by
+  ``prototype_camera_motion_3d.py extract``. The poses do not change.
+
+Coverage and gaps depend on that measure. ``solve`` uses the grass points both to start a
+frame and to check it, so its time check is not independent evidence.
 
 No command reads a click. Clicks only enter ``validate_calibration.py evaluate``, later.
 The landmark ids below were identified by us from their position in the image. No code or
@@ -644,7 +650,11 @@ def search_view(evidence: Evidence, position, lens: Lens, keep: int = 24) -> lis
 
 
 def relocate(evidence: Evidence, position, lens: Lens) -> tuple[np.ndarray, Quality] | None:
-    """Best accepted pose of ``search_view``, or ``None`` when two different ones compete."""
+    """Best accepted pose of ``search_view``, or ``None`` when two different ones compete.
+
+    The 60% minimum support is a limit of this prototype. It was added in ``a76bb60``, after
+    the first evaluation with clicks.
+    """
     found = []
     for start in search_view(evidence, position, lens):
         view, quality = refine(evidence, position, start, lens, (40, 20, 10, 6))
@@ -880,7 +890,12 @@ def estimate_position_from_lines(frames: Sequence[Evidence], size: tuple[int, in
 def solve_frames(
     stream: Iterator[Evidence], position, lens: Lens, search: bool = True
 ) -> tuple[dict, dict, dict, dict]:
-    """Pose, quality, origin and motion per frame. Each pose is checked on its own frame."""
+    """Pose, quality, origin and motion per frame. The white lines are checked frame by frame.
+
+    ``e.tracks`` (Lucas-Kanade on the grass) is used twice: ``follow`` starts the pose from
+    it, and the motion returned here is what ``check_time`` compares the poses with. An error
+    of the tracks can therefore affect both. Only the fit to the lines stands between them.
+    """
     views, qualities, origins, motions = {}, {}, {}, {}
     for e in stream:
         motions[e.index] = ground_motion(e.tracks, lens)
@@ -894,6 +909,7 @@ def solve_frames(
                 if quality.accepted:
                     found.append((quality.score, origin, view, quality))
         # Following the motion alone could keep a wrong pose alive: ask for more support.
+        # This use of the search came with the lines-only variant (``b57962d``).
         weak = starts["landmarks"] is None and not any(
             q.supported >= 0.6 * q.visible for *_, q in found
         )
@@ -914,7 +930,11 @@ def make_estimator(size: tuple[int, int], mask: FrameMask, lens: Lens) -> Motion
 
 
 def check_time(estimator, views, position, lens, motions: dict, frames: int):
-    """The unchanged ``camera_motion`` check. Without a measured neighbour a frame is refused."""
+    """The ``camera_motion`` check and limit. Without a measured neighbour a frame is refused.
+
+    The rule is the one of the pipeline, but ``solve`` gives it another measure of the motion:
+    the same grass tracks that started the frames, not ORB. See ``compare``.
+    """
     results = []
     for i in range(1, frames + 1):
         matrix = None
@@ -1088,6 +1108,34 @@ def ablate(args, clip: dict, landmarks: dict) -> dict:
     return {"requested": sorted(args.frames), "frames": report}
 
 
+def compare(args, clip: dict, landmarks: dict, mask: FrameMask) -> dict:
+    """Time check of the same poses with the grass tracks and with the ORB matches."""
+    from prototype_camera_motion_3d import lens_motion, load_matches
+
+    data = json.loads((args.output / "camera_calibration.json").read_text(encoding="utf-8"))
+    if data["video_sha256"] != clip["video_sha256"]:
+        raise ValueError("The calibration belongs to another video")
+    camera = {"position": data["camera_position_metre"], "k1": data["lens"]["k1"]}
+    position, lens = parse_camera(camera, clip["size"])
+    views = {f["frame_index"]: np.array(f["view"]) for f in data["frames"] if "view" in f}
+    rows = load_matches(args.matches)
+    if len(rows) != clip["frames"]:
+        raise ValueError("The ORB matches do not cover the same frames")
+    estimator = make_estimator(clip["size"], mask, lens)
+    grid = estimator._grid.astype(float)
+    measures = {
+        "grass_tracks": {
+            e.index: ground_motion(e.tracks, lens) for e in read_evidence(args.work, landmarks)
+        },
+        "orb": {row["index"]: lens_motion(row["motion"], lens, grid) for row in rows},
+    }
+    report = {"limit_m": estimator.config.max_continuity_metres}
+    for name, motions in measures.items():
+        results, errors = check_time(estimator, views, position, lens, motions, clip["frames"])
+        report[name] = summarise(results, errors, args.fps)
+    return report
+
+
 def _rect(text: str) -> PixelRect:
     values = [int(v) for v in text.split(",")]
     if len(values) != 4:
@@ -1102,7 +1150,7 @@ def _frames(text: str) -> list[int]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("extract", "solve", "ablate"):
+    for name in ("extract", "solve", "ablate", "compare"):
         command = commands.add_parser(name)
         command.add_argument("--work", type=Path, required=True, help="evidence folder")
         if name != "ablate":
@@ -1117,6 +1165,11 @@ def main(argv: list[str] | None = None) -> int:
         if name == "solve":
             command.add_argument("--camera", type=Path, help="reuse the position of this file")
             command.add_argument("--sample", type=int, default=40, help="frames for the position")
+        if name == "compare":
+            command.add_argument(
+                "--matches", type=Path, required=True, help="ORB folder; pickles, only your own"
+            )
+        if name != "ablate":
             command.add_argument("--fps", type=float, required=True)
         else:
             command.add_argument("--frames", type=_frames, required=True)
@@ -1132,10 +1185,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         none = np.empty((0, 2))
         landmarks = {i: ((none, none), none) for i in range(1, clip["frames"] + 1)}
-    if args.command == "solve":
-        report = solve(args, clip, landmarks, FrameMask(roi=args.roi, ignored=tuple(args.ignore)))
-    else:
+    if args.command == "ablate":
         report = ablate(args, clip, landmarks)
+    else:
+        run = solve if args.command == "solve" else compare
+        report = run(args, clip, landmarks, FrameMask(roi=args.roi, ignored=tuple(args.ignore)))
     target = args.output / f"{args.command}_report.json"
     target.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=1))
