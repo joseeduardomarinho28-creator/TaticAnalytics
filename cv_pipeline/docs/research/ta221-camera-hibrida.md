@@ -2,21 +2,25 @@
 
 ## Resumo
 
-**Funcionou nos três clipes disponíveis, e dá para dispensar o código GPL.** O protótipo passou em todos os itens da meta na Noruega–França, sem usar nenhum clique no ajuste. **Isso ainda não é aceite:** os cliques já tinham sido vistos em tarefas anteriores, e os três clipes são parecidos.
+**Na Noruega–França, o protótipo passa em todos os itens da meta se o movimento entre quadros for medido por pontos seguidos na grama (Lucas-Kanade, LK).** Com essa medida, a cobertura é de 100%, sem lacuna. **Com a medida ORB da TA-218, o item da lacuna reprova:** a cobertura é de 95,8%, com uma lacuna de 1,03 s. Além disso, o quadro clicado 1738 ficaria sem câmera.
+
+Há duas ressalvas. O mesmo movimento LK inicia e verifica a câmera, então a verificação não é uma prova independente. E **isto ainda não é aceite:** os cliques já tinham sido vistos em tarefas anteriores, e os três clipes são parecidos. Nenhum clique entrou no ajuste, e a melhor variante dispensa o código GPL.
 
 | Noruega–França, 12 quadros clicados | Meta | Com as detecções salvas | Só com as linhas brancas |
 |---|---:|---:|---:|
-| Pior mediana de um quadro | até 1,0 m | 0,14 m | 0,14 m |
-| Pior erro de um clique | até 2,0 m | 0,29 m | 0,29 m |
-| Pior erro nas 18 distâncias combinadas | até 5% | 1,99% | 2,02% |
-| Cobertura | 95% | 100% | 100% |
-| Maior lacuna | até 0,5 s | nenhuma | nenhuma |
+| Pior mediana de um quadro, medida LK | até 1,0 m | 0,14 m | 0,14 m |
+| Pior erro de um clique, medida LK | até 2,0 m | 0,29 m | 0,29 m |
+| Pior erro nas 18 distâncias combinadas, medida LK | até 5% | 1,99% | 2,02% |
+| Cobertura, medida LK | 95% | 100% | 100% |
+| Maior lacuna, medida LK | até 0,5 s | nenhuma | nenhuma |
+| Cobertura, medida ORB | 95% | 95,8% | 95,8% |
+| Maior lacuna, medida ORB | até 0,5 s | **1,03 s (reprova)** | **1,03 s (reprova)** |
 
 - **Sem meio-campo:** com a posição da câmera conhecida, 39 de 39 quadros foram encontrados depois de apagar o meio-campo.
 - **Quadro 1717:** o salto não acontece mais. A verificação temporal também rejeita o 1717 antigo da TA-65, e só ele.
 - **Licença:** os pesos do PnLCalib podem ser usados sem código GPL. Melhor ainda, a rede neural não foi necessária: as linhas brancas bastaram.
 
-**Recomendação:** seguir com a versão que usa só as linhas brancas, e clicar os 12 quadros novos da seção 6 antes de qualquer decisão de uso. Nada mudou no pipeline.
+**Recomendação:** seguir com a versão que usa só as linhas brancas, e avaliá-la em 11 quadros novos (3 da Noruega e os 8 da TA-131 na Argentina, seção 6) antes de qualquer decisão de uso. O método está congelado até lá (seção 5). Nada mudou no pipeline.
 
 ---
 
@@ -27,10 +31,11 @@ Os textos foram lidos nos repositórios em 22/12/2026. Esta é uma leitura técn
 | Parte do PnLCalib | Licença | Podemos usar? |
 |---|---|---|
 | Pesos (`SV_*`, `MV_*`) | [CC BY 4.0](https://github.com/mguti97/PnLCalib#license) | Sim, inclusive em produto, com atribuição aos autores |
-| Definição da rede (`model/cls_hrnet*.py`) | MIT, da Microsoft; o README a deixa fora da GPL | Sim, mantendo o aviso de licença |
-| Extração dos pontos e tabelas do campo (`utils/`) | GPL-2.0 ou posterior | Não no nosso repositório, que é MIT |
+| Definição da rede: só `model/cls_hrnet.py` e `model/cls_hrnet_l.py` | MIT, da Microsoft; o README deixa esses dois arquivos fora da GPL | Sim, mantendo o aviso de licença |
+| Todo o resto do código, incluindo inferência, pós-processamento, extração dos pontos e tabelas do campo | GPL-2.0 ou posterior | Não no nosso repositório, que é MIT |
 
-- **Dá para rodar os pesos sem código GPL?** Pelas licenças, sim: a rede tem [origem MIT](https://github.com/HRNet/HRNet-Image-Classification), e falta escrever a nossa leitura dos picos do mapa de calor. Isso **não foi testado**: nenhuma rede rodou nesta tarefa.
+- **O alcance da GPL:** ela é a licença do código do PnLCalib como um todo, não só da pasta `utils/`. A pasta `sn_calibration/`, usada só em avaliação, vem de outro projeto e segue os termos dele.
+- **Dá para rodar os pesos sem código GPL?** Pelas licenças, sim: a rede tem [origem MIT](https://github.com/HRNet/HRNet-Image-Classification), e falta escrever do zero a inferência, a leitura dos picos do mapa de calor e o restante do pós-processamento. Isso **não foi testado**: nenhuma rede rodou nesta tarefa.
 - **E as detecções salvas?** Elas saíram de uma execução local que usou o código GPL. Em geral, a [GPL não alcança a saída de um programa](https://www.gnu.org/licenses/gpl-faq.html#WhatCaseIsOutputGPL). Os arquivos ficaram fora do repositório.
 - **O que este protótipo usa do PnLCalib:** só a saída salva, e apenas na variante com detecções. O significado de cada número foi descoberto aqui, vendo onde os pontos caem na imagem. As tabelas GPL não foram abertas nem copiadas. Sete pontos foram identificados, e outros oito são usados só como "algum lugar do círculo central".
 - **Alternativas com rede:** o [TVCalib](https://github.com/MM4SPA/tvcalib) tem código MIT, mas a licença dos pesos não foi confirmada. O mesmo vale para os pesos do modelo do [Roboflow](https://github.com/roboflow/sports).
@@ -44,13 +49,13 @@ Os textos foram lidos nos repositórios em 22/12/2026. Esta é uma leitura técn
    - *Só com linhas:* a busca parte de dois lugares prováveis de uma câmera principal, em 12 quadros.
 3. **Direção e zoom, quadro a quadro.** O início vem das detecções ou do movimento da grama. O ajuste encaixa o desenho do campo nas linhas. Se nada servir, uma busca varre todas as direções e zooms.
 4. **Aceite do quadro.** Exige linhas suficientes, em mais de uma direção, e erro previsto de até 0,5 m no gramado.
-5. **Verificação temporal.** É a do `camera_motion`, sem mudança, com o limite de 0,20 m. Quadro sem vizinho medido é rejeitado. **Nada é copiado, interpolado ou suavizado.**
+5. **Verificação temporal.** A regra e o limite de 0,20 m são os do `camera_motion`. A medida do movimento é outra: LK na grama, a mesma do passo 3, em vez de ORB (seção 4b). Quadro sem vizinho medido é rejeitado. **Nada é copiado, interpolado ou suavizado.**
 
 O modelo de câmera é o da TA-218: posição e lente fixas, com giro, inclinação, rotação e zoom por quadro.
 
 ## 3. Resultados
 
-### Cobertura e continuidade
+### Cobertura e continuidade, com a medida LK
 
 | Clipe | Variante | Quadros aceitos | Maior passo entre vizinhos | Posição (x; y; altura), em m |
 |---|---|---:|---:|---|
@@ -111,79 +116,137 @@ Não há cliques, então **não há erro em metros**. Em três quadros conferido
 - No protótipo, o passo no 1717 é de 0,02 m. O programa compara dois inícios independentes e fica com o que explica mais linhas.
 - A verificação foi testada com o erro real: aplicada ao arquivo antigo da TA-65, rejeita o 1717 e mantém os outros 1.766. Um teste sintético também confere que o quadro rejeitado fica vazio.
 
-**A lacuna de 1,10 s da TA-218 parece ter sido um alarme falso.** A verificação depende de como se mede o movimento entre quadros. Na mesma câmera deste protótipo:
+**A aprovação da lacuna depende da medida do movimento.** As poses e o limite são os mesmos nas duas linhas abaixo; só a medida muda. As duas variantes dão o mesmo resultado:
 
-| Medida do movimento | Passos acima de 0,20 m | Aceitos | Maior lacuna |
-|---|---:|---:|---:|
-| Pontos seguidos na grama (este protótipo) | 0 | 100% | nenhuma |
-| Pontos ORB da imagem (TA-218) | 22 | 95,8% | 1,03 s |
+| Medida do movimento | Passos acima de 0,20 m | Maior passo | Aceitos | Maior lacuna | Meta de lacuna |
+|---|---:|---:|---:|---:|---|
+| LK na grama (este protótipo) | 0 | 0,06 m | 1.767 (100%) | nenhuma | atendida |
+| ORB na imagem (TA-218) | 22 | 0,54 m | 1.693 (95,8%) | 30 quadros, 1,03 s | **não atendida** |
 
-Três indícios apontam para a medida ORB:
+As maiores lacunas com ORB são 596–625 e 1733–1762. O comando `compare` refaz esta tabela em 15 s, a partir dos dados salvos (seção "Como reproduzir"). O ORB só foi medido na Noruega.
 
-- Nas duas maiores lacunas (596–627 e 1733–1762), a câmera da TA-65 difere da nossa em até 0,17 m (mediana de cada quadro). As duas usam as linhas brancas, então o indício é parcial.
+**O mesmo movimento LK inicia e verifica a câmera.** Ele leva a pose de um quadro ao seguinte e depois serve de referência para conferir o passo entre os dois. Se os pontos da grama errarem juntos, o erro pode passar pelas duas etapas. Entre elas só existe o ajuste às linhas brancas. Por isso, 100% com LK mostra coerência, não prova que a câmera está certa.
+
+Três indícios sugerem que o ORB erra nesses trechos, mas **não provam**:
+
+- Nas lacunas 596–627 (TA-218) e 1733–1762, a câmera da TA-65 difere da nossa em até 0,17 m (mediana de cada quadro). As duas usam as linhas brancas, então o indício é parcial.
 - O 1738, dentro de uma das lacunas, tem cliques e erra no máximo 0,18 m.
 - Em 596, 611 e 625, o desenho cai sobre as linhas.
 
-**Com a medida ORB, a meta de lacuna não seria atingida.** O limite é o mesmo; o que mudou foi a medida. Essa troca precisa de aprovação explícita antes de ir para o pipeline.
+Se a ORB fosse a medida adotada, o 1738 ficaria sem câmera, e também os quadros novos 611 e 1748.
+
+Trocar ORB por LK precisa de aprovação explícita antes de ir para o pipeline.
 
 ### (c) Licença
 
 Resolvido na seção 1: a variante só com linhas não depende do PnLCalib.
 
-## 5. O que foi decidido antes e depois de ver os erros
+## 5. O que mudou durante o trabalho e o que está congelado
 
-- O método e os limites de aceite foram versionados (`0c87e5c`) **antes** da primeira avaliação com cliques. Nenhum foi mudado depois na variante com detecções.
-- **Depois** dessa avaliação, entraram a busca por direção (`a76bb60`) e a variante só com linhas (`b57962d`). As mudanças vieram do teste sem meio-campo e das linhas explicadas, não dos erros nos cliques.
-- Mesmo assim, os cliques eram conhecidos de tarefas anteriores. Os números servem de regressão, **não de aceite final**.
+**O que o Git não mostra.** A ordem entre as avaliações e os commits não pode ser conferida pelo Git, porque as avaliações não foram versionadas. A influência dos cliques antigos também não: eles eram conhecidos de tarefas anteriores e podem ter pesado nas escolhas. Os números com eles servem de regressão, **não de aceite**.
+
+**O que mudou depois do primeiro commit (`0c87e5c`):**
+
+- `a76bb60` mudou a busca por direção e zoom, que é o recurso usado quando nenhum início serve. Ela passou a aproximar cada candidato antes do ajuste, a exigir linhas em pelo menos 60% dos pontos visíveis e a ignorar as áreas apagadas no teste sem meio-campo.
+- `b57962d` criou a variante só com linhas, também com o mínimo de 60%. Passou ainda a chamar a busca quando não há detecções e o apoio fica abaixo de 60%.
+
+A busca e o mínimo de 60% dela valem para as duas variantes do código atual. Pelo meu registro, a primeira avaliação com cliques veio antes de `a76bb60`, mas isso é relato, não prova.
+
+**Congelado em 22/12/2026, antes de qualquer clique novo da seção 6 ser aberto por este trabalho:**
+
+- **Medida do movimento:** LK na grama, para iniciar e para verificar. A meta de cobertura e de lacuna será julgada com ela, e o resultado ORB será sempre informado ao lado quando existir.
+- **Todos os parâmetros:** os do código em `728a73c` e os padrões do `camera_motion`. Eles incluem os filtros de linha e de grama, os pontos LK, os limites de aceite, o mínimo de 60%, as buscas e o limite de 0,20 m.
+- **Candidata principal:** a variante só com linhas brancas.
+- **Calibrações já geradas:** serão avaliadas estas, sem novo cálculo.
+
+| Item congelado | Identificação |
+|---|---|
+| `prototype_camera_auto.py` (blob do Git) | `6bff085aa83c7ba5388552d03811e2c7b6c2b3e8` |
+| `camera_motion.py` (blob do Git) | `811d78737c0c4928ef5cca87c3658abcdea5b4ec` |
+| Calibração da Noruega, só linhas (SHA-256) | `c47aa95a0db98cbcc5787f8dbe7772052326f3d6db6def5f275ebe876aec54f2` |
+| Calibração da Argentina, só linhas (SHA-256) | `b157367b7ab6aad9042c71d99596a43f17eb57353c99e2dc130107888e964cf6` |
+
+Se algo disso mudar depois dos cliques, eles deixam de ser novos e será preciso coletar outros.
 
 ## 6. Validação nova proposta
 
-São 12 quadros sem clique. Os da Noruega cobrem os trechos mais duvidosos: 611 e 1748 ficam nas lacunas da medida ORB, e 1171 é onde este protótipo e a TA-218 mais diferem. O segundo clipe é o Argentina–Argélia, que nunca teve cliques.
+São 11 quadros obrigatórios: 3 da Noruega e 8 da Argentina.
 
-| Clipe | Quadro | Pontos | Pares para o item das distâncias |
+- **Noruega:** 611 e 1748 ficam nas lacunas da medida ORB, e 1171 é onde este protótipo e a TA-218 mais diferem. Os quadros 243, 1045 e 1565 são opcionais.
+- **Argentina:** são os 8 quadros de validação da TA-131. Assim, os mesmos cliques servem às duas tarefas, e **ninguém precisa clicar duas vezes**. O SHA-256 do vídeo local é igual ao da calibração da TA-131 e ao da nossa evidência (`9e6f2ffb…b10f`).
+- **Quadros de ajuste excluídos:** os 14 da TA-131 são 1, 121, 181, 271, 401, 541, 751, 961, 1061, 1121, 1201, 1381, 1581 e 1789. Nenhum está entre os 8. O nosso ajuste não usa clique nenhum.
+
+A coleta da Argentina pela TA-131 já estava em andamento quando este texto foi escrito. Dela, só foram lidos os números dos quadros de ajuste e a identificação do vídeo. **Nenhum clique foi aberto.**
+
+| Clipe | Quadro | Pontos sugeridos | Pares para o item das distâncias |
 |---|---:|---|---|
-| Noruega | 243 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
 | Noruega | 611 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9 |
-| Noruega | 1045 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
 | Noruega | 1171 | 5, 6, 8, 9, 27, 35 | 8–9, 9–6 |
-| Noruega | 1565 | 1, 5, 8, 9, 13, 14, 18, 21, 22 | 8–9, 13–21 |
 | Noruega | 1748 | 1, 9, 13, 14, 18, 21, 22 | 13–21 |
-| Argentina | 150 | 5, 6, 8, 9, 27, 35, 36 | 8–9 |
-| Argentina | 447 | 1, 5, 6, 8, 9, 13, 14, 21, 22 | 8–9, 13–21 |
-| Argentina | 745 | 1, 5, 6, 8, 9, 13, 14, 21, 22 | 8–9, 13–21 |
-| Argentina | 1043 | 1, 5, 6, 8, 9, 13, 14, 21, 22 | 8–9, 13–21 |
-| Argentina | 1341 | 2, 5, 6, 8, 9, 13, 27, 28, 35 | 8–9 |
-| Argentina | 1640 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
+| Noruega, opcional | 243 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
+| Noruega, opcional | 1045 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
+| Noruega, opcional | 1565 | 1, 5, 8, 9, 13, 14, 18, 21, 22 | 8–9, 13–21 |
+| Argentina | 151 | 5, 6, 8, 9, 27, 35, 36 | 8–9 |
+| Argentina | 331 | 1, 5, 6, 8, 9, 13, 14, 18, 21, 22 | 8–9, 13–21 |
+| Argentina | 471 | 1, 5, 6, 8, 9, 13, 14, 18, 21, 22 | 8–9, 13–21 |
+| Argentina | 861 | 1, 5, 6, 8, 9, 13, 14, 18, 21, 22 | 8–9, 13–21 |
+| Argentina | 1091 | 1, 5, 6, 8, 9, 13, 14, 21, 22 | 8–9, 13–21 |
+| Argentina | 1291 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
+| Argentina | 1481 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
+| Argentina | 1691 | 2, 5, 6, 8, 9, 27, 28, 35, 36 | 8–9, 27–35, 36–28 |
 
-Os pontos visíveis foram previstos pela câmera, sem conferir jogadores na frente. Se um estiver coberto, use `C` e retire o número; não chute. O critério é o da TA-217, sem mudança. **O código deve ficar congelado até a avaliação.**
+Os pontos visíveis foram previstos pela câmera, sem conferir jogadores na frente. Se um estiver coberto, use `C` e retire o número; não chute. A marca central (7) ficou fora das sugestões, como na TA-217; ela foi o pior clique em `teste_partida`. Se a TA-131 já tiver clicado outros pontos, valem os dela: todos os cliques salvos entram na conta. Um par sem os dois pontos fica sem medida e não pode ser aprovado.
+
+O critério é o da TA-217, sem mudança: mediana até 1,0 m e máximo até 2,0 m em cada quadro, pares da tabela com erro até 5%, cobertura de 95% e lacuna até 0,5 s.
+
+**Coletar.** O bloco da Argentina só é necessário se a TA-131 ainda não tiver esses cliques. Na mesma pasta de saída, o programa pula os quadros já salvos. Não rode os dois ao mesmo tempo.
 
 ```powershell
 cd "<pasta do seu checkout do TaticAnalytics>\cv_pipeline"  # ajuste antes de colar
 $python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
 $base = "$env:USERPROFILE\.taticanalytics"
-
-# Noruega
-& $python src/validate_calibration.py collect --video "$env:USERPROFILE\Downloads\noruega-franca-60s.mp4" `
-  --calibration "$base\calibration\noruega-franca-60s" --output "$base\validation\noruega-franca-60s-v3" `
-  --frames 243,611,1045,1171,1565,1748 `
-  --frame-points "243:2,5,6,8,9,27,28,35,36" --frame-points "611:2,5,6,8,9,27,28,35,36" `
-  --frame-points "1045:2,5,6,8,9,27,28,35,36" --frame-points "1171:5,6,8,9,27,35" `
-  --frame-points "1565:1,5,8,9,13,14,18,21,22" --frame-points "1748:1,9,13,14,18,21,22"
-
-# Argentina: o primeiro comando só cria a pasta que a ferramenta exige, sem cliques de ajuste
+$nor = "$env:USERPROFILE\Downloads\noruega-franca-60s.mp4"
 $arg = "$base\outputs\ta65\videos\argentina-argelia-60s.mp4"
-& $python src/keyframes.py extract --video $arg --output "$base\calibration\argentina-argelia-60s" --frames 1
+
+# Noruega: 3 quadros
+& $python src/validate_calibration.py collect --video $nor `
+  --calibration "$base\calibration\noruega-franca-60s" --output "$base\validation\noruega-franca-60s-v3" `
+  --frames 611,1171,1748 --frame-points "611:2,5,6,8,9,27,28,35,36" `
+  --frame-points "1171:5,6,8,9,27,35" --frame-points "1748:1,9,13,14,18,21,22"
+
+# Noruega, opcional: mais 3 quadros no mesmo arquivo
+& $python src/validate_calibration.py collect --video $nor `
+  --calibration "$base\calibration\noruega-franca-60s" --output "$base\validation\noruega-franca-60s-v3" `
+  --frames 243,1045,1565 --frame-points "243:2,5,6,8,9,27,28,35,36" `
+  --frame-points "1045:2,5,6,8,9,27,28,35,36" --frame-points "1565:1,5,8,9,13,14,18,21,22"
+
+# Argentina: deve mostrar True antes de clicar
+(Get-FileHash $arg).Hash -eq "9e6f2ffb7dd877002d0946dd517b41844fc0b0e926bab2736fdc5c60e77eb10f"
 & $python src/validate_calibration.py collect --video $arg `
   --calibration "$base\calibration\argentina-argelia-60s" --output "$base\validation\argentina-argelia-60s" `
-  --frames 150,447,745,1043,1341,1640 `
-  --frame-points "150:5,6,8,9,27,35,36" --frame-points "447:1,5,6,8,9,13,14,21,22" `
-  --frame-points "745:1,5,6,8,9,13,14,21,22" --frame-points "1043:1,5,6,8,9,13,14,21,22" `
-  --frame-points "1341:2,5,6,8,9,13,27,28,35" --frame-points "1640:2,5,6,8,9,27,28,35,36"
+  --frames 151,331,471,861,1091,1291,1481,1691 `
+  --frame-points "151:5,6,8,9,27,35,36" --frame-points "331:1,5,6,8,9,13,14,18,21,22" `
+  --frame-points "471:1,5,6,8,9,13,14,18,21,22" --frame-points "861:1,5,6,8,9,13,14,18,21,22" `
+  --frame-points "1091:1,5,6,8,9,13,14,21,22" --frame-points "1291:2,5,6,8,9,27,28,35,36" `
+  --frame-points "1481:2,5,6,8,9,27,28,35,36" --frame-points "1691:2,5,6,8,9,27,28,35,36"
 ```
+
+**Avaliar, só depois de terminar os cliques.** Primeiro confira se os SHA-256 das calibrações são os da seção 5. Se os cliques da TA-131 estiverem em outra pasta, troque o caminho em `--validation`.
+
+```powershell
+$cam = "$base\ta221\out"
+Get-FileHash "$cam\noruega-l\camera_calibration.json", "$cam\argentina-l\camera_calibration.json"
+& $python src/validate_calibration.py evaluate --camera-calibration "$cam\noruega-l\camera_calibration.json" `
+  --validation "$base\validation\noruega-franca-60s-v3" --video $nor --json-output "$base\ta221\noruega-v3.json"
+& $python src/validate_calibration.py evaluate --camera-calibration "$cam\argentina-l\camera_calibration.json" `
+  --validation "$base\validation\argentina-argelia-60s" --video $arg --json-output "$base\ta221\argentina.json"
+```
+
+Os dois blocos foram executados no PowerShell com os vídeos reais e cliques simulados, sem abrir janelas: os 14 quadros foram salvos e avaliados em uma pasta temporária. Para não abrir os cliques da Argentina, o teste usou uma cópia vazia da pasta de calibração dela. As janelas de clique não foram testadas.
 
 ## 7. Recomendação e próximos passos
 
-1. **Clicar os 12 quadros novos** e avaliar a variante só com linhas, sem mexer no código.
+1. **Clicar os 3 quadros da Noruega, aproveitar os 8 da TA-131 na Argentina** e avaliar a variante só com linhas, sem mexer no código.
 2. **Testar um clipe diferente:** com corte, replay, outra câmera ou outro estádio. É o maior risco em aberto.
 3. **Se passar, decidir a troca da medida de movimento** (seção 4b) e criar o método no pipeline, opcional e desligado por padrão.
 4. **Deixar o PnLCalib como reserva.** Só vale reescrever a leitura dos pesos se as linhas falharem em algum clipe.
@@ -193,7 +256,8 @@ $arg = "$base\outputs\ta65\videos\argentina-argelia-60s.mp4"
 - **São três clipes de cerca de 1 min, do mesmo tipo:** câmera principal alta, imagem nítida, sem cortes. O bom resultado pode não se repetir em outra transmissão.
 - O programa supõe uma câmera parada, do lado de baixo do campo (y maior que 68 m), e um campo de 105 × 68 m.
 - Um dos dois lugares de partida da variante só com linhas (150 m; 60 m de altura) termina em uma câmera errada. O programa a descarta porque ela explica poucas linhas. Câmeras longe desses dois lugares não foram testadas.
-- O mesmo movimento da grama serve para iniciar o quadro e para verificá-lo. O ajuste às linhas separa as duas etapas, mas elas não são totalmente independentes.
+- O mesmo movimento LK inicia e verifica o quadro (seção 4b). Falta uma verificação temporal independente que passe na meta: a ORB reprova no item da lacuna.
+- O ORB não foi medido em `teste_partida` nem na Argentina. A cobertura de 100% nesses clipes vale só para a medida LK.
 - A busca de linhas depende de grama verde e linhas claras. Neve, sombra forte e vídeo muito comprimido não foram testados.
 - O pipeline não foi rodado. O efeito em jogadores, bola e métricas não foi medido.
 
@@ -214,12 +278,19 @@ $deteccoes = "$env:USERPROFILE\.taticanalytics\outputs\ta65\resultado\ta65\norue
 & $python scripts/prototype_camera_auto.py solve --work "$temp\evidencia" --roi 0,60,1920,1140 --fps 29.075 --landmarks $deteccoes --output "$temp\deteccoes"
 # Sem o meio-campo
 & $python scripts/prototype_camera_auto.py ablate --work "$temp\evidencia" --output "$temp\deteccoes" --frames 82,403,1205,1687
+# LK e ORB nas mesmas poses. O primeiro comando gera as correspondências ORB da TA-218 (cerca de 20 min)
+# O ORB usado aqui é o movimento entre quadros vizinhos; os cliques dessa pasta não entram nele nem nas poses
+& $python scripts/prototype_camera_motion_3d.py extract --calibration "$env:USERPROFILE\.taticanalytics\calibration\noruega-franca-60s" `
+  --video $video --work "$temp\orb" --threads 2
+& $python scripts/prototype_camera_auto.py compare --work "$temp\evidencia" --matches "$temp\orb" --roi 0,60,1920,1140 --fps 29.075 --output "$temp\linhas"
 # Erro nos cliques, depois de tudo pronto
 & $python src/validate_calibration.py evaluate --camera-calibration "$temp\linhas\camera_calibration.json" `
   --validation "$env:USERPROFILE\.taticanalytics\validation\noruega-franca-60s" --video $video --json-output "$temp\erros.json"
 # Testes com dados sintéticos
 & $python -m unittest tests/test_prototype_camera_auto.py
 ```
+
+O `compare` grava `compare_report.json` ao lado da calibração, com os passos, a cobertura e a lista de lacunas de cada medida. As correspondências ORB são arquivos *pickle*: abra só as que você mesmo gerou.
 
 Em `teste_partida`, a área útil é `--roi 100,58,1820,1022`, com `--ignore 1510,955,1820,1022` e `--ignore 1795,860,1820,940`.
 
