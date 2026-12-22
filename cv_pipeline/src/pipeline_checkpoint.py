@@ -335,6 +335,11 @@ def _is_number(value: object, low: float, high: float) -> bool:
     return type(value) in (int, float) and low <= value <= high
 
 
+def _is_index(value: object, expected: int) -> bool:
+    """``True`` and ``1.0`` equal 1 in Python, but are not frame numbers."""
+    return type(value) is int and value == expected
+
+
 def _is_track(item: object) -> bool:
     """Structure of one saved detection. Older batches may lack the nullable fields."""
     if not isinstance(item, dict):
@@ -424,6 +429,12 @@ def load_resumed_batches(
         raise ValueError(f"Corrupted checkpoint metadata at {meta_path}: {error}") from error
     if not isinstance(stored_meta, dict):
         raise ValueError(f"Corrupted checkpoint metadata at {meta_path}: expected a JSON object")
+    found, needed = stored_meta.get("schema_version"), expected_meta["schema_version"]
+    if found != needed:
+        raise ValueError(
+            f"The checkpoint in {work_dir} uses format v{found}, which is incompatible with "
+            f"v{needed} and cannot be resumed. Use a new --work-dir."
+        )
     if stored_meta != expected_meta:
         diff_keys = sorted(
             key
@@ -453,6 +464,11 @@ def load_resumed_batches(
         frames = payload.get("frames") if isinstance(payload, dict) else None
         if not isinstance(frames, list) or len(frames) != (end - start + 1):
             raise ValueError(f"Incomplete batch checkpoint {path}")
+        if not all(
+            _is_index(payload.get(key), index)
+            for key, index in (("start_frame", start), ("end_frame", end))
+        ):
+            raise ValueError(f"Frame range mismatch in batch checkpoint {path}")
         batch_sha256 = payload.get("calibration_sha256")
         if not isinstance(batch_sha256, str) or calibration_sha256 not in (None, batch_sha256):
             raise ValueError(
@@ -461,7 +477,7 @@ def load_resumed_batches(
             )
         calibration_sha256 = batch_sha256
         for expected_idx, item in enumerate(frames, start=start):
-            if not isinstance(item, dict) or item.get("frame_index") != expected_idx:
+            if not isinstance(item, dict) or not _is_index(item.get("frame_index"), expected_idx):
                 raise ValueError(f"Frame index mismatch in batch checkpoint {path}")
             event = item.get("lifecycle")
             if not isinstance(event, dict) or any(

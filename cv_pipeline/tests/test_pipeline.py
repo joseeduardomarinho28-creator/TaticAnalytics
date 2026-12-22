@@ -741,6 +741,30 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
             with self.subTest(label), self.assertRaisesRegex(ValueError, "[Bb]atch checkpoint"):
                 self._keyframe_run()
 
+    def test_resume_requires_exact_integers_in_the_first_batch(self) -> None:
+        self._keyframe_run()
+        path = self.root / "kf_work" / "batches" / "batch_000001_000005.json"
+        original = path.read_text(encoding="utf-8")
+        for key in ("frame_index", "start_frame", "end_frame"):
+            for value in (True, 1.0, 5.0, "1", None, 2):
+                batch = json.loads(original)
+                target = batch["frames"][0] if key == "frame_index" else batch
+                target[key] = value
+                path.write_text(json.dumps(batch), encoding="utf-8")
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaisesRegex(ValueError, "mismatch in batch checkpoint"),
+                ):
+                    self._keyframe_run()
+
+    def test_resume_says_that_an_older_checkpoint_format_is_incompatible(self) -> None:
+        self._keyframe_run()
+        path = self.root / "kf_work" / "checkpoint_meta.json"
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(meta | {"schema_version": 3}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "v3, which is incompatible with v4.*--work-dir"):
+            self._keyframe_run()
+
     def test_cli_reports_a_malformed_calibration_without_a_traceback(self) -> None:
         good = json.loads(self.calib.read_text(encoding="utf-8"))
         path = self.root / "bad.json"
