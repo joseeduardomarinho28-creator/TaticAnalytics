@@ -133,7 +133,7 @@ Os **673** quadros vêm da repetição feita nesta tarefa: as correspondências 
 **Mais liso não quer dizer mais certo.** Por isso a precisão foi medida em **outro teste, separado da contagem acima e sem o corte de 0,20 m**. Cada quadro clicado foi retirado por completo, a câmera e a lente foram refeitas sem ele, e a posição dos cliques foi prevista a partir dos quadros-chave vizinhos, a cerca de 160 quadros de distância.
 
 - **Mesma base para todos:** 10 quadros com vizinho dos dois lados, 8 cliques em cada, 80 cliques no total. Todos os modelos responderam aos 80. O primeiro e o último quadro clicado ficaram de fora, por terem um vizinho só.
-- Aqui não há limite de distância nem de número de pares, e não há *fade*. Todos partem do RANSAC de 3 px, com até 500 pares só na câmera física.
+- Aqui não há limite de distância nem *fade*. Todos partem do RANSAC de 3 px e exigem no mínimo 30 pares por fonte (quadro-chave vizinho). O teto de 500 pares por fonte vale só para a câmera física.
 - Por isso, a queda do p90 de 1,182 para 0,272 m não descreve os quadros aceitos na tabela anterior.
 
 | Erro nos cliques retirados | Mediana (m) | p90 (m) | Máximo (m) |
@@ -168,7 +168,7 @@ Os dois métodos usam entradas e pontos de apoio diferentes, e os erros de cliqu
 | Erro nos cliques (mediana) | 0,153 m (cliques não usados no ajuste) | 0,134 m (quadro retirado) |
 | Depende de código GPL | sim, hoje | não |
 
-- Os dois métodos diferem em **0,11 m**. O número é a mediana das medianas: em cada quadro, a mediana da distância entre os dois nos pontos de uma grade da imagem que caem dentro do campo; depois, a mediana dos 1.767 quadros. Não é erro contra a posição real, e pontos isolados podem diferir mais.
+- Os dois métodos diferem em **0,11 m**. O número é a mediana das medianas: em cada quadro, a mediana da distância entre os dois nos pontos de uma grade da imagem que caem dentro do campo; depois, a mediana dos 1.767 quadros. Quem define quais pontos estão dentro do campo é a câmera da TA-218, e a mesma máscara vale para as duas. Não é erro contra a posição real, e pontos isolados podem diferir mais.
 - Os 0,153 m e os 0,134 m não são a mesma medida, então não servem para dizer qual é melhor.
 - Os dois se completam: a TA-65 dispensa cliques, e este caminho não depende de rede neural nem de GPL.
 - As ressalvas da TA-65 continuam: a inicialização dela falha sem pontos do meio-campo, cortes não foram testados e a dependência GPL precisa ser resolvida.
