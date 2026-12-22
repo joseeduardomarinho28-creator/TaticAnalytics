@@ -396,7 +396,12 @@ def _publish_calibration(
             "video": {
                 key: report["video"][key] for key in ("width", "height", "fps", "frame_count")
             },
-            "lens": {key: report["lens"][key] for key in ("width", "height", "k1")},
+            # Old reports have no k1, which means no distortion. The sidecar requires it.
+            "lens": {
+                "width": report["lens"]["width"],
+                "height": report["lens"]["height"],
+                "k1": report["lens"].get("k1", 0.0),
+            },
             "frames": [
                 {
                     "frame_index": frame["frame_index"],

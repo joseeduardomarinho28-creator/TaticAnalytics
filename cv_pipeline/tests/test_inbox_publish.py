@@ -131,6 +131,20 @@ class InboxPublishTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(json.loads(first), expected)
 
+    def test_old_report_without_k1_is_published_without_distortion(self) -> None:
+        tracking, video, expected = self._calibration_inputs(self.tmp_path)
+        camera = self.tmp_path / "old_report.json"
+        lens = {key: expected["lens"][key] for key in ("width", "height")}
+        camera.write_text(json.dumps({**expected, "lens": lens}), encoding="utf-8")
+        result = publish_run(
+            tracking_path=tracking,
+            source_video=video,
+            camera_calibration=camera,
+            inbox_dir=self.tmp_path / "inbox",
+        )
+        published = json.loads((result.run_dir / "calibration.json").read_bytes())
+        self.assertEqual({**lens, "k1": 0.0}, published["lens"])
+
     def test_bad_calibration_omitted_with_warning(self) -> None:
         tracking, video, expected = self._calibration_inputs(self.tmp_path)
         camera = self.tmp_path / "explicit.json"
