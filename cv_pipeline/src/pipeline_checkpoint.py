@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import time
@@ -23,14 +24,16 @@ from camera_motion import (
 from config import PipelineConfig
 from keyframes import MANIFEST_FILENAME, resolve_manifest_path, sha256_file
 from track_video import _paths_refer_to_same_target, _write_json_atomic
+from validate_output import CALIBRATION_SOURCES
 from video_io import FrameMask
 
-CHECKPOINT_SCHEMA_VERSION = 3
+CHECKPOINT_SCHEMA_VERSION = 4
 DEFAULT_BATCH_SIZE = 100
 DEFAULT_DEVICE = "auto"
 META_FILENAME = "checkpoint_meta.json"
 PROGRESS_FILENAME = "progress.json"
 BATCHES_DIRNAME = "batches"
+CALIBRATION_ID_FILENAME = "calibration_sha256.json"
 
 
 def resolve_device(requested: str = DEFAULT_DEVICE) -> str:
@@ -78,6 +81,25 @@ def detect_calibration_kind(path: Path) -> str:
     )
 
 
+def check_calibration_input(path: Path | None, config: PipelineConfig) -> str:
+    """Kind of calibration a run will use. Rejects a path and a method that disagree."""
+    fixed_camera = config.camera_motion.propagation_method == "fixed_camera"
+    if path is None:
+        if not fixed_camera:
+            raise ValueError(
+                "A calibration path is required, except with "
+                "camera_motion.propagation_method = fixed_camera"
+            )
+        return "fixed_camera"
+    kind = detect_calibration_kind(path)
+    if fixed_camera and kind == "keyframes":
+        raise ValueError(
+            "camera_motion.propagation_method = fixed_camera does not use keyframes: "
+            "omit the calibration path or choose another method"
+        )
+    return kind
+
+
 def _mask_dict(frame_mask: FrameMask) -> dict[str, Any]:
     return {
         "roi": None if frame_mask.roi is None else asdict(frame_mask.roi),
@@ -85,11 +107,40 @@ def _mask_dict(frame_mask: FrameMask) -> dict[str, Any]:
     }
 
 
+def calibration_fingerprint(calibration: CameraCalibration) -> str:
+    """Digest of what turns pixels into metres: lens, matrices and their provenance."""
+    lens = calibration.lens
+    frames = [
+        [
+            index,
+            None if matrix is None else [[float(v) for v in row] for row in matrix],
+            asdict(calibration.provenance[index]) if index in calibration.provenance else None,
+        ]
+        for index, matrix in sorted(calibration.matrices.items())
+    ]
+    content = json.dumps([[lens.width, lens.height, float(lens.k1)], frames], sort_keys=True)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _load_cached_calibration(report_path: Path, video_path: Path) -> CameraCalibration | None:
+    """Cached report, only if it still holds the calibration that this work dir computed."""
+    try:
+        stored = json.loads(
+            report_path.with_name(CALIBRATION_ID_FILENAME).read_text(encoding="utf-8")
+        )
+        calibration = load_camera_calibration(report_path, video_path=video_path)
+    except (OSError, ValueError):
+        return None
+    if stored != {"calibration_sha256": calibration_fingerprint(calibration)}:
+        return None
+    return calibration
+
+
 def _cached_camera_calibration_matches(
     report_path: Path,
     *,
     video_sha256: str,
-    manifest_sha256: str,
+    manifest_sha256: str | None,
     config: PipelineConfig,
     frame_mask: FrameMask,
 ) -> bool:
@@ -97,7 +148,7 @@ def _cached_camera_calibration_matches(
         return False
     try:
         payload = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return False
     return (
         isinstance(payload, dict)
@@ -111,7 +162,7 @@ def _cached_camera_calibration_matches(
 
 def resolve_calibration(
     *,
-    calibration_path: Path,
+    calibration_path: Path | None,
     video_path: Path,
     video_sha256: str,
     config: PipelineConfig,
@@ -121,8 +172,11 @@ def resolve_calibration(
     write_calibration_video: bool,
     config_path: Path | None,
 ) -> tuple[CameraCalibration, str]:
-    """Load a TA-109 calibration JSON or compute it from a TA-121 keyframe folder."""
-    kind = detect_calibration_kind(calibration_path)
+    """Load a TA-109 calibration JSON or compute it from a TA-121 keyframe folder.
+
+    Without a path the configured method must be ``fixed_camera``, which needs only the video.
+    """
+    kind = check_calibration_input(calibration_path, config)
     if kind == "camera_calibration":
         return load_camera_calibration(calibration_path, video_path=video_path, external=True), kind
 
@@ -132,11 +186,17 @@ def resolve_calibration(
         if resume and _cached_camera_calibration_matches(
             cached,
             video_sha256=video_sha256,
-            manifest_sha256=sha256_file(resolve_manifest_path(calibration_path)),
+            manifest_sha256=(
+                None
+                if calibration_path is None
+                else sha256_file(resolve_manifest_path(calibration_path))
+            ),
             config=config,
             frame_mask=frame_mask,
         ):
-            return load_camera_calibration(cached, video_path=video_path), "keyframes_cached"
+            reused = _load_cached_calibration(cached, video_path)
+            if reused is not None:
+                return reused, f"{kind}_cached"
         process_video(
             video_path,
             calibration_path,
@@ -146,7 +206,12 @@ def resolve_calibration(
             write_video=write_calibration_video,
             config_path=config_path,
         )
-        return load_camera_calibration(cached, video_path=video_path), kind
+        calibration = load_camera_calibration(cached, video_path=video_path)
+        _write_json_atomic(
+            calib_out / CALIBRATION_ID_FILENAME,
+            {"calibration_sha256": calibration_fingerprint(calibration)},
+        )
+        return calibration, kind
 
     with tempfile.TemporaryDirectory(prefix="ta63-calib-") as tmp_dir:
         calib_out = Path(tmp_dir)
@@ -177,7 +242,7 @@ def _weight_fingerprint(weight: str | None) -> dict[str, Any] | None:
 def build_checkpoint_meta(
     *,
     video_sha256: str,
-    calibration_path: Path,
+    calibration_path: Path | None,
     target_frames: int,
     batch_size: int,
     tracker: str,
@@ -192,13 +257,13 @@ def build_checkpoint_meta(
     config: PipelineConfig,
 ) -> dict[str, Any]:
     """Build a deterministic fingerprint to verify compatibility on ``--resume``."""
-    calibration_file = resolve_manifest_path(calibration_path)
-    if not calibration_file.is_file():
+    calibration_file = None if calibration_path is None else resolve_manifest_path(calibration_path)
+    if calibration_file is not None and not calibration_file.is_file():
         raise FileNotFoundError(f"Calibration file not found: {calibration_file}")
     return {
         "schema_version": CHECKPOINT_SCHEMA_VERSION,
         "video_sha256": video_sha256,
-        "calibration_sha256": sha256_file(calibration_file),
+        "calibration_sha256": None if calibration_file is None else sha256_file(calibration_file),
         "target_frames": target_frames,
         "batch_size": batch_size,
         "tracker": tracker,
@@ -229,13 +294,17 @@ def prepare_work_dir(
     target_frames: int,
     batch_size: int,
     resume: bool,
-) -> list[dict[str, Any]]:
-    """Initialize checkpoint storage and load contiguous finished batches on resume."""
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Initialize checkpoint storage and load contiguous finished batches on resume.
+
+    Returns the frames and the fingerprint of the calibration that produced them.
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
     batches_dir = work_dir / BATCHES_DIRNAME
     loaded: list[dict[str, Any]] = []
+    calibration_sha256 = None
     if resume:
-        loaded = load_resumed_batches(
+        loaded, calibration_sha256 = load_resumed_batches(
             work_dir,
             checkpoint_meta,
             target_frames=target_frames,
@@ -248,7 +317,93 @@ def prepare_work_dir(
     batches_dir.mkdir(parents=True, exist_ok=True)
     if not (work_dir / META_FILENAME).is_file() or not resume:
         _write_json_atomic(work_dir / META_FILENAME, checkpoint_meta)
-    return loaded
+    return loaded, calibration_sha256
+
+
+def check_resumed_calibration(
+    work_dir: Path, calibration: CameraCalibration, batches_sha256: str | None
+) -> None:
+    """Refuse to mix metres of saved batches with those of a different calibration."""
+    if batches_sha256 is not None and batches_sha256 != calibration_fingerprint(calibration):
+        raise ValueError(
+            f"The batches in {work_dir} were computed with a different calibration "
+            "(lens or matrices changed). Use a new --work-dir."
+        )
+
+
+def _is_number(value: object, low: float, high: float) -> bool:
+    return type(value) in (int, float) and low <= value <= high
+
+
+def _is_index(value: object, expected: int) -> bool:
+    """``True`` and ``1.0`` equal 1 in Python, but are not frame numbers."""
+    return type(value) is int and value == expected
+
+
+def _is_track(item: object) -> bool:
+    """Structure of one saved detection. Older batches may lack the nullable fields."""
+    if not isinstance(item, dict):
+        return False
+    feature = item.get("color_feature", False)
+    return (
+        type(item.get("track_id")) is int
+        and item["track_id"] >= 0
+        and isinstance(item.get("class_name"), str)
+        and type(item.get("confirmed")) is bool
+        and all(_is_number(item.get(key), -1000, 1000) for key in ("x_metres", "y_metres"))
+        and (item.get("confidence") is None or _is_number(item["confidence"], 0, 1))
+        and (item.get("clamped") is None or type(item["clamped"]) is bool)
+        and (
+            feature is None
+            or (
+                isinstance(feature, list)
+                and len(feature) == 3
+                and all(_is_number(value, -1e6, 1e6) for value in feature)
+            )
+        )
+    )
+
+
+def _is_provenance(value: object) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, dict) or value.keys() != {"source", "disagreement_metres"}:
+        return False
+    distance = value["disagreement_metres"]
+    return value["source"] in CALIBRATION_SOURCES and (
+        distance is None or _is_number(distance, 0, 1000)
+    )
+
+
+def _is_lifecycle(event: dict[str, Any]) -> bool:
+    return (
+        all(
+            isinstance(pair, list)
+            and len(pair) == 2
+            and type(pair[0]) is int
+            and isinstance(pair[1], str)
+            for pair in event["observed"]
+        )
+        and all(type(identity) is int for key in ("expired", "reopened") for identity in event[key])
+        and type(event.get("restart", False)) is bool
+        and type(event.get("restart_open_tracks", 0)) is int
+    )
+
+
+def _check_frame(item: dict[str, Any], path: Path) -> None:
+    tracks = item.get("tracks")
+    if (
+        type(item.get("calibrated")) is not bool
+        or not isinstance(tracks, list)
+        or not all(_is_track(track) for track in tracks)
+        or (tracks and not item["calibrated"])
+        or not _is_provenance(item.get("calibration_provenance"))
+        or not _is_lifecycle(item["lifecycle"])
+    ):
+        raise ValueError(
+            f"Malformed detections for frame {item['frame_index']} in batch checkpoint {path}. "
+            "Use a new --work-dir."
+        )
 
 
 def load_resumed_batches(
@@ -257,20 +412,29 @@ def load_resumed_batches(
     *,
     target_frames: int,
     batch_size: int,
-) -> list[dict[str, Any]]:
-    """Verify checkpoint metadata and load all contiguous completed batches."""
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Verify checkpoint metadata and load all contiguous completed batches.
+
+    Also returns the calibration fingerprint, which must be the same in every batch.
+    """
     meta_path = work_dir / META_FILENAME
     if not meta_path.is_file():
         batches_dir = work_dir / BATCHES_DIRNAME
         if batches_dir.is_dir() and any(batches_dir.iterdir()):
             raise ValueError(f"Missing checkpoint metadata at {meta_path}. Use a new --work-dir.")
-        return []
+        return [], None
     try:
         stored_meta = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"Corrupted checkpoint metadata at {meta_path}: {error}") from error
     if not isinstance(stored_meta, dict):
         raise ValueError(f"Corrupted checkpoint metadata at {meta_path}: expected a JSON object")
+    found, needed = stored_meta.get("schema_version"), expected_meta["schema_version"]
+    if found != needed:
+        raise ValueError(
+            f"The checkpoint in {work_dir} uses format v{found}, which is incompatible with "
+            f"v{needed} and cannot be resumed. Use a new --work-dir."
+        )
     if stored_meta != expected_meta:
         diff_keys = sorted(
             key
@@ -286,6 +450,7 @@ def load_resumed_batches(
 
     batches_dir = work_dir / BATCHES_DIRNAME
     loaded: list[dict[str, Any]] = []
+    calibration_sha256: str | None = None
     start = 1
     while start <= target_frames:
         end = min(target_frames, start + batch_size - 1)
@@ -294,31 +459,53 @@ def load_resumed_batches(
             break
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
+        except (OSError, ValueError) as error:
             raise ValueError(f"Corrupted batch checkpoint {path}: {error}") from error
         frames = payload.get("frames") if isinstance(payload, dict) else None
         if not isinstance(frames, list) or len(frames) != (end - start + 1):
             raise ValueError(f"Incomplete batch checkpoint {path}")
+        if not all(
+            _is_index(payload.get(key), index)
+            for key, index in (("start_frame", start), ("end_frame", end))
+        ):
+            raise ValueError(f"Frame range mismatch in batch checkpoint {path}")
+        batch_sha256 = payload.get("calibration_sha256")
+        if not isinstance(batch_sha256, str) or calibration_sha256 not in (None, batch_sha256):
+            raise ValueError(
+                f"Batch checkpoint {path} is not bound to the same calibration as the others. "
+                "Use a new --work-dir."
+            )
+        calibration_sha256 = batch_sha256
         for expected_idx, item in enumerate(frames, start=start):
-            if not isinstance(item, dict) or item.get("frame_index") != expected_idx:
+            if not isinstance(item, dict) or not _is_index(item.get("frame_index"), expected_idx):
                 raise ValueError(f"Frame index mismatch in batch checkpoint {path}")
             event = item.get("lifecycle")
             if not isinstance(event, dict) or any(
                 not isinstance(event.get(key), list) for key in ("observed", "expired", "reopened")
             ):
                 raise ValueError(f"Missing lifecycle data in {path}. Use a new --work-dir.")
+            _check_frame(item, path)
         loaded.extend(frames)
         start = end + 1
-    return loaded
+    return loaded, calibration_sha256
 
 
 def save_batch(
-    work_dir: Path, start_frame: int, end_frame: int, frames: list[dict[str, Any]]
+    work_dir: Path,
+    start_frame: int,
+    end_frame: int,
+    frames: list[dict[str, Any]],
+    calibration_sha256: str,
 ) -> None:
-    """Persist one completed tracking batch atomically."""
+    """Persist one completed tracking batch atomically, bound to its calibration."""
     _write_json_atomic(
         batch_file_path(work_dir / BATCHES_DIRNAME, start_frame, end_frame),
-        {"start_frame": start_frame, "end_frame": end_frame, "frames": frames},
+        {
+            "start_frame": start_frame,
+            "end_frame": end_frame,
+            "calibration_sha256": calibration_sha256,
+            "frames": frames,
+        },
     )
 
 
@@ -358,7 +545,7 @@ def validate_work_dir(
     work_dir: Path,
     *,
     video_path: Path,
-    calibration_path: Path,
+    calibration_path: Path | None,
     output_path: Path,
     summary_path: Path | None,
     config_path: Path | None,
@@ -367,10 +554,9 @@ def validate_work_dir(
     resolved = work_dir.expanduser().resolve()
     if resolved.exists() and not resolved.is_dir():
         raise ValueError(f"Work directory path must be a directory, not a file: {resolved}")
-    protected = [
-        ("input video", video_path.expanduser().resolve()),
-        ("calibration", calibration_path.expanduser().resolve()),
-    ]
+    protected = [("input video", video_path.expanduser().resolve())]
+    if calibration_path is not None:
+        protected.append(("calibration", calibration_path.expanduser().resolve()))
     if config_path is not None:
         protected.append(("configuration file", config_path.expanduser().resolve()))
     for label, target in protected:

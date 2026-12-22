@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextlib
+import functools
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -20,6 +23,7 @@ from tracker_fixtures import TrackerYamlFixtureMixin
 
 import main as main_cli
 import pipeline_cli
+from camera_motion import load_camera_calibration
 from config import DetectionConfig, ExportConfig, PipelineConfig, PitchConfig, TeamConfig
 from keyframes import sha256_file
 from pipeline import run_pipeline
@@ -633,6 +637,169 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertEqual("keyframes_cached", second.calibration_kind)
         meta = json.loads((work_dir / "checkpoint_meta.json").read_text(encoding="utf-8"))
         self.assertEqual(sha256_file(kf_dir / "manifest.json"), meta["calibration_sha256"])
+
+    def _keyframe_run(self, *, k1: float = 0.0, fail_on_call: int | None = None):
+        """One run from keyframes; ``k1`` is what calibrating again would give now."""
+        kf_dir, work_dir = self.root / "keyframes", self.root / "kf_work"
+        kf_dir.mkdir(exist_ok=True)
+        (kf_dir / "manifest.json").write_text('{"keyframes": []}', encoding="utf-8")
+
+        def fake_process_video(video_path, calib_dir, output_dir, **kwargs):
+            report = Path(output_dir) / "camera_calibration.json"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            _write_camera_calibration(report, Path(video_path), self.frame_count)
+            payload = json.loads(report.read_text(encoding="utf-8"))
+            payload["config"] = asdict(self.config.camera_motion)
+            payload["calibration_manifest_sha256"] = sha256_file(kf_dir / "manifest.json")
+            payload["lens"]["k1"] = k1
+            report.write_text(json.dumps(payload), encoding="utf-8")
+
+        with mock.patch(
+            "pipeline_checkpoint.process_video", side_effect=fake_process_video
+        ) as calibrate:
+            summary = run_pipeline(
+                self.video,
+                kf_dir,
+                self.root / "kf.json",
+                detector=_FakeFootballDetector(self.frame_count, fail_on_call=fail_on_call),
+                config=self.config,
+                device="cpu",
+                work_dir=work_dir,
+                batch_size=5,
+                resume=work_dir.exists(),
+                progress_every=0,
+            )
+        return summary, calibrate.call_count
+
+    def test_resume_does_not_accept_a_replaced_calibration_report(self) -> None:
+        self._keyframe_run()
+        report = self.root / "kf_work" / "camera_motion" / "camera_calibration.json"
+        original, tracking = report.read_bytes(), (self.root / "kf.json").read_bytes()
+        for change in ("lens", "matrix", "malformed"):
+            payload = json.loads(original)
+            if change == "lens":
+                payload["lens"]["k1"] = -0.03
+            elif change == "matrix":
+                payload["frames"][0]["matrix_undistorted_pixel_to_metre"][0][2] += 5.0
+            else:
+                del payload["frames"][0]["frame_index"]
+            report.write_text(json.dumps(payload), encoding="utf-8")
+            with self.subTest(change=change):
+                summary, calibrations = self._keyframe_run()
+                self.assertEqual((1, "keyframes"), (calibrations, summary.calibration_kind))
+                self.assertEqual(self.frame_count, summary.resumed_frames)
+                self.assertEqual(original, report.read_bytes())
+                self.assertEqual(tracking, (self.root / "kf.json").read_bytes())
+
+    def test_resume_never_mixes_two_calibrations_after_the_cache_is_lost(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+            self._keyframe_run(fail_on_call=11)
+        shutil.rmtree(self.root / "kf_work" / "camera_motion")
+        batches = sorted((self.root / "kf_work" / "batches").iterdir())
+        saved = [path.read_bytes() for path in batches]
+        for _ in range(2):  # The refused calibration must not become a valid cache.
+            with self.assertRaisesRegex(ValueError, "different calibration"):
+                self._keyframe_run(k1=-0.03)
+        self.assertEqual(saved, [path.read_bytes() for path in batches])
+        self.assertFalse((self.root / "kf.json").exists())
+        shutil.rmtree(self.root / "kf_work" / "camera_motion")
+        self.assertEqual(10, self._keyframe_run()[0].resumed_frames)
+
+    def test_resume_refuses_malformed_batches(self) -> None:
+        self._keyframe_run()
+        path = self.root / "kf_work" / "batches" / "batch_000006_000010.json"
+        original = path.read_text(encoding="utf-8")
+
+        def track(key, value):
+            return lambda batch: batch["frames"][0]["tracks"][0].update({key: value})
+
+        def frame(key, value):
+            return lambda batch: batch["frames"][0].update({key: value})
+
+        changes = {
+            "tracks not a list": frame("tracks", {}),
+            "track not an object": frame("tracks", [1]),
+            "calibrated": frame("calibrated", 1),
+            "tracks without calibration": frame("calibrated", False),
+            "provenance": frame("calibration_provenance", {"source": "x"}),
+            "lifecycle": frame("lifecycle", {"observed": [1], "expired": [], "reopened": []}),
+            "track id": track("track_id", "1"),
+            "class": track("class_name", None),
+            "confirmed": track("confirmed", "yes"),
+            "nan position": track("x_metres", float("nan")),
+            "huge position": track("y_metres", 10**400),
+            "confidence": track("confidence", 2),
+            "clamped": track("clamped", 1),
+            "color": track("color_feature", [0.1, "a", 0.2]),
+            "no calibration": lambda batch: batch.pop("calibration_sha256"),
+            "other calibration": lambda batch: batch.update(calibration_sha256="0" * 64),
+        }
+        for label, change in changes.items():
+            batch = json.loads(original)
+            change(batch)
+            path.write_text(json.dumps(batch), encoding="utf-8")
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "[Bb]atch checkpoint"):
+                self._keyframe_run()
+
+    def test_resume_requires_exact_integers_in_the_first_batch(self) -> None:
+        self._keyframe_run()
+        path = self.root / "kf_work" / "batches" / "batch_000001_000005.json"
+        original = path.read_text(encoding="utf-8")
+        for key in ("frame_index", "start_frame", "end_frame"):
+            for value in (True, 1.0, 5.0, "1", None, 2):
+                batch = json.loads(original)
+                target = batch["frames"][0] if key == "frame_index" else batch
+                target[key] = value
+                path.write_text(json.dumps(batch), encoding="utf-8")
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaisesRegex(ValueError, "mismatch in batch checkpoint"),
+                ):
+                    self._keyframe_run()
+
+    def test_resume_says_that_an_older_checkpoint_format_is_incompatible(self) -> None:
+        self._keyframe_run()
+        path = self.root / "kf_work" / "checkpoint_meta.json"
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(meta | {"schema_version": 3}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "v3, which is incompatible with v4.*--work-dir"):
+            self._keyframe_run()
+
+    def test_cli_reports_a_malformed_calibration_without_a_traceback(self) -> None:
+        good = json.loads(self.calib.read_text(encoding="utf-8"))
+        path = self.root / "bad.json"
+        no_index = [{"matrix_undistorted_pixel_to_metre": None}]
+        no_matrix = [{"frame_index": 1}]
+        bad_matrix = [{"frame_index": 1, "matrix_undistorted_pixel_to_metre": {"a": 1}}]
+        cases = [[], [good], {**good, "frames": {}}, {**good, "frames": [1]}]
+        cases += [{**good, "frames": frames} for frames in (no_index, no_matrix, bad_matrix)]
+        for name in ("schema_version", "video_sha256", "lens", "frames"):
+            cases.append({key: value for key, value in good.items() if key != name})
+        (self.root / "ball.pt").write_bytes(b"fake")
+        run = functools.partial(
+            run_pipeline,
+            detector=_FakeFootballDetector(self.frame_count),
+            ball_detector=_FakeBallDetector(),
+        )
+        for case in cases:
+            path.write_text(json.dumps(case), encoding="utf-8")
+            stderr = io.StringIO()
+            with (
+                self.subTest(case=str(case)[:60]),
+                mock.patch("pipeline_cli.run_pipeline", run),
+                contextlib.redirect_stderr(stderr),
+            ):
+                with self.assertRaisesRegex(ValueError, "[Cc]alibration"):
+                    load_camera_calibration(path, self.video)
+                code = pipeline_cli.main(
+                    [
+                        *("--video", str(self.video), "--calibration", str(path)),
+                        *("--output", str(self.root / "never.json")),
+                        *("--ball-model", str(self.root / "ball.pt")),
+                    ]
+                )
+                self.assertEqual(2, code)
+                self.assertRegex(stderr.getvalue(), "ERROR: .*[Cc]alibration")
 
     def test_resolve_device_auto_prefers_cuda_then_mps_then_cpu(self) -> None:
         self.assertEqual("cpu", resolve_device("cpu"))

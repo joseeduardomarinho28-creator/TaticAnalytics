@@ -36,6 +36,7 @@ from config import CameraMotionConfig, load_config
 from exporter import CalibrationProvenance
 from field_model import FIELD_LENGTH, FIELD_POINTS, FIELD_POLYLINES, FIELD_WIDTH
 from keyframes import load_manifest, resolve_manifest_path, sha256_file, sha256_frame
+from main import inspect_video
 from video_io import FrameMask, PixelRect, open_frames
 
 REPORT_SCHEMA_VERSION = 1
@@ -51,6 +52,7 @@ _LENS_MIN_TEST_MATCHES = 10
 _LENS_TIE_TOLERANCE_PX2 = 0.01
 _LENS_TIE_RELATIVE_TOLERANCE = 0.01
 _LENS_MAX_NEAR_MINIMUM_SPAN = 0.04
+_LENS_MAX_ABS_K1 = 0.25  # same bound as docs/reference/calibration-sidecar-v1.md
 _TEMPORAL_MAX_BRIDGE_FRAMES = 4
 _TEMPORAL_MIN_TRUSTED_RUN_FRAMES = 10
 REPORT_FILENAME = "camera_calibration.json"
@@ -1019,8 +1021,16 @@ def load_camera_calibration(
     Pass ``video_path`` to make sure the calibration belongs to that video.
     """
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"The camera calibration must be a JSON object: {path}")
     if payload.get("schema_version") != REPORT_SCHEMA_VERSION:
         raise ValueError("Unsupported camera calibration schema version")
+    required = ("lens", "frames") if video_path is None else ("video_sha256", "lens", "frames")
+    for name in required:
+        if name not in payload:
+            raise ValueError(f"The camera calibration has no field '{name}': {path}")
+    if not isinstance(payload["frames"], list):
+        raise ValueError(f"The camera calibration field 'frames' must be a list: {path}")
     if video_path is not None and sha256_file(Path(video_path)) != payload["video_sha256"]:
         raise ValueError("O vídeo não é o mesmo desta calibração")
     matrices = {}
@@ -1028,14 +1038,48 @@ def load_camera_calibration(
     config = payload.get("config")
     method = config.get("propagation_method") if isinstance(config, dict) else None
     for item in payload["frames"]:
+        position = len(matrices) + 1
+        if not isinstance(item, dict):
+            raise ValueError(f"Calibration frame {position} must be a JSON object: {path}")
+        for name in ("frame_index", "matrix_undistorted_pixel_to_metre"):
+            if name not in item:
+                raise ValueError(f"Calibration frame {position} has no field '{name}': {path}")
         matrix = item["matrix_undistorted_pixel_to_metre"]
         index = item["frame_index"]
         if isinstance(index, bool) or not isinstance(index, int) or index != len(matrices) + 1:
             raise ValueError("Calibration frames must be consecutive, starting at 1")
-        matrices[index] = None if matrix is None else _valid_matrix(np.asarray(matrix))
+        matrices[index] = None if matrix is None else _read_matrix(matrix, index)
         if matrices[index] is not None:
             provenance[index] = _report_provenance(item, method, external=external)
-    return CameraCalibration(Lens(**payload["lens"]), matrices, provenance)
+    return CameraCalibration(_read_lens(payload["lens"]), matrices, provenance)
+
+
+def _read_matrix(data: object, index: int) -> np.ndarray:
+    """Matrix of a report (untrusted input): three rows of three finite numbers."""
+    if (
+        not isinstance(data, list)
+        or not all(isinstance(row, list) for row in data)
+        or not all(type(value) in (int, float) for row in data for value in row)
+    ):
+        raise ValueError(f"Calibration frame {index} has a malformed matrix")
+    try:
+        return _valid_matrix(data)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(f"Calibration frame {index} has an invalid matrix: {error}") from error
+
+
+def _read_lens(data: object) -> Lens:
+    """Lens of a report (untrusted input). A bad ``k1`` must not turn into wrong metres."""
+    if not isinstance(data, dict) or not {"width", "height"} <= data.keys():
+        raise ValueError("The calibration lens needs a width and a height")
+    if data.keys() - {"width", "height", "k1"}:
+        raise ValueError("Unsupported lens parameters in the camera calibration")
+    width, height, k1 = data["width"], data["height"], data.get("k1", 0.0)
+    if any(type(side) is not int or side < 1 for side in (width, height)):
+        raise ValueError("The calibration lens has an invalid image size")
+    if type(k1) not in (int, float) or not abs(k1) <= _LENS_MAX_ABS_K1:
+        raise ValueError("The calibration lens has an invalid k1")
+    return Lens(width, height, k1)
 
 
 def _report_provenance(item: dict, method: object, *, external: bool) -> CalibrationProvenance:
@@ -1204,9 +1248,26 @@ def _write_verification(
         writer.release()
 
 
+def _video_manifest(video_path: Path) -> dict:
+    """The part of a TA-121 manifest that a method without keyframes needs."""
+    metadata = inspect_video(video_path)
+    return {
+        "video": {
+            "path": str(metadata.path),
+            "filename": metadata.path.name,
+            "sha256": sha256_file(metadata.path),
+            "fps": metadata.fps,
+            "width": metadata.width,
+            "height": metadata.height,
+            "frame_count": metadata.reported_frame_count,
+        },
+        "keyframes": [],
+    }
+
+
 def process_video(
     video_path: str | Path,
-    calibration_dir: str | Path,
+    calibration_dir: str | Path | None,
     output_dir: str | Path,
     *,
     frame_mask: FrameMask | None = None,
@@ -1215,14 +1276,26 @@ def process_video(
     validation_dir: str | Path | None = None,
     config_path: str | Path | None = None,
 ) -> dict:
-    """Calibrate every frame, measure drift, and write the report and verification video."""
+    """Calibrate every frame, measure drift, and write the report and verification video.
+
+    ``calibration_dir`` is the keyframe folder. It must be ``None`` with ``fixed_camera``,
+    the only method that needs no clicks.
+    """
+    fixed_camera = config is not None and config.propagation_method == "fixed_camera"
+    if fixed_camera != (calibration_dir is None):
+        raise ValueError(
+            "O método fixed_camera não usa quadros-chave: retire a pasta de calibração"
+            if fixed_camera
+            else "Informe a pasta de calibração com os quadros-chave"
+        )
     video_path, output = Path(video_path).expanduser(), Path(output_dir).expanduser()
     targets = [output / REPORT_FILENAME]
     if write_video:
         targets.append(output / VIDEO_FILENAME)
-    source = Path(calibration_dir).expanduser().resolve()
-    source_base = _protected_dir_base(source)
-    protected_dirs: list[tuple[Path, str]] = [(source, "pasta de calibração (somente leitura)")]
+    source = None if calibration_dir is None else Path(calibration_dir).expanduser().resolve()
+    protected_dirs: list[tuple[Path, str]] = []
+    if source is not None:
+        protected_dirs.append((source, "pasta de calibração (somente leitura)"))
     protected_files: list[tuple[Path, str]] = []
     if validation_dir is not None:
         validation_source = Path(validation_dir).expanduser().resolve()
@@ -1236,22 +1309,30 @@ def process_video(
     _check_output_collisions(
         video_path, targets, protected_dirs=protected_dirs, protected_files=protected_files
     )
-    if output.resolve().is_relative_to(source_base):
+    if source is not None and output.resolve().is_relative_to(_protected_dir_base(source)):
         raise ValueError("A saída não pode ficar dentro da pasta de calibração (somente leitura)")
     if validation_base is not None and output.resolve().is_relative_to(validation_base):
         raise ValueError("A saída não pode ficar dentro da pasta de validação")
 
     mask = frame_mask or FrameMask()
-    manifest, estimator, keyframes = load_keyframes(source, mask, config or CameraMotionConfig())
-    manifest_hash = sha256_file(resolve_manifest_path(source))
-    if sha256_file(video_path) != manifest["video"]["sha256"]:
-        raise ValueError("O vídeo não é o mesmo usado para extrair os quadros-chave")
+    if source is None:
+        manifest, manifest_hash, keyframes = _video_manifest(video_path), None, []
+        size = (manifest["video"]["width"], manifest["video"]["height"])
+        estimator = MotionEstimator(size, mask, config)
+    else:
+        manifest, estimator, keyframes = load_keyframes(
+            source, mask, config or CameraMotionConfig()
+        )
+        manifest_hash = sha256_file(resolve_manifest_path(source))
+        if sha256_file(video_path) != manifest["video"]["sha256"]:
+            raise ValueError("O vídeo não é o mesmo usado para extrair os quadros-chave")
     preloaded_validation = (
         None
         if validation_dir is None
         else _load_validation(validation_dir, keyframes, manifest["video"]["sha256"])
     )
-    if estimator.lens_estimation.status == "inconclusive":
+    # With fixed_camera the lens is estimated together with the camera, below.
+    if not fixed_camera and estimator.lens_estimation.status == "inconclusive":
         print(
             f"AVISO: estimação da lente inconclusiva ({estimator.lens_estimation.reason}); "
             "usando k1=0 como hipótese. Valide com cliques independentes.",
@@ -1271,13 +1352,20 @@ def process_video(
     ground_flow = estimator.config.propagation_method == "ground_flow"
     # The legacy leave-out diagnostic uses ORB keyframe propagation. Do not
     # mislabel that algorithm's results as measurements of ground flow.
-    drift = {} if ground_flow else drift_report(estimator, keyframes)
+    drift = {} if ground_flow or fixed_camera else drift_report(estimator, keyframes)
 
     results: list[FrameCalibration] = []
     motions: list[np.ndarray | None] = []  # homography from the previous frame
     previous: Features | None = None
     ground_diagnostics = None
-    if ground_flow:
+    extra: dict = {}  # keys that exist only for an optional method
+    if fixed_camera:
+        from fixed_camera import process_fixed_camera
+
+        results, continuity, extra["fixed_camera"] = process_fixed_camera(
+            video_path, estimator, manifest["video"]["frame_count"]
+        )
+    elif ground_flow:
         from ground_flow import process_ground_flow
 
         results, continuity, ground_diagnostics = process_ground_flow(
@@ -1350,12 +1438,13 @@ def process_video(
         "summary": summary,
         "drift": drift,
         "drift_truth": (
-            "not evaluated for ground_flow; see independent_validation"
-            if ground_flow
+            f"not evaluated for {estimator.config.propagation_method}; see independent_validation"
+            if ground_flow or fixed_camera
             else "clicked landmarks; visible landmarks use the held-out fitted matrix"
         ),
         "independent_validation": validation,
         "ground_flow": ground_diagnostics,
+        **extra,
         "frames": records,
     }
     _check_output_collisions(
@@ -1379,7 +1468,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Propaga a calibração dos quadros-chave por todo o vídeo."
     )
     parser.add_argument("--video", required=True)
-    parser.add_argument("--calibration", required=True, help="Pasta com o manifest.json (TA-121)")
+    parser.add_argument(
+        "--calibration",
+        help="Pasta com o manifest.json (TA-121); obrigatória, exceto no método fixed_camera",
+    )
     parser.add_argument("--validation", help="Pasta TA-121 com cliques de validação independentes")
     parser.add_argument("--output", help="Padrão: ~/.taticanalytics/camera_motion/<clipe>")
     parser.add_argument("--roi", type=_parse_rect, help="Área útil: left,top,right,bottom")
@@ -1402,6 +1494,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         config = load_config(args.config).camera_motion if args.config else None
+        if config is not None and config.propagation_method == "fixed_camera":
+            print(
+                "AVISO: fixed_camera é experimental e pode aceitar uma câmera errada sem erro, "
+                "por exemplo em clipes com cortes ou de outros estádios. Confira o vídeo de "
+                "verificação.",
+                file=sys.stderr,
+            )
         report = process_video(
             args.video,
             args.calibration,

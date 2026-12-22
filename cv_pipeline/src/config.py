@@ -177,9 +177,13 @@ class CameraMotionConfig:
     propagation_method: str = "orb_keyframe"
 
     def __post_init__(self) -> None:
-        if self.propagation_method not in ("orb_keyframe", "ground_flow"):
+        if self.propagation_method not in ("orb_keyframe", "ground_flow", "fixed_camera"):
             raise ConfigError(
-                "camera_motion.propagation_method must be orb_keyframe or ground_flow"
+                "camera_motion.propagation_method must be orb_keyframe, ground_flow or fixed_camera"
+            )
+        if self.propagation_method == "fixed_camera" and self.lens_k1 is not None:
+            raise ConfigError(
+                "camera_motion.lens_k1 must be null with fixed_camera, which estimates the lens"
             )
         if self.lens_k1 is not None:
             _check_range("camera_motion.lens_k1", self.lens_k1, -0.15, 0.15)

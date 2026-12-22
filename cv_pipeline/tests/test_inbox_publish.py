@@ -131,6 +131,20 @@ class InboxPublishTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(json.loads(first), expected)
 
+    def test_old_report_without_k1_is_published_without_distortion(self) -> None:
+        tracking, video, expected = self._calibration_inputs(self.tmp_path)
+        camera = self.tmp_path / "old_report.json"
+        lens = {key: expected["lens"][key] for key in ("width", "height")}
+        camera.write_text(json.dumps({**expected, "lens": lens}), encoding="utf-8")
+        result = publish_run(
+            tracking_path=tracking,
+            source_video=video,
+            camera_calibration=camera,
+            inbox_dir=self.tmp_path / "inbox",
+        )
+        published = json.loads((result.run_dir / "calibration.json").read_bytes())
+        self.assertEqual({**lens, "k1": 0.0}, published["lens"])
+
     def test_bad_calibration_omitted_with_warning(self) -> None:
         tracking, video, expected = self._calibration_inputs(self.tmp_path)
         camera = self.tmp_path / "explicit.json"
@@ -612,6 +626,108 @@ class InboxPublishTests(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertTrue((inbox / "pipeline-run-2" / "calibration.json").is_file())
+
+    def _pipeline(self, *extra: str, kind: str) -> tuple[int, str]:
+        """Run the CLI with a fake pipeline that writes what the real one would."""
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+
+        def fake_run(_video, _calibration, _output, *, work_dir=None, **_kwargs):
+            if work_dir is not None and kind == "fixed_camera":
+                path = Path(work_dir) / "camera_motion" / "camera_calibration.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({**report, "fixed_camera": {}}), encoding="utf-8")
+            return SimpleNamespace(calibration_kind=kind, format=lambda: "Pipeline done")
+
+        def fake_annotate(_video, _tracking, calibration, output, **_kwargs):
+            self.assertTrue(Path(calibration).is_file())
+            Path(output).write_bytes(b"annotated")
+
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(pipeline_cli, "run_pipeline", side_effect=fake_run),
+            mock.patch.object(pipeline_cli, "annotate_video", side_effect=fake_annotate),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(stderr),
+        ):
+            args = ["--video", str(video), "--output", str(tracking), *extra]
+            code = pipeline_cli.main([*args, "--inbox-dir", str(self.tmp_path / "inbox")])
+        return code, stderr.getvalue()
+
+    def _published(self) -> list[Path]:
+        return sorted((self.tmp_path / "inbox").glob("*"))
+
+    def test_fixed_camera_is_only_published_after_an_explicit_review(self) -> None:
+        config = ["--config", str(_ROOT / "configs" / "camera.fixed_camera.json")]
+        out, work = self.tmp_path / "out", self.tmp_path / "elsewhere"
+        for extra in ([], ["--annotate"], ["--work-dir", str(work)]):
+            with self.subTest(extra=extra):
+                code, stderr = self._pipeline(*config, *extra, kind="fixed_camera")
+                self.assertEqual((code, self._published()), (0, []))
+                self.assertIn("WARNING: fixed_camera is experimental", stderr)
+                self.assertIn("NOT PUBLISHED", stderr)
+                self.assertIn("--fixed-camera-reviewed", stderr)
+        # --annotate without --work-dir: the temporary files needed for the review are kept.
+        self.assertTrue((out / "tracking.annotated.mp4").is_file())
+        self.assertTrue((out / "tracking.camera_calibration.json").is_file())
+
+        # The standalone publisher knows the run even without its camera report.
+        script = ["--tracking", str(out / "tracking.json"), "--video", str(out / "video.mp4")]
+        script += ["--inbox-dir", str(self.tmp_path / "inbox")]
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(publish_run_cli.main(script), 2)
+        self.assertIn("Not published: fixed_camera is experimental", stderr.getvalue())
+        self.assertEqual(self._published(), [])
+
+        review = [*config, "--work-dir", str(work), "--fixed-camera-reviewed"]
+        self.assertEqual(self._pipeline(*review, kind="fixed_camera")[0], 0)
+        self.assertEqual(len(self._published()), 1)
+        self.assertTrue((self._published()[0] / "calibration.json").is_file())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(publish_run_cli.main([*script, "--fixed-camera-reviewed"]), 0)
+        self.assertEqual(len(self._published()), 2)
+
+    def test_a_saved_fixed_camera_report_needs_the_review_in_every_publisher(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        saved = self.tmp_path / "saved.json"
+        beside = tracking.with_name("camera_calibration.json")
+        for made_by in ({"fixed_camera": {}}, {"config": {"propagation_method": "fixed_camera"}}):
+            text = json.dumps({**report, **made_by})
+            saved.write_text(text, encoding="utf-8")
+            beside.write_text(text, encoding="utf-8")
+            for explicit in (saved, None):
+                with (
+                    self.subTest(made_by=made_by, explicit=explicit),
+                    self.assertRaisesRegex(InboxPublishError, "--fixed-camera-reviewed"),
+                ):
+                    publish_run(
+                        tracking_path=tracking,
+                        source_video=video,
+                        camera_calibration=explicit,
+                        inbox_dir=self.tmp_path / "inbox",
+                    )
+            code, stderr = self._pipeline("--calibration", str(saved), kind="camera_calibration")
+            self.assertEqual((code, self._published()), (0, []))
+            self.assertIn("NOT PUBLISHED", stderr)
+
+    def test_other_methods_publish_without_the_review_even_on_the_same_path(self) -> None:
+        config = ["--config", str(_ROOT / "configs" / "camera.fixed_camera.json")]
+        self._pipeline(*config, kind="fixed_camera")
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        payload = json.loads(tracking.read_text(encoding="utf-8"))
+        tracking.write_text(json.dumps(payload), encoding="utf-8")  # Another run's bytes.
+        orb = self.tmp_path / "orb.json"
+        method = {"config": {"propagation_method": "orb_keyframe"}}
+        orb.write_text(json.dumps({**report, **method}), encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            publish_run(
+                tracking_path=tracking,
+                source_video=video,
+                camera_calibration=orb,
+                inbox_dir=self.tmp_path / "inbox",
+            )
+        code, warnings = self._pipeline("--calibration", str(orb), kind="camera_calibration")
+        self.assertEqual((code, len(self._published())), (0, 2))
+        self.assertEqual((stderr.getvalue(), warnings), ("", ""))
 
     def test_publish_run_with_annotate_fn_writes_video_before_descriptor(self) -> None:
         src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")

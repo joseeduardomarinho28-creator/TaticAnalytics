@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import math
+import shutil
 import sys
 import tempfile
 from collections.abc import Callable
@@ -15,7 +16,14 @@ from typing import Any
 from annotate_video import annotate_video
 from config import FULL_PIPELINE_CONFIG, ConfigError, load_config
 from exporter import ExportContractError
-from inbox_publish import InboxPublishError, default_inbox_dir, publish_run
+from inbox_publish import (
+    FIXED_CAMERA_WARNING,
+    InboxPublishError,
+    default_inbox_dir,
+    is_fixed_camera_report,
+    mark_fixed_camera_run,
+    publish_run,
+)
 from main import VideoInspectionError
 from pipeline import DEFAULT_IMGSZ, run_pipeline
 from pipeline_checkpoint import DEFAULT_BATCH_SIZE, DEFAULT_DEVICE
@@ -38,8 +46,10 @@ def add_pipeline_arguments(
     parser.add_argument(
         "--calibration",
         type=Path,
-        required=output_required,
-        help="TA-121 keyframe calibration folder/manifest.json or TA-109 camera_calibration.json",
+        help=(
+            "TA-121 keyframe calibration folder/manifest.json or TA-109 camera_calibration.json; "
+            "required unless camera_motion.propagation_method is fixed_camera"
+        ),
     )
     parser.add_argument("--config", type=Path, help="Pipeline configuration JSON")
     parser.add_argument(
@@ -142,6 +152,14 @@ def add_pipeline_arguments(
         default=None,
         help="Optional run folder name when publishing to the inbox",
     )
+    parser.add_argument(
+        "--fixed-camera-reviewed",
+        action="store_true",
+        help=(
+            "Confirm that you watched the result of the fixed_camera method and the pitch lines "
+            "match; without it the files are generated but not published"
+        ),
+    )
     annotated_group = parser.add_mutually_exclusive_group()
     annotated_group.add_argument(
         "--annotated-video",
@@ -210,6 +228,36 @@ def _resolve_annotation_calibration(
     return None
 
 
+def _withhold_fixed_camera(
+    args: argparse.Namespace,
+    camera_report: Path | None,
+    annotate_fn: Callable[[Path, Path], Any] | None,
+    *,
+    temporary: bool,
+) -> None:
+    """Leave what the review needs beside the output, and say why nothing was published."""
+    if temporary and args.calibration is None and camera_report is not None:
+        kept = args.output.with_name(f"{args.output.stem}.camera_calibration.json")
+        shutil.copyfile(camera_report, kept)
+        camera_report = kept
+    lines = [f"NOT PUBLISHED: {FIXED_CAMERA_WARNING}.", f"Tracking: {args.output}"]
+    if camera_report is not None:
+        lines.append(f"Camera calibration: {camera_report}")
+    if annotate_fn is not None:
+        annotated = args.output.with_name(f"{args.output.stem}.annotated.mp4")
+        try:
+            annotate_fn(args.output, annotated)
+            lines.append(f"Annotated video: {annotated}")
+        except Exception as error:  # Same rule as publish_run: the run itself is still good.
+            lines.append(f"Annotation failed: {error}")
+    lines.append(
+        "Watch the verification or annotated video to the end. If the pitch lines match, publish "
+        "with scripts/publish_run.py (--tracking, --video, --camera-calibration) and "
+        "--fixed-camera-reviewed."
+    )
+    print("\n".join(lines), file=sys.stderr)
+
+
 def run_from_args(
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
@@ -227,7 +275,7 @@ def run_from_args(
     if args.no_ball_model:
         config = replace(config, weights=replace(config.weights, ball=None))
 
-    if args.calibration is None:
+    if args.calibration is None and config.camera_motion.propagation_method != "fixed_camera":
         parser.error("--calibration is required when running the end-to-end pipeline (--output)")
     if not str(args.tracker).strip() or args.imgsz <= 0 or args.progress_every < 0:
         parser.error("Invalid --tracker, --imgsz, or --progress-every")
@@ -245,6 +293,10 @@ def run_from_args(
         parser.error("--batch-size must be a positive integer")
     if args.resume and args.work_dir is None:
         parser.error("--resume requires --work-dir")
+
+    fixed_camera = args.calibration is None or is_fixed_camera_report(args.calibration)
+    if fixed_camera:
+        print(f"WARNING: {FIXED_CAMERA_WARNING}. Review the result.", file=sys.stderr)
 
     with contextlib.ExitStack() as stack:
         effective_work_dir = args.work_dir
@@ -282,6 +334,7 @@ def run_from_args(
                 contract_version=args.contract_version,
                 progress_every=args.progress_every,
             )
+            mark_fixed_camera_run(args.output, fixed_camera)
         except (
             VideoInspectionError,
             ExportContractError,
@@ -300,7 +353,12 @@ def run_from_args(
             camera_report = None
             if calibration_kind == "camera_calibration":
                 camera_report = args.calibration
-            elif calibration_kind in ("keyframes", "keyframes_cached") and effective_work_dir:
+            elif effective_work_dir and calibration_kind in (
+                "keyframes",
+                "keyframes_cached",
+                "fixed_camera",
+                "fixed_camera_cached",
+            ):
                 camera_report = effective_work_dir / "camera_motion" / "camera_calibration.json"
             annotate_fn: Callable[[Path, Path], Any] | None = None
             if args.annotate:
@@ -324,6 +382,11 @@ def run_from_args(
 
                 annotate_fn = _render_annotated
             try:
+                if fixed_camera and not args.fixed_camera_reviewed:
+                    _withhold_fixed_camera(
+                        args, camera_report, annotate_fn, temporary=args.work_dir is None
+                    )
+                    return 0
                 publish_result = publish_run(
                     tracking_path=args.output,
                     source_video=args.video,
@@ -338,6 +401,7 @@ def run_from_args(
                     away_team=args.away_team,
                     competition=args.competition,
                     home_team_id=args.home_team_id,
+                    fixed_camera_reviewed=args.fixed_camera_reviewed,
                 )
             except (InboxPublishError, ValueError, OSError) as error:
                 print(f"ERROR: {error}", file=sys.stderr)
