@@ -21,6 +21,23 @@ from possession_timeline import build_core_classpath, possession_timeline
 CALIBRATION = Path("work") / "camera_motion" / "camera_calibration.json"
 
 
+def video_digest(folder: Path) -> str:
+    """SHA-256 of the clip that was calibrated."""
+    report = json.loads((folder / CALIBRATION).read_text(encoding="utf-8"))
+    digest = report.get("video_sha256") if isinstance(report, dict) else None
+    if not isinstance(digest, str) or not digest:
+        raise ValueError(f"The calibration of {folder} does not say which video it is from")
+    return digest
+
+
+def run_names(folders: list[Path]) -> list[str]:
+    """Folder names, or whole paths when two folders have the same name."""
+    if len({folder.resolve() for folder in folders}) != len(folders):
+        raise ValueError("The same run was given twice")
+    names = [folder.name for folder in folders]
+    return names if len(set(names)) == len(names) else [str(folder) for folder in folders]
+
+
 def read_run(folder: Path) -> tuple[list[int], list[bool], list[bool]]:
     """Players, ball and calibration of every frame."""
     frames = json.loads((folder / "tracking.json").read_text(encoding="utf-8"))["frames"]
@@ -32,8 +49,11 @@ def read_run(folder: Path) -> tuple[list[int], list[bool], list[bool]]:
     return players, ball, [matrices[frame["frame_id"]] is not None for frame in frames]
 
 
-def compare(folders: dict[str, Path], classpath: str | None) -> list[dict]:
+def compare(paths: list[Path], classpath: str | None) -> list[dict]:
     """One row per run. ``common`` numbers use only the frames calibrated in every run."""
+    folders = dict(zip(run_names(paths), paths, strict=True))
+    if len({video_digest(folder) for folder in paths}) != 1:
+        raise ValueError("The runs are from different videos")
     runs = {name: read_run(folder) for name, folder in folders.items()}
     if len({len(players) for players, _, _ in runs.values()}) != 1:
         raise ValueError("The runs have different numbers of frames")
@@ -70,14 +90,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         classpath = None if args.no_possession else build_core_classpath()
-        rows = compare({folder.name: folder for folder in args.runs}, classpath)
+        rows = compare(args.runs, classpath)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"ERRO: {error}", file=sys.stderr)
         return 2
     if args.json is not None:
         args.json.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     for key in rows[0]:
-        print(f"{key:<24}" + "".join(f"{row[key]!s:>18}" for row in rows))
+        print(f"{key:<24}" + "".join(f"  {row[key]!s:>16}" for row in rows))
     return 0
 
 

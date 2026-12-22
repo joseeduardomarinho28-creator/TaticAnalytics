@@ -16,7 +16,7 @@ O notebook [`ta222_camera_fixa_colab.ipynb`](../../notebooks/ta222_camera_fixa_c
 
 2. **Abrir o notebook** em [colab.research.google.com](https://colab.research.google.com): `Arquivo` → `Fazer upload de notebook`.
 3. **Escolher a GPU** em `Ambiente de execução` → `Alterar o tipo de ambiente de execução` → T4 ou L4.
-4. **Rodar a seção 1** e a primeira célula da seção 2.
+4. **Rodar a seção 1**, que baixa a versão mais recente do PR 374 e mostra o commit usado, e a primeira célula da seção 2.
 5. **Enviar cinco arquivos** para `/content/entrada`, arrastando para o painel de arquivos. O Drive não é usado.
 
    | Arquivo | Onde está, em `%USERPROFILE%` |

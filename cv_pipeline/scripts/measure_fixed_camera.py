@@ -369,6 +369,17 @@ def gsr(args) -> dict:
     }
 
 
+def finite(value):
+    """JSON has no NaN or Infinity: a number that could not be measured becomes null."""
+    if isinstance(value, dict):
+        return {key: finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [finite(item) for item in value]
+    if isinstance(value, (float, np.floating)) and not math.isfinite(value):
+        return None
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", type=Path, help="save the result here")
@@ -398,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     cv2.setNumThreads(2)
     result = globals()[args.command](args)
-    text = json.dumps(result, ensure_ascii=False, indent=1, default=float)
+    text = json.dumps(finite(result), ensure_ascii=False, indent=1, default=float, allow_nan=False)
     if args.json is not None:
         args.json.write_text(text + "\n", encoding="utf-8")
     print(text if args.command != "splice" else f"{len(result['order'])} quadros")

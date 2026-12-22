@@ -10,6 +10,7 @@ import unittest
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -109,9 +110,21 @@ class MeasureTest(unittest.TestCase):
         self.assertAlmostEqual(result["people_median_m"], 3.0, places=2)
         self.assertEqual(result["frames_above_2_m"], [[1, 1]])
 
+    def test_the_result_never_has_nan_or_infinity(self):
+        numbers = {"a": [float("nan"), 1.5], "b": (np.float32("inf"), np.float64("nan"), 2)}
+        out = self.root / "out.json"
+        with (
+            mock.patch.object(measure, "still", return_value=numbers),
+            redirect_stdout(io.StringIO()) as text,
+        ):
+            self.assertEqual(measure.main(["--json", str(out), "still"]), 0)
+        expected = {"a": [None, 1.5], "b": [None, None, 2]}
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8")), expected)
+        self.assertEqual(json.loads(text.getvalue()), expected)
+
 
 class CompareRunsTest(unittest.TestCase):
-    def run_folder(self, root: Path, name: str, players, calibrated) -> Path:
+    def run_folder(self, root: Path, name: str, players, calibrated, video="a" * 64) -> Path:
         frames = [
             {
                 "frame_id": i,
@@ -122,6 +135,7 @@ class CompareRunsTest(unittest.TestCase):
         report(
             root / name / compare_calibrations.CALIBRATION,
             [MATRIX if ok else None for ok in calibrated],
+            video_sha256=video,
         )
         (root / name / "tracking.json").write_text(json.dumps({"frames": frames}), encoding="utf-8")
         return root / name
@@ -142,6 +156,19 @@ class CompareRunsTest(unittest.TestCase):
             self.run_folder(root, "fixa", [2, 4], [True, True])
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(compare_calibrations.main(args), 2)
+
+    def test_different_clips_are_refused_and_equal_names_are_kept_apart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runs = [self.run_folder(root, f"{x}/run", [n], [True]) for x, n in (("a", 2), ("b", 3))]
+            rows = compare_calibrations.compare(runs, None)
+            self.assertEqual([row["run"] for row in rows], [str(run) for run in runs])
+            self.assertEqual([row["players_mean"] for row in rows], [2, 3])
+            with self.assertRaisesRegex(ValueError, "given twice"):
+                compare_calibrations.compare([runs[0], runs[0]], None)
+            other = self.run_folder(root, "other", [2], [True], video="b" * 64)
+            with self.assertRaisesRegex(ValueError, "different videos"):
+                compare_calibrations.compare([runs[0], other], None)
 
 
 class NotebookTest(unittest.TestCase):
