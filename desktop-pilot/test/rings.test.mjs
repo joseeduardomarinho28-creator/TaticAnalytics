@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createProjector, invert, markerPath, ringPath } from '../src/ring-projection.ts'
-import { FrameWindows, frameForMediaTime, presentedFrame, readCalibration, readFrames, ringCopy,
+import { FrameWindows, presentedFrame, readCalibration, readFrames, ringCopy,
   ringReason, windowStart } from '../src/ring-data.ts'
 
 // Synthetic camera 25 m behind the touchline, 22 m high, f = 1100 px, 1280x720. Expected pixels were
@@ -72,12 +72,16 @@ test('the ring is a circle of exactly 1 m on the ground', () => {
   }
 })
 
-test('trusts a presented time only on the constant-rate grid', () => {
-  assert.equal(presentedFrame(0, 25), 1)
-  assert.equal(presentedFrame(2, 25), 51)
-  assert.equal(presentedFrame(0.0400001, 25), 2)
-  assert.equal(presentedFrame(0.06, 25), undefined)
-  assert.equal(presentedFrame(-1, 25), undefined)
+test('matches only known presentation times, including a shifted VFR sequence', () => {
+  const times = [0.07, 0.103333333, 0.153333333, 0.17]
+  assert.equal(presentedFrame(0, times), undefined)
+  assert.equal(presentedFrame(0.07, times), 1)
+  assert.equal(presentedFrame(0.103333, times), 2)
+  assert.equal(presentedFrame(0.131, times), undefined)
+  assert.equal(presentedFrame(0.153334, times), 3)
+  assert.equal(presentedFrame(0.17, times), 4)
+  assert.equal(presentedFrame(0.2, times), undefined)
+  assert.equal(presentedFrame(-1, times), undefined)
 })
 
 test('a ring is a perspective ellipse, dropped when it cannot be seen', () => {
@@ -97,20 +101,14 @@ test('a ring is a perspective ellipse, dropped when it cannot be seen', () => {
   assert.equal(markerPath(project, 52.5, -60), null)
 })
 
-test('maps video time to the 1-based frame index at the edges', () => {
-  assert.equal(frameForMediaTime(0, 25), 1)
-  assert.equal(frameForMediaTime(1 / 25, 25), 2)
-  assert.equal(frameForMediaTime(1001 / 30000, 30000 / 1001), 2)
-  assert.equal(frameForMediaTime(299 / 25, 25), 300)
-  for (const bad of [-1, Number.NaN, Infinity]) assert.equal(frameForMediaTime(bad, 25), undefined)
-  assert.equal(frameForMediaTime(1, 0), undefined)
+test('maps frame indices to position window boundaries', () => {
   assert.equal(windowStart(1), 1)
   assert.equal(windowStart(300), 1)
   assert.equal(windowStart(301), 301)
 })
 
 const response = (patch = {}) => ({
-  status: 'available', videoVerified: true, timelineVerified: true,
+  status: 'available', videoVerified: true, presentationTimes: [0, 0.04],
   calibration: {
     schema_version: 1, video_sha256: 'a'.repeat(64),
     video: { width: 1280, height: 720, fps: 25, frame_count: 2 }, lens: { width: 1280, height: 720, k1: 0 },
@@ -147,7 +145,7 @@ test('draws only on a verified original with matching size and frame rate, with 
     [{ ...good, frameCallbacks: false }, 'unsupported'],
     [{ ...good, state: { status: 'loading' } }, 'loading'],
     [{ ...good, state: { ...state, verified: false } }, 'notOriginal'],
-    [{ ...good, state: { ...state, timeline: false } }, 'timeline'],
+    [{ ...good, state: { ...state, calibration: { ...state.calibration, times: undefined } } }, 'timeline'],
     [disabled('toString'), 'invalid'],
     [{ ...good, size: undefined }, 'loading'],
     [{ ...good, size: { width: 1920, height: 1080 } }, 'sizeMismatch'],
