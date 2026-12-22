@@ -2,7 +2,7 @@
 
 **Resultado: o `ground_flow` está reprovado neste clipe, na configuração testada.** Com os mesmos 12 quadros-chave, ele calibrou 1.643 de 1.767 quadros (93,0%), contra 618 (35,0%) do método padrão, com `max_continuity_metres` em 0,20 m. Nos cliques independentes do José Eduardo, 4 dos 6 quadros passaram, o 1687 reprovou (máximo de 3,20 m) e o 1205 não tem calibração.
 
-**Causa principal do 1687:** a distorção da lente foi tratada como zero (`k1 = 0`), e a borda direita desse quadro fica longe dos pontos clicados no quadro-chave 1767.
+**Hipótese principal para o 1687:** a distorção da lente, tratada como zero (`k1 = 0`), pesa mais na borda direita, longe dos pontos clicados no quadro-chave 1767. Um reajuste local, em quadros isolados, corrobora a hipótese, mas não separa quanto do erro vem da propagação.
 
 **A calibração de câmera fixa da TA-65 passou em todos os itens medidos com os mesmos cliques:** 6 de 6 quadros, máximo de 0,41 m e 100% de cobertura. Ela tem um salto isolado no quadro 1717 e depende de código GPL. A recomendação é confirmá-la com quadros novos antes de gastar cliques no plano B.
 
@@ -143,14 +143,14 @@ Erro relativo dos pares: no 403, 0,52%, 1,34% e 1,40%; no 884, 0,86%, 1,33% e 2,
 - **Só o quadro-chave 1767 o calibra.** Há um passo perdido em 1615, então o 1606 não chega até ele e não existe conferência entre os dois lados.
 - **O ponto 5 fica longe dos cliques do 1767.** Levado para a imagem do 1767, ele cai cerca de 500 px fora da região clicada e já fora da imagem. Ali a calibração é extrapolada.
 - **Ruído comum de clique não basta.** Uma simulação com 2 px de ruído nos cliques do 1767 dá erro de até 1,55 m nesse ponto em 95% dos casos. Retirar qualquer clique do 1767, inclusive a tangente 10, mantém o erro em 3,0 m ou mais.
-- **A lente explica a maior parte.** Ajustei a calibração do próprio quadro só com os outros cliques e medi o ponto deixado de fora, sem propagação nenhuma:
+- **A distorção da lente é a hipótese principal, corroborada por um reajuste local.** Ajustei a calibração do próprio quadro só com os outros cliques e medi o ponto deixado de fora, sem propagação nenhuma:
 
 | Ponto deixado de fora | Erro com `k1 = 0` | Erro com `k1 = -0,032` |
 |---|---:|---:|
 | Canto 2, nos quadros 82, 403, 563 e 884 | 0,97 a 1,29 m | 0,10 a 0,13 m |
 | Ponto 5, no 1687 (sem 5, 8 e 1) | 2,43 m | 0,92 m |
 
-O valor −0,032 vem da TA-65 e não foi escolhido com estes cliques. Ele também explica por que o canto 2 é o pior ponto dos quatro quadros aprovados. Há uma ressalva: os cliques dos 12 quadros-chave, sozinhos, preferem um valor menor (−0,012 a −0,016) e quase não distinguem os dois, porque nenhum deles está num canto do campo. O que sobra do erro (extrapolação, clique ou propagação) não foi separado.
+O valor −0,032 vem da TA-65 e não foi escolhido com estes cliques. A hipótese também é coerente com o canto 2 ser o pior ponto dos quatro quadros aprovados. Há uma ressalva: os cliques dos 12 quadros-chave, sozinhos, preferem um valor menor (−0,012 a −0,016) e quase não distinguem os dois, porque nenhum deles está num canto do campo. O teste também não passa pela propagação: ele não decompõe os 3,20 m entre lente, extrapolação, clique e propagação, nem mostra o que o `ground_flow` faria com o novo `k1`.
 
 ## Comparação com a câmera fixa da TA-65
 
@@ -168,7 +168,7 @@ O arquivo de 11/12 ainda existe. Ele foi avaliado com o mesmo comando `evaluate`
 | **Nove pares** | 7 medidos, até 2,23% | 9 medidos, até 1,94% |
 
 - **Diferença de método:** ela supõe uma câmera parada, que só gira e aproxima. Uma posição de câmera e um `k1` (−0,032) valem para o clipe inteiro.
-- **Os cliques não entraram no ajuste.** O arquivo é de 11/12 e os cliques são de 22/12. As **imagens** dos 6 quadros entraram: o método procura as linhas brancas em cada quadro. O 1205 também estava na amostra de 200 quadros usada para estimar a posição e o `k1`; os outros cinco, não.
+- **Os cliques não entraram no ajuste.** O arquivo é de 11/12 e os cliques são de 22/12. As **imagens** dos 6 quadros entraram: o método procura as linhas brancas em cada quadro. O 1205 também estava na amostra de 200 quadros do primeiro ajuste global, que estima a posição e o `k1`; não verifiquei se ele ficou entre os 155 quadros finais. Os outros cinco não estavam na amostra.
 - **Um defeito encontrado:** nos dados salvos, o passo entre quadros vizinhos fica acima de 0,20 m em 1717 e 1718 (1,33 m e 1,48 m), o que indica erro no quadro 1717. Outros três passos não têm medida. Esse arquivo não passou pela verificação temporal do pipeline, então o 1717 precisa ser rejeitado antes do uso, sem preenchimento.
 - **Dependência GPL:** o experimento usa o detector e as tabelas de pontos e linhas do PnLCalib (GPL-2.0 ou posterior). O código não pode entrar no repositório sem reescrever essa parte e resolver a licença. O arquivo foi usado só localmente, como calibração externa; se isso basta para um uso além do teste é decisão do José Eduardo.
 - **O pipeline já rodou com esse arquivo** em 11/12: 1.767 quadros calibrados e 2 quadros vazios.
@@ -227,9 +227,9 @@ O comando `points.by_frame` mostra a mediana e o máximo de cada quadro. A tabel
 
 **Os 6 quadros já foram vistos.** Eles orientaram este diagnóstico e não servem mais, sozinhos, como validação independente do plano B nem da câmera fixa. Podem ser usados só como teste de regressão.
 
-1. **Clicar 6 quadros novos de validação** (52 cliques, comando abaixo). Eles servem para as duas opções.
+1. **Clicar 6 quadros novos de validação** (52 cliques, comando abaixo). Eles servem para as duas opções. A independência é dos **cliques**: os quadros 724, 1212, 1366, 1526, 1680 e 1738 estão fora dos quadros-chave atuais e propostos e do ajuste global da câmera fixa. As imagens deles não são inéditas: já alimentaram o ajuste por quadro da câmera fixa e o fluxo do `ground_flow`.
 2. **Opção preferida: câmera fixa neste clipe**, com o quadro 1717 rejeitado, se passar nos quadros novos e o José Eduardo aceitar a condição da GPL. Não exige quadros-chave.
-3. **Alternativa sem GPL: plano B do `ground_flow`.** Começar pela lente, sem cliques novos: rodar de novo com `camera_motion.lens_k1` em −0,032. A lente não resolve a lacuna de 1148–1250, então os quadros-chave abaixo continuam necessários.
+3. **Alternativa sem GPL: plano B do `ground_flow`.** Começar pela lente, sem cliques novos: rodar de novo com `camera_motion.lens_k1` em −0,032. Ainda não se sabe se a lacuna de 1148–1250 continua com o novo `k1`, porque ela só foi medida com `k1 = 0`. Meça a cobertura dessa rodada primeiro; os quadros-chave abaixo foram escolhidos com as lacunas de `k1 = 0` e só devem ser clicados onde a lacuna permanecer ou, no caso do 1650, se o trecho final continuar sem conferência entre dois quadros-chave.
 
 O critério continua o mesmo: mediana ≤ 1,0 m e máximo ≤ 2,0 m em cada quadro, nenhum quadro sem medida, nove pares com erro ≤ 5%, cobertura ≥ 95% e lacunas ≤ 0,5 s.
 
@@ -291,7 +291,9 @@ O `calibrate` abre só os quadros pendentes. Ele não sugere pontos por quadro: 
 
 ## Não verificado
 
-- Precisão da câmera fixa e do plano B em quadros ainda não vistos.
+- Precisão da câmera fixa e do plano B nos seis quadros novos. Eles são independentes como cliques, mas suas imagens já alimentaram o ajuste por quadro da câmera fixa e o fluxo do `ground_flow`.
+- Se o 1205, que entrou no primeiro ajuste global da câmera fixa, ficou entre os 155 quadros finais.
+- Quanto do erro do 1687 vem da lente e quanto vem da propagação, e se a lacuna de 1148–1250 continua com o novo `k1`.
 - Efeito de `lens_k1` no `ground_flow`: só foi medido em quadros isolados, sem rodar a propagação.
 - Efeito nas métricas do jogo, na bola, nos IDs e nos anéis do app, porque o pipeline não foi rodado de novo.
 - Cobertura real com os quadros-chave propostos.
