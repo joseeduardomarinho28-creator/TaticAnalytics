@@ -64,6 +64,28 @@ O script gera `desktop-pilot/src-tauri/target/release/bundle/nsis/TaticAnalytics
 - **Atualização sobre versão anterior (*upgrade-in-place*)**: mantendo o mesmo `identifier` (`com.taticanalytics.pilot`), um instalador de versão superior atualiza a instalação existente sem duplicar a entrada no registro de desinstalação e preserva `~/.taticanalytics`. Verificado instalando `0.1.0`, gerando `0.1.1` com `powershell -ExecutionPolicy Bypass -File scripts/build-windows-installer.ps1 -SkipNpmCi -Version 0.1.1` e instalando sobre o mesmo diretório (`/S /D=`).
 - **Desinstalação**: remove a pasta instalada do aplicativo e os atalhos, preservando por padrão os dados do usuário em `~/.taticanalytics` (biblioteca e pasta local).
 
+### Atualização do app instalado e atalhos (TA-214)
+
+Para atualizar o aplicativo instalado a partir da `main` e corrigir os atalhos da Área de Trabalho e do Menu Iniciar:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/atualizar-app.ps1
+```
+
+Parâmetros úteis: `-Force` (reconstrói e reinstala mesmo quando o commit já está instalado), `-SkipPull` (pula o `git pull --ff-only`, útil para testes em outra branch) e `-SkipNpmCi` (reaproveita `node_modules` já instalados).
+
+- **O que o script altera**:
+  - Antes do pull, verifica que a branch atual é `main`, a árvore de trabalho está limpa e não está à frente ou divergente do upstream; então executa `git pull --ff-only` e lê `desktop-pilot/src-tauri/tauri.conf.json` já atualizado.
+  - Compara o `HEAD` com `~/.taticanalytics/installed-commit.txt` e verifica se o executável instalado em `%LOCALAPPDATA%\TaticAnalytics Pilot` e a entrada de desinstalação no registro correspondem; se tudo estiver em dia (e sem `-Force`), avisa que já está atualizado e sai sem reconstruir.
+  - Exige histórico completo (recusa clone raso) para que a versão `0.1.<contagem-de-commits>` cresça monotonicamente sem modificar `desktop-pilot/src-tauri/tauri.conf.json`, gera o instalador NSIS e instala silenciosamente em `%LOCALAPPDATA%\TaticAnalytics Pilot` sem elevação.
+  - Valida caminhos e *reparse points* antes de remover o atalho `TaticAnalytics Pilot.lnk` quebrado (quando aponta para um `taticanalytics-pilot.exe` inexistente em `orca\acp-temp`) e recria os atalhos **TaticAnalytics Pilot** na Área de Trabalho e no Menu Iniciar apontando para o executável instalado.
+  - Grava `~/.taticanalytics/installed-commit.txt` somente após instalação, executável e atalhos verificados.
+- **Garantias em caso de falha e recuperação**:
+  - Falhas antes do instalador NSIS (verificação do Git, `git pull` ou build) não alteram o aplicativo já instalado nem o commit gravado.
+  - Uma falha durante o instalador NSIS pode deixar uma instalação parcial em `%LOCALAPPDATA%\TaticAnalytics Pilot`; uma falha ao recriar atalhos após o NSIS deixa o novo binário instalado sem atualizar `~/.taticanalytics/installed-commit.txt`.
+  - Para recuperar de uma instalação parcial, execute novamente `powershell -ExecutionPolicy Bypass -File scripts/atualizar-app.ps1 -Force` ou desinstale por **Aplicativos Instalados** (`uninstall.exe`) e rode o script de novo. Os dados em `~/.taticanalytics` (biblioteca e configurações) são preservados.
+- **Como desfazer**: use **Aplicativos Instalados** no Windows para desinstalar **TaticAnalytics Pilot** (ou execute `uninstall.exe` em `%LOCALAPPDATA%\TaticAnalytics Pilot`) e, se quiser forçar uma nova instalação depois, apague `~/.taticanalytics/installed-commit.txt`. Os dados em `~/.taticanalytics` (biblioteca e configurações) são preservados.
+
 ## Vídeos da partida
 
 Na importação pelo Tauri, salve o JSON para habilitar a associação opcional dos vídeos Original e Anotado antes de abrir a análise. Na análise, use os seletores para associar, substituir ou remover o arquivo de cada variante pelo diálogo do Windows. O seletor aceita arquivos em unidades locais, inclusive removíveis. O vínculo conserva o caminho original. Se o arquivo mudar de lugar, localize a nova cópia pelo seletor.
