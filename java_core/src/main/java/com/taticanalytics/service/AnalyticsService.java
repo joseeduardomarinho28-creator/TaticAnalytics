@@ -32,9 +32,6 @@ import com.taticanalytics.service.strategy.SprintStrategy;
 import com.taticanalytics.util.MatchConstants;
 
 // LIBRARY & FRAMEWORK: Spring Boot
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
 
 // PURPOSE:
 // This is the "front door" of the analytics. Controllers, the `Main` class and the tests call it to get
@@ -62,7 +59,6 @@ import org.springframework.stereotype.Service;
 // "Hey Spring, please create exactly one instance (a Singleton) of this class
 // when the app starts, and automatically hand it to anyone who needs it."
 // This is called Dependency Injection (Inversion of Control).
-@Service
 public class AnalyticsService {
 
     // The strategies this service delegates to. `final`: chosen once, in the constructor, never changed.
@@ -79,13 +75,11 @@ public class AnalyticsService {
     // JAVA CONCEPT: Constructor chaining with `this(...)`
     // The no-arg constructor builds the default strategies and passes them to the constructor below.
     // We keep it public because `new AnalyticsService()` is used by `Main` and by tests.
-    // Spring uses the property-aware constructor below.
     public AnalyticsService() {
         this(false);
     }
 
-    @Autowired
-    public AnalyticsService(@Value("${taticanalytics.speed.time-weighted:false}") boolean timeWeighted) {
+    public AnalyticsService(boolean timeWeighted) {
         this(
             new DistanceSpeedStrategy(timeWeighted),
             new SprintStrategy(timeWeighted),
