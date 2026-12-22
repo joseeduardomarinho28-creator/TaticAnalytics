@@ -1,0 +1,85 @@
+"""Compare finished pipeline runs that differ only in the calibration method (TA-222).
+
+Each run is a folder with ``tracking.json``, ``summary.json`` and
+``work/camera_motion/camera_calibration.json``. Without a ground truth this shows what
+changes for the user, not which run is right.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from statistics import mean, median
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from camera_motion import load_camera_calibration
+from possession_timeline import build_core_classpath, possession_timeline
+
+CALIBRATION = Path("work") / "camera_motion" / "camera_calibration.json"
+
+
+def read_run(folder: Path) -> tuple[list[int], list[bool], list[bool]]:
+    """Players, ball and calibration of every frame."""
+    frames = json.loads((folder / "tracking.json").read_text(encoding="utf-8"))["frames"]
+    matrices = load_camera_calibration(folder / CALIBRATION).matrices
+    if [frame["frame_id"] for frame in frames] != list(matrices)[: len(frames)]:
+        raise ValueError(f"The tracking and the calibration of {folder} have different frames")
+    players = [sum(e["type"] == "player" for e in frame["entities"]) for frame in frames]
+    ball = [any(e["type"] == "ball" for e in frame["entities"]) for frame in frames]
+    return players, ball, [matrices[frame["frame_id"]] is not None for frame in frames]
+
+
+def compare(folders: dict[str, Path], classpath: str | None) -> list[dict]:
+    """One row per run. ``common`` numbers use only the frames calibrated in every run."""
+    runs = {name: read_run(folder) for name, folder in folders.items()}
+    if len({len(players) for players, _, _ in runs.values()}) != 1:
+        raise ValueError("The runs have different numbers of frames")
+    common = [all(flags) for flags in zip(*(run[2] for run in runs.values()), strict=True)]
+    rows = []
+    for name, (players, ball, calibrated) in runs.items():
+        shared = [n for n, ok in zip(players, common, strict=True) if ok]
+        row = {
+            "run": name,
+            "frames": len(players),
+            "uncalibrated_frames": calibrated.count(False),
+            "players_mean": round(mean(players), 2),
+            "players_median": median(players),
+            "players_mean_common": round(mean(shared), 2) if shared else None,
+            "ball_frames": sum(ball),
+            "ball_percent": round(100 * mean(ball), 1),
+            "ball_frames_common": sum(b and ok for b, ok in zip(ball, common, strict=True)),
+            "common_frames": len(shared),
+        }
+        if classpath is not None:
+            timeline = possession_timeline(folders[name] / "tracking.json", classpath)
+            last = timeline[max(timeline)]
+            row["possession_team_1_s"] = round(last.team_1_seconds, 2)
+            row["possession_team_2_s"] = round(last.team_2_seconds, 2)
+        rows.append(row)
+    return rows
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("runs", nargs="+", type=Path, help="folders, one per calibration")
+    parser.add_argument("--no-possession", action="store_true", help="skip Java and Maven")
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        classpath = None if args.no_possession else build_core_classpath()
+        rows = compare({folder.name: folder for folder in args.runs}, classpath)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"ERRO: {error}", file=sys.stderr)
+        return 2
+    if args.json is not None:
+        args.json.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    for key in rows[0]:
+        print(f"{key:<24}" + "".join(f"{row[key]!s:>18}" for row in rows))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
