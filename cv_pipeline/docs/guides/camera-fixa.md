@@ -37,11 +37,15 @@ python scripts/run_pipeline.py --video <clipe.mp4> --config configs/camera.fixed
 
 **Nada vem da TA-65 nem do PnLCalib:** o método não usa pesos, detecções salvas nem código GPL.
 
+Os dois palpites vieram do protótipo da TA-221. **O critério usado para escolher esses números não foi registrado**, então não dá para garantir que são independentes dos clipes medidos aqui.
+
 ## O que acontece quando falha
 
-- **Não achou a câmera:** a execução para com erro antes de rodar os detectores. São necessários pelo menos 4 dos 12 quadros de acordo com a mesma posição. Alternativas: calibrar com quadros-chave ou passar um `camera_calibration.json` pronto. O programa não troca de método sozinho.
+- **Não achou a câmera:** a execução para com erro antes de processar qualquer quadro com os detectores. Os modelos são carregados antes da calibração, então esse tempo de carga se perde. São necessários pelo menos 4 dos 12 quadros de acordo com a mesma posição. Alternativas: calibrar com quadros-chave ou passar um `camera_calibration.json` pronto. O programa não troca de método sozinho.
 - **Quadro sem confiança:** fica sem matriz, com o motivo em `reason`, e sai com `entities: []`. Nada é copiado, interpolado ou suavizado.
 - **Nenhum quadro aceito:** a execução para com erro.
+
+**Retomada (`--resume`), em qualquer método:** cada lote salvo guarda o SHA-256 da lente e das matrizes que o produziram. Um relatório trocado na pasta de trabalho é recalculado. Se a calibração nova for diferente da usada nos lotes, a execução para e pede outra `--work-dir`. Pastas de trabalho criadas antes desta mudança não podem ser retomadas.
 
 ## Lente (`k1`)
 
@@ -70,6 +74,16 @@ O código do pipeline foi rodado nos vídeos completos, sem mudar parâmetros. A
 | Noruega–França, 3 quadros novos | (mesma execução) | | 0,14 / 0,22 m |
 | Argentina–Argélia, 8 quadros | 1.789 de 1.789 | 1.789 | 0,22 / 0,55 m |
 | `teste_partida`, sem cliques avaliados aqui | 1.248 de 1.248 | 1.248 | não medido |
+
+SHA-256 dos arquivos comparados (os relatórios ficam fora do repositório):
+
+| Clipe | Relatório da TA-221 | Relatório do pipeline |
+|---|---|---|
+| Noruega | `c47aa95a0db98cbcc5787f8dbe7772052326f3d6db6def5f275ebe876aec54f2` | `85790df9c307ef18d63983578236c5ddb3e7441542d197d92c30ad1ba59b0ecc` |
+| Argentina | `b157367b7ab6aad9042c71d99596a43f17eb57353c99e2dc130107888e964cf6` | `8d819606451696cecf6c847720eac87cf5b6c8b21546b7d3fc6aa55f05096baa` |
+| `teste_partida` | `18296ddd4c69bb06a9d1ee33542844c0dde460927cf21fcaa2b1d36b717fbfce` | `70e734f0ffd85cfd30cc3c017f0d00d1c79bcfc2711e6e9ec0b2c01b6b0cc2ef` |
+
+O arquivo inteiro difere porque o formato do relatório é outro; a comparação foi feita matriz por matriz.
 
 ## Limites
 
