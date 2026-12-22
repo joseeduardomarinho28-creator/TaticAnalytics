@@ -25,6 +25,16 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
     // The exporter rounds each endpoint to milliseconds. A difference can lose up to 1 ms.
     private static final double TIMESTAMP_TOLERANCE_SECONDS = 0.001 + 1e-12;
 
+    private final boolean timeWeighted;
+
+    public DistanceSpeedStrategy() {
+        this(false);
+    }
+
+    public DistanceSpeedStrategy(boolean timeWeighted) {
+        this.timeWeighted = timeWeighted;
+    }
+
     private record Sample(double timestamp, Player player) {}
 
     // JAVA CONCEPT - @Override
@@ -60,6 +70,9 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
                 // `instanceof Player player` checks the type and binds a variable of type Player.
                 if (!(entity instanceof Player player) || player.getId() != entityId) {
                     continue;
+                }
+                if (timeWeighted && !TimeWeightedSmoothing.hasFiniteCoordinates(player.getX(), player.getY())) {
+                    break;
                 }
 
                 int frameId = frame.getFrameId();
@@ -114,11 +127,24 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
     // positions stay as observed. It also stops at timestamps that do not increase.
     // Smoothing reduces the noise but also cuts real curves, so the distance is approximate.
     // Maximum speed does not use these smoothed positions.
-    private static double smoothedLength(List<Sample> stretch) {
+    private double smoothedLength(List<Sample> stretch) {
+        TimeWeightedSmoothing.Position[] weighted = timeWeighted
+                ? TimeWeightedSmoothing.compute(stretch.size(), i -> stretch.get(i).timestamp(),
+                        i -> stretch.get(i).player().getX(), i -> stretch.get(i).player().getY())
+                : null;
         double length = 0.0;
         double previousX = 0.0;
         double previousY = 0.0;
         for (int center = 0; center < stretch.size(); center++) {
+            TimeWeightedSmoothing.Position position = weighted == null ? null : weighted[center];
+            if (position != null) {
+                if (center > 0) {
+                    length += Math.hypot(position.x() - previousX, position.y() - previousY);
+                }
+                previousX = position.x();
+                previousY = position.y();
+                continue;
+            }
             int half = 0;
             while (fitsSmoothingWindow(stretch, center, half + 1)) {
                 half++;
