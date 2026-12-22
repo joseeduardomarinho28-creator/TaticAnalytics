@@ -9,7 +9,7 @@ Pesquisa feita em 22/12/2026. Nada foi treinado nem executado no pipeline, nenhu
 Recomendação, em ordem:
 
 1. **SoccerNet-GSR:** câmera automática em outros jogos, detecção e rastreamento. Seis trechos somam cerca de 1 a 1,5 GB.
-2. **[SoccerNet Raw HQ](https://huggingface.co/datasets/SoccerNet/SoccerNet_raw_HQ)** com as [anotações de corte de câmera](https://huggingface.co/datasets/SoccerNet/SN-Labels): cortes, replays e outras câmeras. **Exige que o José Eduardo assine um acordo (NDA).**
+2. **[SoccerNet Raw HQ](https://huggingface.co/datasets/SoccerNet/SoccerNet_raw_HQ)** com as [anotações de corte de câmera](https://huggingface.co/datasets/SoccerNet/SN-Labels): cortes, replays e outras câmeras. **Exige que o José Eduardo aceite um acordo (NDA).**
 3. **[IDSSE (Bundesliga)](https://github.com/spoho-datascience/idsse-data):** posições medidas em estádio, sem vídeo, para testar distância, velocidade e posse. Licença CC BY 4.0, sem cadastro.
 
 Dois cuidados:
@@ -34,7 +34,7 @@ Logo, a base ideal tem vídeo contínuo de transmissão, verdade sobre o campo o
 | Base | Vídeo? | Câmera | Anotações | Licença dos dados | Acesso | Tamanho | Câmera auto.? |
 |---|---|---|---|---|---|---|---|
 | SoccerNet-GSR | Sim (imagens em sequência) | Transmissão principal | Linhas, câmera, caixas, IDs, posições | GPL-3.0 na página (ambígua) | Aberto | 35 GB | **Sim**, se a posição, o lado e a continuidade baterem |
-| SoccerNet Raw HQ | Sim, jogos inteiros | Transmissão, com cortes | Cortes e tipo de câmera (à parte) | NDA, só pesquisa | Pedido e aprovação | 995 GB em 720p | **Sim**, sem verdade em metros |
+| SoccerNet Raw HQ | Sim, jogos inteiros | Transmissão, com cortes | Cortes e tipo de câmera (à parte) | NDA, só pesquisa | Pedido e aprovação | 995 GB em 720p | **Sim**, por segmento contínuo, se a posição física e o lado baterem; sem verdade em metros |
 | SoccerNet Tracking | Sim | Transmissão principal | Caixas e IDs | Não declarada na página | Aberto | 23,6 GB | Só para ver se aceita |
 | SoccerNet Calibração | Imagens soltas | Transmissão | Linhas | Não declarada na página | Aberto | 4,0 GB | Não (sem sequência) |
 | SoccerTrack v1 | Sim | Olho de peixe fixa e drone | Caixas, IDs, GNSS, pontos do campo | LGPL-3.0 | Conta Kaggle | 6,8 GB | Não |
