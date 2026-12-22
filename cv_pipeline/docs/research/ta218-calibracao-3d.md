@@ -5,10 +5,10 @@
 **Dá para obter a câmera completa com o que já temos, e vale a pena seguir.** Os cliques no gramado bastam: não foi preciso clicar em nenhum ponto fora do chão.
 
 - **Câmera.** Os 12 quadros clicados do clipe Noruega–França concordam com uma única câmera parada, a 50 m de altura e a cerca de 75 m da lateral mais próxima. Só mudam a direção e o zoom.
-- **Altura.** Usamos o travessão como prova, porque a altura dele é conhecida (2,44 m) e ele não entrou no ajuste. Em 48 quadros, o erro mediano foi de **8 cm**. Descontando o erro do próprio chão, foi de 2 cm.
-- **Saltos da calibração.** A hipótese se confirmou neste clipe. Com o mesmo vídeo, os mesmos cliques e o mesmo limite de 0,20 m, os quadros aceitos passaram de **673 para 1.705 de 1.767**. O erro nos quadros clicados que ficaram fora do ajuste também caiu: o p90 foi de 1,18 m para 0,27 m.
-- **Lente.** Parte do ganho vem de corrigir a distorção da lente. Hoje o programa a considera inconclusiva e usa zero. Só essa correção, mantendo a homografia, já leva a 1.334 quadros.
-- **Confirmação.** O teste de câmera fixa da TA-65 chegou por outro caminho, sem usar os cliques, a uma câmera a meio metro da nossa.
+- **Altura.** Ainda não há prova de precisão. Em 48 quadros selecionados, a faixa clara tomada como travessão ficou, na mediana, **8,4 cm acima** dos 2,50 m presumidos para o centro dele. A busca foi guiada pela própria câmera, então o número é só um indício. Falta anotação cega.
+- **Saltos da calibração.** A hipótese se confirmou neste clipe. Com o mesmo vídeo, os mesmos cliques e o mesmo limite de 0,20 m, os quadros aceitos passaram de **673 para 1.705 de 1.767**. Em outro teste, sem esse limite, 10 quadros clicados foram retirados do ajuste, um por vez. Nos mesmos 80 cliques, o p90 do erro caiu de 1,18 m para 0,27 m.
+- **Lente.** Parte do ganho vem de corrigir a distorção da lente. Hoje o programa a considera inconclusiva e usa zero. Com ela, mantendo a homografia, o teste chegou a 1.334 quadros; nesse caso, a seleção dos pares também mudou (seção 3).
+- **Concordância no mesmo clipe.** O teste de câmera fixa da TA-65, feito com outras entradas e sem os cliques, chegou a uma câmera a meio metro da nossa. Isso mostra que os dois concordam, não que estejam certos.
 
 **O que uma câmera só não dá:** a altura de um ponto qualquer em um quadro isolado. É preciso saber algo a mais, por exemplo que o pé está no chão. Para jogador em pé, funciona. Para a bola no ar, a parábola só ajuda em voos longos, e o resultado real ainda não foi testado. Em salto, a posição e a altura do jogador saem erradas.
 
@@ -50,19 +50,27 @@ O valor encontrado foi `k1 = -0,026`. Para conferir, cada quadro foi retirado, a
 
 O `camera_motion` havia testado a lente comparando imagens e declarou o resultado inconclusivo. Os cliques, junto com a posição única, dão uma evidência que aquele teste não tinha.
 
-### Prova de altura: o travessão
+### Indício de altura: o travessão
 
-O travessão não foi clicado. O programa projeta a posição prevista do gol, procura a faixa branca mais forte ao longo da vertical e converte o lugar encontrado em altura. A referência é 2,50 m: o centro de um travessão de 12 cm, com a borda de baixo a 2,44 m. A espessura de 12 cm é uma suposição.
+O travessão não foi clicado. O programa projeta a posição prevista do gol, procura a faixa clara mais forte ao longo da vertical e converte o lugar encontrado em altura. A referência presumida é 2,50 m: o centro de um travessão de 12 cm, com a borda de baixo a 2,44 m. A espessura de 12 cm é uma suposição.
 
-| 48 quadros, do 1530 ao 1765 | Câmera por cliques (esta tarefa) | Câmera da TA-65 |
-|---|---:|---:|
-| Erro do travessão, mediana (p10 a p90) | +8,4 cm (5,9 a 9,7) | +4,0 cm (2,5 a 5,5) |
-| Erro da linha do gol, que deveria dar 0 | +6,4 cm | +2,2 cm |
-| Travessão menos linha do gol | +2,4 cm | +1,7 cm |
+| Câmera por cliques, 48 quadros selecionados, do 1530 ao 1765 | Desvio com sinal, mediana |
+|---|---:|
+| Travessão, em relação aos 2,50 m presumidos | +8,4 cm (p10 a p90: 5,9 a 9,7) |
+| Linha do gol, em relação ao chão | +6,4 cm |
+| Travessão menos linha do gol, em relação aos 2,50 m | +2,4 cm |
 
-O erro é quase constante, portanto vem da calibração e não de tremor. Isso vale para o gol da esquerda, perto da borda da imagem, em um trecho de 8 s. O gol da direita não foi medido.
+**Isto não prova a precisão da altura:**
 
-**Pontos fora do chão são necessários?** Não neste clipe. Eles seriam úteis como prova independente, ou em cenas com poucas linhas visíveis. Por isso não há pedido de cliques novos fora do chão.
+- A busca é guiada pela própria câmera avaliada: só olha até 0,7 m acima e abaixo de onde ela prevê o travessão. Um erro maior que isso não apareceria.
+- Só entram quadros em que o programa achou pelo menos 7 dos 13 pontos, tanto no travessão quanto na linha. É uma amostra selecionada.
+- A faixa clara pode ser rede, camisa ou placa. Ninguém marcou o travessão à mão para conferir.
+- A causa do desvio não foi identificada. Pode estar na câmera, na busca ou na medida presumida do gol.
+- A amostra cobre só o gol da esquerda, perto da borda da imagem, em um trecho de 8 s.
+
+A mesma busca rodou com a câmera da TA-65, mas a seleção de quadros é feita separadamente para cada câmera. Por isso as alturas das duas não são comparadas aqui. Para comparar, é preciso anotar o travessão às cegas, sem ver a projeção de nenhuma câmera, e usar os mesmos quadros e pontos para as duas.
+
+**Pontos fora do chão são necessários?** Para estimar a câmera deste clipe, não: os cliques no gramado bastaram. Para medir a precisão da altura, sim: falta a anotação cega do travessão. Ela só é necessária antes de oferecer altura no app.
 
 ## 2. O que dá para medir de altura com uma câmera só
 
@@ -71,7 +79,7 @@ Um pixel corresponde a uma reta no espaço, não a um ponto. Para achar a altura
 | Situação | O que se usa a mais | Dá? | Erro |
 |---|---|---|---|
 | Jogador em pé | pé no chão | Sim | ver abaixo |
-| Objeto sobre ponto conhecido (gol, bandeira) | posição no chão | Sim | 8 cm, medido no travessão |
+| Objeto sobre ponto conhecido (gol, bandeira) | posição no chão | Sim | sem prova; indício no travessão: +8,4 cm |
 | Bola, um quadro | tamanho da bola | Quase não | metros |
 | Bola, voo longo | gravidade | Em parte | simulado, ver abaixo |
 | Bola, voo entre dois toques no chão | tempo de voo | Sim, só o pico | simulado, ver abaixo |
@@ -102,7 +110,16 @@ As colunas da parábola mostram a mediana do maior erro de altura no voo; a de t
 
 ## 3. O modelo físico reduz os saltos?
 
-**Sim, neste clipe.** O vídeo foi lido uma vez e os dois modelos receberam as mesmas correspondências de imagem. A verificação temporal é a do `camera_motion`, sem mudança.
+**Sim, neste clipe.** O vídeo foi lido uma vez e os modelos partem da mesma fonte: os mesmos pares de pontos ORB entre cada quadro e os quadros-chave. Mas eles **não usam as mesmas correspondências finais**, porque cada um filtra e ajusta de um jeito:
+
+| | Homografia, sem lente | Homografia, com lente | Câmera física |
+|---|---|---|---|
+| Seleção dos pares | RANSAC do programa (2 px) | RANSAC separado (3 px) | RANSAC separado (3 px), até 500 pares por quadro-chave |
+| Ajuste | o do programa | homografia refeita sem distorção | direção e zoom, com os quadros-chave juntos |
+| Filtros de qualidade | os do programa | os do programa | versão equivalente, escrita no protótipo |
+| Transição suave quando resta uma fonte (*fade*) | sim | sim | não |
+
+A verificação temporal de 0,20 m é a mesma para todos: a do `camera_motion`, sem mudança. O ganho abaixo é, portanto, do conjunto (modelo, seleção e ajuste), e não só do modelo de câmera.
 
 | Modelo | Quadros aceitos (de 1.767) | Passos acima de 0,20 m | Passo mediano / p90 (m) |
 |---|---:|---:|---:|
@@ -111,9 +128,13 @@ As colunas da parábola mostram a mediana do maior erro de altura no voo; a de t
 | Câmera física, sem lente | 1.591 (90%) | 24 | 0,015 / 0,067 |
 | **Câmera física, com lente** | **1.705 (96%)** | **22** | **0,013 / 0,052** |
 
-A execução original da TA-216 aceitou 618 quadros, e a nossa repetição do mesmo método, 673. A diferença entre as duas execuções não foi investigada; ela é pequena perto do ganho.
+Os **673** quadros vêm da repetição feita nesta tarefa: as correspondências ORB salvas passaram pelo método atual, com `k1 = 0`. Os **618** são da execução histórica da TA-216. São execuções diferentes, e a causa da diferença não foi investigada.
 
-**Mais liso não quer dizer mais certo.** Por isso também medimos a precisão. Cada quadro clicado foi retirado por completo, a câmera e a lente foram refeitas sem ele, e a posição dos cliques foi prevista a partir dos quadros-chave vizinhos, a cerca de 160 quadros de distância. A tabela usa os 10 quadros com vizinho dos dois lados.
+**Mais liso não quer dizer mais certo.** Por isso a precisão foi medida em **outro teste, separado da contagem acima e sem o corte de 0,20 m**. Cada quadro clicado foi retirado por completo, a câmera e a lente foram refeitas sem ele, e a posição dos cliques foi prevista a partir dos quadros-chave vizinhos, a cerca de 160 quadros de distância.
+
+- **Mesma base para todos:** 10 quadros com vizinho dos dois lados, 8 cliques em cada, 80 cliques no total. Todos os modelos responderam aos 80. O primeiro e o último quadro clicado ficaram de fora, por terem um vizinho só.
+- Aqui não há limite de distância nem de número de pares, e não há *fade*. Todos partem do RANSAC de 3 px, com até 500 pares só na câmera física.
+- Por isso, a queda do p90 de 1,182 para 0,272 m não descreve os quadros aceitos na tabela anterior.
 
 | Erro nos cliques retirados | Mediana (m) | p90 (m) | Máximo (m) |
 |---|---:|---:|---:|
@@ -122,7 +143,7 @@ A execução original da TA-216 aceitou 618 quadros, e a nossa repetição do me
 | Câmera física, sem lente | 0,171 | 0,457 | 1,57 |
 | **Câmera física, com lente** | **0,134** | **0,272** | **0,93** |
 
-- No caso típico, os modelos empatam. O ganho está nos casos ruins, que são os que derrubam a calibração.
+- No caso típico, os modelos ficam próximos. O ganho está nos casos ruins.
 - Nos quadros fáceis, a homografia pode ser um pouco melhor (0,08 m contra 0,12 m no 162).
 - O trecho 1606–1767, que tinha 2 quadros aceitos de 160, passou a 145.
 
@@ -130,9 +151,11 @@ A execução original da TA-216 aceitou 618 quadros, e a nossa repetição do me
 
 **Os 22 passos que sobraram.** Em 20 deles, a calibração da TA-65 também é rejeitada no mesmo quadro, embora seja outro método. Nesses pontos a medida de movimento entre quadros pula alguns pixels, enquanto as duas câmeras andam suavemente. O provável é que o erro esteja nessa medida, não na câmera. Essa conferência foi avulsa e não está nos scripts.
 
-### Comparação com o teste da TA-65
+### Concordância com a TA-65 no mesmo clipe
 
 Em 11/12, a TA-65 já havia testado uma câmera fixa neste clipe, com revisão independente. Os resultados salvos foram reaproveitados, sem repetir aquele cálculo e sem copiar código.
+
+Os dois métodos usam entradas e pontos de apoio diferentes, e os erros de clique não foram medidos do mesmo jeito. A tabela mostra concordância em um clipe, não qual é mais preciso.
 
 | | TA-65 (variante "linhas") | Esta tarefa |
 |---|---|---|
@@ -145,11 +168,11 @@ Em 11/12, a TA-65 já havia testado uma câmera fixa neste clipe, com revisão i
 | Erro nos cliques (mediana) | 0,153 m (cliques não usados no ajuste) | 0,134 m (quadro retirado) |
 | Depende de código GPL | sim, hoje | não |
 
-- Os dois métodos diferem em **0,11 m** (mediana) no gramado, ao longo de todos os quadros.
+- Os dois métodos diferem em **0,11 m**. O número é a mediana das medianas: em cada quadro, a mediana da distância entre os dois nos pontos de uma grade da imagem que caem dentro do campo; depois, a mediana dos 1.767 quadros. Não é erro contra a posição real, e pontos isolados podem diferir mais.
 - Os 0,153 m e os 0,134 m não são a mesma medida, então não servem para dizer qual é melhor.
 - Os dois se completam: a TA-65 dispensa cliques, e este caminho não depende de rede neural nem de GPL.
 - As ressalvas da TA-65 continuam: a inicialização dela falha sem pontos do meio-campo, cortes não foram testados e a dependência GPL precisa ser resolvida.
-- A TA-65 já rodou o pipeline completo com a câmera fixa neste clipe: 21,8 jogadores por quadro, contra 7,6, e bola em 63% dos quadros, contra 24%. É a melhor estimativa do efeito final. Não repetimos essa execução.
+- A TA-65 já rodou o pipeline completo com a câmera fixa dela neste clipe: 21,8 jogadores por quadro, contra 7,6, e bola em 63% dos quadros, contra 24%. Esse ganho é **indicativo**: vem de outra calibração e de um clipe só. O pipeline não foi executado com a câmera desta tarefa.
 
 ## 4. Literatura
 
@@ -190,14 +213,16 @@ O Field Converter é o mais útil para uma etapa futura: tem código e pesos abe
 
 | Ordem | Passo | Quem | Tamanho |
 |---:|---|---|---|
-| 1 | Clicar de 4 a 6 quadros novos na noruega, só no chão, e reservá-los para validação | José Eduardo | pequeno |
+| 1 | Clicar os quadros 724, 1212, 1366, 1526, 1680 e 1738 da noruega, só no chão, e reservá-los para validação | pessoa anotadora | pequeno |
 | 2 | Avaliar a lente estimada pelos cliques (`lens_k1` já existe na configuração) | agente | pequeno |
 | 3 | Criar o método de câmera fixa, opcional e desligado por padrão, com bloqueio quando os cliques não concordarem com uma posição única | agente | médio |
 | 4 | Testar em `teste_partida` e em um clipe com corte ou outra câmera | agente | médio |
-| 5 | Comparar com o `ground_flow` (TA-217) nos mesmos cliques e escolher um | agente | pequeno |
-| 6 | Só depois: altura no app, começando pelo pico da bola entre dois toques no chão | a decidir | grande |
+| 5 | Comparar os quatro métodos nos cliques reservados e escolher um | agente | pequeno |
+| 6 | Só depois: anotar o travessão às cegas e avaliar altura no app, começando pelo pico da bola entre dois toques no chão | a decidir | grande |
 
-O passo 2 é o de melhor custo-benefício: não exige código novo e já dobrou os quadros aceitos no teste. Esse teste refez as contas com as correspondências salvas; falta rodar o `camera_motion` de verdade com o valor novo.
+**Validação independente no chão.** Os seis quadros do passo 1 são os mesmos para os quatro métodos: homografia ORB atual, `ground_flow` (TA-217), câmera fixa da TA-65 e câmera fixa por cliques (esta tarefa). Nenhum deles é quadro-chave hoje, e os cliques novos não podem entrar no ajuste de nenhum método. O que é independente são os cliques: as imagens desses quadros já passaram pelos métodos. Esses cliques validam a posição no chão, não a altura.
+
+O passo 2 é o de melhor custo-benefício: não exige código novo e quase dobrou os quadros aceitos no teste. Esse teste refez as contas com as correspondências salvas e com outra seleção de pares; falta rodar o `camera_motion` de verdade com o valor novo.
 
 **Custo de processamento:** a extração levou perto de 20 minutos na CPU, com um processo. A análise dos quatro modelos levou alguns minutos, e a medição de alturas, 13 segundos. Não precisa de GPU.
 
@@ -209,7 +234,7 @@ O passo 2 é o de melhor custo-benefício: não exige código novo e já dobrou 
 - Os cliques retirados no teste são dos mesmos quadros-chave de sempre. Não são uma validação nova nem cega.
 - O campo foi suposto com 105 × 68 m, e o centro óptico, no meio da imagem. Um erro nessas medidas pode ser absorvido pela lente ou pela posição.
 - O modelo ignora o pequeno deslocamento do centro óptico com o giro e o zoom.
-- O travessão foi localizado automaticamente. A sobreposição foi conferida a olho em dois quadros (1606 e 1767), ainda na versão sem lente.
+- O travessão foi localizado automaticamente, com busca guiada pela câmera e sem anotação cega. A sobreposição foi conferida a olho em dois quadros (1606 e 1767), ainda na versão sem lente.
 - As métricas de jogo (distância, velocidade, posse) não foram recalculadas.
 
 ## Como reproduzir
