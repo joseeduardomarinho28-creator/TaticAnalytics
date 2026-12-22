@@ -38,8 +38,10 @@ def add_pipeline_arguments(
     parser.add_argument(
         "--calibration",
         type=Path,
-        required=output_required,
-        help="TA-121 keyframe calibration folder/manifest.json or TA-109 camera_calibration.json",
+        help=(
+            "TA-121 keyframe calibration folder/manifest.json or TA-109 camera_calibration.json; "
+            "required unless camera_motion.propagation_method is fixed_camera"
+        ),
     )
     parser.add_argument("--config", type=Path, help="Pipeline configuration JSON")
     parser.add_argument(
@@ -227,7 +229,7 @@ def run_from_args(
     if args.no_ball_model:
         config = replace(config, weights=replace(config.weights, ball=None))
 
-    if args.calibration is None:
+    if args.calibration is None and config.camera_motion.propagation_method != "fixed_camera":
         parser.error("--calibration is required when running the end-to-end pipeline (--output)")
     if not str(args.tracker).strip() or args.imgsz <= 0 or args.progress_every < 0:
         parser.error("Invalid --tracker, --imgsz, or --progress-every")
@@ -300,7 +302,12 @@ def run_from_args(
             camera_report = None
             if calibration_kind == "camera_calibration":
                 camera_report = args.calibration
-            elif calibration_kind in ("keyframes", "keyframes_cached") and effective_work_dir:
+            elif effective_work_dir and calibration_kind in (
+                "keyframes",
+                "keyframes_cached",
+                "fixed_camera",
+                "fixed_camera_cached",
+            ):
                 camera_report = effective_work_dir / "camera_motion" / "camera_calibration.json"
             annotate_fn: Callable[[Path, Path], Any] | None = None
             if args.annotate:

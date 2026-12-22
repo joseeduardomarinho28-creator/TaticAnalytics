@@ -78,6 +78,25 @@ def detect_calibration_kind(path: Path) -> str:
     )
 
 
+def check_calibration_input(path: Path | None, config: PipelineConfig) -> str:
+    """Kind of calibration a run will use. Rejects a path and a method that disagree."""
+    fixed_camera = config.camera_motion.propagation_method == "fixed_camera"
+    if path is None:
+        if not fixed_camera:
+            raise ValueError(
+                "A calibration path is required, except with "
+                "camera_motion.propagation_method = fixed_camera"
+            )
+        return "fixed_camera"
+    kind = detect_calibration_kind(path)
+    if fixed_camera and kind == "keyframes":
+        raise ValueError(
+            "camera_motion.propagation_method = fixed_camera does not use keyframes: "
+            "omit the calibration path or choose another method"
+        )
+    return kind
+
+
 def _mask_dict(frame_mask: FrameMask) -> dict[str, Any]:
     return {
         "roi": None if frame_mask.roi is None else asdict(frame_mask.roi),
@@ -89,7 +108,7 @@ def _cached_camera_calibration_matches(
     report_path: Path,
     *,
     video_sha256: str,
-    manifest_sha256: str,
+    manifest_sha256: str | None,
     config: PipelineConfig,
     frame_mask: FrameMask,
 ) -> bool:
@@ -111,7 +130,7 @@ def _cached_camera_calibration_matches(
 
 def resolve_calibration(
     *,
-    calibration_path: Path,
+    calibration_path: Path | None,
     video_path: Path,
     video_sha256: str,
     config: PipelineConfig,
@@ -121,8 +140,11 @@ def resolve_calibration(
     write_calibration_video: bool,
     config_path: Path | None,
 ) -> tuple[CameraCalibration, str]:
-    """Load a TA-109 calibration JSON or compute it from a TA-121 keyframe folder."""
-    kind = detect_calibration_kind(calibration_path)
+    """Load a TA-109 calibration JSON or compute it from a TA-121 keyframe folder.
+
+    Without a path the configured method must be ``fixed_camera``, which needs only the video.
+    """
+    kind = check_calibration_input(calibration_path, config)
     if kind == "camera_calibration":
         return load_camera_calibration(calibration_path, video_path=video_path, external=True), kind
 
@@ -132,11 +154,15 @@ def resolve_calibration(
         if resume and _cached_camera_calibration_matches(
             cached,
             video_sha256=video_sha256,
-            manifest_sha256=sha256_file(resolve_manifest_path(calibration_path)),
+            manifest_sha256=(
+                None
+                if calibration_path is None
+                else sha256_file(resolve_manifest_path(calibration_path))
+            ),
             config=config,
             frame_mask=frame_mask,
         ):
-            return load_camera_calibration(cached, video_path=video_path), "keyframes_cached"
+            return load_camera_calibration(cached, video_path=video_path), f"{kind}_cached"
         process_video(
             video_path,
             calibration_path,
@@ -177,7 +203,7 @@ def _weight_fingerprint(weight: str | None) -> dict[str, Any] | None:
 def build_checkpoint_meta(
     *,
     video_sha256: str,
-    calibration_path: Path,
+    calibration_path: Path | None,
     target_frames: int,
     batch_size: int,
     tracker: str,
@@ -192,13 +218,13 @@ def build_checkpoint_meta(
     config: PipelineConfig,
 ) -> dict[str, Any]:
     """Build a deterministic fingerprint to verify compatibility on ``--resume``."""
-    calibration_file = resolve_manifest_path(calibration_path)
-    if not calibration_file.is_file():
+    calibration_file = None if calibration_path is None else resolve_manifest_path(calibration_path)
+    if calibration_file is not None and not calibration_file.is_file():
         raise FileNotFoundError(f"Calibration file not found: {calibration_file}")
     return {
         "schema_version": CHECKPOINT_SCHEMA_VERSION,
         "video_sha256": video_sha256,
-        "calibration_sha256": sha256_file(calibration_file),
+        "calibration_sha256": None if calibration_file is None else sha256_file(calibration_file),
         "target_frames": target_frames,
         "batch_size": batch_size,
         "tracker": tracker,
@@ -358,7 +384,7 @@ def validate_work_dir(
     work_dir: Path,
     *,
     video_path: Path,
-    calibration_path: Path,
+    calibration_path: Path | None,
     output_path: Path,
     summary_path: Path | None,
     config_path: Path | None,
@@ -367,10 +393,9 @@ def validate_work_dir(
     resolved = work_dir.expanduser().resolve()
     if resolved.exists() and not resolved.is_dir():
         raise ValueError(f"Work directory path must be a directory, not a file: {resolved}")
-    protected = [
-        ("input video", video_path.expanduser().resolve()),
-        ("calibration", calibration_path.expanduser().resolve()),
-    ]
+    protected = [("input video", video_path.expanduser().resolve())]
+    if calibration_path is not None:
+        protected.append(("calibration", calibration_path.expanduser().resolve()))
     if config_path is not None:
         protected.append(("configuration file", config_path.expanduser().resolve()))
     for label, target in protected:

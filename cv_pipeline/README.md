@@ -968,6 +968,12 @@ The omission also requires at least one person detected in the field and none un
 
 The rule acts after the speed check, keeps its references and records `stationary_ball` in the omission report. JSON tracking v1 accepts these tables without ball with the same validation contract.
 
+<a name="camera-fixa-automatica-ta-222"></a>
+
+## Automatic fixed camera, without clicks (TA-222)
+
+Optional and **off by default**. With `--config configs/camera.fixed_camera.json` and no `--calibration`, `camera_motion.py` and the end-to-end pipeline estimate one camera position and one `k1` per clip from the white lines only. Frames without confidence stay without a matrix. How to turn it on, where the starting points come from, what happens on failure and the limits: [docs/guides/camera-fixa.md](docs/guides/camera-fixa.md) (in Portuguese).
+
 <a name="pipeline-ponta-a-ponta-ta-63"></a>
 
 ## End-to-end pipeline (TA-63)

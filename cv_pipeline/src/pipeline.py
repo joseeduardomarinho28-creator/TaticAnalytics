@@ -2,7 +2,8 @@
 
 Connects all stages in one reproducible, resumable command:
 1. Video inspection and frame mask (TA-51 / TA-115)
-2. Per-frame camera calibration from keyframes or precomputed JSON (TA-109)
+2. Per-frame camera calibration from keyframes or precomputed JSON (TA-109), or
+   optionally from the white lines alone (``fixed_camera``, TA-222)
 3. Person tracking (BoT-SORT) + dedicated ball detection + pitch filter (TA-55 / TA-56 / TA-108)
 4. Jersey-color team classification locked per tracker id (TA-57)
 5. Producer export rules: type voting, trail/speed/22-player limits, dense IDs (TA-122 / TA-125)
@@ -41,6 +42,7 @@ from pipeline_checkpoint import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_DEVICE,
     build_checkpoint_meta,
+    check_calibration_input,
     prepare_work_dir,
     resolve_calibration,
     resolve_device,
@@ -518,7 +520,7 @@ def _local_weights(weights: str, label: str, flag: str) -> str:
 
 def run_pipeline(
     video_path: str | Path,
-    calibration_path: str | Path,
+    calibration_path: str | Path | None,
     output_path: str | Path,
     *,
     detector: Any | None = None,
@@ -545,7 +547,10 @@ def run_pipeline(
     contract_version: int = 1,
     progress_every: int = 25,
 ) -> PipelineSummary:
-    """Execute the full CV pipeline and emit validated tracking JSON."""
+    """Execute the full CV pipeline and emit validated tracking JSON.
+
+    ``calibration_path`` may be ``None`` only with the ``fixed_camera`` propagation method.
+    """
     if max_frames is not None and (isinstance(max_frames, bool) or max_frames < 1):
         raise ValueError(f"max_frames must be a positive integer, got {max_frames!r}")
     if isinstance(batch_size, bool) or batch_size < 1:
@@ -582,7 +587,11 @@ def run_pipeline(
             person_load_path = _local_weights(person_weights, "Person", "--model")
         if ball_detector is None and ball_weights:
             ball_load_path = _local_weights(ball_weights, "Ball", "--ball-model")
-    calib_source = Path(calibration_path).expanduser().resolve()
+    calib_source = (
+        None if calibration_path is None else Path(calibration_path).expanduser().resolve()
+    )
+    if cfg.camera_motion.propagation_method == "fixed_camera" or calib_source is None:
+        check_calibration_input(calib_source, cfg)
     resolved_tracker = _find_tracker_source(tracker)
     out_path, summary_path = _validate_io_paths(
         video_path=video_path,
@@ -597,7 +606,7 @@ def run_pipeline(
         tracker=tracker,
         resolved_tracker_path=resolved_tracker,
     )
-    if calib_source.is_dir():
+    if calib_source is not None and calib_source.is_dir():
         for label, target in (("Output JSON", out_path), ("Summary JSON", summary_path)):
             if target is not None and target.is_relative_to(calib_source):
                 raise ValueError(
@@ -785,7 +794,7 @@ def run_pipeline(
     summary = PipelineSummary(
         video_path=str(metadata.path),
         output_path=str(out_path),
-        calibration_source=str(calib_source),
+        calibration_source="fixed_camera" if calib_source is None else str(calib_source),
         calibration_kind=calib_kind,
         device=resolved_device,
         tracker=tracker,
