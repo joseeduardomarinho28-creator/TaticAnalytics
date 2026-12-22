@@ -6,7 +6,7 @@
 
 Há duas ressalvas. O mesmo movimento LK inicia e verifica a câmera, então a verificação não é uma prova independente. E **isto ainda não é aceite:** os cliques da Noruega já tinham sido vistos em tarefas anteriores, e os três clipes são parecidos. Nenhum clique entrou no ajuste, e a melhor variante dispensa o código GPL.
 
-**Com cliques novos, a Argentina–Argélia passou no mesmo critério**, com as calibrações congeladas: pior mediana de 0,22 m, pior clique de 0,55 m e pior par de 3,08% nos 8 quadros da TA-131 (seção 6). A cobertura desse clipe só foi medida com LK. Os 3 quadros novos da Noruega ainda não foram clicados.
+**Com cliques novos, a Argentina–Argélia passou no mesmo critério.** Na candidata principal, só com linhas, a pior mediana foi de 0,22 m, o pior clique, de 0,55 m, e o pior par, de 3,08% nos 8 quadros da TA-131 (seção 6). A calibração dela estava congelada antes dos cliques, com hash publicado; a da variante com detecções não teve hash publicado. A cobertura desse clipe só foi medida com LK. Os 3 quadros novos da Noruega ainda não foram clicados.
 
 | Noruega–França, 12 quadros clicados | Meta | Com as detecções salvas | Só com as linhas brancas |
 |---|---:|---:|---:|
@@ -250,7 +250,7 @@ Os dois blocos foram executados no PowerShell com os vídeos reais e cliques sim
 
 ### Resultado da Argentina, com os cliques da TA-131
 
-**A Argentina passou em todos os itens do critério, com a cobertura medida por LK.** Código, parâmetros e calibrações são os congelados na seção 5, com os mesmos hashes. Nenhum clique foi retirado ou refeito.
+**A Argentina passou em todos os itens do critério, com a cobertura medida por LK.** O código e os parâmetros são os congelados na seção 5. Só a candidata principal, com linhas brancas, tem a calibração congelada verificável por hash. A variante com detecções foi avaliada com o arquivo já salvo, mas o hash dela não foi publicado antes dos cliques; os números dela servem só de comparação. Nenhum clique foi retirado ou refeito.
 
 | Item | Meta | Só linhas (candidata principal) | Com detecções |
 |---|---:|---:|---:|
@@ -277,7 +277,7 @@ Por quadro, na variante só com linhas:
 
 - **Todas as distâncias:** nenhuma das 78 conhecidas passa de 5%. A pior dá 3,58% (32–33 no quadro 1691).
 - **Pontos diferentes dos sugeridos:** no 861 entrou o 15 no lugar do 22. O 1291 ganhou 13 e 32; o 1481, 32; o 1691, 32 e 33. Os 78 cliques entraram na conta. O pior deles é o 15 do 861.
-- **Erro que se repete:** o par 36–28 dá cerca de 3,1% nos três quadros em que aparece. Passa na meta, mas a repetição sugere um desvio sistemático naquela área, não ruído de clique. A causa não foi investigada.
+- **Erro que se repete:** o par 36–28 dá cerca de 3,1% nos três quadros em que aparece. Passa na meta, mas a repetição sugere um desvio sistemático, não ruído aleatório. Ele pode vir da câmera naquela área ou de um viés de clique, como marcar esses pontos sempre um pouco para o mesmo lado. A causa não foi investigada.
 - **Ordem no tempo:** o congelamento foi registrado em `f0b22ba`, às 14:34. Pelas datas dos arquivos locais, a pasta de cliques foi criada às 14:46 e salva pela última vez às 14:58. Essas datas não podem ser conferidas pelo Git.
 - **Arquivo avaliado:** `validation_points.json`, SHA-256 `83c2ce4c823db2d00c091c0a1fc4ed0755963588f675d11462fc5457975527c6`.
 - **O que isto não prova:** a Argentina usa o mesmo tipo de câmera e de transmissão dos outros clipes. O resultado também não resolve a escolha entre LK e ORB.
