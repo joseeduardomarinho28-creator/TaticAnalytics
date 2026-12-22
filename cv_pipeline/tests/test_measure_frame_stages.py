@@ -1,0 +1,267 @@
+"""Unit tests for cv_pipeline/scripts/measure_frame_stages.py (TA-216), synthetic data only."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from measure_frame_stages import (
+    CAL_FEW_MATCHES,
+    CAL_KEYFRAMES,
+    CAL_OK,
+    CAL_OTHER,
+    CAL_SINGLE_SOURCE,
+    CAL_SINGLE_UNVERIFIED,
+    CAL_TEMPORAL,
+    CAL_UNKNOWN,
+    CAUSE_CALIBRATION,
+    CAUSE_EXPORT,
+    CAUSE_NONE,
+    CAUSE_NOT_SEEN,
+    CAUSE_PITCH,
+    CAUSE_UNCONFIRMED,
+    build_frame_stages,
+    calibration_category,
+    load_batch_records,
+    load_calibration_categories,
+    load_exported_players,
+    main,
+    report,
+    summarize,
+)
+
+
+def _track(track_id: int, *, class_name: str = "player", confirmed: bool = True) -> dict:
+    return {
+        "track_id": track_id,
+        "class_name": class_name,
+        "confidence": 0.9,
+        "confirmed": confirmed,
+        "x_metres": 50.0,
+        "y_metres": 30.0,
+        "color_feature": None,
+    }
+
+
+def _record(index: int, *, calibrated: bool, observed: int, tracks: list[dict]) -> dict:
+    seen = [[i, "player"] for i in range(1, observed + 1)] + [[99, "referee"]]
+    return {
+        "lifecycle": {"observed": seen, "expired": [], "reopened": []},
+        "frame_index": index,
+        "calibrated": calibrated,
+        "tracks": tracks if calibrated else [],
+    }
+
+
+def test_calibration_category_groups_reasons() -> None:
+    assert calibration_category(None, True) == CAL_OK
+    assert calibration_category(None, False) == CAL_UNKNOWN
+    assert (
+        calibration_category("inconsistência temporal (0.203 m entre quadros 1 e 2)", False)
+        == CAL_TEMPORAL
+    )
+    # Double-encoded text still classifies because only ASCII fragments are matched.
+    assert calibration_category("inconsistÃªncia temporal em trecho isolado", False) == (
+        CAL_TEMPORAL
+    )
+    assert calibration_category("fonte única sem verificação temporal", False) == (
+        CAL_SINGLE_UNVERIFIED
+    )
+    assert calibration_category("fonte Ãºnica sem verificaÃ§Ã£o temporal", False) == (
+        CAL_SINGLE_UNVERIFIED
+    )
+    assert calibration_category("fonte única distante (161 quadros)", False) == CAL_SINGLE_SOURCE
+    assert calibration_category("fonte única fraca (72 inliers)", False) == CAL_SINGLE_SOURCE
+    assert calibration_category("poucas correspondências confiáveis", False) == CAL_FEW_MATCHES
+    assert calibration_category("quadros-chave discordam (2.10 m)", False) == CAL_KEYFRAMES
+    assert calibration_category("mistura dos quadros-chave sem solução", False) == CAL_KEYFRAMES
+    assert calibration_category("algo novo", False) == CAL_OTHER
+
+
+def test_cause_of_zero_follows_the_first_empty_stage() -> None:
+    records = [
+        _record(1, calibrated=True, observed=3, tracks=[_track(1), _track(2), _track(3)]),
+        _record(2, calibrated=False, observed=22, tracks=[]),
+        _record(3, calibrated=True, observed=0, tracks=[]),
+        _record(4, calibrated=True, observed=2, tracks=[]),
+        _record(5, calibrated=True, observed=2, tracks=[_track(1, confirmed=False)]),
+        _record(6, calibrated=True, observed=2, tracks=[_track(1), _track(2)]),
+    ]
+    exported = {1: 3, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
+    rows = build_frame_stages(records, exported=exported)
+    assert [r.cause_of_zero() for r in rows] == [
+        CAUSE_NONE,
+        CAUSE_CALIBRATION,
+        CAUSE_NOT_SEEN,
+        CAUSE_PITCH,
+        CAUSE_UNCONFIRMED,
+        CAUSE_EXPORT,
+    ]
+    assert rows[1].observed == 22 and rows[1].metres == 0
+    assert rows[5].confirmed == 2
+
+
+def test_goalkeepers_count_as_players_and_referees_and_ball_do_not() -> None:
+    tracks = [
+        _track(1),
+        _track(2, class_name="goalkeeper"),
+        _track(3, class_name="referee"),
+        _track(-1, class_name="ball"),
+    ]
+    rows = build_frame_stages([_record(1, calibrated=True, observed=2, tracks=tracks)])
+    assert rows[0].metres == 2
+    assert rows[0].observed == 2
+
+
+def test_replay_fills_rule_omissions_and_mismatch_count() -> None:
+    records = [
+        _record(1, calibrated=True, observed=2, tracks=[_track(1), _track(2)]),
+        _record(2, calibrated=True, observed=2, tracks=[_track(1), _track(2)]),
+    ]
+    replay = {1: (Counter({"speed_jump": 1}), 1), 2: (Counter(), 2)}
+    rows = build_frame_stages(records, exported={1: 1, 2: 1}, replay=replay)
+    assert rows[0].rule_omissions["speed_jump"] == 1
+    result = report(rows, fps=1.0, width=10.0)
+    assert result["replay_mismatched_frames"] == 1
+    assert result["overall"]["rule_omissions"] == {"speed_jump": 1}
+
+
+def test_summarize_windows_by_timestamp() -> None:
+    records = [
+        _record(i, calibrated=i <= 2, observed=4, tracks=[_track(1), _track(2)])
+        for i in range(1, 5)
+    ]
+    rows = build_frame_stages(records, exported={1: 2, 2: 2, 3: 0, 4: 0})
+    first = summarize(rows, 1.0, start=0.0, end=3.0)  # frames 1 and 2
+    assert first["frames"] == 2
+    assert first["calibrated_frames"] == 2
+    assert first["mean_final"] == 2.0
+    assert first["zero_final_frames"] == 0
+    second = summarize(rows, 1.0, start=3.0, end=5.0)  # frames 3 and 4
+    assert second["zero_causes"] == {CAUSE_CALIBRATION: 2}
+    assert second["mean_observed_uncalibrated"] == 4.0
+    result = report(rows, fps=1.0, width=2.0)
+    assert [w["frames"] for w in result["windows"]] == [1, 2, 1]
+    assert result["uncalibrated_frames_with_observed_players"] == 2
+
+
+def _write_run(root: Path) -> None:
+    batches = root / "work" / "batches"
+    batches.mkdir(parents=True)
+    frames = [
+        _record(1, calibrated=True, observed=2, tracks=[_track(1), _track(2)]),
+        _record(2, calibrated=False, observed=2, tracks=[]),
+    ]
+    (batches / "batch_000001_000002.json").write_text(
+        json.dumps({"start_frame": 1, "end_frame": 2, "frames": frames}), encoding="utf-8"
+    )
+    motion = root / "work" / "camera_motion"
+    motion.mkdir(parents=True)
+    identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    (motion / "camera_calibration.json").write_text(
+        json.dumps(
+            {
+                "frames": [
+                    {"frame_index": 1, "matrix_undistorted_pixel_to_metre": identity},
+                    {
+                        "frame_index": 2,
+                        "matrix_undistorted_pixel_to_metre": None,
+                        "reason": "inconsistência temporal (0.300 m entre quadros 1 e 2)",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    entities = [
+        {"id": 1, "type": "player", "team_id": 1, "x": 1.0, "y": 1.0},
+        {"id": 2, "type": "player", "team_id": 2, "x": 2.0, "y": 2.0},
+        {"id": 0, "type": "ball", "x": 3.0, "y": 3.0},
+    ]
+    (root / "tracking.json").write_text(
+        json.dumps(
+            {
+                "match_info": {"frame_rate": 2.0},
+                "frames": [
+                    {"frame_id": 1, "timestamp": 0.5, "entities": entities},
+                    {"frame_id": 2, "timestamp": 1.0, "entities": []},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_loaders_and_main_on_a_synthetic_run(tmp_path: Path, capsys) -> None:
+    _write_run(tmp_path)
+    records = load_batch_records(tmp_path / "work" / "batches", tmp_path)
+    assert [r["frame_index"] for r in records] == [1, 2]
+    categories = load_calibration_categories(
+        tmp_path / "work" / "camera_motion" / "camera_calibration.json", tmp_path
+    )
+    assert categories == {1: CAL_OK, 2: CAL_TEMPORAL}
+    exported, fps = load_exported_players(tmp_path / "tracking.json", tmp_path)
+    assert exported == {1: 2, 2: 0}
+    assert fps == 2.0
+
+    out = tmp_path / "out.json"
+    assert main([str(tmp_path), "--json", str(out)]) == 0
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["zero_frames"] == 1
+    assert result["zero_causes"] == {CAUSE_CALIBRATION: 1}
+    assert result["zero_calibration_categories"] == {CAL_TEMPORAL: 1}
+    assert "Quadros: 2" in capsys.readouterr().out
+
+
+def test_load_batch_records_rejects_repeated_frames(tmp_path: Path) -> None:
+    batches = tmp_path / "batches"
+    batches.mkdir()
+    frame = _record(1, calibrated=True, observed=1, tracks=[_track(1)])
+    for name in ("batch_000001_000001.json", "batch_000001_000001b.json"):
+        (batches / name).write_text(json.dumps({"frames": [frame]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="repeated"):
+        load_batch_records(batches, tmp_path)
+
+
+def test_load_batch_records_rejects_bad_shapes(tmp_path: Path) -> None:
+    batches = tmp_path / "batches"
+    batches.mkdir()
+    (batches / "batch_1.json").write_text(
+        json.dumps({"frames": [{"frame_index": True, "calibrated": True}]}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="integer index"):
+        load_batch_records(batches, tmp_path)
+    (batches / "batch_1.json").write_text(
+        json.dumps({"frames": [{"frame_index": 1, "calibrated": "yes", "tracks": []}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="calibrated"):
+        load_batch_records(batches, tmp_path)
+    (batches / "batch_1.json").write_text("not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid JSON"):
+        load_batch_records(batches, tmp_path)
+
+
+def test_load_batch_records_rejects_paths_outside_the_root(tmp_path: Path) -> None:
+    inside = tmp_path / "root"
+    outside = tmp_path / "elsewhere" / "batches"
+    inside.mkdir()
+    outside.mkdir(parents=True)
+    with pytest.raises(ValueError, match="outside"):
+        load_batch_records(outside, inside)
+
+
+def test_main_requires_fps_without_tracking(tmp_path: Path) -> None:
+    _write_run(tmp_path)
+    (tmp_path / "tracking.json").unlink()
+    with pytest.raises(SystemExit):
+        main([str(tmp_path)])
+    assert main([str(tmp_path), "--fps", "2"]) == 0
