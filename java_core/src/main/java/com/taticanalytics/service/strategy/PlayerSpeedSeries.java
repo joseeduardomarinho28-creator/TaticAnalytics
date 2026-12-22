@@ -86,6 +86,10 @@ public final class PlayerSpeedSeries {
                 if (!(entity instanceof Player player) || player.getId() != entityId) {
                     continue;
                 }
+                // An unusable observation leaves a frame gap in the weighted series.
+                if (timeWeighted && !TimeWeightedSmoothing.hasFiniteCoordinates(player.getX(), player.getY())) {
+                    break;
+                }
 
                 int frameId = frame.getFrameId();
                 boolean consecutive = hasPrevious && (long) frameId - previousFrameId == 1;

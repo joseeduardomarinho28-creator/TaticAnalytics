@@ -71,6 +71,9 @@ public class DistanceSpeedStrategy implements MetricCalculationStrategy<PlayerSt
                 if (!(entity instanceof Player player) || player.getId() != entityId) {
                     continue;
                 }
+                if (timeWeighted && !TimeWeightedSmoothing.hasFiniteCoordinates(player.getX(), player.getY())) {
+                    break;
+                }
 
                 int frameId = frame.getFrameId();
                 double timestamp = frame.getTimestamp();

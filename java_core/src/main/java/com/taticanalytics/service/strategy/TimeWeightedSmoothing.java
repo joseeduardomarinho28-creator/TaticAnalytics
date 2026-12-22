@@ -17,10 +17,15 @@ final class TimeWeightedSmoothing {
         Position[] positions = new Position[size];
         int start = 0;
         while (start < size) {
+            if (!hasFiniteCoordinates(x.applyAsDouble(start), y.applyAsDouble(start))) {
+                start++;
+                continue;
+            }
             int end = start;
             while (end + 1 < size) {
                 double interval = time.applyAsDouble(end + 1) - time.applyAsDouble(end);
-                if (!(interval > 0 && interval <= 2 * HALF_WINDOW)) {
+                if (!(interval > 0 && interval <= 2 * HALF_WINDOW)
+                        || !hasFiniteCoordinates(x.applyAsDouble(end + 1), y.applyAsDouble(end + 1))) {
                     break;
                 }
                 end++;
@@ -31,6 +36,10 @@ final class TimeWeightedSmoothing {
             start = end + 1;
         }
         return positions;
+    }
+
+    static boolean hasFiniteCoordinates(double x, double y) {
+        return Double.isFinite(x) && Double.isFinite(y);
     }
 
     private static boolean isUniform(int start, int end, IntToDoubleFunction time) {
