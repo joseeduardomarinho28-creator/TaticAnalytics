@@ -1021,8 +1021,16 @@ def load_camera_calibration(
     Pass ``video_path`` to make sure the calibration belongs to that video.
     """
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"The camera calibration must be a JSON object: {path}")
     if payload.get("schema_version") != REPORT_SCHEMA_VERSION:
         raise ValueError("Unsupported camera calibration schema version")
+    required = ("lens", "frames") if video_path is None else ("video_sha256", "lens", "frames")
+    for name in required:
+        if name not in payload:
+            raise ValueError(f"The camera calibration has no field '{name}': {path}")
+    if not isinstance(payload["frames"], list):
+        raise ValueError(f"The camera calibration field 'frames' must be a list: {path}")
     if video_path is not None and sha256_file(Path(video_path)) != payload["video_sha256"]:
         raise ValueError("O vídeo não é o mesmo desta calibração")
     matrices = {}
@@ -1030,14 +1038,34 @@ def load_camera_calibration(
     config = payload.get("config")
     method = config.get("propagation_method") if isinstance(config, dict) else None
     for item in payload["frames"]:
+        position = len(matrices) + 1
+        if not isinstance(item, dict):
+            raise ValueError(f"Calibration frame {position} must be a JSON object: {path}")
+        for name in ("frame_index", "matrix_undistorted_pixel_to_metre"):
+            if name not in item:
+                raise ValueError(f"Calibration frame {position} has no field '{name}': {path}")
         matrix = item["matrix_undistorted_pixel_to_metre"]
         index = item["frame_index"]
         if isinstance(index, bool) or not isinstance(index, int) or index != len(matrices) + 1:
             raise ValueError("Calibration frames must be consecutive, starting at 1")
-        matrices[index] = None if matrix is None else _valid_matrix(np.asarray(matrix))
+        matrices[index] = None if matrix is None else _read_matrix(matrix, index)
         if matrices[index] is not None:
             provenance[index] = _report_provenance(item, method, external=external)
     return CameraCalibration(_read_lens(payload["lens"]), matrices, provenance)
+
+
+def _read_matrix(data: object, index: int) -> np.ndarray:
+    """Matrix of a report (untrusted input): three rows of three finite numbers."""
+    if (
+        not isinstance(data, list)
+        or not all(isinstance(row, list) for row in data)
+        or not all(type(value) in (int, float) for row in data for value in row)
+    ):
+        raise ValueError(f"Calibration frame {index} has a malformed matrix")
+    try:
+        return _valid_matrix(data)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(f"Calibration frame {index} has an invalid matrix: {error}") from error
 
 
 def _read_lens(data: object) -> Lens:

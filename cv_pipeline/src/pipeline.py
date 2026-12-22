@@ -42,7 +42,9 @@ from pipeline_checkpoint import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_DEVICE,
     build_checkpoint_meta,
+    calibration_fingerprint,
     check_calibration_input,
+    check_resumed_calibration,
     prepare_work_dir,
     resolve_calibration,
     resolve_device,
@@ -273,6 +275,7 @@ def _run_tracking_batches(
     )
     apply_mask = mask.roi is not None or bool(mask.ignored)
     dedicated_ball_filter = active_pitch_filter.make_ball_candidate_filter()
+    calibration_sha256 = calibration_fingerprint(calibration)
     current_batch: list[dict[str, Any]] = []
     batch_start_idx = resumed_frames + 1
     track_start = time.perf_counter()
@@ -399,7 +402,13 @@ def _run_tracking_batches(
 
                 if len(current_batch) >= batch_size or frame_index == target_frames:
                     if work_dir is not None:
-                        save_batch(work_dir, batch_start_idx, frame_index, current_batch)
+                        save_batch(
+                            work_dir,
+                            batch_start_idx,
+                            frame_index,
+                            current_batch,
+                            calibration_sha256,
+                        )
                         write_progress(
                             work_dir,
                             stage="tracking",
@@ -637,6 +646,7 @@ def run_pipeline(
     video_hash = sha256_file(metadata.path)
 
     frame_records: list[dict[str, Any]] = []
+    batches_sha256: str | None = None
     if resolved_work_dir is not None:
         checkpoint_meta = build_checkpoint_meta(
             video_sha256=video_hash,
@@ -654,7 +664,7 @@ def run_pipeline(
             ball_policy=ball_policy,
             config=cfg,
         )
-        frame_records = prepare_work_dir(
+        frame_records, batches_sha256 = prepare_work_dir(
             resolved_work_dir,
             checkpoint_meta,
             target_frames=target_frames,
@@ -695,6 +705,8 @@ def run_pipeline(
         write_calibration_video=write_calibration_video,
         config_path=Path(config_path) if config_path is not None else None,
     )
+    if resolved_work_dir is not None:
+        check_resumed_calibration(resolved_work_dir, calibration, batches_sha256)
     active_pitch_filter = PitchFilter(
         calibration,
         margin_metres=effective_margin,

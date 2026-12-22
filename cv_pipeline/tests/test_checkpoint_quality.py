@@ -55,8 +55,9 @@ def test_checkpoint_quality_survives_reconstruction_and_renumbering(tmp_path, mo
         ),
         frame(3, [track(10, "referee", confidence=0.42, clamped=True)]),
     ]
-    save_batch(tmp_path, 1, 3, records)
-    restored = load_resumed_batches(tmp_path, meta, target_frames=3, batch_size=3)
+    save_batch(tmp_path, 1, 3, records, "a" * 64)
+    restored, digest = load_resumed_batches(tmp_path, meta, target_frames=3, batch_size=3)
+    assert digest == "a" * 64
     calibration = CameraCalibration(Lens(1920, 1080, 0), {index: np.eye(3) for index in (1, 2, 3)})
     _, frames, scores, _ = pipeline._classify_and_build_frames(
         restored, calibration, PipelineConfig()

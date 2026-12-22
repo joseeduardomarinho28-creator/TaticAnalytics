@@ -37,7 +37,7 @@ from exporter import CalibrationProvenance
 from inbox_publish import _publish_calibration
 from keyframes import sha256_file
 from pipeline import run_pipeline
-from pipeline_checkpoint import check_calibration_input
+from pipeline_checkpoint import check_calibration_input, resolve_calibration
 from video_io import FrameMask, PixelRect
 
 SIZE = (1920, 1200)
@@ -336,7 +336,17 @@ class EndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         starts = mock.patch.object(fixed, "LINE_STARTS", ((53.0, 138.0, 48.0),))
         sample = mock.patch.object(fixed, "SAMPLE_FRAMES", 5)
         with starts, sample, redirect_stdout(io.StringIO()):
-            process_video(cls.video, None, cls.work / "camera_motion", config=METHOD)
+            resolve_calibration(
+                calibration_path=None,
+                video_path=cls.video,
+                video_sha256=sha256_file(cls.video),
+                config=cls.config,
+                frame_mask=FrameMask(),
+                work_dir=cls.work,
+                resume=False,
+                write_calibration_video=True,
+                config_path=None,
+            )
         cls.path = cls.work / "camera_motion" / "camera_calibration.json"
         cls.report = json.loads(cls.path.read_text(encoding="utf-8"))
 
