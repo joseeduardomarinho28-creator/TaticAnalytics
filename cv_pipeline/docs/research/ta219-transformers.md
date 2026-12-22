@@ -16,7 +16,7 @@ Pesquisa feita em 22/12/2026. Nada foi treinado, executado ou instalado, e o pip
 
 **Cuidado principal.** Os jogadores têm cerca de 44 a 49 px de altura e a bola, cerca de 10 px. Se um modelo reduzir o quadro inteiro para 704 px de largura, a bola cai para cerca de 4 px, com risco de não ser detectada (não testado). A comparação precisa usar recortes ou alta resolução.
 
-**Anotação do piloto de detecção:** 120 quadros com caixas (60 por jogo, cerca de 2.800 caixas) e 600 quadros de bola (300 por jogo). O piloto não basta para trocar o modelo: isso exige ampliar a amostra, e a identidade precisa de mais (seção 6).
+**Anotação do piloto de detecção:** 120 quadros com caixas (60 por jogo, cerca de 2.800 caixas) e 600 quadros de bola (300 por jogo). O piloto não basta para trocar o modelo: isso exige uma amostra nova de confirmação, e a identidade precisa de mais (seção 6).
 
 ## 1. Onde estamos
 
@@ -48,12 +48,12 @@ Os dois jogos são `teste_partida` (1.248 quadros, 1920×1080, 30 fps) e noruega
 
 ### Tamanho dos alvos
 
-Calculado nesta pesquisa a partir de caixas já salvas por execuções antigas, sem rodar modelos. A altura é `y2 − y1` em pixels; p10 e p90 são os valores nas posições `n//10` e `9n//10` da lista ordenada. As execuções são a da TA-130 no Kaggle (`ta130/kaggle-run/deteccoes/deteccoes.json`, só a classe `player`) e a da noruega (`noruega/analise/base/boxes`, todas as pessoas rastreadas), ambas fora do repositório, em `~/.taticanalytics/outputs`:
+Calculado nesta pesquisa a partir de caixas já salvas por execuções antigas, sem rodar modelos. A altura é `y2 − y1` em pixels; p10 e p90 são os valores nos índices `n//10` e `9n//10` (contados a partir de zero) da lista ordenada. As execuções são a da TA-130 no Kaggle (`ta130/kaggle-run/deteccoes/deteccoes.json`, só a classe `player`) e a da noruega (`noruega/analise/base/boxes`, todas as pessoas rastreadas, sem separar jogadores, goleiros e árbitros), ambas fora do repositório, em `~/.taticanalytics/outputs`:
 
 | Alvo | Altura na imagem original (p10 / mediana / p90) |
 | --- | --- |
 | Jogador, `teste_partida` (25.280 caixas do detector) | 35 / 44 / 52 px |
-| Jogador, noruega (14.081 caixas rastreadas, só quadros calibrados) | 40 / 49 / 57 px |
+| Pessoas rastreadas (todas as funções), noruega (14.081 caixas, só quadros calibrados) | 40 / 49 / 57 px |
 
 A bola tem cerca de 9 a 11 px nos exemplos do README (não é uma estatística). Se um quadro de 1920 px for reduzido para 704 px de largura, o jogador fica com cerca de 16 px e a bola com cerca de 4 px. Isso é um risco de perda, não uma perda comprovada: nada foi testado.
 
@@ -183,7 +183,7 @@ Cada passo muda **uma** coisa. A base é o pipeline atual, no mesmo commit e com
 | D | `v9` | RF-DETR ajustado, mesmos recortes | atual |
 | E | melhor de A ou C | melhor de A ou D | SigLIP ou religação, um por vez |
 
-O RF-DETR COCO só tem a classe pessoa. Por isso há duas comparações: **localização**, em A, B e C, juntando jogador, goleiro e árbitro numa só classe (pessoa); e **classificação**, só em A e C.
+O RF-DETR COCO tem várias classes; no braço B só a classe `person` é selecionada, e ela não distingue jogador, goleiro e árbitro. Por isso há duas comparações: **localização**, em A, B e C, juntando jogador, goleiro e árbitro numa só classe (pessoa); e **classificação**, só em A e C.
 
 Os detectores são comparados na saída crua, **antes do filtro de campo**, que depende da homografia. Como o gabarito só marca quem está em campo, desenhe à mão o contorno do campo em cada quadro anotado e descarte, em todos os braços, as detecções com o pé fora dele. Se o filtro por homografia for usado em alguma medida, exclua os quadros sem calibração em todos os braços e informe quantos foram excluídos.
 
@@ -220,17 +220,20 @@ Há ferramenta nossa só para a **bola** ([guia](../guides/annotation-tool.md)).
 
 Na fase 3, as quantidades são as do [protocolo](../guides/identity-evaluation.md), e um segundo anotador repete 4 janelas. O time de cada pessoa entra na mesma marcação.
 
-**Horas de anotação (hipóteses, não medidas).** Supondo 5 s por caixa ou por quadro de bola e 20 s por contorno de campo: fase 1, cerca de 5 a 6 h; fase 2, cerca de 1,5 h; fase 3, com caixa a cada 10 quadros, cerca de 4 h, mais 1,5 h do segundo anotador. A revisão não está incluída. Cronometre o piloto e recalcule antes de planejar as fases seguintes.
+**Horas de anotação (hipóteses, não medidas).** Supondo 5 s por caixa ou por quadro de bola e 20 s por contorno de campo: fase 1, cerca de 5 a 6 h; fase 2, cerca de 1,5 h; fase 3, com caixa a cada 10 quadros, cerca de 4 h, mais 1,5 h do segundo anotador. A amostra de confirmação da fase 1 (seção 6.4) repete aproximadamente o custo bruto do piloto: mais 5 a 6 h por rodada. Somando piloto, confirmação, fase 2 e fase 3, já com o segundo anotador, são cerca de 17 a 19 h brutas. Revisão e interpolação não estão nessas contas: cronometre no piloto a marcação, a revisão e a interpolação (esta na fase 2), some o tempo do segundo anotador e recalcule antes de planejar o resto.
 
 ### 6.4 Regra de decisão (proposta, a fixar antes de ver os resultados)
 
 **A fase 1 é um piloto e não troca nenhum modelo.** Ela serve para descartar candidatos ruins, testar o processo e medir o tempo de anotação. Quadros do mesmo jogo são parecidos entre si, e dois jogos não representam outros estádios.
 
 - **Métricas principais:** F1 de localização de pessoas e F1 da bola; acerto da classe (A e C) como secundária. Para times, a fração de jogadores de linha com o time certo. Para identidade, IDF1, com as junções falsas como trava; HOTA, AssA, IDSW e transferências são secundárias.
-- **Incerteza:** a unidade é a janela, não o quadro. Para cada jogo, publicar o valor por janela e o intervalo da diferença candidato menos base por reamostragem pareada das janelas (1.000 reamostragens, percentil, semente registrada). Com poucas janelas o intervalo é descritivo, não um intervalo de confiança de 95%.
-- **Depois do piloto:** descartar o candidato se o intervalo ficar todo abaixo de zero em algum jogo. Para os demais, ampliar a amostra **uma única vez**, com janelas novas: mais 60 quadros de pessoas e mais 5 janelas de bola por jogo.
-- **Troca de detector:** só na amostra ampliada e só se, nos dois jogos, o intervalo da diferença de F1 ficar acima de zero e a diferença for de pelo menos 2 pontos (mínimo que vale o trabalho da troca, não uma precisão garantida pela amostra), o recall não cair, não surgirem erros novos no `validate_output.py` e o tempo por quadro não passar do dobro. Fora disso, o resultado é inconclusivo e o modelo atual fica.
-- **Times e identidade:** times usam as janelas da fase 1 e as ampliadas; identidade usa a fase 3, com o estrato aleatório como número principal. Nos dois casos o intervalo da diferença precisa ficar acima de zero nos dois jogos; na identidade, as junções falsas não podem aumentar.
+- **Incerteza:** a unidade é a janela, não o quadro. Nas pessoas, cada um dos 10 trechos iguais do clipe é uma janela; na bola, cada sequência de 60 quadros. Em cada jogo, separadamente, sortear as janelas com reposição (tantas quantas existem), usar o mesmo sorteio para candidato e base e repetir 1.000 vezes, com a semente registrada.
+  - **F1 em cada reamostragem:** somar VP, FP e FN das janelas sorteadas (uma janela repetida conta de novo) e calcular `2·VP / (2·VP + FP + FN)`. Não fazer média dos F1 das janelas.
+  - **IDF1 em cada reamostragem:** casar identidades dentro de cada janela, somar IDTP, IDFP e IDFN das janelas sorteadas e calcular `2·IDTP / (2·IDTP + IDFP + IDFN)`. É como o `bootstrap_difference` do [`identity_metrics.py`](../../src/identity_metrics.py) já agrega; na detecção, o script novo precisa fazer o mesmo.
+  - **Intervalo:** percentis 2,5 e 97,5 das 1.000 diferenças candidato menos base (interpolação linear, o padrão do NumPy). "Acima de zero" quer dizer que o percentil 2,5 é maior que zero; "abaixo de zero", que o 97,5 é menor que zero. Publicar também o valor por janela. Com poucas janelas o intervalo é descritivo, não um intervalo de confiança de 95%.
+- **Depois do piloto:** descartar o candidato se o intervalo ficar todo abaixo de zero em algum jogo. Para os demais, anotar **uma única vez** uma amostra de confirmação nova, sem repetir quadros do piloto, do mesmo tamanho dele: por jogo, 60 quadros de pessoas (6 quadros novos em cada um dos 10 trechos) e 5 janelas novas de bola.
+- **Troca de detector:** decidida **somente com a amostra de confirmação**. O piloto serviu para escolher os candidatos, então não entra na decisão (juntá-lo favoreceria o candidato escolhido). Trocar só se, nos dois jogos, o intervalo da diferença de F1 (de pessoas ou da bola, conforme o detector) ficar acima de zero, a diferença na amostra for de pelo menos 2 pontos (mínimo que vale o trabalho da troca, não uma precisão garantida pela amostra), o recall não cair, não surgirem erros novos no `validate_output.py` e o tempo por quadro não passar do dobro. Fora disso, o resultado é inconclusivo e o modelo atual fica.
+- **Times e identidade:** também decididas fora do piloto. Times usam só os quadros da amostra de confirmação (se ela ainda não existir, é preciso anotá-la); identidade usa só as janelas da fase 3, sem as do piloto da fase 2, com o estrato aleatório como número principal. Nos dois casos o intervalo da diferença precisa ficar acima de zero nos dois jogos; na identidade, as junções falsas não podem aumentar.
 - Os limiares de confiança são escolhidos em dados de desenvolvimento (validação dos conjuntos públicos), nunca nos quadros de teste.
 
 ## 7. O que não foi verificado
