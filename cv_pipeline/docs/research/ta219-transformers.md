@@ -14,9 +14,9 @@ Pesquisa feita em 22/12/2026. Nada foi treinado, executado ou instalado, e o pip
 
 **Licença.** Hoje usamos AGPL-3.0 em três lugares: a biblioteca Ultralytics (inferência e rastreador), o detector de jogadores e o de bola. RF-DETR (N a L), RT-DETR e D-FINE originais são Apache 2.0, mas **trocar só o detector não tira a AGPL**: é preciso trocar também o outro peso, o rastreador e a integração com a Ultralytics.
 
-**Cuidado principal.** Os jogadores têm cerca de 44 a 49 px de altura e a bola, cerca de 10 px. Um modelo que reduz o quadro inteiro para 500 a 700 px perde a bola. A comparação precisa usar recortes ou alta resolução.
+**Cuidado principal.** Os jogadores têm cerca de 44 a 49 px de altura e a bola, cerca de 10 px. Se um modelo reduzir o quadro inteiro para 704 px de largura, a bola cai para cerca de 4 px, com risco de não ser detectada (não testado). A comparação precisa usar recortes ou alta resolução.
 
-**Anotação necessária para a primeira decisão (detecção):** 120 quadros com caixas (60 por jogo, cerca de 2.800 caixas) e 600 quadros de bola (300 por jogo). A identidade precisa de mais (seção 6).
+**Anotação do piloto de detecção:** 120 quadros com caixas (60 por jogo, cerca de 2.800 caixas) e 600 quadros de bola (300 por jogo). O piloto não basta para trocar o modelo: isso exige ampliar a amostra, e a identidade precisa de mais (seção 6).
 
 ## 1. Onde estamos
 
@@ -40,22 +40,22 @@ Medições que já temos, para referência:
 | Bola correta em 10 quadros, outro clipe: COCO, futebol, futebol + bola dedicada | 0, 1 e 3 | [TA-54](ta54/REPORT.md) |
 | Acerto da bola dedicada quando visível, amostra de 32 quadros | 26 de 27 | [README, TA-56](../../README.md) |
 | Quadros com bola exportada (100 km/h) | 72,8% (`teste_partida`) e 72,9% (noruega) | [TA-129](../../README.md) |
-| Posições de bola falsas em amostra de 150 | 8,0% (`teste_partida`) e 20,7% (noruega) | TA-129 |
+| Posições de bola falsas em amostra de 150 das mantidas no limiar de **40 km/h** (não do de 100 km/h) | 8,0% (`teste_partida`) e 20,7% (noruega) | [TA-129](../../README.md) |
 | Quadros sem calibração numa execução da noruega | 1.149 de 1.767 | [TA-216](ta216-frames-sem-jogadores.md) |
-| Tempo do pipeline completo | cerca de 1,3 s por quadro na T4; 8 s na CPU | [custos](custo-de-processamento.md) |
+| Tempo por quadro | pipeline completo na T4: cerca de 1,3 s; na CPU, só os detectores de pessoas e bola: cerca de 8 s | [custos](custo-de-processamento.md) |
 
 Os dois jogos são `teste_partida` (1.248 quadros, 1920×1080, 30 fps) e noruega (1.767 quadros, 1920×1200, 29,075 fps). Os números da noruega mudam conforme a calibração da execução, então não se deve misturar execuções.
 
 ### Tamanho dos alvos
 
-Calculado nesta pesquisa a partir de caixas já salvas por execuções antigas, sem rodar modelos:
+Calculado nesta pesquisa a partir de caixas já salvas por execuções antigas, sem rodar modelos. A altura é `y2 − y1` em pixels; p10 e p90 são os valores nas posições `n//10` e `9n//10` da lista ordenada. As execuções são a da TA-130 no Kaggle (`ta130/kaggle-run/deteccoes/deteccoes.json`, só a classe `player`) e a da noruega (`noruega/analise/base/boxes`, todas as pessoas rastreadas), ambas fora do repositório, em `~/.taticanalytics/outputs`:
 
 | Alvo | Altura na imagem original (p10 / mediana / p90) |
 | --- | --- |
 | Jogador, `teste_partida` (25.280 caixas do detector) | 35 / 44 / 52 px |
 | Jogador, noruega (14.081 caixas rastreadas, só quadros calibrados) | 40 / 49 / 57 px |
 
-A bola tem cerca de 9 a 11 px nos exemplos do README (não é uma estatística). Se um quadro de 1920 px for reduzido para 704 px de largura, o jogador fica com cerca de 16 px e a bola com cerca de 4 px.
+A bola tem cerca de 9 a 11 px nos exemplos do README (não é uma estatística). Se um quadro de 1920 px for reduzido para 704 px de largura, o jogador fica com cerca de 16 px e a bola com cerca de 4 px. Isso é um risco de perda, não uma perda comprovada: nada foi testado.
 
 ## 2. Candidatos por etapa
 
@@ -66,8 +66,8 @@ Os tempos e notas abaixo são **publicados pelos autores**, em conjuntos de dado
 | Candidato | Fonte | Licença do código / dos pesos | Dados dos pesos prontos | Publicado |
 | --- | --- | --- | --- | --- |
 | RF-DETR N, S, M, L | [artigo](https://arxiv.org/abs/2511.09554), [repositório](https://github.com/roboflow/rf-detr) | Apache 2.0 / Apache 2.0 | COCO; o artigo relata backbone DINOv2 e pré-treino em Objects365 | AP no COCO de 48,4 a 56,5; 2,3 a 6,8 ms na T4 com TensorRT |
-| RF-DETR Atto a Pico, XL e 2XL | mesmo | código Apache; pesos [PML 1.0](https://github.com/roboflow/rf-detr_plus/blob/main/LICENSE), que exige plano na plataforma Roboflow | mesmo | **fora da comparação** |
-| RT-DETR / RT-DETRv2 | [artigo](https://arxiv.org/abs/2304.08069), [v2](https://arxiv.org/abs/2407.17140), [repositório](https://github.com/lyuwenyu/RT-DETR) | Apache 2.0 / no [Hugging Face](https://huggingface.co/PekingU/rtdetr_v2_r18vd), Apache 2.0 | COCO; há versões com Objects365 | R18: AP 46,5, 217 FPS na T4 |
+| RF-DETR Atto a Pico, XL e 2XL | extensão [`rfdetr_plus`](https://github.com/roboflow/rf-detr_plus) | código e pesos da extensão sob [PML 1.0](https://github.com/roboflow/rf-detr_plus/blob/main/LICENSE) (o Apache 2.0 vale para o pacote base `rfdetr`); exige conta e plano na Roboflow; uso comercial autohospedado [exige o add-on Enterprise](https://github.com/roboflow/rf-detr#license) | mesmo | **fora da comparação** |
+| RT-DETR / RT-DETRv2 | [artigo](https://arxiv.org/abs/2304.08069), [v2](https://arxiv.org/abs/2407.17140), [repositório](https://github.com/lyuwenyu/RT-DETR) | Apache 2.0 / no [Hugging Face](https://huggingface.co/PekingU/rtdetr_v2_r18vd), Apache 2.0 | COCO; há versões com Objects365 | RT-DETR R18 (v1): AP 46,5; RT-DETRv2-S: AP 48,1; ambos 217 FPS na T4 |
 | D-FINE | [artigo](https://arxiv.org/abs/2410.13842), [repositório](https://github.com/Peterande/D-FINE) | Apache 2.0 / Apache 2.0, com ressalva | COCO; há versões com Objects365 | S: AP 50,7 com Objects365, 3,5 ms |
 | DEIMv2 | [artigo](https://arxiv.org/abs/2509.20787), [repositório](https://github.com/Intellindust-AI-Lab/DEIMv2) | **[uso não comercial](https://github.com/Intellindust-AI-Lab/DEIMv2/blob/main/LICENSE.md)**; backbone com [licença DINOv3](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) | COCO | S: AP 50,9 |
 | LW-DETR | [artigo](https://arxiv.org/abs/2406.03459), [repositório](https://github.com/Atten4Vis/LW-DETR) | Apache 2.0 / não conferida | COCO, Objects365 | é a base do RF-DETR |
@@ -77,7 +77,7 @@ Sobre Objects365: o [README do D-FINE](https://github.com/Peterande/D-FINE) avis
 
 **Pesos de futebol já prontos.** Há um [RF-DETR ajustado no SoccerNet-Tracking](https://huggingface.co/julianzu9612/RFDETR-Soccernet), marcado como Apache 2.0, com mAP@50 de 85,7 e precisão/recall de bola de 78,5% / 71,2% segundo o próprio cartão. Não recomendo usar como evidência: o cartão é de um autor individual, tem trechos inconsistentes (por exemplo, o endereço de citação está por preencher) e o acesso aos vídeos do SoccerNet exige aceitar um termo de uso, o que o rótulo Apache não esclarece.
 
-**Dados para ajuste.** O repositório [roboflow/sports](https://github.com/roboflow/sports) aponta os conjuntos de [jogadores](https://universe.roboflow.com/roboflow-jvuqo/football-players-detection-3zvbc) e de [bola](https://universe.roboflow.com/roboflow-jvuqo/football-ball-detection-rejhg). Os metadados dos nossos pesos citam conjuntos com esses nomes. Falta conferir na página de cada um a licença, o número de imagens e a versão exata.
+**Dados para ajuste.** O repositório [roboflow/sports](https://github.com/roboflow/sports) aponta os conjuntos de [jogadores](https://universe.roboflow.com/roboflow-jvuqo/football-players-detection-3zvbc) e de [bola](https://universe.roboflow.com/roboflow-jvuqo/football-ball-detection-rejhg). Os metadados dos nossos pesos citam conjuntos com esses nomes. Para a bola v2, o [`inputs.md`](../inputs.md) (linha 59) já registra que a página pública do conjunto v2 na Roboflow mostra CC BY 4.0, com a ressalva de que a linhagem exata do peso não está confirmada. Nesta pesquisa não conferi as páginas. **O ajuste só deve começar depois de confirmar a versão, as classes e a licença de cada conjunto.**
 
 **Integração.** Médio. O detector está preso à Ultralytics em `track_video.py` e `pipeline.py` (`model.track` e o gancho que filtra o campo antes do rastreador). Para trocar, é preciso um adaptador que devolva caixas e classes e um rastreador que receba caixas de fora, como o [`trackers`](https://github.com/roboflow/trackers) (Apache 2.0) ou o [BoT-SORT original](https://github.com/NirAharon/BoT-SORT) (MIT). Trocar o rastreador muda os IDs, então isso deve ser comparado à parte.
 
@@ -138,7 +138,7 @@ A licença do código não libera automaticamente os pesos nem os dados de trein
 
 ## 4. Custo de GPU
 
-**Máquina local:** Ryzen 7 7735HS, 13,7 GB de RAM, sem GPU NVIDIA. Serve para testar poucos quadros. Não serve para treinar, e rodar os dois jogos inteiros levaria horas (hoje são cerca de 8 s por quadro).
+**Máquina local:** Ryzen 7 7735HS, 13,7 GB de RAM, sem GPU NVIDIA. Serve para testar poucos quadros. Não serve para treinar, e rodar os dois jogos inteiros levaria horas (só os detectores de pessoas e bola já levam cerca de 8 s por quadro na CPU).
 
 **Kaggle:** GPU T4 de 16 GB. A cota costuma ser de cerca de 30 horas por semana, mas só achei isso em fontes não oficiais; vale o número mostrado na conta.
 
@@ -183,7 +183,11 @@ Cada passo muda **uma** coisa. A base é o pipeline atual, no mesmo commit e com
 | D | `v9` | RF-DETR ajustado, mesmos recortes | atual |
 | E | melhor de A ou C | melhor de A ou D | SigLIP ou religação, um por vez |
 
-Em C, testar duas entradas: quadro inteiro em alta resolução e recortes. O braço B é barato e mostra se a integração funciona antes do treino. O ajuste usa só os conjuntos públicos; **nenhum quadro dos nossos dois jogos entra no treino**. Antes de treinar, confira se os conjuntos públicos não contêm imagens dessas partidas.
+O RF-DETR COCO só tem a classe pessoa. Por isso há duas comparações: **localização**, em A, B e C, juntando jogador, goleiro e árbitro numa só classe (pessoa); e **classificação**, só em A e C.
+
+Os detectores são comparados na saída crua, **antes do filtro de campo**, que depende da homografia. Como o gabarito só marca quem está em campo, desenhe à mão o contorno do campo em cada quadro anotado e descarte, em todos os braços, as detecções com o pé fora dele. Se o filtro por homografia for usado em alguma medida, exclua os quadros sem calibração em todos os braços e informe quantos foram excluídos.
+
+Em C, testar duas entradas: quadro inteiro em alta resolução e recortes. O braço B é barato e mostra se a integração funciona antes do treino. O ajuste só começa depois de confirmar a versão, as classes e a licença dos conjuntos (para a bola v2, o [`inputs.md`](../inputs.md), linha 59, documenta CC BY 4.0 com ressalva de linhagem). Ele usa só os conjuntos públicos; **nenhum quadro dos nossos dois jogos entra no treino**. Antes de treinar, confira se os conjuntos públicos não contêm imagens dessas partidas.
 
 Como o adaptador do braço C pode não usar o mesmo rastreador da base, rode também a base com o novo rastreador, para não confundir efeito do detector com efeito do rastreador.
 
@@ -195,10 +199,11 @@ Como o adaptador do braço C pode não usar o mesmo rastreador da base, rode tam
 
 | Métrica | Como |
 | --- | --- |
-| Jogadores e árbitros: precisão, recall, F1 e acerto da classe | casamento de caixas com IoU 0,5 (script novo) |
+| Localização de pessoas (A, B e C): precisão, recall e F1, classes juntas | casamento de caixas com IoU 0,5 (script novo) |
+| Classe (A e C): acerto entre jogador, goleiro e árbitro nas caixas casadas | mesmo casamento |
 | Bola: precisão, recall e F1 | centro a até 15 px, o mesmo critério da TA-56; contar separadamente se havia algum candidato certo |
 | HOTA, IDF1, IDSW, transferências e junções falsas | [`identity_metrics.py`](../guides/identity-evaluation.md) |
-| Time correto | rótulo por pessoa no gabarito, comparado com o acaso ([`chance_baseline.py`](../../src/chance_baseline.py)) |
+| Time correto | fração dos jogadores de linha com o time certo, no melhor dos dois mapeamentos de rótulo, comparada com o acaso ([`chance_baseline.py`](../../src/chance_baseline.py)) |
 
 As métricas de detecção e identidade devem ser feitas **na imagem** (caixas), para a calibração da noruega não contaminar o resultado. Hoje o `tracking.json` guarda metros, não caixas, e os lotes salvos também não guardam caixas por padrão. O script de avaliação precisa salvar as caixas de cada braço. As métricas em metros devem usar o mesmo arquivo de calibração em todos os braços.
 
@@ -208,25 +213,32 @@ Há ferramenta nossa só para a **bola** ([guia](../guides/annotation-tool.md)).
 
 | Fase | O que anotar | Por jogo | Total | Libera |
 | --- | --- | --- | --- | --- |
-| 1 | Quadros espalhados no clipe, com caixa e classe de todas as pessoas em campo | 60 quadros | 120 quadros, cerca de 2.800 caixas | braços B e C |
-| 1 | Bola: 5 janelas de 60 quadros seguidos (centro e visibilidade) | 300 quadros | 600 quadros | braço D |
+| 1 (piloto) | Quadros sorteados em 10 janelas iguais do clipe (6 por janela), com caixa, classe e time de todas as pessoas em campo e o contorno do campo | 60 quadros | 120 quadros, cerca de 2.800 caixas | braços B e C |
+| 1 (piloto) | Bola: 5 janelas de 60 quadros seguidos (centro e visibilidade) | 300 quadros | 600 quadros | braço D |
 | 2 | Piloto de identidade: 1 janela aleatória e 1 difícil, de 120 quadros, caixa a cada 10 quadros com interpolação | 2 janelas | 4 janelas, cerca de 1.100 caixas em quadros-chave | ensaio das métricas, sem conclusão |
 | 3 | Identidade pelo protocolo da TA-151 | `teste_partida`: 3 aleatórias e 2 difíceis; noruega: 4 aleatórias e 2 difíceis | 11 janelas, 1.320 quadros, cerca de 29.000 posições | braço E e decisão sobre IDs |
 
 Na fase 3, as quantidades são as do [protocolo](../guides/identity-evaluation.md), e um segundo anotador repete 4 janelas. O time de cada pessoa entra na mesma marcação.
 
-A fase 1 é uma amostra pequena: detecta diferenças grandes, não diferenças de um ou dois pontos. Quadros do mesmo jogo são parecidos entre si, e dois jogos não representam outros estádios.
+**Horas de anotação (hipóteses, não medidas).** Supondo 5 s por caixa ou por quadro de bola e 20 s por contorno de campo: fase 1, cerca de 5 a 6 h; fase 2, cerca de 1,5 h; fase 3, com caixa a cada 10 quadros, cerca de 4 h, mais 1,5 h do segundo anotador. A revisão não está incluída. Cronometre o piloto e recalcule antes de planejar as fases seguintes.
 
 ### 6.4 Regra de decisão (proposta, a fixar antes de ver os resultados)
 
-Um candidato substitui o atual só se, **nos dois jogos**: o F1 subir pelo menos 2 pontos, o recall não cair, não surgirem erros novos no `validate_output.py` e o tempo por quadro não passar do dobro. Para identidade, as junções falsas não podem aumentar. Os limiares de confiança são escolhidos em quadros de desenvolvimento, fora do conjunto de teste.
+**A fase 1 é um piloto e não troca nenhum modelo.** Ela serve para descartar candidatos ruins, testar o processo e medir o tempo de anotação. Quadros do mesmo jogo são parecidos entre si, e dois jogos não representam outros estádios.
+
+- **Métricas principais:** F1 de localização de pessoas e F1 da bola; acerto da classe (A e C) como secundária. Para times, a fração de jogadores de linha com o time certo. Para identidade, IDF1, com as junções falsas como trava; HOTA, AssA, IDSW e transferências são secundárias.
+- **Incerteza:** a unidade é a janela, não o quadro. Para cada jogo, publicar o valor por janela e o intervalo da diferença candidato menos base por reamostragem pareada das janelas (1.000 reamostragens, percentil, semente registrada). Com poucas janelas o intervalo é descritivo, não um intervalo de confiança de 95%.
+- **Depois do piloto:** descartar o candidato se o intervalo ficar todo abaixo de zero em algum jogo. Para os demais, ampliar a amostra **uma única vez**, com janelas novas: mais 60 quadros de pessoas e mais 5 janelas de bola por jogo.
+- **Troca de detector:** só na amostra ampliada e só se, nos dois jogos, o intervalo da diferença de F1 ficar acima de zero e a diferença for de pelo menos 2 pontos (mínimo que vale o trabalho da troca, não uma precisão garantida pela amostra), o recall não cair, não surgirem erros novos no `validate_output.py` e o tempo por quadro não passar do dobro. Fora disso, o resultado é inconclusivo e o modelo atual fica.
+- **Times e identidade:** times usam as janelas da fase 1 e as ampliadas; identidade usa a fase 3, com o estrato aleatório como número principal. Nos dois casos o intervalo da diferença precisa ficar acima de zero nos dois jogos; na identidade, as junções falsas não podem aumentar.
+- Os limiares de confiança são escolhidos em dados de desenvolvimento (validação dos conjuntos públicos), nunca nos quadros de teste.
 
 ## 7. O que não foi verificado
 
-- Nenhum modelo foi baixado ou executado. Os custos de GPU e de esforço são estimativas.
+- Nenhum modelo foi baixado ou executado. Os custos de GPU e de esforço são estimativas, e as horas de anotação são hipóteses.
 - Os números de COCO, SportsMOT e latência são dos autores. A tabela comparativa do README do RF-DETR é feita pela própria Roboflow.
 - Li só o resumo, ou trechos, de: RT-DETR, RT-DETRv2, D-FINE, DEIMv2, LW-DETR, ViTPose, ViTPose++, TransReID, SOLIDER, KPR, MeMOTR, MOTRv2, PARSeq, SigLIP, TOTNet e TrackNetV4. Do RF-DETR e do MOTIP, li trechos do texto (tabelas, treino e velocidade), não o artigo inteiro.
-- Licenças vêm dos arquivos `LICENSE`, da API do GitHub, dos cartões do Hugging Face e dos metadados dos nossos pesos, consultados em 22/12/2026. Não conferi os termos de COCO, Objects365, Market-1501, MSMT17, SoccerNet nem dos conjuntos da Roboflow.
+- Licenças vêm dos arquivos `LICENSE`, da API do GitHub, dos cartões do Hugging Face e dos metadados dos nossos pesos, consultados em 22/12/2026. Não conferi os termos de COCO, Objects365, Market-1501, MSMT17, SoccerNet nem dos conjuntos da Roboflow (o `inputs.md` registra CC BY 4.0 para o conjunto de bola v2, com ressalva de linhagem).
 - Não sei se o RF-DETR distorce o quadro 16:9 para uma entrada quadrada nem como se comporta com recortes da nossa bola.
 - O tamanho da bola em pixels não foi medido estatisticamente.
 - A busca por modelos de futebol foi curta e não é uma revisão sistemática.
