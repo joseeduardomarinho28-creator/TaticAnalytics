@@ -87,11 +87,14 @@ def calibration_category(reason: object, has_matrix: bool) -> str:
     return CAL_OTHER
 
 
+def _check_size(path: Path) -> None:
+    if path.stat().st_size > MAX_INPUT_BYTES:
+        raise ValueError(f"{path} is larger than {MAX_INPUT_BYTES} bytes")
+
+
 def _read_json(path: Path, root: Path) -> Any:
     resolved = ensure_within_root(path, root)
-    size = resolved.stat().st_size
-    if size > MAX_INPUT_BYTES:
-        raise ValueError(f"{path} is larger than {MAX_INPUT_BYTES} bytes")
+    _check_size(resolved)
     try:
         return json.loads(resolved.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -142,8 +145,11 @@ def load_calibration_categories(path: Path, root: Path) -> dict[int, str]:
     for item in frames:
         if not isinstance(item, dict) or not _is_int(item.get("frame_index")):
             raise ValueError(f"Invalid camera calibration {path}: frame without index")
+        index = item["frame_index"]
+        if index < 1 or index in out:
+            raise ValueError(f"Invalid camera calibration {path}: bad or repeated frame {index}")
         has_matrix = item.get("matrix_undistorted_pixel_to_metre") is not None
-        out[item["frame_index"]] = calibration_category(item.get("reason"), has_matrix)
+        out[index] = calibration_category(item.get("reason"), has_matrix)
     return out
 
 
@@ -157,6 +163,10 @@ def load_exported_players(path: Path, root: Path) -> tuple[dict[int, int], float
     for frame in frames:
         if not isinstance(frame, dict) or not _is_int(frame.get("frame_id")):
             raise ValueError(f"Invalid tracking file {path}: frame without integer id")
+        if frame["frame_id"] < 1 or frame["frame_id"] in counts:
+            raise ValueError(
+                f"Invalid tracking file {path}: bad or repeated frame {frame['frame_id']}"
+            )
         entities = frame.get("entities")
         if not isinstance(entities, list):
             raise ValueError(f"Invalid tracking file {path}: frame without 'entities'")
@@ -294,12 +304,13 @@ def replay_export_rules(
     from export_rules import apply_export_rules
     from pipeline import _classify_and_build_frames
 
-    cfg = (
-        FULL_PIPELINE_CONFIG
-        if config_path is None
-        else load_config(config_path, defaults=FULL_PIPELINE_CONFIG)
-    )
+    if config_path is None:
+        cfg = FULL_PIPELINE_CONFIG
+    else:
+        _check_size(config_path)
+        cfg = load_config(config_path, defaults=FULL_PIPELINE_CONFIG)
     margin = cfg.pitch.margin_metres if pitch_margin is None else pitch_margin
+    _check_size(calibration_path)
     calibration = load_camera_calibration(calibration_path)
     _, frames, confidence, _ = _classify_and_build_frames(list(records), calibration, cfg)
     ruled, _ = apply_export_rules(

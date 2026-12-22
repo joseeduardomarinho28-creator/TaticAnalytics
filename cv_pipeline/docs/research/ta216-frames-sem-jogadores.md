@@ -61,7 +61,7 @@ Cada quadro sem jogador foi atribuído à primeira etapa em que a contagem chega
 
 - **(a) Exportador.** Ele omite 193 observações de jogador no clipe inteiro: 97 por salto de velocidade, 69 pelo limite de jogadores e 27 por trilha curta. Nenhum quadro fica vazio por causa disso. As omissões se concentram nos trechos bons, como 30–35 s, que é onde há jogadores para omitir.
 - **(c) Detector e rastreador.** Nos 1.149 quadros sem calibração o rastreador vê, em média, 22,5 jogadores. Em nenhum desses quadros a contagem de vistos é zero.
-- **(d) Cortes ou trechos sem campo.** Nos quadros sem calibração, os dois quadros-chave casam com a imagem com uma mediana de 603 *inliers* ORB no lado mais fraco, mais do que nos quadros aceitos (mediana de 522). Só 10 quadros têm o motivo "poucas correspondências confiáveis", todos entre 35 e 45 s, e mesmo neles o rastreador vê jogadores. Quadros extraídos do vídeo, olhados só localmente e não versionados, mostram o mesmo plano aberto da câmera principal aos 2 s e aos 32 s (bons) e aos 17, 19, 22, 24, 52 e 54 s (ruins): campo inteiro na largura, os 22 jogadores visíveis, sem replay nem corte. Nos trechos ruins a câmera acompanha a jogada em panorâmica. Ao fundo, os painéis de LED trocam de anúncio entre os quadros.
+- **(d) Cortes ou trechos sem campo.** Nos quadros sem calibração, os dois quadros-chave casam com a imagem com uma mediana de 603 *inliers* ORB no lado mais fraco, mais do que nos quadros aceitos (mediana de 498,5). Só 10 quadros têm o motivo "poucas correspondências confiáveis", todos entre 35 e 45 s, e mesmo neles o rastreador vê jogadores. Quadros extraídos do vídeo, olhados só localmente e não versionados, mostram o mesmo plano aberto da câmera principal aos 2 s e aos 32 s (bons) e aos 17, 19, 22, 24, 52 e 54 s (ruins): campo inteiro na largura, os 22 jogadores visíveis, sem replay nem corte. Nos trechos ruins a câmera acompanha a jogada em panorâmica. Ao fundo, os painéis de LED trocam de anúncio entre os quadros.
 - **(b) Calibração.** Motivos dos 1.149 quadros sem homografia, segundo o `camera_calibration.json`:
 
 | Motivo | Quadros |
@@ -78,7 +78,13 @@ Cada quadro sem jogador foi atribuído à primeira etapa em que a contagem chega
 
 O `camera_motion` (método `orb_keyframe`) estima cada quadro propagando os dois quadros-chave calibrados à mão que o cercam e misturando os dois resultados. São 12 quadros-chave, um a cada cerca de 160 quadros (5,5 s): 1, 162, 322, 483, 643, 804, 964, 1125, 1285, 1446, 1606 e 1767. A verificação temporal mede quanto o gramado estático "anda" entre dois quadros vizinhos depois de compensado o movimento da câmera. Acima de 0,20 m, os extremos do passo e os trechos curtos não confirmados são anulados. Nenhuma matriz é interpolada.
 
-A cobertura de cada intervalo entre quadros-chave acompanha o quanto as duas propagações discordam entre si:
+A cobertura de cada intervalo entre quadros-chave acompanha o quanto as duas propagações discordam entre si. As tabelas e os números desta seção saem do script versionado `cv_pipeline/scripts/measure_calibration_continuity.py`, que lê só o `camera_calibration.json` da execução:
+
+```sh
+python scripts/measure_calibration_continuity.py <pasta-da-execucao> --json <saida.json>
+```
+
+Os *inliers* do lado mais fraco citados na causa (d) também vêm dele. Em todas essas medianas, os quadros-chave calibrados à mão ficam de fora.
 
 | Intervalo (quadros) | Tempo (s) | Calibrados | Discordância mediana entre os 2 quadros-chave (m) | Passo mediano entre vizinhos (m) | Passo p90 (m) |
 |---|---|---:|---:|---:|---:|
@@ -97,13 +103,13 @@ A cobertura de cada intervalo entre quadros-chave acompanha o quanto as duas pro
 - Nos quadros aceitos, a discordância mediana é de 0,09 m e o passo mediano de 0,04 m. Nos quadros rejeitados por inconsistência temporal, a discordância mediana é de 0,43 m e o passo mediano de 0,27 m.
 - Os passos estão perto do limite, não muito acima dele. No clipe inteiro, 651 de 1.591 passos medidos passam de 0,20 m, 436 passam de 0,30 m e 223 passam de 0,50 m.
 - No intervalo 1125–1285 os *inliers* caem (mediana de 74 no lado mais fraco). É ali que estão os quadros com quadros-chave discordando e com poucas correspondências.
-- A medição de deriva *leave-one-out* do próprio relatório só pôde ser feita em 4 dos 12 quadros-chave (162, 804, 964 e 1606), com mediana de 0,16 m e máximo de 1,79 m no 1606. Não há medição independente dos quadros-chave 322 a 643 e 1285 a 1446, que cercam os piores trechos. Também não há cliques independentes de validação (`--validation`) para este clipe.
+- A medição de deriva *leave-one-out* do próprio relatório (campo `drift.leave_one_out` do `camera_calibration.json`, gravado pelo `camera_motion`, lido direto e não recalculado pelos scripts) só pôde ser feita em 4 dos 12 quadros-chave (162, 804, 964 e 1606), com mediana de 0,16 m e máximo de 1,79 m no 1606. Não há medição independente dos quadros-chave 322 a 643 e 1285 a 1446, que cercam os piores trechos. Também não há cliques independentes de validação (`--validation`) para este clipe.
 
 Hipóteses, não verificadas: propagar ao longo de até 160 quadros com a câmera em panorâmica, gramado com pouca textura estável e painéis de LED animados piora a homografia propagada; e o clique de algum quadro-chave (483, 643, 1446 ou 1606) pode estar impreciso, o que faria as duas propagações discordarem nos dois intervalos vizinhos.
 
 ### Afrouxar o limite não resolve
 
-Uma simulação do mesmo critério com os erros de continuidade gravados reproduz 616 dos 618 quadros calibrados com o limite atual (o resgate por ponte, que ficou de fora da simulação, recupera os outros 2). Com outros limites, valores aproximados:
+O mesmo script simula o critério com os erros de continuidade gravados. A simulação reproduz 616 dos 618 quadros calibrados com o limite atual (o resgate por ponte, que ficou de fora da simulação, recupera os outros 2). Com outros limites, valores aproximados:
 
 | `max_continuity_metres` | Quadros calibrados | 15–20 s | 20–25 s | 50–55 s |
 |---:|---:|---:|---:|---:|
@@ -141,7 +147,7 @@ Nada abaixo foi implementado. Em ordem de recomendação:
 ## Limitações e o que não foi verificado
 
 - Em quadros calibrados, o filtro de campo roda antes do rastreador, então "vistos" e "em metros" não separam bem o filtro de campo do detector nesses quadros. Isso não afeta a conclusão, porque os quadros vazios são, todos menos 2, quadros sem calibração.
-- A simulação de limites é aproximada: não refaz o resgate por ponte nem recalcula as homografias, que exigiriam o vídeo e os quadros-chave. Os valores servem para ordem de grandeza.
+- A simulação de limites (`measure_calibration_continuity.py`) é aproximada: não refaz o resgate por ponte nem recalcula as homografias, que exigiriam o vídeo e os quadros-chave. Os valores servem para ordem de grandeza.
 - A causa dos passos altos (propagação longa ou clique impreciso) não foi isolada. Isso pede o item 1 ou 2 com validação independente.
 - Só o clipe Noruega–França foi medido.
 - Nenhum vídeo, quadro, JSON de partida ou caminho pessoal foi versionado. Os quadros extraídos ficaram só na máquina local.

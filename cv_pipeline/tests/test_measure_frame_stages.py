@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -36,6 +37,7 @@ from measure_frame_stages import (
     load_calibration_categories,
     load_exported_players,
     main,
+    replay_export_rules,
     report,
     summarize,
 )
@@ -103,6 +105,52 @@ def _write_run(root: Path) -> None:
                 "frames": [
                     {"frame_id": 1, "timestamp": 0.5, "entities": entities},
                     {"frame_id": 2, "timestamp": 1.0, "entities": []},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+_RED = [0.0, 0.6, 0.8]
+_WHITE = [0.5, 0.05, 0.9]
+
+
+def _replay_records(frames: int = 20) -> list[dict]:
+    """Four confirmed players (two per team) walking slowly, plus a frame without calibration."""
+    records = []
+    for index in range(1, frames + 1):
+        tracks = []
+        for tid, colour in ((1, _RED), (2, _RED), (3, _WHITE), (4, _WHITE)):
+            track = _track(tid)
+            track["x_metres"] = 10.0 * tid + 0.05 * index
+            track["y_metres"] = 30.0
+            track["color_feature"] = list(colour)
+            tracks.append(track)
+        calibrated = index != frames
+        records.append(_record(index, calibrated=calibrated, observed=4, tracks=tracks))
+    return records
+
+
+def _write_replay_calibration(path: Path, frames: int) -> None:
+    identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "video_sha256": "0" * 64,
+                "lens": {"width": 1920, "height": 1080, "k1": 0.0},
+                "config": {"propagation_method": "orb_keyframe"},
+                "frames": [
+                    {
+                        "frame_index": i,
+                        "matrix_undistorted_pixel_to_metre": None if i == frames else identity,
+                        "sources": [{"keyframe": i, "matches": 0, "inliers": 0}],
+                        "next_keyframe_weight": None,
+                        "disagreement_metres": None,
+                        "reason": "poucas correspondências confiáveis" if i == frames else None,
+                    }
+                    for i in range(1, frames + 1)
                 ],
             }
         ),
@@ -270,6 +318,88 @@ class MeasureFrameStagesTest(unittest.TestCase):
             main([str(self.tmp_path)])
         with contextlib.redirect_stdout(io.StringIO()):
             assert main([str(self.tmp_path), "--fps", "2"]) == 0
+
+    def test_calibration_and_tracking_loaders_reject_bad_or_repeated_frames(self) -> None:
+        calib = self.tmp_path / "camera_calibration.json"
+        tracking = self.tmp_path / "tracking.json"
+        for frames in ([1, 1], [0], [-3]):
+            calib.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {"frame_index": i, "matrix_undistorted_pixel_to_metre": None}
+                            for i in frames
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "bad or repeated"):
+                load_calibration_categories(calib, self.tmp_path)
+            tracking.write_text(
+                json.dumps({"frames": [{"frame_id": i, "entities": []} for i in frames]}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "bad or repeated"):
+                load_exported_players(tracking, self.tmp_path)
+
+    def test_replay_export_rules_runs_the_real_classifier_and_rules(self) -> None:
+        frames = 20
+        calib = self.tmp_path / "camera_calibration.json"
+        _write_replay_calibration(calib, frames)
+        replay = replay_export_rules(
+            _replay_records(frames), calib, fps=30.0, config_path=None, pitch_margin=None
+        )
+        self.assertEqual(sorted(replay), list(range(1, frames + 1)))
+        omissions, players = replay[1]
+        self.assertEqual(players, 4)
+        self.assertEqual(sum(omissions.values()), 0)
+        self.assertEqual(replay[frames][1], 0)  # no calibration, no players
+
+    def test_main_replay_matches_the_exported_file(self) -> None:
+        frames = 20
+        batches = self.tmp_path / "work" / "batches"
+        batches.mkdir(parents=True)
+        (batches / "batch_000001_000020.json").write_text(
+            json.dumps({"frames": _replay_records(frames)}), encoding="utf-8"
+        )
+        motion = self.tmp_path / "work" / "camera_motion"
+        motion.mkdir(parents=True)
+        _write_replay_calibration(motion / "camera_calibration.json", frames)
+        player = {"id": 1, "type": "player", "team_id": 1, "x": 1.0, "y": 1.0}
+        (self.tmp_path / "tracking.json").write_text(
+            json.dumps(
+                {
+                    "match_info": {"frame_rate": 30.0},
+                    "frames": [
+                        {"frame_id": i, "entities": [player] * (4 if i < frames else 0)}
+                        for i in range(1, frames + 1)
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        out = self.tmp_path / "out.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert main([str(self.tmp_path), "--replay-export", "--json", str(out)]) == 0
+        result = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(result["replay_mismatched_frames"], 0)
+        self.assertEqual(result["zero_causes"], {CAUSE_CALIBRATION: 1})
+
+    def test_replay_export_rules_limits_config_and_calibration_size(self) -> None:
+        calib = self.tmp_path / "camera_calibration.json"
+        _write_replay_calibration(calib, 3)
+        config = self.tmp_path / "pipeline.json"
+        config.write_text("{}", encoding="utf-8")
+        with mock.patch("measure_frame_stages.MAX_INPUT_BYTES", 1):
+            with self.assertRaisesRegex(ValueError, "larger than"):
+                replay_export_rules(
+                    _replay_records(3), calib, fps=30.0, config_path=config, pitch_margin=None
+                )
+            with self.assertRaisesRegex(ValueError, "larger than"):
+                replay_export_rules(
+                    _replay_records(3), calib, fps=30.0, config_path=None, pitch_margin=None
+                )
 
 
 if __name__ == "__main__":
