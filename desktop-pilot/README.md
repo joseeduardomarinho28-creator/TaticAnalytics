@@ -75,11 +75,15 @@ powershell -ExecutionPolicy Bypass -File scripts/atualizar-app.ps1
 Parâmetros úteis: `-Force` (reconstrói e reinstala mesmo quando o commit já está instalado), `-SkipPull` (pula o `git pull --ff-only`, útil para testes em outra branch) e `-SkipNpmCi` (reaproveita `node_modules` já instalados).
 
 - **O que o script altera**:
-  - Executa `git pull --ff-only` na branch `main` do repositório.
-  - Compara o `HEAD` com `~/.taticanalytics/installed-commit.txt`; se forem iguais (e sem `-Force`), avisa que já está atualizado e sai sem reconstruir.
-  - Gera o instalador NSIS com versão `0.1.<contagem-de-commits>` (sem modificar `desktop-pilot/src-tauri/tauri.conf.json`) e instala silenciosamente em `%LOCALAPPDATA%\TaticAnalytics Pilot` sem elevação.
-  - Remove atalhos quebrados que apontem para `orca\acp-temp` e recria os atalhos **TaticAnalytics Pilot** na Área de Trabalho e no Menu Iniciar apontando para o executável instalado.
-  - Grava o hash do commit em `~/.taticanalytics/installed-commit.txt` somente após o build e a instalação concluírem com sucesso; falhas não removem o app já instalado nem alteram `~/.taticanalytics`.
+  - Antes do pull, verifica que a branch atual é `main`, a árvore de trabalho está limpa e não está à frente ou divergente do upstream; então executa `git pull --ff-only` e lê `desktop-pilot/src-tauri/tauri.conf.json` já atualizado.
+  - Compara o `HEAD` com `~/.taticanalytics/installed-commit.txt` e verifica se o executável instalado em `%LOCALAPPDATA%\TaticAnalytics Pilot` e a entrada de desinstalação no registro correspondem; se tudo estiver em dia (e sem `-Force`), avisa que já está atualizado e sai sem reconstruir.
+  - Exige histórico completo (recusa clone raso) para que a versão `0.1.<contagem-de-commits>` cresça monotonicamente sem modificar `desktop-pilot/src-tauri/tauri.conf.json`, gera o instalador NSIS e instala silenciosamente em `%LOCALAPPDATA%\TaticAnalytics Pilot` sem elevação.
+  - Valida caminhos e *reparse points* antes de remover o atalho `TaticAnalytics Pilot.lnk` quebrado (quando aponta para um `taticanalytics-pilot.exe` inexistente em `orca\acp-temp`) e recria os atalhos **TaticAnalytics Pilot** na Área de Trabalho e no Menu Iniciar apontando para o executável instalado.
+  - Grava `~/.taticanalytics/installed-commit.txt` somente após instalação, executável e atalhos verificados.
+- **Garantias em caso de falha e recuperação**:
+  - Falhas antes do instalador NSIS (verificação do Git, `git pull` ou build) não alteram o aplicativo já instalado nem o commit gravado.
+  - Uma falha durante o instalador NSIS pode deixar uma instalação parcial em `%LOCALAPPDATA%\TaticAnalytics Pilot`; uma falha ao recriar atalhos após o NSIS deixa o novo binário instalado sem atualizar `~/.taticanalytics/installed-commit.txt`.
+  - Para recuperar de uma instalação parcial, execute novamente `powershell -ExecutionPolicy Bypass -File scripts/atualizar-app.ps1 -Force` ou desinstale por **Aplicativos Instalados** (`uninstall.exe`) e rode o script de novo. Os dados em `~/.taticanalytics` (biblioteca e configurações) são preservados.
 - **Como desfazer**: use **Aplicativos Instalados** no Windows para desinstalar **TaticAnalytics Pilot** (ou execute `uninstall.exe` em `%LOCALAPPDATA%\TaticAnalytics Pilot`) e, se quiser forçar uma nova instalação depois, apague `~/.taticanalytics/installed-commit.txt`. Os dados em `~/.taticanalytics` (biblioteca e configurações) são preservados.
 
 ## Vídeos da partida
