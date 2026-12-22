@@ -85,6 +85,34 @@ class LeaveOneOutTest(unittest.TestCase):
         self.assertFalse(row["from_previous"]["within_limit"])
         self.assertFalse(row["from_next"]["within_limit"])
 
+    def test_lost_step_drops_only_the_side_that_crosses_it(self):
+        real, calls = drift.track_edge, []
+
+        def lose_second_step(*args):
+            calls.append(args)
+            return drift.empty_edge("perdido") if len(calls) == 2 else real(*args)
+
+        with patch.object(drift, "track_edge", lose_second_step):
+            row = self.run_fold(_keyframe(4))
+        self.assertEqual(row["lost_edges"], 1)
+        self.assertIsNone(row["from_previous"])
+        self.assertIsNone(row["blended"])
+        self.assertLess(row["from_next"]["max_metres"], 0.1)
+
+    def test_removed_keyframe_still_sets_the_mask_of_the_following_steps(self):
+        real, masks = drift.track_edge, []
+
+        def record(estimator, previous, current, approximate):
+            masks.append(approximate)
+            return real(estimator, previous, current, approximate)
+
+        middle = _keyframe(4)
+        with patch.object(drift, "track_edge", record):
+            self.run_fold(middle)
+        self.assertEqual(len(masks), 6)
+        self.assertFalse(any(mask is middle.matrix for mask in masks[:3]))
+        self.assertIs(masks[3], middle.matrix)
+
     def test_render_marks_missing_measurements(self):
         row = self.run_fold(_keyframe(4)) | {"blended": None, "from_next": None}
         self.assertIn("| - | - | 0 |", drift.render_markdown([row]))

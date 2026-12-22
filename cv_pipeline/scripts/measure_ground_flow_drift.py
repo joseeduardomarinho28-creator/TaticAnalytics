@@ -3,9 +3,11 @@
 ``camera_motion`` does not report ``leave_one_out`` for ``ground_flow``. For each keyframe
 that has a neighbour on both sides, this script tracks the pitch again from the previous to
 the next keyframe and compares the propagated calibration with the clicks of the removed one.
-Nothing from the removed keyframe enters the propagated matrices or the lens estimate. As in
-the pipeline, its calibration only re-centres the mask that selects grass pixels, so the
-tracked steps are the same ones the pipeline uses.
+The removed keyframe is no anchor and does not enter the lens estimate, but it still
+influences the result: as in the pipeline, its calibration re-centres the mask that
+``track_edge`` uses to select grass pixels, and so which points estimate the steps after it.
+The diagnostic is therefore conditioned on the original mask, not a fully blind
+leave-one-out. Only ``from_previous`` is free of that influence.
 
 Removing a keyframe doubles the distance to propagate, usually beyond
 ``max_single_source_frames``. The limit is lifted here, in memory, only to be able to measure:
@@ -69,7 +71,11 @@ def leave_one_out(
     keyframes: Sequence[Keyframe],
     removed: int,
 ) -> dict[str, Any]:
-    """Drift at interior position ``removed``, propagated from its two neighbours only."""
+    """Drift at interior position ``removed``, anchored only on its two neighbours.
+
+    Conditioned on the original mask: the removed calibration still selects the grass
+    points tracked after its frame, which affects ``from_next`` and ``blended``.
+    """
     estimator = MotionEstimator(image_size, mask, config)
     remaining = [k for i, k in enumerate(keyframes) if i != removed]
     if config.lens_k1 is None:
@@ -84,7 +90,7 @@ def leave_one_out(
     )
     truth = keyframes[removed]
     first, last = before.frame_index, after.frame_index
-    mask_matrix = truth.matrix
+    mask_matrix = truth.matrix  # residual influence of the removed keyframe (see docstring)
 
     edges = [empty_edge("primeiro quadro")]
     approximate, previous = before.matrix, None
@@ -101,7 +107,7 @@ def leave_one_out(
                     approximate = approximate @ np.linalg.inv(edge.matrix)
                     approximate /= approximate[2, 2]
             if index == truth.frame_index:
-                approximate = mask_matrix  # same reset as the pipeline; selects grass only
+                approximate = mask_matrix  # same reset as the pipeline; affects the next steps
             previous = current
     if len(edges) != last - first + 1:
         raise ValueError(f"O vídeo termina antes do quadro {last}")

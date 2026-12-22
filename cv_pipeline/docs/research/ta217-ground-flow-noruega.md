@@ -12,7 +12,7 @@ O `ground_flow` continua opcional. Nenhum padrão, limite ou métrica mudou, e o
 
 Este critério foi escrito e versionado antes de rodar a deriva *leave-one-out* e antes de existir qualquer clique de validação. Ele usa as metas da TA-59 sem mudança.
 
-**Quadros de validação**, escolhidos no meio de cada intervalo entre quadros-chave, onde a propagação está mais longe dos cliques de calibração:
+**Quadros de validação**, escolhidos no meio de seis dos onze intervalos entre quadros-chave, onde a propagação está mais longe dos cliques de calibração:
 
 | Quadro | Tempo (s) | Intervalo | Trecho | Pontos sugeridos (números do mapa) |
 |---:|---:|---|---|---|
@@ -27,7 +27,7 @@ Este critério foi escrito e versionado antes de rodar a deriva *leave-one-out* 
 
 1. **Erro por quadro:** em cada um dos 6 quadros, mediana ≤ 1,0 m e máximo ≤ 2,0 m, contando todos os cliques. A estatística global não compensa um quadro reprovado.
 2. **Nenhum quadro sem medida:** quadro de validação sem calibração conta como não aprovado. Não se troca o quadro depois de ver o resultado.
-3. **Distâncias conhecidas:** erro ≤ 5% nestes nove pares: 8–9, 27–35 e 36–28 nos quadros 403 e 884; 8–9 e 9–6 no quadro 1205; 13–21 no quadro 1687.
+3. **Distâncias conhecidas:** erro ≤ 5% nestes nove pares: 8–9, 27–35 e 36–28 nos quadros 403 e 884; 8–9 e 9–6 no quadro 1205; 13–21 no quadro 1687. Se um ponto de um desses pares não for clicado, o par fica sem medida e não pode ser aprovado.
 4. **Cobertura:** ≥ 95% dos quadros calibrados e nenhuma lacuna acima de 0,5 s, com `max_continuity_metres` em 0,20 m. Se só este item falhar, a precisão pode ser aprovada, mas a cobertura fica registrada como pendente, e a decisão de usar é do José Eduardo.
 
 A deriva *leave-one-out* é diagnóstico e não substitui os cliques independentes. Referência para leitura: mediana ≤ 1,0 m e máximo ≤ 2,0 m por quadro-chave.
@@ -85,11 +85,13 @@ Motivos dos quadros sem calibração:
 
 O `camera_motion` não calcula essa medida para o `ground_flow`. O script novo `scripts/measure_ground_flow_drift.py` retira um quadro-chave, propaga a partir dos dois vizinhos e compara o resultado com os cliques retirados. Nenhum clique novo foi necessário.
 
+**O diagnóstico é condicionado à máscara original.** O quadro retirado não serve de âncora nem entra na estimativa da lente, mas ainda influencia o resultado: a calibração dele reposiciona a máscara que o `track_edge` usa para escolher os pontos do gramado nos passos seguintes, como no pipeline. Isso afeta as colunas "Do seguinte" e "Mistura"; a coluna "Do anterior" não depende dele. Portanto, não é um *leave-one-out* totalmente cego.
+
 Erros nos 8 cliques de cada quadro-chave, em metros (mediana / máximo):
 
 | Quadro-chave | Do anterior | Do seguinte | Mistura dos dois |
 |---:|---:|---:|---:|
-| 162 | 0,16 / 0,28 | perdido | – |
+| 162 | 0,16 / 0,285 | perdido | – |
 | **322** | perdido | 0,11 / 0,19 | – |
 | **483** | 0,08 / 0,22 | 0,10 / 0,29 | 0,10 / 0,20 |
 | **643** | 0,10 / 0,28 | perdido | – |
@@ -102,7 +104,7 @@ Erros nos 8 cliques de cada quadro-chave, em metros (mediana / máximo):
 
 Em negrito, os quadros que a TA-216 não conseguiu medir.
 
-- Todas as 13 medidas ficam bem dentro da referência: a pior mediana é 0,26 m e o pior máximo é 0,61 m. "Perdido" indica um passo perdido no caminho, e não um erro alto.
+- As 13 medidas laterais e as 3 misturas ficam bem dentro da referência: a pior mediana é 0,26 m e o pior máximo é 0,61 m. "Perdido" indica um passo perdido no caminho, e não um erro alto.
 - Os cliques dos quadros-chave são coerentes entre si. A TA-216 suspeitava de clique impreciso em 483, 643, 1446 ou 1606; esta medida não dá apoio a essa hipótese.
 - Para medir, a propagação precisou percorrer 160 ou 161 quadros. O pipeline só aceita até 150, então o limite foi suspenso **apenas dentro do script**. No uso real, a distância até um quadro-chave é menor.
 - **Isso não valida a precisão.** Os cliques comparados são da mesma sessão e usam quase os mesmos pontos do campo. Um erro comum a todos eles, ou longe dos pontos clicados, não apareceria.
@@ -131,7 +133,8 @@ São 6 quadros e 51 cliques. A ferramenta não mostra nenhuma linha da calibraç
 **1. Abra o PowerShell e cole:**
 
 ```powershell
-cd "$env:USERPROFILE\Documents\MyProjects\TaticAnalytics\cv_pipeline"
+$repo = "<pasta do seu checkout do TaticAnalytics>"  # ajuste antes de colar
+cd "$repo\cv_pipeline"
 $python = "$env:USERPROFILE\.taticanalytics-venv-calib\Scripts\python.exe"
 $clip = "$env:USERPROFILE\Downloads\noruega-franca-60s.mp4"
 $chaves = "$env:USERPROFILE\.taticanalytics\calibration\noruega-franca-60s"
@@ -150,7 +153,7 @@ $valid = "$env:USERPROFILE\.taticanalytics\validation\noruega-franca-60s"
 
 1. Abrem o quadro e o mapa numerado. No terminal, aperte `Enter` para aceitar os pontos sugeridos.
 2. Clique nos pontos na ordem indicada no topo da janela, no centro do cruzamento das linhas. Use a roda do mouse para dar zoom. `U` desfaz o último clique e `R` recomeça o quadro.
-3. Se um ponto estiver coberto, aperte `C` e retire o número dele. Não chute.
+3. Se um ponto estiver coberto, aperte `C` e retire o número dele. Não chute. Se o ponto for de um par do item 3 do critério, esse par não poderá ser aprovado.
 4. Confira os pontos marcados e aperte `Enter` para salvar.
 
 Pode parar com `Esc` e rodar o mesmo comando depois: os quadros salvos são mantidos.
@@ -165,10 +168,11 @@ $saida = "$env:USERPROFILE\.taticanalytics\ta217"
   --json-output "$saida\validacao.json" --markdown-output "$saida\validacao.md"
 $r = Get-Content "$saida\validacao.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $r.camera_motion_independent.points.by_frame | ConvertTo-Json
+$r.camera_motion_independent.distances.measurements | Format-Table frame_index, label, official_metres, measured_metres, rel_error_pct
 $r.camera_motion_independent.uncalibrated_validation_frames
 ```
 
-O penúltimo comando mostra a mediana e o máximo de cada quadro. O último deve listar o 1205, que está sem calibração. **Não refaça cliques depois de ver os erros**; se um clique parecer errado, registre o motivo antes.
+O comando `points.by_frame` mostra a mediana e o máximo de cada quadro. A tabela `distances.measurements` mostra as distâncias; para o item 3, valem só os nove pares do critério, com `rel_error_pct` até 5. O último comando deve listar o 1205, que está sem calibração. **Não refaça cliques depois de ver os erros**; se um clique parecer errado, registre o motivo antes.
 
 ## Proposta: plano B reduzido (não implementado)
 
