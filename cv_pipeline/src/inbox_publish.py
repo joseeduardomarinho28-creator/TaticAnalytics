@@ -427,18 +427,28 @@ def _run_record_path(tracking_path: Path) -> Path:
     return tracking_path.with_name(tracking_path.name + RUN_RECORD_SUFFIX)
 
 
-def write_run_record(
-    tracking_path: Path, method: str, *, tracking_sha256: str | None = None, pending: bool = False
-) -> None:
-    """Record the calibration method of the run that wrote this exact tracking file.
+def _fixed_camera_mark(tracking_path: Path, tracking_sha256: str) -> Path:
+    # One file per content, so that a run on the same output path cannot replace it.
+    return tracking_path.with_name(f"{tracking_path.name}.{tracking_sha256[:16]}.fixed_camera")
 
-    ``pending`` leaves a record without digest, which blocks publication. It covers a
-    ``fixed_camera`` run that stops between writing the tracking file and its record.
+
+def mark_fixed_camera_content(tracking_path: Path, tracking_sha256: str) -> None:
+    """Block this content before it is visible at ``tracking_path``."""
+    _atomic_write_json(
+        _fixed_camera_mark(tracking_path, tracking_sha256), {"tracking_sha256": tracking_sha256}
+    )
+
+
+def write_run_record(tracking_path: Path, method: str, tracking_sha256: str) -> None:
+    """Record the calibration method of the run that wrote these tracking bytes.
+
+    ``tracking_sha256`` comes from the bytes the run wrote, never from reading the path again,
+    which another run may have replaced meanwhile.
     """
-    record = {"propagation_method": method}
-    if not pending:
-        record["tracking_sha256"] = tracking_sha256 or compute_sha256(tracking_path)
-    _atomic_write_json(_run_record_path(tracking_path), record)
+    _atomic_write_json(
+        _run_record_path(tracking_path),
+        {"propagation_method": method, "tracking_sha256": tracking_sha256},
+    )
 
 
 def _read_run_record(tracking_path: Path, tracking_sha256: str) -> str | None:
@@ -585,6 +595,11 @@ def publish_run(
     if not fixed_camera_reviewed:
         # Every remaining report counts: nothing proves which one wrote this tracking file.
         blocked_by = [reason for report in reports if (reason := _camera_report_block(report))]
+        mark = _fixed_camera_mark(src_tracking, tracking_digest)
+        if mark.exists():
+            blocked_by.append(
+                f"Blocked by the mark {mark}: a fixed_camera run wrote this tracking content."
+            )
         if recorded_method in ("fixed_camera", "unreadable"):
             blocked_by.append(
                 f"Blocked by the run record {_run_record_path(src_tracking)}, which says "
@@ -645,7 +660,8 @@ def publish_run(
         tracking_sha256 = _atomic_copy_file(src_tracking, dst_tracking)
         # Validate the copied bytes (not the source) to eliminate TOCTOU races.
         tracking = _verify_tracking_json_readable(dst_tracking)
-        if not fixed_camera_reviewed and tracking_sha256 != tracking_digest:
+        # Every check above was made on tracking_digest: publish those bytes or nothing.
+        if tracking_sha256 != tracking_digest:
             dst_tracking.unlink()
             raise InboxPublishError(f"Tracking JSON changed during publication: {src_tracking}")
 

@@ -638,7 +638,7 @@ class InboxPublishTests(unittest.TestCase):
             method = "fixed_camera" if _calibration is None else "precomputed"
             if _calibration is not None and inbox_publish.is_fixed_camera_report(_calibration):
                 method = "fixed_camera"
-            inbox_publish.write_run_record(Path(output), method)
+            inbox_publish.write_run_record(Path(output), method, compute_sha256(Path(output)))
             if work_dir is not None and kind == "fixed_camera":
                 path = Path(work_dir) / "camera_motion" / "camera_calibration.json"
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -830,7 +830,7 @@ class InboxPublishTests(unittest.TestCase):
         tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
         beside = tracking.with_name("camera_calibration.json")
         work = tracking.parent / "work/camera_motion/camera_calibration.json"
-        inbox_publish.write_run_record(tracking, "orb_keyframe")
+        inbox_publish.write_run_record(tracking, "orb_keyframe", compute_sha256(tracking))
         fixed = json.dumps({**report, "fixed_camera": {}})
         for content in (fixed, "{broken", "{}"):
             beside.write_text(content, encoding="utf-8")
@@ -897,7 +897,7 @@ class InboxPublishTests(unittest.TestCase):
     def test_a_tracking_written_without_run_pipeline_keeps_the_block(self) -> None:
         tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
         beside = self._fixed_report(tracking.with_name("camera_calibration.json"), report)
-        inbox_publish.write_run_record(tracking, "orb_keyframe")
+        inbox_publish.write_run_record(tracking, "orb_keyframe", compute_sha256(tracking))
         export_tracking_json(
             output_path=tracking,
             video_name="video.mp4",
@@ -913,7 +913,7 @@ class InboxPublishTests(unittest.TestCase):
     def test_a_tracking_changed_during_publication_is_refused(self) -> None:
         tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
         self._fixed_report(tracking.with_name("camera_calibration.json"), report)
-        inbox_publish.write_run_record(tracking, "orb_keyframe")
+        inbox_publish.write_run_record(tracking, "orb_keyframe", compute_sha256(tracking))
         copy = inbox_publish._atomic_copy_file
 
         def replaced_before_the_copy(source: Path, destination: Path) -> str:
@@ -932,7 +932,7 @@ class InboxPublishTests(unittest.TestCase):
 
     def test_the_run_record_blocks_only_its_own_tracking_or_when_unreadable(self) -> None:
         tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")
-        inbox_publish.write_run_record(tracking, "fixed_camera")
+        inbox_publish.write_run_record(tracking, "fixed_camera", compute_sha256(tracking))
         record = tracking.with_name("tracking.json.fixed_camera_run.json")
         own = record.read_text(encoding="utf-8")
         broken = (own, own[:20], "[]", "{}", '{"tracking_sha256": 1}', "[" * 100_000)
