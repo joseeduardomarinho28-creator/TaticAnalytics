@@ -23,6 +23,7 @@ for _entry in (_SRC_DIR, _SCRIPTS_DIR):
         sys.path.insert(0, _entry)
 
 import publish_run as publish_run_cli
+from swap_report import replaced_after_first_read
 
 import inbox_publish
 import pipeline_cli
@@ -929,6 +930,20 @@ class InboxPublishTests(unittest.TestCase):
         ):
             self._publish(tracking, video)
         self.assertEqual(self._published(), [])
+
+    def test_a_report_replaced_during_publication_is_not_the_one_published(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        other = json.loads(json.dumps(report))
+        other["frames"][0]["matrix_undistorted_pixel_to_metre"][0][2] += 5.0
+        replacement = json.dumps({**other, "fixed_camera": {}})
+        for explicit in (beside, None):
+            beside.write_text(json.dumps(report), encoding="utf-8")
+            with self.subTest(explicit=explicit), replaced_after_first_read(beside, replacement):
+                result = self._publish(tracking, video, camera_calibration=explicit)
+            self.assertEqual(beside.read_text(encoding="utf-8"), replacement)
+            published = json.loads((result.run_dir / "calibration.json").read_bytes())
+            self.assertEqual(published["frames"], report["frames"])
 
     def test_the_run_record_blocks_only_its_own_tracking_or_when_unreadable(self) -> None:
         tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")

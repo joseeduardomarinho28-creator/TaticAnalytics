@@ -20,6 +20,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
+from swap_report import replaced_after_first_read
 from tracker_fixtures import TrackerYamlFixtureMixin
 
 import main as main_cli
@@ -334,6 +335,36 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
             self._fixed_camera_run(out_json)
         self.assertTrue(out_json.is_file())
         self._assert_not_publishable(out_json)
+
+    def test_a_precomputed_report_replaced_after_loading_keeps_its_method(self) -> None:
+        plain = self.calib.read_text(encoding="utf-8")
+        fixed = json.dumps({**json.loads(plain), "fixed_camera": {}})
+        out_json = self.root / "tracking.json"
+        for loaded, replacement, method in (
+            (fixed, plain, "fixed_camera"),
+            (plain, fixed, "precomputed"),
+        ):
+            self.calib.write_text(loaded, encoding="utf-8")
+            # The kind of input is detected first, from a separate read of the same file.
+            with (
+                self.subTest(method=method),
+                mock.patch(
+                    "pipeline_checkpoint.detect_calibration_kind",
+                    return_value="camera_calibration",
+                ),
+                replaced_after_first_read(self.calib, replacement),
+            ):
+                run_pipeline(
+                    self.video,
+                    self.calib,
+                    out_json,
+                    detector=_FakeFootballDetector(self.frame_count),
+                    config=self.config,
+                    device="cpu",
+                    progress_every=0,
+                )
+                self.assertEqual(self.calib.read_text(encoding="utf-8"), replacement)
+                self.assertEqual(_record(out_json)[0], method)
 
     def test_single_team_fails_before_export(self) -> None:
         same_color_video = _write_synthetic_video(

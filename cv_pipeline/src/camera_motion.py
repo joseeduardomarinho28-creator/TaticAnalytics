@@ -121,6 +121,7 @@ class CameraCalibration:
     lens: Lens
     matrices: dict[int, np.ndarray | None]  # undistorted pixel -> metre
     provenance: dict[int, CalibrationProvenance] = field(default_factory=dict)
+    fixed_camera: bool = False  # Whether the report says fixed_camera made it.
 
     def entities_to_metre(
         self, frame_index: int, boxes: Sequence[Sequence[float]]
@@ -1019,13 +1020,17 @@ def load_camera_calibration(
     *,
     external: bool = False,
     allow_missing_lens: bool = False,
+    content: bytes | None = None,
 ) -> CameraCalibration:
     """Read the lens and the per-frame matrices (None = omit that frame's entities).
 
     Pass ``video_path`` to make sure the calibration belongs to that video.
     ``allow_missing_lens`` accepts an old report without ``lens``, meaning no distortion.
+    ``content`` are the bytes already read from ``path``; the file is then not read again.
     """
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if content is None:
+        content = Path(path).read_bytes()
+    payload = json.loads(content.decode("utf-8"))
     if not isinstance(payload, dict):
         raise ValueError(f"The camera calibration must be a JSON object: {path}")
     if payload.get("schema_version") != REPORT_SCHEMA_VERSION:
@@ -1058,7 +1063,8 @@ def load_camera_calibration(
         matrices[index] = None if matrix is None else _read_matrix(matrix, index)
         if matrices[index] is not None:
             provenance[index] = _report_provenance(item, method, external=external)
-    return CameraCalibration(_read_lens(payload["lens"]), matrices, provenance)
+    fixed_camera = "fixed_camera" in payload or method == "fixed_camera"
+    return CameraCalibration(_read_lens(payload["lens"]), matrices, provenance, fixed_camera)
 
 
 def _read_matrix(data: object, index: int) -> np.ndarray:

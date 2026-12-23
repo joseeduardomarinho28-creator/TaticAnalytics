@@ -37,7 +37,6 @@ from exporter import (
     export_tracking_json,
 )
 from inbox_publish import (
-    is_fixed_camera_report,
     mark_fixed_camera_content,
     write_run_record,
 )
@@ -713,10 +712,8 @@ def run_pipeline(
     )
     if resolved_work_dir is not None:
         check_resumed_calibration(resolved_work_dir, calibration, batches_sha256)
-    # Decided now: a precomputed report file could be replaced while the clip is tracked.
-    if calib_kind.startswith("fixed_camera") or (
-        calib_kind == "camera_calibration" and is_fixed_camera_report(calib_source)
-    ):
+    # From the loaded data: the report file may have been replaced since it was read.
+    if calib_kind.startswith("fixed_camera") or calibration.fixed_camera:
         calibration_method = "fixed_camera"
     elif calib_kind == "camera_calibration":
         calibration_method = "precomputed"

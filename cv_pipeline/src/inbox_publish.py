@@ -376,11 +376,20 @@ def _verify_tracking_json_readable(tracking_path: Path) -> dict[str, Any]:
     return payload
 
 
-def _read_camera_report(path: Path) -> dict[str, Any] | None:
-    """Return the report's JSON object, or ``None`` when it cannot be read as one."""
+def _read_report_bytes(path: Path) -> bytes | None:
     try:
-        report = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _parse_camera_report(content: bytes | None) -> dict[str, Any] | None:
+    """Return the report's JSON object, or ``None`` when it cannot be read as one."""
+    if content is None:
+        return None
+    try:
+        report = json.loads(content.decode("utf-8"))
+    except (ValueError, RecursionError):
         return None
     return report if isinstance(report, dict) else None
 
@@ -396,13 +405,13 @@ def is_fixed_camera_report(path: str | Path | None) -> bool:
     """Whether a camera report says that ``fixed_camera`` (TA-222) made it."""
     if path is None:
         return False
-    report = _read_camera_report(Path(path).expanduser())
+    report = _parse_camera_report(_read_report_bytes(Path(path).expanduser()))
     return report is not None and _says_fixed_camera(report)
 
 
-def _camera_report_block(path: Path) -> str | None:
+def _camera_report_block(path: Path, content: bytes | None) -> str | None:
     """Why this report stops an unreviewed publication, or ``None`` when it does not."""
-    report = _read_camera_report(path)
+    report = _parse_camera_report(content)
     if report is None:
         problem = ", which cannot be read as a JSON object, so its method is unknown"
     elif _says_fixed_camera(report):
@@ -411,7 +420,7 @@ def _camera_report_block(path: Path) -> str | None:
         from camera_motion import load_camera_calibration  # Loads OpenCV: only when needed.
 
         try:
-            load_camera_calibration(path, allow_missing_lens=True)
+            load_camera_calibration(path, allow_missing_lens=True, content=content)
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
             problem = f", which is not a valid camera calibration ({error}), so it proves nothing"
         else:
@@ -473,9 +482,11 @@ def _read_run_record(tracking_path: Path, tracking_sha256: str) -> str | None:
 
 
 def _publish_calibration(
-    source: Path, destination: Path, tracking: dict[str, Any], source_video: Path
+    content: bytes | None, destination: Path, tracking: dict[str, Any], source_video: Path
 ) -> None:
-    report = json.loads(source.read_text(encoding="utf-8"))
+    if content is None:
+        raise OSError("the camera report cannot be read")
+    report = json.loads(content.decode("utf-8"))
     video = report["video"]
     tracking_info = tracking["match_info"]
     frame_count = len(tracking["frames"])
@@ -573,9 +584,11 @@ def publish_run(
     recorded_method = _read_run_record(src_tracking, tracking_digest)
     calibration = None
     reports: list[Path] = []
+    contents: dict[Path, bytes | None] = {}  # Each report is read once, here.
     if camera_calibration is not None:
         calibration = Path(camera_calibration).expanduser()
         reports = [calibration]
+        contents[calibration] = _read_report_bytes(calibration)
     elif discover_camera_calibration:
         for candidate in (
             src_tracking.with_name("camera_calibration.json"),
@@ -583,7 +596,10 @@ def publish_run(
         ):
             if not candidate.is_file():
                 continue
-            if recorded_method in _OTHER_METHODS and _camera_report_block(candidate):
+            contents[candidate] = _read_report_bytes(candidate)
+            if recorded_method in _OTHER_METHODS and _camera_report_block(
+                candidate, contents[candidate]
+            ):
                 print(
                     f"WARNING: Ignored the camera report {candidate}: the run record says this "
                     f"tracking file was made with {recorded_method}",
@@ -594,7 +610,11 @@ def publish_run(
         calibration = next(iter(reports), None)
     if not fixed_camera_reviewed:
         # Every remaining report counts: nothing proves which one wrote this tracking file.
-        blocked_by = [reason for report in reports if (reason := _camera_report_block(report))]
+        blocked_by = [
+            reason
+            for report in reports
+            if (reason := _camera_report_block(report, contents[report]))
+        ]
         mark = _fixed_camera_mark(src_tracking, tracking_digest)
         if mark.exists():
             blocked_by.append(
@@ -700,7 +720,10 @@ def publish_run(
         if calibration is not None:
             try:
                 _publish_calibration(
-                    calibration, dst_calibration, tracking, Path(source_video).expanduser()
+                    contents[calibration],
+                    dst_calibration,
+                    tracking,
+                    Path(source_video).expanduser(),
                 )
             except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
                 print(f"WARNING: Could not publish calibration sidecar: {error}", file=sys.stderr)
