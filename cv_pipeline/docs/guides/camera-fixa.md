@@ -34,8 +34,9 @@ python scripts/run_pipeline.py --video <clipe.mp4> --config configs/camera.fixed
    ```
 
 - A mesma opção existe em `run_pipeline.py`, para repetir a execução com `--resume`. **Não a use na primeira execução:** ainda não há nada para revisar.
-- A trava também vale para um `camera_calibration.json` deste método passado com `--calibration`. O pipeline grava `<tracking.json>.fixed_camera_run.json` ao lado do resultado, para o `publish_run.py` reconhecer a execução mesmo sem o relatório da câmera.
-- A mensagem do bloqueio diz qual arquivo o causou. Um relatório deste método, ou ilegível, achado ao lado do `tracking.json` ou em `work/camera_motion/` bloqueia mesmo que pareça ser de outra execução. Se não for desta, mova-o para outro lugar ou passe o relatório certo com `--camera-calibration`.
+- A trava também vale para um `camera_calibration.json` deste método passado com `--calibration`.
+- **Registro da execução:** toda execução do `run_pipeline` grava `<tracking.json>.fixed_camera_run.json` ao lado do resultado (o nome vale para todos os métodos), com o método de calibração (`orb_keyframe`, `ground_flow`, `precomputed` para um relatório pronto, ou `fixed_camera`) e o SHA-256 do `tracking.json` gerado. Com ele, o `publish_run.py` reconhece uma execução `fixed_camera` mesmo sem o relatório da câmera.
+- Um relatório deste método, inválido ou ilegível, achado ao lado do `tracking.json` ou em `work/camera_motion/`, só é ignorado quando o registro é válido, o SHA-256 bate com o `tracking.json` publicado e o método é outro. Sem registro, com o arquivo editado ou gerado por outro caminho, ou com registro malformado, a publicação continua bloqueada e a mensagem diz o arquivo. Rode o pipeline de novo, mova o relatório ou passe o certo com `--camera-calibration`. Um relatório passado assim nunca é ignorado.
 - Com `--annotate`, o vídeo anotado sai ao lado do resultado, como `<nome>.annotated.mp4`. Sem `--work-dir`, a calibração é guardada ali também.
 - **O que a trava não cobre:** copiar arquivos à mão para a caixa de entrada, abrir o `tracking.json` direto em um aplicativo ou levar só o `tracking.json` para outra pasta, sem os arquivos ao lado.
 

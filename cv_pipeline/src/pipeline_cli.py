@@ -21,7 +21,6 @@ from inbox_publish import (
     InboxPublishError,
     default_inbox_dir,
     is_fixed_camera_report,
-    mark_fixed_camera_run,
     publish_run,
 )
 from main import VideoInspectionError
@@ -334,7 +333,6 @@ def run_from_args(
                 contract_version=args.contract_version,
                 progress_every=args.progress_every,
             )
-            mark_fixed_camera_run(args.output, fixed_camera)
         except (
             VideoInspectionError,
             ExportContractError,

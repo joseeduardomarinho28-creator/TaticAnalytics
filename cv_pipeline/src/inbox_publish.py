@@ -62,8 +62,10 @@ FIXED_CAMERA_WARNING = (
     "fixed_camera is experimental: it can accept a wrong camera without any error, "
     "for example in clips with cuts or from other stadiums"
 )
-# Written beside the tracking file, which does not say how the camera was found.
-FIXED_CAMERA_MARKER_SUFFIX = ".fixed_camera_run.json"
+# Written beside the tracking file, which does not say how the camera was found. Every
+# run_pipeline run writes it; the name is the one older fixed_camera records already have.
+RUN_RECORD_SUFFIX = ".fixed_camera_run.json"
+_OTHER_METHODS = frozenset({"orb_keyframe", "ground_flow", "precomputed"})
 
 
 class InboxPublishError(RuntimeError):
@@ -421,36 +423,43 @@ def _camera_report_block(path: Path) -> str | None:
     )
 
 
-def _fixed_camera_marker(tracking_path: Path) -> Path:
-    return tracking_path.with_name(tracking_path.name + FIXED_CAMERA_MARKER_SUFFIX)
+def _run_record_path(tracking_path: Path) -> Path:
+    return tracking_path.with_name(tracking_path.name + RUN_RECORD_SUFFIX)
 
 
-def mark_fixed_camera_run(tracking_path: Path, fixed_camera: bool) -> None:
-    """Record whether this exact tracking file came from ``fixed_camera``."""
-    if not fixed_camera:
-        _fixed_camera_marker(tracking_path).unlink(missing_ok=True)
-        return
-    _atomic_write_json(
-        _fixed_camera_marker(tracking_path),
-        {
-            "propagation_method": "fixed_camera",
-            "tracking_sha256": compute_sha256(tracking_path),
-        },
-    )
+def write_run_record(
+    tracking_path: Path, method: str, *, tracking_sha256: str | None = None, pending: bool = False
+) -> None:
+    """Record the calibration method of the run that wrote this exact tracking file.
+
+    ``pending`` leaves a record without digest, which blocks publication. It covers a
+    ``fixed_camera`` run that stops between writing the tracking file and its record.
+    """
+    record = {"propagation_method": method}
+    if not pending:
+        record["tracking_sha256"] = tracking_sha256 or compute_sha256(tracking_path)
+    _atomic_write_json(_run_record_path(tracking_path), record)
 
 
-def _is_marked_fixed_camera_run(tracking_path: Path) -> bool:
-    # Bound to the digest: a later run of another method on the same path is not affected.
-    marker = _fixed_camera_marker(tracking_path)
-    if not marker.is_file():
-        return False
+def _read_run_record(tracking_path: Path, tracking_sha256: str) -> str | None:
+    """Method recorded for this tracking content.
+
+    ``None``: there is no record of this content (absent, or left by another run).
+    ``"unreadable"``: there is a record, but it cannot be trusted.
+    """
+    record_path = _run_record_path(tracking_path)
+    if not record_path.is_file():
+        return None
     try:
-        digest = json.loads(marker.read_text(encoding="utf-8"))["tracking_sha256"]
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        digest, method = record["tracking_sha256"], record["propagation_method"]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        return True  # An unreadable record cannot prove that this is another run.
+        return "unreadable"
     if not isinstance(digest, str) or _SHA256_HEX.fullmatch(digest) is None:
-        return True
-    return digest == compute_sha256(tracking_path)
+        return "unreadable"
+    if not isinstance(method, str) or method not in _OTHER_METHODS | {"fixed_camera"}:
+        return "unreadable"
+    return method if digest == tracking_sha256 else None
 
 
 def _publish_calibration(
@@ -535,7 +544,8 @@ def publish_run(
     A run calibrated with ``fixed_camera`` is refused, before anything is written, unless
     ``fixed_camera_reviewed`` says that a person looked at the result. Without it, a camera
     report that cannot be read or fails ``load_camera_calibration``, passed or discovered, is
-    refused too.
+    refused too. A discovered report of those kinds is ignored only when the run record of
+    this exact tracking file names another method.
     """
     annotated_modes = sum(
         mode is not None for mode in (annotated_video, annotated_video_relative, annotate_fn)
@@ -549,25 +559,36 @@ def publish_run(
         raise InboxPublishError(f"Tracking JSON not found: {src_tracking}")
     validated_home_team_id = _validate_home_team_id(home_team_id)
 
+    tracking_digest = compute_sha256(src_tracking)
+    recorded_method = _read_run_record(src_tracking, tracking_digest)
     calibration = None
     reports: list[Path] = []
     if camera_calibration is not None:
         calibration = Path(camera_calibration).expanduser()
         reports = [calibration]
     elif discover_camera_calibration:
-        candidates = (
+        for candidate in (
             src_tracking.with_name("camera_calibration.json"),
             src_tracking.parent / "work/camera_motion/camera_calibration.json",
-        )
-        reports = [candidate for candidate in candidates if candidate.is_file()]
+        ):
+            if not candidate.is_file():
+                continue
+            if recorded_method in _OTHER_METHODS and _camera_report_block(candidate):
+                print(
+                    f"WARNING: Ignored the camera report {candidate}: the run record says this "
+                    f"tracking file was made with {recorded_method}",
+                    file=sys.stderr,
+                )
+                continue
+            reports.append(candidate)
         calibration = next(iter(reports), None)
     if not fixed_camera_reviewed:
-        # Every discovered report counts: nothing proves which one wrote this tracking file.
+        # Every remaining report counts: nothing proves which one wrote this tracking file.
         blocked_by = [reason for report in reports if (reason := _camera_report_block(report))]
-        if _is_marked_fixed_camera_run(src_tracking):
+        if recorded_method in ("fixed_camera", "unreadable"):
             blocked_by.append(
-                f"Blocked by the run record {_fixed_camera_marker(src_tracking)}. It matches "
-                "this tracking file or cannot be read."
+                f"Blocked by the run record {_run_record_path(src_tracking)}, which says "
+                "fixed_camera made this tracking file or cannot be read."
             )
         if blocked_by:
             raise InboxPublishError(
@@ -624,6 +645,9 @@ def publish_run(
         tracking_sha256 = _atomic_copy_file(src_tracking, dst_tracking)
         # Validate the copied bytes (not the source) to eliminate TOCTOU races.
         tracking = _verify_tracking_json_readable(dst_tracking)
+        if not fixed_camera_reviewed and tracking_sha256 != tracking_digest:
+            dst_tracking.unlink()
+            raise InboxPublishError(f"Tracking JSON changed during publication: {src_tracking}")
 
         source_descriptor = _describe_source_video(source_video, run_dir)
         annotated_ref: str | None = annotated_rel_normalized

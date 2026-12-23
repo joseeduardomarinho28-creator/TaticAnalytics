@@ -171,6 +171,12 @@ class _FakeBallDetector:
         return [SimpleNamespace(boxes=SimpleNamespace(xyxy=xyxy, conf=conf))]
 
 
+def _record(tracking: Path) -> tuple[str, str | None]:
+    path = tracking.with_name(tracking.name + ".fixed_camera_run.json")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    return record["propagation_method"], record.get("tracking_sha256")
+
+
 class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -246,6 +252,46 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertAlmostEqual(36.4, balls[0]["x"], places=1)
         self.assertTrue(summary_json.is_file())
         self.assertIn("Validation: VALID", summary.format())
+        self.assertEqual(_record(out_json), ("precomputed", sha256_file(out_json)))
+
+    def test_the_run_record_names_the_method_of_the_calibration_used(self) -> None:
+        out_json = self.root / "tracking.json"
+        payload = json.loads(self.calib.read_text(encoding="utf-8"))
+        self.calib.write_text(json.dumps({**payload, "fixed_camera": {}}), encoding="utf-8")
+        options = {"config": self.config, "device": "cpu", "progress_every": 0}
+        work_dir = self.root / "work"
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                run_pipeline(
+                    self.video,
+                    self.calib,
+                    out_json,
+                    detector=_FakeFootballDetector(self.frame_count),
+                    work_dir=work_dir,
+                    resume=resume,
+                    **options,
+                )
+                self.assertEqual(_record(out_json), ("fixed_camera", sha256_file(out_json)))
+
+    def test_a_fixed_camera_run_that_dies_while_exporting_leaves_a_blocking_record(self) -> None:
+        payload = json.loads(self.calib.read_text(encoding="utf-8"))
+        self.calib.write_text(json.dumps({**payload, "fixed_camera": {}}), encoding="utf-8")
+        out_json = self.root / "tracking.json"
+        out_json.write_text("earlier run", encoding="utf-8")
+        with (
+            mock.patch("pipeline.export_tracking_json", side_effect=OSError("disk full")),
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            run_pipeline(
+                self.video,
+                self.calib,
+                out_json,
+                detector=_FakeFootballDetector(self.frame_count),
+                config=self.config,
+                device="cpu",
+                progress_every=0,
+            )
+        self.assertEqual(_record(out_json), ("fixed_camera", None))
 
     def test_single_team_fails_before_export(self) -> None:
         same_color_video = _write_synthetic_video(
@@ -637,6 +683,8 @@ class PipelineEndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertEqual("keyframes_cached", second.calibration_kind)
         meta = json.loads((work_dir / "checkpoint_meta.json").read_text(encoding="utf-8"))
         self.assertEqual(sha256_file(kf_dir / "manifest.json"), meta["calibration_sha256"])
+        # The resumed run, from the cached calibration, records the method too.
+        self.assertEqual(_record(out_json), ("orb_keyframe", sha256_file(out_json)))
 
     def _keyframe_run(self, *, k1: float = 0.0, fail_on_call: int | None = None):
         """One run from keyframes; ``k1`` is what calibrating again would give now."""

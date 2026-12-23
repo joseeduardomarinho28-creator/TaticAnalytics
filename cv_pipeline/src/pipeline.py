@@ -35,6 +35,7 @@ from exporter import (
     ExportSummary,
     export_tracking_json,
 )
+from inbox_publish import is_fixed_camera_report, write_run_record
 from keyframes import sha256_file
 from main import inspect_video
 from models import FrameResult, TrackState
@@ -707,6 +708,15 @@ def run_pipeline(
     )
     if resolved_work_dir is not None:
         check_resumed_calibration(resolved_work_dir, calibration, batches_sha256)
+    # Decided now: a precomputed report file could be replaced while the clip is tracked.
+    if calib_kind.startswith("fixed_camera") or (
+        calib_kind == "camera_calibration" and is_fixed_camera_report(calib_source)
+    ):
+        calibration_method = "fixed_camera"
+    elif calib_kind == "camera_calibration":
+        calibration_method = "precomputed"
+    else:
+        calibration_method = cfg.camera_motion.propagation_method
     active_pitch_filter = PitchFilter(
         calibration,
         margin_metres=effective_margin,
@@ -783,6 +793,8 @@ def run_pipeline(
         for discard in frame.discarded
         if discard.reason == MISSING_TEAM
     }
+    if calibration_method == "fixed_camera":
+        write_run_record(out_path, calibration_method, pending=True)
     export_summary = export_tracking_json(
         contract_version=contract_version,
         output_path=out_path,
@@ -800,6 +812,7 @@ def run_pipeline(
     if not validation.is_valid:
         details = "; ".join(issue.format() for issue in validation.errors[:5])
         raise ExportContractError(f"Exported JSON failed contract validation: {details}")
+    write_run_record(out_path, calibration_method)
 
     export_seconds = time.perf_counter() - export_start
     elapsed_seconds = time.perf_counter() - overall_start
