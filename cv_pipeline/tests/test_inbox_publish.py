@@ -164,6 +164,7 @@ class InboxPublishTests(unittest.TestCase):
                     tracking_path=tracking,
                     source_video=video,
                     camera_calibration=camera,
+                    fixed_camera_reviewed=index < 2,  # Unreadable reports need the review.
                     inbox_dir=self.tmp_path / "inbox",
                 )
                 self.assertIn("WARNING: Could not publish calibration sidecar", stderr.getvalue())
@@ -742,51 +743,53 @@ class InboxPublishTests(unittest.TestCase):
             **options,
         )
 
-    def test_a_discovered_report_of_another_video_does_not_block(self) -> None:
-        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
-        stale = self._fixed_report(
-            tracking.with_name("camera_calibration.json"), report, video_sha256="0" * 64
-        )
-        with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            result = self._publish(tracking, video)
-        self.assertIn(f"another video: {stale}", stderr.getvalue())
-        self.assertFalse((result.run_dir / "calibration.json").exists())
-        # Asked for by name, it still blocks.
-        with self.assertRaisesRegex(InboxPublishError, "--fixed-camera-reviewed"):
-            self._publish(tracking, video, camera_calibration=stale)
-
-        # The stale report does not hide the next one, which belongs to this video.
-        current = self._fixed_report(
-            tracking.parent / "work/camera_motion/camera_calibration.json", report
-        )
-        with (
-            contextlib.redirect_stderr(io.StringIO()),
-            self.assertRaises(InboxPublishError) as raised,
-        ):
-            self._publish(tracking, video)
-        self.assertIn(str(current), str(raised.exception))
-        self.assertEqual(len(self._published()), 1)
-
-    def test_a_discovered_report_that_may_belong_to_the_run_blocks_and_is_named(self) -> None:
+    def test_a_discovered_fixed_camera_report_blocks_and_is_named(self) -> None:
         tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
         beside = tracking.with_name("camera_calibration.json")
-        doubts = (
-            {},
-            {"video_sha256": None},
-            {"video_sha256": "not a digest"},
-            {"video_sha256": "0" * 64 + "\n"},
-            {"video": {}, "frames": []},  # Same video, other frames: still in doubt.
-        )
-        for changes in doubts:
-            self._fixed_report(beside, report, **changes)
-            with self.subTest(changes=changes), self.assertRaises(InboxPublishError) as raised:
+        no_digest = {key: value for key, value in report.items() if key != "video_sha256"}
+        cases = {
+            "same video": report,
+            "another video": {**report, "video_sha256": "0" * 64},
+            "no digest": no_digest,
+        }
+        for name, content in cases.items():
+            self._fixed_report(beside, content)
+            with self.subTest(name), self.assertRaises(InboxPublishError) as raised:
                 self._publish(tracking, video)
             self.assertIn(f"camera report {beside}", str(raised.exception))
             self.assertIn("move it elsewhere", str(raised.exception))
-        self._fixed_report(beside, report)
-        with self.assertRaises(InboxPublishError):
-            self._publish(tracking, self.tmp_path / "missing.mp4")
+        # A report of another method in front does not hide the one in the work folder.
+        beside.write_text(json.dumps(report), encoding="utf-8")
+        work = self._fixed_report(
+            tracking.parent / "work/camera_motion/camera_calibration.json", report
+        )
+        with self.assertRaises(InboxPublishError) as raised:
+            self._publish(tracking, video)
+        self.assertIn(f"camera report {work}", str(raised.exception))
         self.assertEqual(self._published(), [])
+
+    def test_an_unreadable_report_blocks_until_reviewed(self) -> None:
+        tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        nested = b"[" * 100_000
+        for content in (b"", b'{"fixed_camera":', b"\xff\xfe", b"[]", b"null", nested):
+            beside.write_bytes(content)
+            for explicit in (beside, None):
+                with (
+                    self.subTest(content=content[:20], explicit=explicit),
+                    self.assertRaises(InboxPublishError) as raised,
+                ):
+                    self._publish(tracking, video, camera_calibration=explicit)
+                self.assertIn(f"camera report {beside}", str(raised.exception))
+                self.assertIn("cannot be read", str(raised.exception))
+        with self.assertRaisesRegex(InboxPublishError, "cannot be read"):
+            self._publish(tracking, video, camera_calibration=self.tmp_path / "missing.json")
+        self.assertEqual(self._published(), [])
+        # After the review it is published without the calibration, deeply nested JSON too.
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            result = self._publish(tracking, video, fixed_camera_reviewed=True)
+        self.assertIn("Could not publish calibration sidecar", stderr.getvalue())
+        self.assertFalse((result.run_dir / "calibration.json").exists())
 
     def test_the_run_record_blocks_only_its_own_tracking_or_when_unreadable(self) -> None:
         tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")

@@ -374,39 +374,44 @@ def _verify_tracking_json_readable(tracking_path: Path) -> dict[str, Any]:
     return payload
 
 
-def is_fixed_camera_report(path: str | Path | None) -> bool:
-    """Whether a camera report says that ``fixed_camera`` (TA-222) made it."""
-    if path is None:
-        return False
+def _read_camera_report(path: Path) -> dict[str, Any] | None:
+    """Return the report's JSON object, or ``None`` when it cannot be read as one."""
     try:
-        report = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(report, dict):
-        return False
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def _says_fixed_camera(report: dict[str, Any]) -> bool:
     config = report.get("config")
     return "fixed_camera" in report or (
         isinstance(config, dict) and config.get("propagation_method") == "fixed_camera"
     )
 
 
-def _is_report_of_another_video(path: Path, source_video: Path) -> bool:
-    """Whether a ``fixed_camera`` report certainly belongs to another video.
+def is_fixed_camera_report(path: str | Path | None) -> bool:
+    """Whether a camera report says that ``fixed_camera`` (TA-222) made it."""
+    if path is None:
+        return False
+    report = _read_camera_report(Path(path).expanduser())
+    return report is not None and _says_fixed_camera(report)
 
-    Only a well formed digest that differs from the video's proves it. In any other case the
-    report may belong to this run, so it must still block.
-    """
-    if not is_fixed_camera_report(path):
-        return False
-    try:
-        digest = json.loads(path.read_text(encoding="utf-8"))["video_sha256"]
-        return (
-            isinstance(digest, str)
-            and _SHA256_HEX.fullmatch(digest) is not None
-            and digest != compute_sha256(source_video)
-        )
-    except (OSError, ValueError, KeyError):
-        return False
+
+def _camera_report_block(path: Path) -> str | None:
+    """Why this report stops an unreviewed publication, or ``None`` when it does not."""
+    report = _read_camera_report(path)
+    if report is None:
+        problem = ", which cannot be read as a JSON object, so its method is unknown"
+    elif _says_fixed_camera(report):
+        problem = ", which was made by fixed_camera"
+    else:
+        return None
+    return (
+        f"Blocked by the camera report {path}{problem}. If it was not made by the run that "
+        "wrote this tracking file, move it elsewhere or pass the right report with "
+        "--camera-calibration."
+    )
 
 
 def _fixed_camera_marker(tracking_path: Path) -> Path:
@@ -521,9 +526,8 @@ def publish_run(
     ``KeyboardInterrupt``) propagate and leave the run without ``match.json``.
 
     A run calibrated with ``fixed_camera`` is refused, before anything is written, unless
-    ``fixed_camera_reviewed`` says that a person looked at the result. A ``fixed_camera``
-    report found by discovery is ignored when its video digest shows that it belongs to another
-    video. A report passed in ``camera_calibration`` is never ignored.
+    ``fixed_camera_reviewed`` says that a person looked at the result. Without it, a camera
+    report that cannot be read, passed or discovered, is refused too.
     """
     annotated_modes = sum(
         mode is not None for mode in (annotated_video, annotated_video_relative, annotate_fn)
@@ -538,32 +542,20 @@ def publish_run(
     validated_home_team_id = _validate_home_team_id(home_team_id)
 
     calibration = None
+    reports: list[Path] = []
     if camera_calibration is not None:
         calibration = Path(camera_calibration).expanduser()
+        reports = [calibration]
     elif discover_camera_calibration:
         candidates = (
             src_tracking.with_name("camera_calibration.json"),
             src_tracking.parent / "work/camera_motion/camera_calibration.json",
         )
-        for candidate in candidates:
-            if not candidate.is_file():
-                continue
-            if _is_report_of_another_video(candidate, Path(source_video).expanduser()):
-                print(
-                    f"WARNING: Ignored the camera report of another video: {candidate}",
-                    file=sys.stderr,
-                )
-                continue
-            calibration = candidate
-            break
+        reports = [candidate for candidate in candidates if candidate.is_file()]
+        calibration = next(iter(reports), None)
     if not fixed_camera_reviewed:
-        blocked_by: list[str] = []
-        if is_fixed_camera_report(calibration):
-            blocked_by.append(
-                f"Blocked by the camera report {calibration}. If it was not made by the run that "
-                "wrote this tracking file, move it elsewhere or pass the right report with "
-                "--camera-calibration."
-            )
+        # Every discovered report counts: nothing proves which one wrote this tracking file.
+        blocked_by = [reason for report in reports if (reason := _camera_report_block(report))]
         if _is_marked_fixed_camera_run(src_tracking):
             blocked_by.append(
                 f"Blocked by the run record {_fixed_camera_marker(src_tracking)}. It matches "
@@ -662,7 +654,7 @@ def publish_run(
                 _publish_calibration(
                     calibration, dst_calibration, tracking, Path(source_video).expanduser()
                 )
-            except (OSError, ValueError, KeyError, TypeError) as error:
+            except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
                 print(f"WARNING: Could not publish calibration sidecar: {error}", file=sys.stderr)
             else:
                 descriptor["calibration_file"] = CALIBRATION_FILENAME
