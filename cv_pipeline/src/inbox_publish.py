@@ -390,6 +390,25 @@ def is_fixed_camera_report(path: str | Path | None) -> bool:
     )
 
 
+def _is_report_of_another_video(path: Path, source_video: Path) -> bool:
+    """Whether a ``fixed_camera`` report certainly belongs to another video.
+
+    Only a well formed digest that differs from the video's proves it. In any other case the
+    report may belong to this run, so it must still block.
+    """
+    if not is_fixed_camera_report(path):
+        return False
+    try:
+        digest = json.loads(path.read_text(encoding="utf-8"))["video_sha256"]
+        return (
+            isinstance(digest, str)
+            and _SHA256_HEX.fullmatch(digest) is not None
+            and digest != compute_sha256(source_video)
+        )
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def _fixed_camera_marker(tracking_path: Path) -> Path:
     return tracking_path.with_name(tracking_path.name + FIXED_CAMERA_MARKER_SUFFIX)
 
@@ -411,9 +430,15 @@ def mark_fixed_camera_run(tracking_path: Path, fixed_camera: bool) -> None:
 def _is_marked_fixed_camera_run(tracking_path: Path) -> bool:
     # Bound to the digest: a later run of another method on the same path is not affected.
     marker = _fixed_camera_marker(tracking_path)
-    return marker.is_file() and compute_sha256(tracking_path) in marker.read_text(
-        encoding="utf-8", errors="replace"
-    )
+    if not marker.is_file():
+        return False
+    try:
+        digest = json.loads(marker.read_text(encoding="utf-8"))["tracking_sha256"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return True  # An unreadable record cannot prove that this is another run.
+    if not isinstance(digest, str) or _SHA256_HEX.fullmatch(digest) is None:
+        return True
+    return digest == compute_sha256(tracking_path)
 
 
 def _publish_calibration(
@@ -496,7 +521,9 @@ def publish_run(
     ``KeyboardInterrupt``) propagate and leave the run without ``match.json``.
 
     A run calibrated with ``fixed_camera`` is refused, before anything is written, unless
-    ``fixed_camera_reviewed`` says that a person looked at the result.
+    ``fixed_camera_reviewed`` says that a person looked at the result. A ``fixed_camera``
+    report found by discovery is ignored when its video digest shows that it belongs to another
+    video. A report passed in ``camera_calibration`` is never ignored.
     """
     annotated_modes = sum(
         mode is not None for mode in (annotated_video, annotated_video_relative, annotate_fn)
@@ -518,14 +545,36 @@ def publish_run(
             src_tracking.with_name("camera_calibration.json"),
             src_tracking.parent / "work/camera_motion/camera_calibration.json",
         )
-        calibration = next((candidate for candidate in candidates if candidate.is_file()), None)
-    if not fixed_camera_reviewed and (
-        is_fixed_camera_report(calibration) or _is_marked_fixed_camera_run(src_tracking)
-    ):
-        raise InboxPublishError(
-            f"Not published: {FIXED_CAMERA_WARNING}. Watch the verification or annotated video "
-            "to the end and, if the pitch lines match, publish with --fixed-camera-reviewed"
-        )
+        for candidate in candidates:
+            if not candidate.is_file():
+                continue
+            if _is_report_of_another_video(candidate, Path(source_video).expanduser()):
+                print(
+                    f"WARNING: Ignored the camera report of another video: {candidate}",
+                    file=sys.stderr,
+                )
+                continue
+            calibration = candidate
+            break
+    if not fixed_camera_reviewed:
+        blocked_by: list[str] = []
+        if is_fixed_camera_report(calibration):
+            blocked_by.append(
+                f"Blocked by the camera report {calibration}. If it was not made by the run that "
+                "wrote this tracking file, move it elsewhere or pass the right report with "
+                "--camera-calibration."
+            )
+        if _is_marked_fixed_camera_run(src_tracking):
+            blocked_by.append(
+                f"Blocked by the run record {_fixed_camera_marker(src_tracking)}. It matches "
+                "this tracking file or cannot be read."
+            )
+        if blocked_by:
+            raise InboxPublishError(
+                f"Not published: {FIXED_CAMERA_WARNING}. {' '.join(blocked_by)} Otherwise, watch "
+                "the verification or annotated video to the end and, if the pitch lines match, "
+                "publish with --fixed-camera-reviewed"
+            )
 
     annotated_rel_normalized: str | None = None
     if annotated_video_relative is not None:

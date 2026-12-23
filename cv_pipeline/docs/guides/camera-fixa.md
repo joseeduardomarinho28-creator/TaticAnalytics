@@ -35,6 +35,7 @@ python scripts/run_pipeline.py --video <clipe.mp4> --config configs/camera.fixed
 
 - A mesma opção existe em `run_pipeline.py`, para repetir a execução com `--resume`. **Não a use na primeira execução:** ainda não há nada para revisar.
 - A trava também vale para um `camera_calibration.json` deste método passado com `--calibration`. O pipeline grava `<tracking.json>.fixed_camera_run.json` ao lado do resultado, para o `publish_run.py` reconhecer a execução mesmo sem o relatório da câmera.
+- A mensagem do bloqueio diz qual arquivo o causou. Um relatório deste método achado ao lado do `tracking.json` só é ignorado quando o `video_sha256` dele mostra que é de outro vídeo. Se for do mesmo vídeo, mas de uma execução anterior, mova-o para outro lugar ou passe o relatório certo com `--camera-calibration`.
 - Com `--annotate`, o vídeo anotado sai ao lado do resultado, como `<nome>.annotated.mp4`. Sem `--work-dir`, a calibração é guardada ali também.
 - **O que a trava não cobre:** copiar arquivos à mão para a caixa de entrada, abrir o `tracking.json` direto em um aplicativo ou levar só o `tracking.json` para outra pasta, sem os arquivos ao lado.
 

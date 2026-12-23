@@ -729,6 +729,83 @@ class InboxPublishTests(unittest.TestCase):
         self.assertEqual((code, len(self._published())), (0, 2))
         self.assertEqual((stderr.getvalue(), warnings), ("", ""))
 
+    def _fixed_report(self, path: Path, report: dict, **changes: object) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**report, "fixed_camera": {}, **changes}), encoding="utf-8")
+        return path
+
+    def _publish(self, tracking: Path, video: Path, **options):
+        return publish_run(
+            tracking_path=tracking,
+            source_video=video,
+            inbox_dir=self.tmp_path / "inbox",
+            **options,
+        )
+
+    def test_a_discovered_report_of_another_video_does_not_block(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        stale = self._fixed_report(
+            tracking.with_name("camera_calibration.json"), report, video_sha256="0" * 64
+        )
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            result = self._publish(tracking, video)
+        self.assertIn(f"another video: {stale}", stderr.getvalue())
+        self.assertFalse((result.run_dir / "calibration.json").exists())
+        # Asked for by name, it still blocks.
+        with self.assertRaisesRegex(InboxPublishError, "--fixed-camera-reviewed"):
+            self._publish(tracking, video, camera_calibration=stale)
+
+        # The stale report does not hide the next one, which belongs to this video.
+        current = self._fixed_report(
+            tracking.parent / "work/camera_motion/camera_calibration.json", report
+        )
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(InboxPublishError) as raised,
+        ):
+            self._publish(tracking, video)
+        self.assertIn(str(current), str(raised.exception))
+        self.assertEqual(len(self._published()), 1)
+
+    def test_a_discovered_report_that_may_belong_to_the_run_blocks_and_is_named(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        doubts = (
+            {},
+            {"video_sha256": None},
+            {"video_sha256": "not a digest"},
+            {"video_sha256": "0" * 64 + "\n"},
+            {"video": {}, "frames": []},  # Same video, other frames: still in doubt.
+        )
+        for changes in doubts:
+            self._fixed_report(beside, report, **changes)
+            with self.subTest(changes=changes), self.assertRaises(InboxPublishError) as raised:
+                self._publish(tracking, video)
+            self.assertIn(f"camera report {beside}", str(raised.exception))
+            self.assertIn("move it elsewhere", str(raised.exception))
+        self._fixed_report(beside, report)
+        with self.assertRaises(InboxPublishError):
+            self._publish(tracking, self.tmp_path / "missing.mp4")
+        self.assertEqual(self._published(), [])
+
+    def test_the_run_record_blocks_only_its_own_tracking_or_when_unreadable(self) -> None:
+        tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")
+        inbox_publish.mark_fixed_camera_run(tracking, True)
+        record = tracking.with_name("tracking.json.fixed_camera_run.json")
+        own = record.read_text(encoding="utf-8")
+        broken = (own, own[:20], "[]", "{}", '{"tracking_sha256": 1}', "[" * 100_000)
+        for text in broken:
+            record.write_text(text, encoding="utf-8")
+            with self.subTest(text=text[:30]), self.assertRaises(InboxPublishError) as raised:
+                self._publish(tracking, video)
+            self.assertIn(f"run record {record}", str(raised.exception))
+        self.assertEqual(self._published(), [])
+        record.write_text(own, encoding="utf-8")
+        tracking.write_text(
+            json.dumps(json.loads(tracking.read_text(encoding="utf-8"))), encoding="utf-8"
+        )  # A later run with the same output name.
+        self.assertTrue(self._publish(tracking, video).run_dir.is_dir())
+
     def test_publish_run_with_annotate_fn_writes_video_before_descriptor(self) -> None:
         src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
         src_video = self.tmp_path / "videos" / "match.mp4"
