@@ -1014,11 +1014,16 @@ def evaluate_validation(
 
 
 def load_camera_calibration(
-    path: str | Path, video_path: str | Path | None = None, *, external: bool = False
+    path: str | Path,
+    video_path: str | Path | None = None,
+    *,
+    external: bool = False,
+    allow_missing_lens: bool = False,
 ) -> CameraCalibration:
     """Read the lens and the per-frame matrices (None = omit that frame's entities).
 
     Pass ``video_path`` to make sure the calibration belongs to that video.
+    ``allow_missing_lens`` accepts an old report without ``lens``, meaning no distortion.
     """
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
@@ -1026,6 +1031,8 @@ def load_camera_calibration(
     if payload.get("schema_version") != REPORT_SCHEMA_VERSION:
         raise ValueError("Unsupported camera calibration schema version")
     required = ("lens", "frames") if video_path is None else ("video_sha256", "lens", "frames")
+    if allow_missing_lens:
+        payload.setdefault("lens", {"width": 1, "height": 1})
     for name in required:
         if name not in payload:
             raise ValueError(f"The camera calibration has no field '{name}': {path}")

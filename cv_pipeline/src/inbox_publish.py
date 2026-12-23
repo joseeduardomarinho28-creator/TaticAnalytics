@@ -406,7 +406,14 @@ def _camera_report_block(path: Path) -> str | None:
     elif _says_fixed_camera(report):
         problem = ", which was made by fixed_camera"
     else:
-        return None
+        from camera_motion import load_camera_calibration  # Loads OpenCV: only when needed.
+
+        try:
+            load_camera_calibration(path, allow_missing_lens=True)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
+            problem = f", which is not a valid camera calibration ({error}), so it proves nothing"
+        else:
+            return None
     return (
         f"Blocked by the camera report {path}{problem}. If it was not made by the run that "
         "wrote this tracking file, move it elsewhere or pass the right report with "
@@ -527,7 +534,8 @@ def publish_run(
 
     A run calibrated with ``fixed_camera`` is refused, before anything is written, unless
     ``fixed_camera_reviewed`` says that a person looked at the result. Without it, a camera
-    report that cannot be read, passed or discovered, is refused too.
+    report that cannot be read or fails ``load_camera_calibration``, passed or discovered, is
+    refused too.
     """
     annotated_modes = sum(
         mode is not None for mode in (annotated_video, annotated_video_relative, annotate_fn)

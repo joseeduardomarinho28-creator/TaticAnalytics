@@ -58,6 +58,7 @@ SAMPLE_TRACKING = {
         }
     ],
 }
+_MINIMAL_REPORT = '{"schema_version": 1, "lens": {"width": 640, "height": 360}, "frames": []}'
 
 
 def _write_tracking(path: Path, payload: dict | None = None) -> Path:
@@ -99,7 +100,7 @@ class InboxPublishTests(unittest.TestCase):
         tracking, video, expected = self._calibration_inputs(self.tmp_path)
         report = {
             **expected,
-            "schema_version": 99,
+            "schema_version": 1,
             "video": {**expected["video"], "path": "private.mp4"},
             "frames": [{**frame, "diagnostic": "discard"} for frame in expected["frames"]],
         }
@@ -164,7 +165,7 @@ class InboxPublishTests(unittest.TestCase):
                     tracking_path=tracking,
                     source_video=video,
                     camera_calibration=camera,
-                    fixed_camera_reviewed=index < 2,  # Unreadable reports need the review.
+                    fixed_camera_reviewed=index < 3,  # Invalid reports need the review.
                     inbox_dir=self.tmp_path / "inbox",
                 )
                 self.assertIn("WARNING: Could not publish calibration sidecar", stderr.getvalue())
@@ -791,6 +792,30 @@ class InboxPublishTests(unittest.TestCase):
         self.assertIn("Could not publish calibration sidecar", stderr.getvalue())
         self.assertFalse((result.run_dir / "calibration.json").exists())
 
+    def test_an_invalid_report_blocks_and_a_legacy_one_still_publishes(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        nan_lens = {**report["lens"], "k1": float("nan")}
+        for content in ({}, {**report, "lens": nan_lens}, {**report, "frames": [{}]}):
+            beside.write_text(json.dumps(content), encoding="utf-8")
+            for explicit in (beside, None):
+                with (
+                    self.subTest(content=content, explicit=explicit),
+                    self.assertRaises(InboxPublishError) as raised,
+                ):
+                    self._publish(tracking, video, camera_calibration=explicit)
+                self.assertIn(f"camera report {beside}", str(raised.exception))
+                self.assertIn("not a valid camera calibration", str(raised.exception))
+        self.assertEqual(self._published(), [])
+
+        no_lens = {key: value for key, value in report.items() if key != "lens"}
+        no_k1 = {**report, "lens": {"width": 640, "height": 360}}
+        for content, has_sidecar in ((no_lens, False), (no_k1, True)):
+            beside.write_text(json.dumps(content), encoding="utf-8")
+            with self.subTest(content=content), contextlib.redirect_stderr(io.StringIO()):
+                result = self._publish(tracking, video)
+            self.assertEqual((result.run_dir / "calibration.json").is_file(), has_sidecar)
+
     def test_the_run_record_blocks_only_its_own_tracking_or_when_unreadable(self) -> None:
         tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")
         inbox_publish.mark_fixed_camera_run(tracking, True)
@@ -899,7 +924,7 @@ class InboxPublishTests(unittest.TestCase):
         src_video = self.tmp_path / "match.mp4"
         src_video.write_bytes(b"video-data")
         calib_path = self.tmp_path / "camera_calibration.json"
-        calib_path.write_text("{}", encoding="utf-8")
+        calib_path.write_text(_MINIMAL_REPORT, encoding="utf-8")
         output_tracking = self.tmp_path / "out" / "tracking.json"
         inbox = self.tmp_path / "inbox"
         recorded_calls: list[tuple[Path, Path, Path, Path, str | None]] = []
@@ -1005,7 +1030,7 @@ class InboxPublishTests(unittest.TestCase):
             self.assertIsNotNone(work_dir)
             computed = Path(work_dir) / "camera_motion" / "camera_calibration.json"
             computed.parent.mkdir(parents=True, exist_ok=True)
-            computed.write_text('{"schema_version": 1}', encoding="utf-8")
+            computed.write_text(_MINIMAL_REPORT, encoding="utf-8")
             return SimpleNamespace(
                 calibration_kind="keyframes",
                 format=lambda: f"Pipeline done for {video_path.name}",
@@ -1073,7 +1098,7 @@ class InboxPublishTests(unittest.TestCase):
             created_work_dirs.append(work_dir)
             computed = work_dir / "camera_motion" / "camera_calibration.json"
             computed.parent.mkdir(parents=True, exist_ok=True)
-            computed.write_text('{"schema_version": 1}', encoding="utf-8")
+            computed.write_text(_MINIMAL_REPORT, encoding="utf-8")
             return SimpleNamespace(
                 calibration_kind="keyframes",
                 format=lambda: f"Pipeline done for {video_path.name}",
