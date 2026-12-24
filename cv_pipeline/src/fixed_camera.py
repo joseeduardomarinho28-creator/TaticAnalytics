@@ -24,7 +24,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import pairwise
+from itertools import islice, pairwise
 from pathlib import Path
 
 import cv2
@@ -148,11 +148,51 @@ class Evidence:
     tracks: tuple[np.ndarray, np.ndarray] = NO_TRACKS  # previous frame, this frame
 
 
-def sample_evidence(video: str | Path, mask: FrameMask, frame_count: int) -> list[Evidence]:
-    """White lines of a few frames spread over the clip. Decodes the video once."""
+def likely_cut(before: np.ndarray, after: np.ndarray) -> bool:
+    """Conservative hard-cut heuristic on small BGR previews, not a shot classifier."""
+    delta = cv2.absdiff(before, after).max(axis=2)
+    # A global colour change is enough even when there are no features.
+    if np.max(np.abs(before.mean(axis=(0, 1)) - after.mean(axis=(0, 1)))) > 45:
+        return True
+    if np.mean(delta > 18) < 0.12:
+        return False
+    # For similar grass colours, allow camera pans with coherent image motion.
+    a, b = (cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) for im in (before, after))
+    points = cv2.goodFeaturesToTrack(a, 160, 0.015, 5)
+    if points is None or len(points) < 20:
+        return False
+    target, status, _ = cv2.calcOpticalFlowPyrLK(a, b, points, None)
+    valid = status.ravel() > 0
+    if valid.sum() < 8:
+        return True
+    _, inliers = cv2.estimateAffinePartial2D(points[valid], target[valid], ransacReprojThreshold=2)
+    return inliers is None or inliers.sum() < 0.25 * len(points)
+
+
+def sample_evidence(video: str | Path, mask: FrameMask, frame_count: int):
+    """Never let observations after a suspected cut influence the shared lens."""
     wanted = set(np.linspace(1, frame_count, SAMPLE_FRAMES).astype(int).tolist())
+    samples = []
+    previous = None
     with open_frames(video) as stream:
-        return [Evidence(i, white_lines(image, mask)) for i, image in stream if i in wanted]
+        for i, image in stream:
+            preview = cv2.resize(mask.apply(image), (320, 180), interpolation=cv2.INTER_AREA)
+            if previous is not None and likely_cut(previous, preview):
+                return samples, i
+            previous = preview
+            if i in wanted:
+                samples.append(Evidence(i, white_lines(image, mask)))
+    return samples, None
+
+
+def prefix_samples(video, mask, count, n):
+    wanted = set(np.linspace(1, count, n).astype(int).tolist())
+    with open_frames(video) as stream:
+        return [
+            Evidence(i, white_lines(image, mask))
+            for i, image in islice(stream, count)
+            if i in wanted
+        ]
 
 
 def read_evidence(video: str | Path, mask: FrameMask) -> Iterator[Evidence]:
@@ -753,17 +793,26 @@ def process_fixed_camera(
 ) -> tuple[list[FrameCalibration], list[float | None], dict]:
     """Calibrate the clip and set the lens of ``estimator``. Raises when it cannot start."""
     mask, size = estimator.frame_mask, estimator.image_size
-    start = estimate_camera(sample_evidence(video, mask, frame_count), size)
+    samples, cut = sample_evidence(video, mask, frame_count)
+    count = frame_count if cut is None else cut - 1
+    if cut is not None:
+        samples = prefix_samples(video, mask, count, SAMPLE_FRAMES)
+    start = estimate_camera(samples, size)
     position, lens = start.position, start.lens
     estimator.lens = lens
     estimator.lens_estimation = LensEstimate(lens.k1, "estimated", score_method="fixed_camera")
-    poses, motions = solve_frames(read_evidence(video, mask), position, lens)
-    results = calibrate_frames(poses, position, lens, frame_count)
-    ordered = [motions.get(index) for index in range(1, frame_count + 1)]
+    poses, motions = solve_frames(islice(read_evidence(video, mask), count), position, lens)
+    results = calibrate_frames(poses, position, lens, count)
+    ordered = [motions.get(index) for index in range(1, count + 1)]
     results, errors = reject_temporal_inconsistency(estimator, results, ordered)
     if all(result.matrix is None for result in results):
         raise ValueError(f"Câmera fixa: nenhum quadro passou nas verificações. {FALLBACK}")
+    if cut is not None:
+        for i in range(cut, frame_count + 1):
+            results.append(FrameCalibration(i, None, (), None, None, "possível corte de câmera"))
+            errors.append(None)
     diagnostics = {
+        "suspected_cut_frame": cut,
         "position_metre": position.tolist(),
         "position_frames": start.frames,
         "distance_between_starts_metre": start.distance_between_starts,

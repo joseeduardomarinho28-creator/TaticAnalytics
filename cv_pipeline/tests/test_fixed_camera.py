@@ -141,12 +141,13 @@ class StartTest(unittest.TestCase):
 
 
 class TimeTest(unittest.TestCase):
-    def check(self, poses, motions):
+    def check(self, poses, motions, cut=None):
         """The time check exactly as ``process_fixed_camera`` runs it."""
         estimator = MotionEstimator(SIZE, FrameMask(), METHOD)
         start = fixed.CameraEstimate(POSITION, LENS, [1], [0.0])
         with (
-            mock.patch.object(fixed, "sample_evidence", return_value=[]),
+            mock.patch.object(fixed, "sample_evidence", return_value=([], cut)),
+            mock.patch.object(fixed, "prefix_samples", return_value=[]),
             mock.patch.object(fixed, "estimate_camera", return_value=start),
             mock.patch.object(fixed, "solve_frames", return_value=(poses, motions)),
         ):
@@ -163,6 +164,17 @@ class TimeTest(unittest.TestCase):
             for i in range(2, 61)
         }
         self.quality = quality
+
+    def test_cut_ends_the_shot_even_with_good_later_poses(self):
+        results, errors, info = self.check(self.poses, self.motions, 31)
+        self.assertEqual(info["suspected_cut_frame"], 31)
+        self.assertEqual(len(errors), 60)
+        self.assertEqual([r.frame_index for r in results if r.matrix is None], list(range(31, 61)))
+
+    def test_cut_and_pan(self):
+        a = np.random.default_rng(42).integers(40, 130, (180, 320, 3), dtype=np.uint8)
+        self.assertFalse(fixed.likely_cut(a, np.roll(a, 2, axis=1)))
+        self.assertTrue(fixed.likely_cut(a, np.full_like(a, 230)))
 
     def test_isolated_jump_is_refused_and_not_filled(self):
         self.poses[30] = fixed.Pose(turned(self.views[30], 0.6), self.quality, "motion")
