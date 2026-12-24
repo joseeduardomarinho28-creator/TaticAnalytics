@@ -165,6 +165,21 @@ class TimeTest(unittest.TestCase):
         }
         self.quality = quality
 
+    def test_retry_only_samples_the_first_shot(self):
+        estimator = MotionEstimator(SIZE, FrameMask(), METHOD)
+        start = fixed.CameraEstimate(POSITION, LENS, [1], [0.0])
+        with (
+            mock.patch.object(fixed, "sample_evidence", return_value=([], 31)),
+            mock.patch.object(fixed, "prefix_samples", return_value=[]) as read,
+            mock.patch.object(
+                fixed, "estimate_camera", side_effect=[fixed.InsufficientLines(), start]
+            ),
+            mock.patch.object(fixed, "solve_frames", return_value=(self.poses, self.motions)),
+        ):
+            _, _, info = fixed.process_fixed_camera("test", estimator, 60)
+        self.assertTrue(info["retried_initialization"])
+        self.assertEqual([c.args[2:] for c in read.call_args_list], [(30, 12), (30, 23)])
+
     def test_mirror_and_singular_pose_leave_no_matrix(self):
         for matrix in (np.array([[-0.05, 0, 100], [0, 0.05, 0], [0, 0, 1]]), np.zeros((3, 3))):
             with mock.patch.object(fixed.Camera, "ground_homography", return_value=matrix):

@@ -681,6 +681,10 @@ class CameraEstimate:
     distance_between_starts: list[float]
 
 
+class InsufficientLines(ValueError):
+    """No common camera could be fitted to the sampled views."""
+
+
 def estimate_camera(frames: Sequence[Evidence], size: tuple[int, int]) -> CameraEstimate:
     """Position and lens from the white lines of a few frames.
 
@@ -719,7 +723,7 @@ def estimate_camera(frames: Sequence[Evidence], size: tuple[int, int]) -> Camera
             )
             attempts.append((score, position, lens, sorted(views)))
     if not attempts:
-        raise ValueError(
+        raise InsufficientLines(
             "Câmera fixa: as linhas brancas não concordam com nenhuma posição de câmera. "
             + FALLBACK
         )
@@ -805,7 +809,18 @@ def process_fixed_camera(
     count = frame_count if cut is None else cut - 1
     if cut is not None:
         samples = prefix_samples(video, mask, count, SAMPLE_FRAMES)
-    start = estimate_camera(samples, size)
+    retried = False
+    try:
+        start = estimate_camera(samples, size)
+    except InsufficientLines:
+        if count <= SAMPLE_FRAMES:
+            raise
+        # Keep the original evenly spaced views and add their midpoints. The
+        # retry costs a decode, but never relaxes the quality gates or crosses a cut.
+        samples.clear()
+        samples = prefix_samples(video, mask, count, 2 * SAMPLE_FRAMES - 1)
+        start = estimate_camera(samples, size)
+        retried = True
     position, lens = start.position, start.lens
     estimator.lens = lens
     estimator.lens_estimation = LensEstimate(lens.k1, "estimated", score_method="fixed_camera")
@@ -820,6 +835,7 @@ def process_fixed_camera(
             results.append(FrameCalibration(i, None, (), None, None, "possível corte de câmera"))
             errors.append(None)
     diagnostics = {
+        "retried_initialization": retried,
         "suspected_cut_frame": cut,
         "position_metre": position.tolist(),
         "position_frames": start.frames,
