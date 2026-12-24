@@ -165,6 +165,15 @@ class TimeTest(unittest.TestCase):
         }
         self.quality = quality
 
+    def test_segments_never_compare_across_gaps(self):
+        rows = [
+            SimpleNamespace(frame_index=i, matrix=m) for i, m in enumerate([1, 1, None, 1, 1], 1)
+        ]
+        a, gap, b = fixed.stability_segments(rows, [None, 0.2, 5, 7, 0.3])
+        self.assertEqual(a["steps_over_20cm"], 0)
+        self.assertIsNone(gap["p95_m"])
+        self.assertEqual((b["max_m"], b["steps_over_20cm"]), (0.3, 1))
+
     def test_retry_only_samples_the_first_shot(self):
         estimator = MotionEstimator(SIZE, FrameMask(), METHOD)
         start = fixed.CameraEstimate(POSITION, LENS, [1], [0.0])
