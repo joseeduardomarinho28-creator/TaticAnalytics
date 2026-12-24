@@ -12,6 +12,7 @@ Connects all stages in one reproducible, resumable command:
 
 from __future__ import annotations
 
+import functools
 import math
 import sys
 import tempfile
@@ -34,6 +35,10 @@ from exporter import (
     ExportContractError,
     ExportSummary,
     export_tracking_json,
+)
+from inbox_publish import (
+    mark_fixed_camera_content,
+    write_run_record,
 )
 from keyframes import sha256_file
 from main import inspect_video
@@ -707,6 +712,13 @@ def run_pipeline(
     )
     if resolved_work_dir is not None:
         check_resumed_calibration(resolved_work_dir, calibration, batches_sha256)
+    # From the loaded data: the report file may have been replaced since it was read.
+    if calib_kind.startswith("fixed_camera") or calibration.fixed_camera:
+        calibration_method = "fixed_camera"
+    elif calib_kind == "camera_calibration":
+        calibration_method = "precomputed"
+    else:
+        calibration_method = cfg.camera_motion.propagation_method
     active_pitch_filter = PitchFilter(
         calibration,
         margin_metres=effective_margin,
@@ -793,6 +805,9 @@ def run_pipeline(
         clamp_tolerance_metres=effective_margin,
         expected_total_frames=len(ruled_frames),
         max_ball_speed_kmh=cfg.export.max_ball_speed_kmh,
+        before_replace=functools.partial(mark_fixed_camera_content, out_path)
+        if calibration_method == "fixed_camera"
+        else None,
     )
     validation: ValidationReport = validate_file(
         out_path, max_ball_speed_kmh=cfg.export.max_ball_speed_kmh
@@ -800,6 +815,7 @@ def run_pipeline(
     if not validation.is_valid:
         details = "; ".join(issue.format() for issue in validation.errors[:5])
         raise ExportContractError(f"Exported JSON failed contract validation: {details}")
+    write_run_record(out_path, calibration_method, export_summary.sha256)
 
     export_seconds = time.perf_counter() - export_start
     elapsed_seconds = time.perf_counter() - overall_start

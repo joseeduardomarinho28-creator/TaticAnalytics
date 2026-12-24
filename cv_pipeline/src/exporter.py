@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import math
 import os
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,6 +96,8 @@ class ExportSummary:
     discarded_entities: int
     unique_entity_ids: int
     file_size_bytes: int
+    # Digest of the bytes this export wrote, taken before they became visible at the output.
+    sha256: str
 
     def format(self) -> str:
         return (
@@ -234,8 +237,14 @@ class TrackingJsonExporter:
         self._discarded_entities += discarded_entities
         self._unique_ids.update(unique_ids)
 
-    def write(self, output_path: str | Path) -> ExportSummary:
-        """Validate the completed document and atomically replace the destination."""
+    def write(
+        self, output_path: str | Path, *, before_replace: Callable[[str], None] | None = None
+    ) -> ExportSummary:
+        """Validate the completed document and atomically replace the destination.
+
+        ``before_replace`` receives the SHA-256 of the new file while the destination is
+        still the old one.
+        """
         if not self._frames:
             raise ExportContractError("At least one frame must be exported")
         if (
@@ -285,6 +294,10 @@ class TrackingJsonExporter:
                 if report.errors:
                     details = ", ".join(issue.format() for issue in report.errors[:3])
                     raise ExportContractError(f"Generated file failed validation: {details}")
+            content = temporary_path.read_bytes()
+            digest = hashlib.sha256(content).hexdigest()
+            if before_replace is not None:
+                before_replace(digest)
             os.replace(temporary_path, destination)
         finally:
             if temporary_path is not None and temporary_path.exists():
@@ -297,7 +310,8 @@ class TrackingJsonExporter:
             clamped_coordinates=self._clamped_coordinates,
             discarded_entities=self._discarded_entities,
             unique_entity_ids=len(self._unique_ids),
-            file_size_bytes=destination.stat().st_size,
+            file_size_bytes=len(content),
+            sha256=digest,
         )
         LOGGER.info(summary.format())
         return summary
@@ -393,6 +407,7 @@ def export_tracking_json(
     expected_total_frames: int | None = None,
     max_ball_speed_kmh: float = MAX_BALL_SPEED_KMH,
     contract_version: int = 1,
+    before_replace: Callable[[str], None] | None = None,
 ) -> ExportSummary:
     """Convenience API for exporting a complete sequence of decoded frames."""
     exporter = TrackingJsonExporter(
@@ -414,7 +429,7 @@ def export_tracking_json(
             frame_index=frame.frame_index,
             provenance=frame.provenance,
         )
-    return exporter.write(output_path)
+    return exporter.write(output_path, before_replace=before_replace)
 
 
 def _coerce_observation(

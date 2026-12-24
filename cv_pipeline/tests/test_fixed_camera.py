@@ -398,7 +398,7 @@ class EndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         # The desktop reads the lens from the published sidecar.
         tracking = json.loads((self.root / "tracking.json").read_text(encoding="utf-8"))
         sidecar = self.root / "calibration.json"
-        _publish_calibration(self.path, sidecar, tracking, self.video)
+        _publish_calibration(self.path.read_bytes(), sidecar, tracking, self.video)
         published = json.loads(sidecar.read_text(encoding="utf-8"))
         self.assertEqual(published["lens"], self.report["lens"])
         self.assertEqual(

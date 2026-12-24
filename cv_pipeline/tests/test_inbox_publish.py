@@ -23,9 +23,11 @@ for _entry in (_SRC_DIR, _SCRIPTS_DIR):
         sys.path.insert(0, _entry)
 
 import publish_run as publish_run_cli
+from swap_report import replaced_after_first_read
 
 import inbox_publish
 import pipeline_cli
+from exporter import FrameObservation, export_tracking_json
 from inbox_publish import (
     DEFAULT_INBOX_ENV_VAR,
     DESCRIPTOR_FILENAME,
@@ -58,6 +60,7 @@ SAMPLE_TRACKING = {
         }
     ],
 }
+_MINIMAL_REPORT = '{"schema_version": 1, "lens": {"width": 640, "height": 360}, "frames": []}'
 
 
 def _write_tracking(path: Path, payload: dict | None = None) -> Path:
@@ -99,7 +102,7 @@ class InboxPublishTests(unittest.TestCase):
         tracking, video, expected = self._calibration_inputs(self.tmp_path)
         report = {
             **expected,
-            "schema_version": 99,
+            "schema_version": 1,
             "video": {**expected["video"], "path": "private.mp4"},
             "frames": [{**frame, "diagnostic": "discard"} for frame in expected["frames"]],
         }
@@ -164,6 +167,7 @@ class InboxPublishTests(unittest.TestCase):
                     tracking_path=tracking,
                     source_video=video,
                     camera_calibration=camera,
+                    fixed_camera_reviewed=index < 3,  # Invalid reports need the review.
                     inbox_dir=self.tmp_path / "inbox",
                 )
                 self.assertIn("WARNING: Could not publish calibration sidecar", stderr.getvalue())
@@ -631,7 +635,11 @@ class InboxPublishTests(unittest.TestCase):
         """Run the CLI with a fake pipeline that writes what the real one would."""
         tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
 
-        def fake_run(_video, _calibration, _output, *, work_dir=None, **_kwargs):
+        def fake_run(_video, _calibration, output, *, work_dir=None, **_kwargs):
+            method = "fixed_camera" if _calibration is None else "precomputed"
+            if _calibration is not None and inbox_publish.is_fixed_camera_report(_calibration):
+                method = "fixed_camera"
+            inbox_publish.write_run_record(Path(output), method, compute_sha256(Path(output)))
             if work_dir is not None and kind == "fixed_camera":
                 path = Path(work_dir) / "camera_motion" / "camera_calibration.json"
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -729,6 +737,232 @@ class InboxPublishTests(unittest.TestCase):
         self.assertEqual((code, len(self._published())), (0, 2))
         self.assertEqual((stderr.getvalue(), warnings), ("", ""))
 
+    def _fixed_report(self, path: Path, report: dict, **changes: object) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**report, "fixed_camera": {}, **changes}), encoding="utf-8")
+        return path
+
+    def _publish(self, tracking: Path, video: Path, **options):
+        return publish_run(
+            tracking_path=tracking,
+            source_video=video,
+            inbox_dir=self.tmp_path / "inbox",
+            **options,
+        )
+
+    def test_a_discovered_fixed_camera_report_blocks_and_is_named(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        no_digest = {key: value for key, value in report.items() if key != "video_sha256"}
+        cases = {
+            "same video": report,
+            "another video": {**report, "video_sha256": "0" * 64},
+            "no digest": no_digest,
+        }
+        for name, content in cases.items():
+            self._fixed_report(beside, content)
+            with self.subTest(name), self.assertRaises(InboxPublishError) as raised:
+                self._publish(tracking, video)
+            self.assertIn(f"camera report {beside}", str(raised.exception))
+            self.assertIn("move it elsewhere", str(raised.exception))
+        # A report of another method in front does not hide the one in the work folder.
+        beside.write_text(json.dumps(report), encoding="utf-8")
+        work = self._fixed_report(
+            tracking.parent / "work/camera_motion/camera_calibration.json", report
+        )
+        with self.assertRaises(InboxPublishError) as raised:
+            self._publish(tracking, video)
+        self.assertIn(f"camera report {work}", str(raised.exception))
+        self.assertEqual(self._published(), [])
+
+    def test_an_unreadable_report_blocks_until_reviewed(self) -> None:
+        tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        nested = b"[" * 100_000
+        for content in (b"", b'{"fixed_camera":', b"\xff\xfe", b"[]", b"null", nested):
+            beside.write_bytes(content)
+            for explicit in (beside, None):
+                with (
+                    self.subTest(content=content[:20], explicit=explicit),
+                    self.assertRaises(InboxPublishError) as raised,
+                ):
+                    self._publish(tracking, video, camera_calibration=explicit)
+                self.assertIn(f"camera report {beside}", str(raised.exception))
+                self.assertIn("cannot be read", str(raised.exception))
+        with self.assertRaisesRegex(InboxPublishError, "cannot be read"):
+            self._publish(tracking, video, camera_calibration=self.tmp_path / "missing.json")
+        self.assertEqual(self._published(), [])
+        # After the review it is published without the calibration, deeply nested JSON too.
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            result = self._publish(tracking, video, fixed_camera_reviewed=True)
+        self.assertIn("Could not publish calibration sidecar", stderr.getvalue())
+        self.assertFalse((result.run_dir / "calibration.json").exists())
+
+    def test_an_invalid_report_blocks_and_a_legacy_one_still_publishes(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        nan_lens = {**report["lens"], "k1": float("nan")}
+        for content in ({}, {**report, "lens": nan_lens}, {**report, "frames": [{}]}):
+            beside.write_text(json.dumps(content), encoding="utf-8")
+            for explicit in (beside, None):
+                with (
+                    self.subTest(content=content, explicit=explicit),
+                    self.assertRaises(InboxPublishError) as raised,
+                ):
+                    self._publish(tracking, video, camera_calibration=explicit)
+                self.assertIn(f"camera report {beside}", str(raised.exception))
+                self.assertIn("not a valid camera calibration", str(raised.exception))
+        self.assertEqual(self._published(), [])
+
+        no_lens = {key: value for key, value in report.items() if key != "lens"}
+        no_k1 = {**report, "lens": {"width": 640, "height": 360}}
+        for content, has_sidecar in ((no_lens, False), (no_k1, True)):
+            beside.write_text(json.dumps(content), encoding="utf-8")
+            with self.subTest(content=content), contextlib.redirect_stderr(io.StringIO()):
+                result = self._publish(tracking, video)
+            self.assertEqual((result.run_dir / "calibration.json").is_file(), has_sidecar)
+
+    def _record(self, tracking: Path) -> Path:
+        return tracking.with_name("tracking.json.fixed_camera_run.json")
+
+    def test_the_record_of_another_method_ignores_the_discovered_reports_that_block(
+        self,
+    ) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        work = tracking.parent / "work/camera_motion/camera_calibration.json"
+        inbox_publish.write_run_record(tracking, "orb_keyframe", compute_sha256(tracking))
+        fixed = json.dumps({**report, "fixed_camera": {}})
+        for content in (fixed, "{broken", "{}"):
+            beside.write_text(content, encoding="utf-8")
+            with self.subTest(content=content[:20]):
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    result = self._publish(tracking, video)
+                self.assertIn(f"Ignored the camera report {beside}", stderr.getvalue())
+                self.assertFalse((result.run_dir / "calibration.json").exists())
+                # Passed by name, the current rules still apply.
+                with self.assertRaisesRegex(InboxPublishError, "camera report"):
+                    self._publish(tracking, video, camera_calibration=beside)
+        # A stale fixed_camera report is never published, even after a review.
+        beside.write_text(fixed, encoding="utf-8")
+        work.parent.mkdir(parents=True)
+        work.write_text(json.dumps(report), encoding="utf-8")
+        for reviewed in (False, True):
+            with self.subTest(reviewed=reviewed), contextlib.redirect_stderr(io.StringIO()):
+                result = self._publish(tracking, video, fixed_camera_reviewed=reviewed)
+            self.assertTrue((result.run_dir / "calibration.json").is_file())
+
+    def test_a_record_that_proves_nothing_keeps_the_block(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = self._fixed_report(tracking.with_name("camera_calibration.json"), report)
+        record = self._record(tracking)
+        digest = compute_sha256(tracking)
+
+        def blocked() -> str:
+            with self.assertRaises(InboxPublishError) as raised:
+                self._publish(tracking, video)
+            self.assertIn(f"camera report {beside}", str(raised.exception))
+            return str(raised.exception)
+
+        blocked()  # No record.
+        record.mkdir()
+        blocked()
+        record.rmdir()
+        good = {"propagation_method": "orb_keyframe", "tracking_sha256": digest}
+        malformed = (
+            "{broken",
+            "[]",
+            "{}",
+            {"tracking_sha256": digest},
+            {"propagation_method": "orb_keyframe"},
+            {**good, "propagation_method": None},
+            {**good, "propagation_method": ["orb_keyframe"]},
+            {**good, "propagation_method": "something_new"},
+            {**good, "tracking_sha256": 1},
+            {**good, "tracking_sha256": digest.upper()},
+        )
+        for content in malformed:
+            text = content if isinstance(content, str) else json.dumps(content)
+            record.write_text(text, encoding="utf-8")
+            with self.subTest(content=content):
+                self.assertIn(f"run record {record}", blocked())
+        # The record of an earlier run with the same output name.
+        record.write_text(json.dumps({**good, "tracking_sha256": "0" * 64}), encoding="utf-8")
+        self.assertNotIn("run record", blocked())
+        # The tracking file was edited after the run.
+        record.write_text(json.dumps(good), encoding="utf-8")
+        tracking.write_text(tracking.read_text(encoding="utf-8") + " ", encoding="utf-8")
+        blocked()
+        self.assertEqual(self._published(), [])
+
+    def test_a_tracking_written_without_run_pipeline_keeps_the_block(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = self._fixed_report(tracking.with_name("camera_calibration.json"), report)
+        inbox_publish.write_run_record(tracking, "orb_keyframe", compute_sha256(tracking))
+        export_tracking_json(
+            output_path=tracking,
+            video_name="video.mp4",
+            frame_rate=30.0,
+            resolution=(640, 360),
+            frames=[FrameObservation(), FrameObservation()],
+        )
+        with self.assertRaises(InboxPublishError) as raised:
+            self._publish(tracking, video)
+        self.assertIn(f"camera report {beside}", str(raised.exception))
+        self.assertEqual(self._published(), [])
+
+    def test_a_tracking_changed_during_publication_is_refused(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        self._fixed_report(tracking.with_name("camera_calibration.json"), report)
+        inbox_publish.write_run_record(tracking, "orb_keyframe", compute_sha256(tracking))
+        copy = inbox_publish._atomic_copy_file
+
+        def replaced_before_the_copy(source: Path, destination: Path) -> str:
+            source.write_text(source.read_text(encoding="utf-8") + " ", encoding="utf-8")
+            return copy(source, destination)
+
+        with (
+            mock.patch.object(
+                inbox_publish, "_atomic_copy_file", side_effect=replaced_before_the_copy
+            ),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(InboxPublishError, "changed during publication"),
+        ):
+            self._publish(tracking, video)
+        self.assertEqual(self._published(), [])
+
+    def test_a_report_replaced_during_publication_is_not_the_one_published(self) -> None:
+        tracking, video, report = self._calibration_inputs(self.tmp_path / "out")
+        beside = tracking.with_name("camera_calibration.json")
+        other = json.loads(json.dumps(report))
+        other["frames"][0]["matrix_undistorted_pixel_to_metre"][0][2] += 5.0
+        replacement = json.dumps({**other, "fixed_camera": {}})
+        for explicit in (beside, None):
+            beside.write_text(json.dumps(report), encoding="utf-8")
+            with self.subTest(explicit=explicit), replaced_after_first_read(beside, replacement):
+                result = self._publish(tracking, video, camera_calibration=explicit)
+            self.assertEqual(beside.read_text(encoding="utf-8"), replacement)
+            published = json.loads((result.run_dir / "calibration.json").read_bytes())
+            self.assertEqual(published["frames"], report["frames"])
+
+    def test_the_run_record_blocks_only_its_own_tracking_or_when_unreadable(self) -> None:
+        tracking, video, _ = self._calibration_inputs(self.tmp_path / "out")
+        inbox_publish.write_run_record(tracking, "fixed_camera", compute_sha256(tracking))
+        record = tracking.with_name("tracking.json.fixed_camera_run.json")
+        own = record.read_text(encoding="utf-8")
+        broken = (own, own[:20], "[]", "{}", '{"tracking_sha256": 1}', "[" * 100_000)
+        for text in broken:
+            record.write_text(text, encoding="utf-8")
+            with self.subTest(text=text[:30]), self.assertRaises(InboxPublishError) as raised:
+                self._publish(tracking, video)
+            self.assertIn(f"run record {record}", str(raised.exception))
+        self.assertEqual(self._published(), [])
+        record.write_text(own, encoding="utf-8")
+        tracking.write_text(
+            json.dumps(json.loads(tracking.read_text(encoding="utf-8"))), encoding="utf-8"
+        )  # A later run with the same output name.
+        self.assertTrue(self._publish(tracking, video).run_dir.is_dir())
+
     def test_publish_run_with_annotate_fn_writes_video_before_descriptor(self) -> None:
         src_tracking = _write_tracking(self.tmp_path / "out" / "tracking.json")
         src_video = self.tmp_path / "videos" / "match.mp4"
@@ -819,7 +1053,7 @@ class InboxPublishTests(unittest.TestCase):
         src_video = self.tmp_path / "match.mp4"
         src_video.write_bytes(b"video-data")
         calib_path = self.tmp_path / "camera_calibration.json"
-        calib_path.write_text("{}", encoding="utf-8")
+        calib_path.write_text(_MINIMAL_REPORT, encoding="utf-8")
         output_tracking = self.tmp_path / "out" / "tracking.json"
         inbox = self.tmp_path / "inbox"
         recorded_calls: list[tuple[Path, Path, Path, Path, str | None]] = []
@@ -925,7 +1159,7 @@ class InboxPublishTests(unittest.TestCase):
             self.assertIsNotNone(work_dir)
             computed = Path(work_dir) / "camera_motion" / "camera_calibration.json"
             computed.parent.mkdir(parents=True, exist_ok=True)
-            computed.write_text('{"schema_version": 1}', encoding="utf-8")
+            computed.write_text(_MINIMAL_REPORT, encoding="utf-8")
             return SimpleNamespace(
                 calibration_kind="keyframes",
                 format=lambda: f"Pipeline done for {video_path.name}",
@@ -993,7 +1227,7 @@ class InboxPublishTests(unittest.TestCase):
             created_work_dirs.append(work_dir)
             computed = work_dir / "camera_motion" / "camera_calibration.json"
             computed.parent.mkdir(parents=True, exist_ok=True)
-            computed.write_text('{"schema_version": 1}', encoding="utf-8")
+            computed.write_text(_MINIMAL_REPORT, encoding="utf-8")
             return SimpleNamespace(
                 calibration_kind="keyframes",
                 format=lambda: f"Pipeline done for {video_path.name}",
