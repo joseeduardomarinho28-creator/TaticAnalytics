@@ -24,20 +24,38 @@ path no longer exists, resuming prompts for the new location and checks the fing
   frame number to jump.
 - Press **W** for the next unmarked frame or **Q** for the next frame with multiple candidates.
   Both searches wrap and skip the current frame.
-- Left-click to add a candidate. Right-click inside the image to remove the nearest
-  candidate within 14 screen pixels. Clicks use the original frame coordinates at every zoom level.
+- Left-click to mark the ball as visible. A frame holds one point: clicking elsewhere replaces
+  it, including every candidate of a frame marked earlier.
+- Right-click to place the point and mark the ball as occluded, replacing any point.
+- Click on an existing point (within 10 original-image pixels) to select it, shown in orange.
+  This changes nothing on the frame. **Delete** removes the selected point; removing the last one
+  leaves the frame unmarked. The point you just placed is already selected.
+- Use Shift + left-click to add another candidate. It keeps the frame's visibility, except that
+  an absent frame becomes visible. Near an existing point it only selects that point.
+- Clicks use the original frame coordinates at every zoom level.
+- Only one point or mask is selected at a time. Changing frame or mask mode clears the selection.
+  **Ctrl + Delete** does nothing, and right-click is ignored while Ctrl is held or during a pan.
+- Moving the mouse over the image gives it the keyboard focus, except while the frame number or
+  **Quadros** field has it: then the keys keep going into the field. To leave a field, press
+  **Enter**, press **Tab**, or click on the image (which also marks, as any click does). After
+  **Enter**, **A/D** and the other keys work at once. A jump that fails keeps the field focused.
 - Press **1/2/3/4** for visible, blurred, occluded, or absent. Visibility applies to the
   whole frame. Absent clears its candidates. A visible frame with zero candidates is unmarked.
 - Scroll to zoom from 1x through 8x around the cursor. Use the arrow keys, middle-button drag,
   or Ctrl + left drag to pan. Press **R** to reset the view.
 - Press **M** to toggle mask drawing. Set the duration in **Quadros** and drag a rectangle.
   The duration is limited to the remaining frames. Click an existing mask to select it.
-  Drag it to move it from the current frame through the end of its interval. **Delete** or
-  **Remover máscara** removes the selected mask on the current frame only.
+  Drag it to move it from the current frame through the end of its interval. **Delete** (in mask
+  mode) or **Remover máscara** removes the selected mask on the current frame only. Right-click
+  does nothing in mask mode.
 - Set the optional identifier in **Arquivo > Identificar marcador** to distinguish annotations
   from different people.
 - Use **Exportar CSV…** or **Exportar JSON…** to save ball ground truth. Export runs in the
   background on a snapshot of the current annotations.
+
+Changed from earlier versions: a left click used to add a candidate, and a right click used to
+remove the nearest one. A left click now also resets the visibility to visible, so press
+**2** (blurred) after placing the point. Sessions saved earlier load unchanged.
 
 Autosave coalesces rapid changes and atomically writes snapshots on a background worker.
 Opening another source or closing the window flushes the latest changes.
