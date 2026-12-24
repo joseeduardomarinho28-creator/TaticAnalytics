@@ -564,6 +564,84 @@ class AppClickTest(unittest.TestCase):
             self.app.jump()
         error.assert_called_once_with("Informe o número do quadro.")
 
+    def red_at_point(self, x, y):
+        left, top, sx, sy = self.app.view
+        at = (int(left + (x + 0.5) * sx - max(0, left)), int(top + (y + 0.5) * sy - max(0, top)))
+        return self.app.canvas.tk.call(str(self.app.photo), "get", *at)[0]
+
+    def test_g_toggles_the_gaussian_around_the_point_without_changing_the_frame(self):
+        self.click(40, 50)
+        before = self.app.mark()
+        self.focus(self.app.canvas)
+        self.assertEqual(self.red_at_point(40, 50), 0)
+        self.type_key("g")
+        self.assertGreater(self.red_at_point(40, 50), 50)
+        self.assertIn("Gaussiana ligada", self.app.status.get())
+        self.app.wheel(type("Wheel", (), {"x": 100, "y": 100, "num": 4, "delta": 120})())
+        self.app.draw()
+        self.app.shift(5, 5)
+        self.assertGreater(self.red_at_point(40, 50), 50)
+        self.type_key("G")
+        self.assertEqual(self.red_at_point(40, 50), 0)
+        self.assertNotIn("Gaussiana", self.app.status.get())
+        self.assertEqual(self.app.mark(), before)
+
+    def test_the_gaussian_is_also_shown_on_an_occluded_point(self):
+        self.click(40, 50, button=3)
+        self.app.show_gaussian.set(True)
+        self.assertGreater(self.red_at_point(40, 50), 50)
+
+    def test_g_typed_in_a_field_stays_in_the_field(self):
+        for widget in (self.app.jump_entry, self.app.mask_duration):
+            self.focus(widget)
+            widget.delete(0, "end")
+            self.type_key("g")
+            self.assertEqual(widget.get(), "g")
+            self.assertFalse(self.app.show_gaussian.get())
+
+    def test_the_gaussian_protects_a_frame_that_has_a_point_from_clicks(self):
+        self.click(40, 50)
+        self.app.show_gaussian.set(True)
+        before = self.app.mark()
+        for state, button in ((0, 1), (0x0001, 1), (0, 3)):
+            self.app.draw()
+            self.click(100, 90, state=state, button=button)
+            self.assertEqual(self.app.mark(), before)
+            self.assertIn("Clique ignorado", self.app.status.get())
+        self.app.show_gaussian.set(False)
+        self.click(100, 90)
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),)))
+
+    def test_the_gaussian_lets_a_frame_without_a_point_be_marked_once(self):
+        self.app.show_gaussian.set(True)
+        self.click(40, 50)
+        self.click(100, 90)
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+        self.app.step(1)
+        self.click(100, 90, button=3)
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),), "occluded"))
+
+    def test_the_gaussian_does_not_block_delete_visibility_or_masks(self):
+        self.app.show_gaussian.set(True)
+        self.click(40, 50)
+        self.app.visibility("blurred")
+        self.assertEqual(self.app.mark().visibility, "blurred")
+        self.press_delete()
+        self.assertEqual(self.app.session.ball, {})
+        self.click(40, 50)
+        self.select_new_mask()
+
+    def test_sigma_control_redraws_the_preview(self):
+        self.click(40, 50)
+        self.app.show_gaussian.set(True)
+        self.app.sigma_scale.set(1)
+        self.app.draw()
+        narrow = self.red_at_point(44, 50)
+        self.app.sigma_scale.set(20)
+        self.app.root.update()
+        self.assertGreater(self.red_at_point(44, 50), narrow)
+        self.assertEqual(self.app.sigma_label.cget("text"), "20.0")
+
     def test_old_multi_candidate_frame_loads_and_is_replaced(self):
         self.app.set_mark(Annotation(((10, 20), (30, 40)), "blurred"))
         self.assertTrue(self.app.flush_save())

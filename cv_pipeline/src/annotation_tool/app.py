@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 
 from .exporters import export
 from .frames import Frames
+from .gaussian import overlay
 from .lock import FileLock
 from .session import VISIBILITIES, Annotation, MaskRect, Session
 
@@ -55,6 +56,8 @@ class App:
         self.view = None
         self.mask_mode = tk.BooleanVar()
         self.mask_mode.trace_add("write", lambda *_: self.change_mode())
+        self.show_gaussian = tk.BooleanVar()  # only ball mode has a control for it
+        self.show_gaussian.trace_add("write", lambda *_: self.draw())
         self.drag = None
         self.anchor = None
 
@@ -151,6 +154,7 @@ class App:
             ("w", lambda: self.search(False)),
             ("q", lambda: self.search(True)),
             ("m", lambda: self.mask_mode.set(not self.mask_mode.get())),
+            ("g", lambda: self.show_gaussian.set(not self.show_gaussian.get())),
         )
 
     def build_tools(self, tools):
@@ -173,6 +177,36 @@ class App:
         ttk.Button(tools, text="Restaurar zoom [R]", command=self.reset_view).pack(
             side="left", padx=2
         )
+        self.build_gaussian_controls()
+
+    def build_gaussian_controls(self):
+        row = ttk.Frame(self.root, padding=(6, 0, 6, 6))
+        row.pack(fill="x")
+        ttk.Checkbutton(row, text="Gaussiana [G]", variable=self.show_gaussian).pack(
+            side="left", padx=2
+        )
+        ttk.Label(row, text="Sigma:").pack(side="left", padx=(12, 2))
+        self.sigma_scale = ttk.Scale(row, from_=1, to=20, value=4, length=160, takefocus=False)
+        self.sigma_scale.pack(side="left")
+        self.sigma_label = ttk.Label(row, text="4.0")
+        self.sigma_label.pack(side="left", padx=4)
+        self.sigma_scale.configure(command=self.change_sigma)
+
+    def change_sigma(self, value):
+        self.sigma_label.configure(text=f"{float(value):.1f}")
+        if self.show_gaussian.get():
+            self.schedule_draw()
+
+    def protected(self):
+        """With the Gaussian on, a frame that has a point takes no new click."""
+        if not (self.show_gaussian.get() and self.mark().candidates):
+            return False
+        self.draw()
+        self.status.set(
+            "Clique ignorado: com a gaussiana ligada, um quadro já marcado fica protegido. "
+            "Desligue com G para alterar."
+        )
+        return True
 
     def prepare(self, session, reader):
         """Load what the mode needs besides the frames; False means the user cancelled."""
@@ -457,6 +491,10 @@ class App:
             visible = image.resize(
                 (int(x2 - x1), int(y2 - y1)), Image.Resampling.BILINEAR, box=crop
             )
+            gaussian = self.show_gaussian.get()
+            if gaussian and (mark := self.session.ball.get(frame)) and mark.candidates:
+                sigma, size = self.sigma_scale.get(), image.size
+                visible = overlay(visible, (x1, y1), self.view, mark.candidates, sigma, size)
             self.photo = ImageTk.PhotoImage(visible, master=self.canvas)
             self.canvas.create_image(x1, y1, anchor="nw", image=self.photo)
         self.draw_marks(frame)
@@ -500,7 +538,8 @@ class App:
         count = len(mark.candidates) if mark else 0
         label = LABELS[VISIBILITIES.index(mark.visibility)] if mark else "Sem marcação"
         total = self.session.source.frame_count
-        return f"Candidatos {count}  ·  {label}  ·  Marcados {len(self.session.ball)}/{total}"
+        text = f"Candidatos {count}  ·  {label}  ·  Marcados {len(self.session.ball)}/{total}"
+        return text + ("  ·  Gaussiana ligada" if self.show_gaussian.get() else "")
 
     def wheel(self, event):
         if not self.view:
@@ -557,7 +596,7 @@ class App:
                 )
                 self.anchor = point
                 self.draw()
-        elif (point := self.point(event)) is not None:
+        elif (point := self.point(event)) is not None and not self.protected():
             self.click_point(point, add=bool(event.state & 0x0001))
 
     def click_point(self, point, *, add):
@@ -676,7 +715,7 @@ class App:
         # Ctrl or an ongoing drag means the user is panning, not marking.
         if event.state & 0x0004 or self.drag is not None or self.mask_mode.get():
             return
-        if (point := self.point(event)) is not None:
+        if (point := self.point(event)) is not None and not self.protected():
             self.selected_point = point
             self.set_mark(Annotation((point,), "occluded"))
 

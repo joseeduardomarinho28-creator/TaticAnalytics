@@ -53,6 +53,22 @@ path no longer exists, resuming prompts for the new location and checks the fing
 - Use **Exportar CSV…** or **Exportar JSON…** to save ball ground truth. Export runs in the
   background on a snapshot of the current annotations.
 
+## Gaussian preview
+
+Press **G**, or tick **Gaussiana [G]**, to see the Gaussian label around the frame's points. It
+follows zoom and pan, and covers visible, blurred, and occluded points. **Sigma** (1 to 20,
+default 4) is in pixels of the 640 x 360 label, as in TracknetAnnotV2. The preview blends the
+whole frame half and half with the JET colour map. It is display only: it is not saved in the
+session or exported, and it starts off each time the tool opens.
+
+While the preview is on, a frame that already has a point ignores left, right, and Shift clicks,
+and the status bar says so. Frames without a point can be marked once. **Delete**, **1/2/3/4**,
+and masks work as usual. Press **G** again to change a point.
+
+TracknetAnnotV2 also previews its visibility 0 (occluded) points, but writes a black label for
+them when it exports. This tool exports no heatmap, so whoever builds labels from the exported
+`visibility` decides what an occluded point becomes.
+
 Changed from earlier versions: a left click used to add a candidate, and a right click used to
 remove the nearest one. A left click now also resets the visibility to visible, so press
 **2** (blurred) after placing the point. Sessions saved earlier load unchanged.
