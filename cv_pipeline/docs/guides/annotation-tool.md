@@ -100,6 +100,105 @@ in the `masks` cell containing the masks active on that frame. This array repeat
 candidate on the frame. A mask-only frame gets one row with empty `x`, `y`, and
 `visibility` cells. Unmarked frames with no active masks are omitted.
 
-Future modes can reuse frame reading, display transforms, source fingerprints, and atomic
-persistence. Each new mode will need its own annotation model, session validation and version
-compatibility, controls, and output schema.
+## Identity mode (TA-226)
+
+A separate window to mark which tracker IDs are the same person, over a run that already exists.
+It writes the ground truth of [identity evaluation](identity-evaluation.md). Ball marking and its
+session files are not touched: this mode saves to `<video name>.identidades.json`.
+
+### Opening a run
+
+```powershell
+cd cv_pipeline
+$out = "$env:USERPROFILE\.taticanalytics\outputs"
+
+# Norway x France, 1,767 frames (start with this one)
+py -3.12 -m src.annotation_tool.identity_app `
+  --video "$env:USERPROFILE\Downloads\noruega-franca-60s.mp4" `
+  --tracking "$out\noruega\colab\analise\base"
+
+# teste_partida, 1,248 frames
+py -3.12 -m src.annotation_tool.identity_app `
+  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --tracking "$out\ta130\kaggle-run\agnostic" `
+  --boxes "$out\ta130\gta\ligacao\boxes.json"
+```
+
+Without arguments, the window asks for the video and the run folder. To continue later, repeat the
+command or use **Retomar sessão…**. A run needs:
+
+- `work/checkpoint_meta.json` and `work/batches/batch_*.json`, written by the pipeline: tracker IDs
+  and positions in metres.
+- The boxes in pixels, as `{"<frame>": {"<tracker ID>": [x1, y1, x2, y2]}}`, in one file or in a
+  folder of files. `boxes/` and `boxes.json` inside the run folder are found automatically.
+
+**The pipeline does not write the boxes.** The files above came from separate analyses, so a new
+run cannot be opened until its boxes are saved too. Runs checked on 2026-12-24:
+
+| Run under `~/.taticanalytics/outputs` | Boxes | Frames with positions |
+| --- | --- | --- |
+| `noruega/colab/analise/base` | `boxes/` in the run | 1,767 of 1,767 |
+| `ta130/kaggle-run/agnostic` | `ta130/gta/ligacao/boxes.json` | 1,248 of 1,248 |
+| `noruega/analise/base`, `noruega/analise/match09` | `boxes/` in the run | 618 of 1,767 in `base`; avoid both |
+
+The video and the run must have the same SHA-256, and every person position must have a box of the
+same frame and ID. The IDs on screen are those of `work/batches`. `tracking.json` numbers people
+differently; the evaluator matches by position, so this does not matter.
+
+### Marking
+
+1. Go to the first frame of the segment and press **I**. Go to the last one, choose the stratum
+   (**Sorteado** is `random`, **Difícil** is `hard`), and press **F**. The protocol in the
+   evaluation guide uses frames `150k + 1` to `150k + 120`. Segments cannot overlap or include a
+   frame without calibration or people.
+2. Press **W** to select the next unmarked box, in yellow, and **N** to say it is a new person
+   (`P01`, `P02`...). That person becomes the active one, in blue.
+3. When a person comes back under another ID, click a box of that person to make them active, go to
+   the new ID, and **Shift + click** it (or select it and press **E**).
+4. When an ID moves to someone else, go to the first frame in which it is on the other person,
+   select it, and press **S**. The mark before that frame stays; the rest becomes unmarked. **J**
+   undoes the split.
+5. Press **X** for a box that is not a person on the pitch, or that repeats someone already boxed.
+6. Watch the whole segment with **A/D**: a wrong ID change is only found by looking.
+
+A click only selects. A marked ID is never overwritten: press **Delete** first, which removes the
+mark of the selected ID. Changing frame clears the selection but keeps the active person. The same
+person cannot be on two IDs in one frame. Navigation, zoom, text fields, and
+**Ctrl + Delete** work as in ball mode. **Excluir trecho** asks before removing the marks.
+
+Use **Arquivo > Semente do sorteio…** to record the seed used to draw the `random` segments.
+
+### Exporting
+
+**Exportar gabarito…** writes the finished segments (no yellow left) to two files:
+
+- `<name>.json`, read by the evaluator with no conversion:
+
+  ```powershell
+  py -3.12 src/identity_metrics.py --gt gabarito.json `
+    --tracking "$out\noruega\colab\analise\base\tracking.json" --output metricas.json
+  ```
+
+- `<name>.pares.json`, in the format of the TA-130 marking page. `pedacos` has one item for each
+  piece of ID (`id`, `f0`, `f1`, `pessoa`, with `"x"` for not a person). `perguntas` has one pair
+  for each ID change or return after a loss: `ids_antes` in frame `antes`, `ids_depois` in frame
+  `depois`, and in `respostas` the letter of the matching item of `ids_antes`. The answer is `outro`
+  when an ID moves to a person not seen before in the segment. `choques` is empty.
+
+### Limits of this ground truth
+
+- **It holds only people the tracker observed.** Frames in which a person was lost are left out
+  and listed in `untracked_gaps`; no position is made up. People never detected do not appear at
+  all. So detection numbers (`DetA`, `FN`, and through them HOTA and IDF1) favour the marked
+  tracker, and a better tracker that finds the lost person gets a false positive there. `IDSW`,
+  `id_transfers`, `false_merge_ids`, and `extra_ids` are less affected.
+- Compare only trackings made with the same calibration (`calibration_sha256`).
+- The second annotator of the agreement study must not see tracker output, so this mode does not
+  serve for that step.
+
+### Session JSON, version 1
+
+`kind` is `tatic-identity-session`. `tracking` has the paths of the run and of the boxes and one
+SHA-256 of their contents; a changed run is refused. `segments` has `id`, `start`, `end`, and
+`stratum`. `marks` has, for each `segment` and `track_id`, the `pieces` with their `start` frame
+and `person` (`null` when unmarked).

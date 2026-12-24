@@ -1,3 +1,4 @@
+import atexit
 import csv
 import json
 import os
@@ -32,7 +33,8 @@ def new_window(test):
         if _tk_root is None:
             _tk_root = tk.Tk()
             _tk_root.withdraw()
-            unittest.addModuleCleanup(_tk_root.destroy)
+            # Shared with test_annotation_identities, so it outlives this module.
+            atexit.register(_tk_root.destroy)
         return tk.Toplevel(_tk_root)
     except ImportError as error:
         test.skipTest(f"Tkinter unavailable: {error}")
