@@ -4,7 +4,7 @@
 
 **A maior parcela é o tremor vertical do ponto dos pés**, segundo o modelo usado aqui: 55% a 61% dos descartes nas duas execuções com calibração boa. As caixas medidas apontam para o mesmo lado: quando o descarte começa, a base da caixa se move bem mais que o topo. No `teste_partida` há uma segunda causa, fora da lista da issue: o vídeo parece ter **quadros repetidos**, cerca de um a cada cinco (26%). A calibração só domina na execução com a calibração mais fraca. Quanto dos descartes é corrida real não foi possível medir.
 
-**Proposta:** (A) não processar os quadros repetidos e (B) aplicar uma média centrada de 0,1 s (3 quadros), sem atravessar saltos persistentes, antes da regra de velocidade. **As duas mexem no que o contrato v1 diz hoje.** Na simulação, os descartes caem de 730 para 122 (`teste_partida`, A + B) e de 125 para 57 (Noruega, só B).
+**Proposta:** (A) não processar os quadros repetidos e (B) aplicar uma média centrada de 0,1 s (3 quadros), sem atravessar saltos persistentes, antes da regra de velocidade. **B muda o contrato v1. A também muda, se for feita dentro do pipeline; convertendo o clipe antes, o texto do contrato continua valendo.** Na simulação, os descartes caem de 730 para 122 (`teste_partida`, A + B) e de 125 para 57 (Noruega, só B).
 
 ## O que foi medido
 
