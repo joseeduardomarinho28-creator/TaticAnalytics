@@ -7,9 +7,11 @@ only in ``java_core``. This module builds the core and runs
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -17,6 +19,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HELPER = Path(__file__).resolve().parents[1] / "java" / "PossessionTimeline.java"
+
+# Seconds. Maven may have to download its plugins on a machine with no cache.
+MAVEN_TIMEOUT = 300
+JAVA_TIMEOUT = 180
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,11 +34,46 @@ class Possession:
     holder_team: int | None
 
 
-def _run(command: list[str], label: str) -> None:
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
-    if result.returncode != 0:
-        tail = "\n".join((result.stdout + result.stderr).strip().splitlines()[-20:])
-        raise RuntimeError(f"{label} failed (exit {result.returncode}):\n{tail}")
+def _kill_tree(process: subprocess.Popen) -> None:
+    """Kill the process and its descendants: ``mvn.cmd`` runs Java as a child."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+
+
+def _run(command: list[str], label: str, timeout: float) -> None:
+    # The output goes to a file, not a pipe: a descendant that outlives the
+    # command keeps a pipe open and blocks the reader.
+    with tempfile.TemporaryFile("w+", errors="replace") as output:
+        process = subprocess.Popen(
+            command,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=os.name != "nt",
+        )
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            code = None
+            _kill_tree(process)
+            process.wait(timeout=10)
+        except BaseException:
+            # The new session does not receive Ctrl+C from the terminal.
+            _kill_tree(process)
+            raise
+        output.seek(0)
+        tail = "\n".join(output.read().strip().splitlines()[-20:])
+    if code is None:
+        raise RuntimeError(
+            f"{label} did not finish in {timeout} s and was killed.\n"
+            f"Command: {subprocess.list2cmdline(command)}\n"
+            f"End of output:\n{tail or '(no output)'}"
+        )
+    if code != 0:
+        raise RuntimeError(f"{label} failed (exit {code}):\n{tail}")
 
 
 def _tool(name: str) -> str:
@@ -49,7 +90,6 @@ def build_core_classpath(core_dir: Path = REPO_ROOT / "java_core") -> str:
         _run(
             [
                 _tool("mvn"),
-                "-q",
                 "-B",
                 "-f",
                 str(core_dir / "pom.xml"),
@@ -58,6 +98,7 @@ def build_core_classpath(core_dir: Path = REPO_ROOT / "java_core") -> str:
                 f"-Dmdep.outputFile={listing}",
             ],
             "Maven build of java_core",
+            MAVEN_TIMEOUT,
         )
         dependencies = listing.read_text(encoding="utf-8").strip()
     return os.pathsep.join([str(core_dir / "target" / "classes"), dependencies])
@@ -80,6 +121,7 @@ def possession_timeline(
                 str(output),
             ],
             "Java possession calculation",
+            JAVA_TIMEOUT,
         )
         with output.open(encoding="utf-8", newline="") as handle:
             return {

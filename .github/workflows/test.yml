@@ -89,6 +89,12 @@ jobs:
     name: python test (cv_pipeline)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # TA-224: the resolver waits 30 minutes for a silent server by default,
+      # longer than this job.
+      MAVEN_OPTS: >-
+        -Daether.connector.connectTimeout=10000
+        -Daether.connector.requestTimeout=60000
     defaults:
       run:
         working-directory: cv_pipeline
@@ -110,7 +116,20 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
           cache: 'maven'
-          cache-dependency-path: java_core/pom.xml
+          # Its own cache key: the java_core job saves a cache under the pom-only
+          # key without the dependency plugin that this job needs.
+          cache-dependency-path: |
+            java_core/pom.xml
+            .github/workflows/test.yml
+          show-download-progress: true
+
+      # TA-224: downloads in a step of their own, so a stalled one shows its URL
+      # in the log instead of hanging inside a test.
+      - name: Fetch Maven dependencies
+        timeout-minutes: 3
+        run: >-
+          mvn -B -f ../java_core/pom.xml compile dependency:build-classpath
+          -Dmdep.outputFile=${{ runner.temp }}/classpath.txt
 
       - name: Install test dependencies
         run: python -m pip install numpy==2.4.6 opencv-python-headless==4.14.0.94 pillow==12.3.0 ruff==0.16.9
