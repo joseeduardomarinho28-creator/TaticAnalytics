@@ -30,8 +30,14 @@ path no longer exists, resuming prompts for the new location and checks the fing
 - Click on an existing point (within 10 original-image pixels) to select it, shown in orange.
   This changes nothing on the frame. **Delete** removes the selected point; removing the last one
   leaves the frame unmarked. The point you just placed is already selected.
-- Use Shift + left-click to add another candidate. It keeps the frame's visibility.
+- Use Shift + left-click to add another candidate. It keeps the frame's visibility, except that
+  an absent frame becomes visible. Near an existing point it only selects that point.
 - Clicks use the original frame coordinates at every zoom level.
+- Only one point or mask is selected at a time. Changing frame or mask mode clears the selection.
+  **Ctrl + Delete** does nothing, and right-click is ignored while Ctrl is held or during a pan.
+- Moving the mouse over the image gives it the keyboard focus, so **A/D** and the other keys work
+  right after using the frame number or **Quadros** fields. Click a field again before typing:
+  once the focus has left it, the digits **1–4** set the visibility.
 - Press **1/2/3/4** for visible, blurred, occluded, or absent. Visibility applies to the
   whole frame. Absent clears its candidates. A visible frame with zero candidates is unmarked.
 - Scroll to zoom from 1x through 8x around the cursor. Use the arrow keys, middle-button drag,

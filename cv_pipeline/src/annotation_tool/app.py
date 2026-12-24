@@ -40,6 +40,7 @@ class App:
         self.pan = (0, 0)
         self.view = None
         self.mask_mode = tk.BooleanVar()
+        self.mask_mode.trace_add("write", lambda *_: self.change_mode())
         self.drag = None
         self.anchor = None
 
@@ -100,8 +101,9 @@ class App:
         self.progress = ttk.Progressbar(root, mode="determinate")
         ttk.Label(
             root,
-            text="Clique: bola visível · Direito: bola oculta · Shift + clique: outro candidato · "
-            "Delete: remove o selecionado\n"
+            text="Clique: bola visível · Direito: bola oculta · "
+            "Shift + clique esquerdo: outro candidato\n"
+            "Delete: remove o selecionado · "
             "Roda para zoom · Ctrl + arrastar, botão do meio ou setas para mover",
             padding=6,
         ).pack(side="bottom", fill="x")
@@ -109,6 +111,7 @@ class App:
         self.canvas.pack(fill="both", expand=True)
         for event, action in (
             ("<Configure>", lambda _: self.draw()),
+            ("<Enter>", lambda _: self.canvas.focus_set()),
             ("<MouseWheel>", self.wheel),
             ("<ButtonPress-1>", self.press),
             ("<B1-Motion>", self.motion),
@@ -128,6 +131,7 @@ class App:
             except tk.TclError:
                 break
         self.bind("Delete", self.delete_selected)
+        root.bind("<Control-KeyPress-Delete>", lambda _: "break")
         for key, action in (
             ("a", lambda: self.step(-1)),
             ("d", lambda: self.step(1)),
@@ -304,7 +308,7 @@ class App:
             self.error(error)
             return
         self.session.current_frame = frame
-        self.selected_point = self.anchor = None
+        self.selected_mask = self.selected_point = self.anchor = None
         self.save()
         self.draw()
         self.frames.prefetch(frame, 1 if frame > previous else -1)
@@ -584,9 +588,16 @@ class App:
             mark = self.mark()
             self.set_mark(Annotation(() if visibility == "absent" else mark.candidates, visibility))
 
+    def change_mode(self):
+        self.selected_mask = self.selected_point = self.anchor = None
+        self.draw()
+
     def mark_occluded(self, event):
         self.canvas.focus_set()
-        if not self.mask_mode.get() and (point := self.point(event)) is not None:
+        # Ctrl or an ongoing drag means the user is panning, not marking.
+        if event.state & 0x0004 or self.drag is not None or self.mask_mode.get():
+            return
+        if (point := self.point(event)) is not None:
             self.selected_point = point
             self.set_mark(Annotation((point,), "occluded"))
 

@@ -327,7 +327,8 @@ class AppClickTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name, "frames")
         self.folder.mkdir()
-        Image.new("RGB", (320, 180)).save(self.folder / "f1.png")
+        for name in ("f1.png", "f2.png"):
+            Image.new("RGB", (320, 180)).save(self.folder / name)
         self.app = App(root)
         self.addCleanup(self.app.close)
         root.update()
@@ -336,18 +337,20 @@ class AppClickTest(unittest.TestCase):
 
     def click(self, x, y, state=0, button=1):
         left, top, sx, sy = self.app.view
-        self.app.canvas.event_generate(
-            f"<ButtonPress-{button}>",
-            x=int(left + (x + 0.5) * sx),
-            y=int(top + (y + 0.5) * sy),
-            state=state,
-        )
-        self.app.canvas.event_generate(f"<ButtonRelease-{button}>", state=state)
+        at = {"x": int(left + (x + 0.5) * sx), "y": int(top + (y + 0.5) * sy), "state": state}
+        for event in ("ButtonPress", "ButtonRelease"):
+            self.app.canvas.event_generate(f"<{event}-{button}>", **at)
 
-    def press_delete(self):
+    def press_delete(self, state=0):
         self.app.canvas.focus_force()
         self.app.root.update()
-        self.app.canvas.event_generate("<KeyPress-Delete>")
+        self.app.canvas.event_generate("<KeyPress-Delete>", state=state)
+
+    def select_new_mask(self):
+        self.app.session.add_mask(MaskRect(1, 1, 2, 20, 20, 60, 40))
+        self.app.mask_mode.set(True)
+        self.click(40, 40)
+        self.assertIsNotNone(self.app.selected_mask)
 
     def test_left_click_replaces_the_point_and_marks_it_visible(self):
         self.click(40, 50)
@@ -401,6 +404,55 @@ class AppClickTest(unittest.TestCase):
         self.app.mask_mode.set(True)
         self.press_delete()
         self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+
+    def test_delete_in_mask_mode_removes_the_selected_mask_on_this_frame(self):
+        self.select_new_mask()
+        self.press_delete()
+        self.assertEqual(self.app.session.masks_at(1), [])
+        self.assertEqual(len(self.app.session.masks_at(2)), 1)
+
+    def test_ctrl_delete_removes_nothing(self):
+        self.click(40, 50)
+        self.press_delete(state=0x0004)
+        self.press_delete(state=0x0005)
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+        self.select_new_mask()
+        self.press_delete(state=0x0004)
+        self.assertEqual(len(self.app.session.masks_at(1)), 1)
+
+    def test_changing_mode_clears_the_selection(self):
+        self.click(40, 50)
+        self.app.mask_mode.set(True)
+        self.app.mask_mode.set(False)
+        self.press_delete()
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+        self.select_new_mask()
+        self.assertIsNone(self.app.selected_point)
+        self.app.mask_mode.set(False)
+        self.assertIsNone(self.app.selected_mask)
+
+    def test_changing_frame_clears_the_mask_selection(self):
+        self.select_new_mask()
+        self.app.step(1)
+        self.press_delete()
+        self.assertEqual(len(self.app.session.masks_at(2)), 1)
+
+    def test_right_click_is_ignored_during_a_pan(self):
+        self.click(40, 50)
+        for state in (0x0004, 0x0005):
+            self.click(100, 90, state=state, button=3)
+        self.app.canvas.event_generate("<ButtonPress-2>", x=10, y=10)
+        self.click(100, 90, button=3)
+        self.app.canvas.event_generate("<ButtonRelease-2>", x=10, y=10)
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+
+    def test_mouse_entering_the_canvas_takes_the_keyboard_focus(self):
+        for widget in (self.app.jump_entry, self.app.mask_duration):
+            widget.focus_force()
+            self.app.root.update()
+            self.app.canvas.event_generate("<Enter>")
+            self.app.root.update()
+            self.assertIs(self.app.root.focus_lastfor(), self.app.canvas)
 
     def test_jump_to_a_non_number_explains_in_portuguese(self):
         self.app.jump_entry.insert(0, "abc")
