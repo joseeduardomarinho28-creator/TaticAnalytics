@@ -318,6 +318,11 @@ public class HomeController {
     }
 
     @FXML
+    private void handleRadar() {
+        com.taticanalytics.frontend.component.TrackingRadar.open(root.getScene().getWindow());
+    }
+
+    @FXML
     private void handleCalibration() {
         com.taticanalytics.frontend.calibration.CalibrationEditor.open(root.getScene().getWindow());
     }
