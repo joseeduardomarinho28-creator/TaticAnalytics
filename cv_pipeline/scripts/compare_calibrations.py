@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from statistics import mean, median
@@ -49,6 +50,47 @@ def read_run(folder: Path) -> tuple[list[int], list[bool], list[bool]]:
     return players, ball, [matrices[frame["frame_id"]] is not None for frame in frames]
 
 
+def positions(folder):
+    frames = json.loads((folder / "tracking.json").read_text(encoding="utf-8"))["frames"]
+    return [
+        {
+            kind: [
+                (e["x"], e["y"])
+                for e in f["entities"]
+                if e["type"] == kind and "x" in e and "y" in e
+            ]
+            for kind in ("ball", "player")
+        }
+        for f in frames
+    ]
+
+
+def displacement(reference, candidate, common):
+    """Compare against the first run. Track identifiers can change between runs."""
+    balls, players = [], []
+    for a, b, ok in zip(reference, candidate, common, strict=True):
+        if not ok:
+            continue
+        if len(a["ball"]) == len(b["ball"]) == 1:
+            balls.append(math.dist(a["ball"][0], b["ball"][0]))
+        # Symmetric nearest-neighbour distance compares formations without assuming
+        # that equal IDs are the same person. Each frame gets equal weight.
+        if a["player"] and b["player"]:
+            players.append(
+                mean(
+                    min(math.dist(x, y) for y in target["player"])
+                    for source, target in ((a, b), (b, a))
+                    for x in source["player"]
+                )
+            )
+    return {
+        "ball_pairs": len(balls),
+        "ball_median_delta_m": round(median(balls), 4) if balls else None,
+        "formation_pairs": len(players),
+        "formation_median_delta_m": round(median(players), 4) if players else None,
+    }
+
+
 def compare(paths: list[Path], classpath: str | None) -> list[dict]:
     """One row per run. ``common`` numbers use only the frames calibrated in every run."""
     folders = dict(zip(run_names(paths), paths, strict=True))
@@ -58,6 +100,7 @@ def compare(paths: list[Path], classpath: str | None) -> list[dict]:
     if len({len(players) for players, _, _ in runs.values()}) != 1:
         raise ValueError("The runs have different numbers of frames")
     common = [all(flags) for flags in zip(*(run[2] for run in runs.values()), strict=True)]
+    reference = positions(paths[0])
     rows = []
     for name, (players, ball, calibrated) in runs.items():
         shared = [n for n, ok in zip(players, common, strict=True) if ok]
@@ -73,6 +116,7 @@ def compare(paths: list[Path], classpath: str | None) -> list[dict]:
             "ball_frames_common": sum(b and ok for b, ok in zip(ball, common, strict=True)),
             "common_frames": len(shared),
         }
+        row.update(displacement(reference, positions(folders[name]), common))
         if classpath is not None:
             timeline = possession_timeline(folders[name] / "tracking.json", classpath)
             last = timeline[max(timeline)]

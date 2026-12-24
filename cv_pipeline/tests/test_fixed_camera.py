@@ -387,6 +387,42 @@ class EndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         calibration = load_camera_calibration(self.path, self.video, external=True)
         self.assertEqual(set(calibration.provenance.values()), {CalibrationProvenance("unknown")})
 
+    def test_compare_fixed_and_clicked_runs(self):
+        from calibration import CalibrationPoint, calculate_homography
+
+        with mock.patch.object(sys, "path", [str(CONFIG_FILE.parents[1] / "scripts"), *sys.path]):
+            from compare_calibrations import CALIBRATION, compare
+
+        manual, auto = self.root / "manual", self.root / "auto"
+        for folder in (manual, auto):
+            (folder / CALIBRATION).parent.mkdir(parents=True)
+        (auto / CALIBRATION).write_bytes(self.path.read_bytes())
+        # Simulate accurate clicks using known landmarks on the rendered pitch.
+        frames = []
+        for i in range(1, CLIP_FRAMES + 1):
+            points = [
+                CalibrationPoint(str(j), LENS.undistort([to_pixel(i, p)])[0], p)
+                for j, p in enumerate([*PEOPLE.values(), BALL])
+            ]
+            matrix = calculate_homography(points).matrix
+            frames.append({"frame_index": i, "matrix_undistorted_pixel_to_metre": matrix.tolist()})
+        report = {
+            "schema_version": 1,
+            "video_sha256": sha256_file(self.video),
+            "lens": asdict(LENS),
+            "frames": frames,
+        }
+        (manual / CALIBRATION).write_text(json.dumps(report), encoding="utf-8")
+        plain = PipelineConfig(
+            detection=self.config.detection, export=self.config.export, team=self.config.team
+        )
+        self.run_with(plain, manual / CALIBRATION, "manual/tracking.json")
+        self.run_with(self.config, None, "auto/tracking.json", work_dir=self.work, resume=True)
+        _, row = compare([manual, auto], None)
+        self.assertEqual(row["common_frames"], CLIP_FRAMES)
+        self.assertLess(row["ball_median_delta_m"], 0.1)
+        self.assertLess(row["formation_median_delta_m"], 0.1)
+
     def test_players_and_ball_are_exported_with_the_lens(self):
         summary = self.run_with(self.config, None, "tracking.json", work_dir=self.work, resume=True)
         self.assertEqual(summary.calibration_kind, "fixed_camera_cached")

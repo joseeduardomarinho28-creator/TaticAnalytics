@@ -140,6 +140,17 @@ class CompareRunsTest(unittest.TestCase):
         (root / name / "tracking.json").write_text(json.dumps({"frames": frames}), encoding="utf-8")
         return root / name
 
+    def test_spatial_difference_ignores_order_and_missing_frames(self):
+        a = {"player": [(0, 0), (9, 0)], "ball": [(3, 4)]}
+        b = {"player": [(9, 0), (0, 0)], "ball": [(0, 0)]}
+        row = compare_calibrations.displacement([a, a], [b, a], [True, False])
+        self.assertEqual(row["ball_median_delta_m"], 5)
+        self.assertEqual(row["formation_median_delta_m"], 0)
+        self.assertEqual(row["formation_pairs"], 1)
+        self.assertIsNone(
+            compare_calibrations.displacement([a], [b], [False])["ball_median_delta_m"]
+        )
+
     def test_counts_all_frames_and_the_common_ones(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
