@@ -19,7 +19,7 @@ from .session import VISIBILITIES, Annotation, MaskRect, Session
 WINDOWS = sys.platform == "win32"
 SIDE_BUTTON_DIRECTION = {4: -1, 5: 1} if WINDOWS else {8: -1, 9: 1}
 SIDE_BUTTON_DEBOUNCE_MS = 120
-REMOVE_RADIUS = 14
+SELECT_RADIUS = 10  # original image pixels, as in TracknetAnnotV2
 
 LABELS = ("Visível", "Borrada", "Oculta", "Ausente")
 
@@ -35,7 +35,7 @@ class App:
         self.dirty = False
         self.redraw = None
         self.last_side_click = {}
-        self.selected_mask = None
+        self.selected_mask = self.selected_point = None
         self.zoom = 1.0
         self.pan = (0, 0)
         self.view = None
@@ -100,8 +100,9 @@ class App:
         self.progress = ttk.Progressbar(root, mode="determinate")
         ttk.Label(
             root,
-            text="Clique para marcar · Direito para remover · Roda para zoom · "
-            "Ctrl + arrastar, botão do meio ou setas para mover",
+            text="Clique: bola visível · Direito: bola oculta · Shift + clique: outro candidato · "
+            "Delete: remove o selecionado\n"
+            "Roda para zoom · Ctrl + arrastar, botão do meio ou setas para mover",
             padding=6,
         ).pack(side="bottom", fill="x")
         self.canvas = tk.Canvas(root, bg="#171b20", highlightthickness=0, takefocus=True)
@@ -112,7 +113,7 @@ class App:
             ("<ButtonPress-1>", self.press),
             ("<B1-Motion>", self.motion),
             ("<ButtonRelease-1>", self.release),
-            ("<Button-3>", self.remove_candidate),
+            ("<Button-3>", self.mark_occluded),
             ("<ButtonPress-2>", self.pan_start),
             ("<B2-Motion>", self.pan_motion),
             ("<ButtonRelease-2>", lambda _: self.pan_end()),
@@ -126,7 +127,7 @@ class App:
                 self.canvas.bind(f"<Button-{button}>", self.side_click)
             except tk.TclError:
                 break
-        self.bind("Delete", self.remove_mask)
+        self.bind("Delete", self.delete_selected)
         for key, action in (
             ("a", lambda: self.step(-1)),
             ("d", lambda: self.step(1)),
@@ -221,7 +222,7 @@ class App:
         if self.frames:
             self.frames.close()
         self.frames, self.session, self.session_path = reader, session, session_path
-        self.selected_mask = self.anchor = None
+        self.selected_mask = self.selected_point = self.anchor = None
         self.reset_view()
         self.canvas.focus_set()
         reader.prefetch(session.current_frame)
@@ -303,7 +304,7 @@ class App:
             self.error(error)
             return
         self.session.current_frame = frame
-        self.anchor = None
+        self.selected_point = self.anchor = None
         self.save()
         self.draw()
         self.frames.prefetch(frame, 1 if frame > previous else -1)
@@ -317,9 +318,11 @@ class App:
     def jump(self):
         if self.session:
             try:
-                self.go(int(self.jump_entry.get()))
-            except ValueError as error:
-                self.error(error)
+                frame = int(self.jump_entry.get())
+            except ValueError:
+                self.error("Informe o número do quadro.")
+            else:
+                self.go(frame)
             self.canvas.focus_set()
 
     def search(self, multiple):
@@ -403,9 +406,10 @@ class App:
         if mark:
             for index, (x, y) in enumerate(mark.candidates, 1):
                 cx, cy = left + (x + 0.5) * sx, top + (y + 0.5) * sy
-                self.canvas.create_line(cx - 7, cy, cx + 7, cy, fill="#6af8af", width=2)
-                self.canvas.create_line(cx, cy - 7, cx, cy + 7, fill="#6af8af", width=2)
-                self.canvas.create_text(cx + 12, cy - 10, text=index, fill="#6af8af")
+                color = "#ffa500" if (x, y) == self.selected_point else "#6af8af"
+                self.canvas.create_line(cx - 7, cy, cx + 7, cy, fill=color, width=2)
+                self.canvas.create_line(cx, cy - 7, cx, cy + 7, fill=color, width=2)
+                self.canvas.create_text(cx + 12, cy - 10, text=index, fill=color)
         elapsed = f"{(frame - 1) / self.frames.fps:.3f} s" if self.frames.fps else "—"
         count = len(mark.candidates) if mark else 0
         label = LABELS[VISIBILITIES.index(mark.visibility)] if mark else "Sem marcação"
@@ -471,11 +475,26 @@ class App:
                 self.anchor = point
                 self.draw()
         elif (point := self.point(event)) is not None:
-            mark = self.mark()
+            self.click_point(point, add=bool(event.state & 0x0001))
+
+    def click_point(self, point, *, add):
+        mark = self.mark()
+        x, y = point
+        near = [
+            (cx, cy)
+            for cx, cy in mark.candidates
+            if (cx - x) ** 2 + (cy - y) ** 2 <= SELECT_RADIUS**2
+        ]
+        if near:
+            self.selected_point = min(near, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
+            self.draw()
+            return
+        self.selected_point = point
+        if add:
             visibility = "visible" if mark.visibility == "absent" else mark.visibility
-            self.set_mark(
-                replace(mark, candidates=(*mark.candidates, point), visibility=visibility)
-            )
+            self.set_mark(Annotation((*mark.candidates, point), visibility))
+        else:
+            self.set_mark(Annotation((point,)))
 
     def mask_box(self, point):
         x, y = self.anchor
@@ -565,23 +584,21 @@ class App:
             mark = self.mark()
             self.set_mark(Annotation(() if visibility == "absent" else mark.candidates, visibility))
 
-    def remove_candidate(self, event):
-        point = self.point(event)
-        if point is None:
-            return
-        mark = self.mark()
-        candidates = list(mark.candidates)
-        if candidates:
-            left, top, sx, sy = self.view
-            distances = [
-                (left + (x + 0.5) * sx - event.x) ** 2 + (top + (y + 0.5) * sy - event.y) ** 2
-                for x, y in candidates
-            ]
-            index = min(range(len(candidates)), key=distances.__getitem__)
-            if distances[index] > REMOVE_RADIUS**2:
-                return
-            candidates.pop(index)
-            self.set_mark(replace(mark, candidates=tuple(candidates)))
+    def mark_occluded(self, event):
+        self.canvas.focus_set()
+        if not self.mask_mode.get() and (point := self.point(event)) is not None:
+            self.selected_point = point
+            self.set_mark(Annotation((point,), "occluded"))
+
+    def delete_selected(self):
+        if self.mask_mode.get():
+            self.remove_mask()
+        elif self.session and self.selected_point in (mark := self.mark()).candidates:
+            candidates = list(mark.candidates)
+            candidates.remove(self.selected_point)
+            self.selected_point = None
+            kept = replace(mark, candidates=tuple(candidates))
+            self.set_mark(kept if candidates else Annotation())
 
     def start_export(self, kind):
         if not self.session or self.export_events is not None:
