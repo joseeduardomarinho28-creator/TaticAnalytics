@@ -31,10 +31,12 @@ Cada linha é o que o modelo atribui ao retirar um componente calculado, não um
 | Componente retirado | `teste_partida` | Noruega, câmera fixa | Noruega, 12 cliques |
 |---|---:|---:|---:|
 | Resíduo vertical do ponto dos pés | **55%** (49–61) | **61%** (48–71) | 33% (17–51) |
-| Quadros repetidos (cadência inferida) | 26% (23–29) | nenhum detectado | nenhum detectado |
+| Quadros repetidos (cadência inferida) | 26% (23–29) | não simulado¹ | não simulado¹ |
 | Tremor da calibração | 3% (1–6) | 17% (10–31) | **46%** (33–62) |
 | Resíduo horizontal do ponto dos pés | 0% (−2–1) | 1% (−1–3) | 2% (−3–7) |
 | Resto, sem causa atribuída | 16% (10–22) | 21% (4–33) | 20% (3–41) |
+
+¹ Na Noruega, a simulação rodou sem correção de cadência. O detector de quadros repetidos aponta um candidato, não confirmado (quadro 894).
 
 O intervalo não cobre a escolha do método. Variando a janela (0,3 a 0,7 s) e o tamanho mínimo do salto (0,6 a 1,5 m), o resíduo vertical fica entre 39% e 60%, 35% e 72%, e 22% e 38%, na ordem das colunas. No `teste_partida` ele continua sendo o maior em todos os casos. Na Noruega com câmera fixa, com salto mínimo de 0,6 m, o resto passa à frente (47% contra 35%).
 
@@ -67,7 +69,8 @@ Aqui os números vêm direto das bordas salvas, no quadro em que cada descarte c
 - Se for isso, passam cerca de 41 ms entre dois quadros diferentes, mas a regra conta 33 ms. O limite de 40 km/h funcionaria como 32 km/h nesses passos.
 - A simulação que usa o tempo inferido tira 324 dos 730 descartes (44%). **Ela é permissiva:** supõe quadros igualmente espaçados e usa sempre o maior entre o tempo inferido e o nominal, então só pode afrouxar a regra. Leia 324 e os 26% da tabela como estimativas otimistas.
 - Retirar os quadros repetidos, sem essa folga, deixa 385 descartes. Parte da queda vem de haver menos posições: por mil posições, vai de 29 para 19.
-- Na Noruega, nenhum quadro repetido foi detectado. Há 113 intervalos de 50 ms, mas o deslocamento medido neles é o de um passo normal, o que sugere irregularidade do carimbo de tempo.
+- Na Noruega, o mesmo detector, aplicado à parte às diferenças entre quadros já salvas, aponta **um candidato, o quadro 894**. Ele não foi conferido no vídeo. A atribuição da Noruega rodou sem correção de cadência, então o efeito desse quadro não foi medido.
+- Também na Noruega, há 113 intervalos de 50 ms, mas o deslocamento medido neles é o de um passo normal, o que sugere irregularidade do carimbo de tempo.
 
 ### Calibração
 
@@ -89,7 +92,7 @@ Aqui os números vêm direto das bordas salvas, no quadro em que cada descarte c
 Tudo nesta tabela é **simulação sobre execuções prontas**. Sem gabarito, as colunas são indicadores indiretos (proxies), não medidas de acerto:
 
 - **Descartes e lacunas:** quanto a regra omite, não se a posição está certa.
-- **Distância (proxy):** soma no estilo do `java_core`, calculada em Python, com a média de 0,2 s que ele já aplica.
+- **Distância (proxy):** soma no estilo do `java_core`, calculada em Python, com a média de 0,2 s que ele já aplica. Há duas diferenças: o Java só soma quadros `IN_PLAY` e escolhe a janela pelos `timestamp` do arquivo; aqui todos os quadros contam, e a janela tem um número fixo de quadros, calculado pelo FPS nominal.
 - **Saltos barrados (proxy):** saltos do detector próprio com algum descarte do mesmo jogador até 5 quadros depois. Não são trocas de identidade confirmadas.
 - **Passos > 40:** passos consecutivos acima de 40 km/h com as coordenadas da simulação, sem arredondar.
 
@@ -116,7 +119,7 @@ Tudo nesta tabela é **simulação sobre execuções prontas**. Sem gabarito, as
 
 Há dois caminhos:
 
-- **A1. Converter o clipe antes:** gerar um vídeo novo sem os repetidos e tratá-lo como o original. O texto do contrato continua valendo para esse clipe, mas ele tem outro hash e outra numeração, e a calibração precisa ser refeita ou renumerada.
+- **A1. Converter o clipe antes:** gerar um vídeo novo sem os repetidos e tratá-lo como o original. O texto do contrato continua valendo para esse clipe, mas ele tem outro hash e outra numeração, e a calibração precisa ser refeita ou renumerada. Depois disso, os metadados do sidecar (hash do vídeo, FPS e contagem de quadros) precisam ser gerados de novo a partir do clipe convertido.
 - **A2. Pular os quadros dentro do pipeline:** exige mudar o contrato, o sidecar, o publicador e o desktop.
 
 Sugiro testar A1 primeiro. Nos dois, seriam cerca de 19% menos quadros para processar.
@@ -133,7 +136,7 @@ Preferi 0,1 s a 0,2 s porque move menos as posições e quase não altera a dist
 |---|---|---|
 | **Número dos quadros** | `frame_id` de 1 a n sem buracos no clipe novo; calibração com a mesma numeração; nenhum quadro bom removido, sobretudo com câmera parada | `frame_id` e lista de quadros iguais aos de hoje; nenhuma posição criada em quadro sem detecção |
 | **Tempo** | `timestamp = frame_id / frame_rate` com a taxa nova; duração total preservada; janelas de 0,2 s e 0,5 s com outra quantidade de quadros | `timestamp` sem mudança; janela de 3 quadros conferida em outras taxas; a média usa um quadro futuro, então só vale em processamento posterior |
-| **Sincronia com o vídeo** | sobreposição conferida no início, no meio e no fim do clipe; hash, FPS e contagem iguais entre vídeo, `tracking.json` e sidecar | marcador comparado com o jogador em corrida, giro e parada, porque a posição sai do ponto observado |
+| **Sincronia com o vídeo** | sobreposição conferida no início, no meio e no fim do clipe; FPS e contagem de quadros iguais entre vídeo, `tracking.json` e sidecar; `video_sha256` do sidecar igual ao hash do clipe convertido (o `tracking.json` não tem campo de hash do vídeo; o hash dele é outro, o do próprio arquivo) | marcador comparado com o jogador em corrida, giro e parada, porque a posição sai do ponto observado |
 | **Posse** | comparar antes e depois: a confirmação (0,3 s) e a tolerância sem bola (0,2 s) contam tempo, mas a continuidade depende de `frame_id`; o limite de velocidade da bola também usa a taxa nova | comparar antes e depois: o jogador é suavizado e a bola não, o que pode mudar quem está mais perto dela |
 | **Validador** | rodar no arquivo final com a taxa declarada; conferir o passo restante próximo de 40 km/h | rodar no arquivo final, com coordenadas arredondadas; conferir os passos nas bordas dos cortes |
 
