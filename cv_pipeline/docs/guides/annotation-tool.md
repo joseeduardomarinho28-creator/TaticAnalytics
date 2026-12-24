@@ -41,7 +41,8 @@ path no longer exists, resuming prompts for the new location and checks the fing
   **Enter**, **A/D** and the other keys work at once. A jump that fails keeps the field focused.
 - Press **1/2/3/4** for visible, blurred, occluded, or absent. Visibility applies to the
   whole frame. Absent clears its candidates. A visible frame with zero candidates is unmarked.
-- Scroll to zoom from 1x through 8x around the cursor. Use the arrow keys, middle-button drag,
+- Scroll to zoom from 1x through 8x around the cursor. Use the arrow keys (each press moves a fifth of the visible
+  area), middle-button drag,
   or Ctrl + left drag to pan. Press **R** to reset the view.
 - Press **M** to toggle mask drawing. Set the duration in **Quadros** and drag a rectangle.
   The duration is limited to the remaining frames. Click an existing mask to select it.

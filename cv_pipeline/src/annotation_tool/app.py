@@ -131,7 +131,7 @@ class App:
         ):
             self.bind(key, action)
         for key, dx, dy in (("Left", -1, 0), ("Right", 1, 0), ("Up", 0, -1), ("Down", 0, 1)):
-            self.bind(key, lambda x=dx, y=dy: self.shift(x * 30, y * 30))
+            self.bind(key, partial(self.pan_step, dx, dy))
 
     def menu_commands(self):
         return (
@@ -451,6 +451,11 @@ class App:
         if self.session:
             self.pan = (self.pan[0] + dx, self.pan[1] + dy)
             self.draw()
+
+    def pan_step(self, dx, dy):
+        """Move by a fifth of the visible area."""
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        self.shift(dx * 0.2 * width, dy * 0.2 * height)
 
     def schedule_draw(self):
         if self.redraw is None:

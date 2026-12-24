@@ -654,6 +654,22 @@ class AppClickTest(unittest.TestCase):
         self.assertGreater(self.red_at_point(44, 50), narrow)
         self.assertEqual(self.app.sigma_label.cget("text"), "20.0")
 
+    def test_arrows_pan_by_a_fifth_of_the_visible_area(self):
+        self.app.zoom = 8.0
+        self.app.draw()
+        self.focus(self.app.canvas)
+        width, height = self.app.canvas.winfo_width(), self.app.canvas.winfo_height()
+        for key, expected in (
+            ("Right", (0.2 * width, 0)),
+            ("Left", (-0.2 * width, 0)),
+            ("Down", (0, 0.2 * height)),
+            ("Up", (0, -0.2 * height)),
+        ):
+            self.app.pan = (0, 0)
+            self.type_key(key)
+            for moved, wanted in zip(self.app.pan, expected, strict=True):
+                self.assertAlmostEqual(moved, wanted)
+
     def test_old_multi_candidate_frame_loads_and_is_replaced(self):
         self.app.set_mark(Annotation(((10, 20), (30, 40)), "blurred"))
         self.assertTrue(self.app.flush_save())
