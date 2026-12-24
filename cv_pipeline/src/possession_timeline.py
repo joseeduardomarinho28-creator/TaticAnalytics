@@ -7,22 +7,24 @@ only in ``java_core``. This module builds the core and runs
 
 from __future__ import annotations
 
-import contextlib
 import csv
 import os
 import shutil
-import signal
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from process_tree import ProcessTree
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HELPER = Path(__file__).resolve().parents[1] / "java" / "PossessionTimeline.java"
 
-# Seconds. Maven may have to download its plugins on a machine with no cache.
-MAVEN_TIMEOUT = 300
-JAVA_TIMEOUT = 180
+# Optional limits in seconds. Unset means no limit: a first download or a large
+# tracking file has no known ceiling. CI sets both.
+MAVEN_TIMEOUT_VARIABLE = "TATIC_MAVEN_TIMEOUT"
+JAVA_TIMEOUT_VARIABLE = "TATIC_JAVA_TIMEOUT"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,41 +36,46 @@ class Possession:
     holder_team: int | None
 
 
-def _kill_tree(process: subprocess.Popen) -> None:
-    """Kill the process and its descendants: ``mvn.cmd`` runs Java as a child."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
-    else:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-    process.kill()
+def _limit(variable: str) -> float | None:
+    value = os.environ.get(variable)
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = 0.0
+    if not 0 < seconds < float("inf"):
+        raise RuntimeError(f"{variable} must be a positive number of seconds, not {value!r}")
+    return seconds
 
 
-def _run(command: list[str], label: str, timeout: float) -> None:
+def _run(command: list[str], label: str, limit_variable: str) -> None:
+    timeout = _limit(limit_variable)
+    failure = None
     # The output goes to a file, not a pipe: a descendant that outlives the
     # command keeps a pipe open and blocks the reader.
     with tempfile.TemporaryFile("w+", errors="replace") as output:
-        process = subprocess.Popen(
-            command,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            start_new_session=os.name != "nt",
-        )
-        try:
-            code = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            code = None
-            _kill_tree(process)
-            process.wait(timeout=10)
-        except BaseException:
-            # The new session does not receive Ctrl+C from the terminal.
-            _kill_tree(process)
-            raise
+        with ProcessTree(command, output) as tree:
+            try:
+                code = tree.process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                code = None
+                failure = tree.kill()
+            except BaseException:
+                # On POSIX the new session does not receive Ctrl+C from the terminal.
+                if problem := tree.kill():
+                    print(f"{label}: cleanup failed: {problem}", file=sys.stderr)
+                raise
         output.seek(0)
         tail = "\n".join(output.read().strip().splitlines()[-20:])
     if code is None:
+        outcome = (
+            f"Cleanup FAILED, processes may still be running: {failure}."
+            if failure
+            else "Its process tree was killed."
+        )
         raise RuntimeError(
-            f"{label} did not finish in {timeout} s and was killed.\n"
+            f"{label} did not finish in {timeout:g} s ({limit_variable}). {outcome}\n"
             f"Command: {subprocess.list2cmdline(command)}\n"
             f"End of output:\n{tail or '(no output)'}"
         )
@@ -98,7 +105,7 @@ def build_core_classpath(core_dir: Path = REPO_ROOT / "java_core") -> str:
                 f"-Dmdep.outputFile={listing}",
             ],
             "Maven build of java_core",
-            MAVEN_TIMEOUT,
+            MAVEN_TIMEOUT_VARIABLE,
         )
         dependencies = listing.read_text(encoding="utf-8").strip()
     return os.pathsep.join([str(core_dir / "target" / "classes"), dependencies])
@@ -121,7 +128,7 @@ def possession_timeline(
                 str(output),
             ],
             "Java possession calculation",
-            JAVA_TIMEOUT,
+            JAVA_TIMEOUT_VARIABLE,
         )
         with output.open(encoding="utf-8", newline="") as handle:
             return {

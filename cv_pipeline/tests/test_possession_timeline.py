@@ -1,10 +1,13 @@
-"""Timeout of the external commands run by possession_timeline (TA-224).
+"""Time limits of the external commands run by possession_timeline (TA-224).
 
-Real Python processes stand in for Maven and Java.
+A fake ``mvn`` wraps real Python processes, as ``mvn.cmd`` wraps Java.
 """
 
 from __future__ import annotations
 
+import os
+import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -15,65 +18,160 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import possession_timeline as pt
+import process_tree
 
-# Appends to the file named in argv[1] for as long as it lives.
+MAVEN = "TATIC_MAVEN_TIMEOUT"
+
+# The child of the fake mvn: appends to a file while it lives. It ends by itself
+# so that a test against code that does not kill it fails instead of hanging.
 HEARTBEAT = """
 import sys, time
-while True:
+for _ in range(200):
     with open(sys.argv[1], "a") as beats:
         beats.write(".")
     time.sleep(0.1)
 """
 
-# Like mvn.cmd: a wrapper that waits for a child that inherits its output.
-WRAPPER = """
-import subprocess, sys
-print("last line before hanging", flush=True)
-subprocess.run([sys.executable, "-c", sys.argv[1], sys.argv[2]])
-"""
 
+class FakeMavenTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.beats = self.root / "beats.txt"
 
-class RunTest(unittest.TestCase):
+    def fake_mvn(self, body: str) -> None:
+        """Make build_core_classpath run a wrapper around the Python code ``body``."""
+        script = self.root / "mvn.py"
+        script.write_text(body, encoding="utf-8")
+        if os.name == "nt":
+            wrapper = self.root / "mvn.cmd"
+            wrapper.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
+        else:
+            wrapper = self.root / "mvn"
+            wrapper.write_text(f'#!/bin/sh\n"{sys.executable}" "{script}" "$@"\n')
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+        patcher = mock.patch.object(pt, "_tool", return_value=str(wrapper))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def hanging_mvn(self) -> None:
+        self.fake_mvn(
+            "import subprocess, sys\n"
+            "print('last line before hanging', flush=True)\n"
+            f"subprocess.run([sys.executable, '-c', {HEARTBEAT!r}, {str(self.beats)!r}])\n"
+        )
+
+    def set_limit(self, value: str | None) -> None:
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop(MAVEN, None)
+        if value is not None:
+            os.environ[MAVEN] = value
+
+    def assert_child_stopped(self) -> None:
+        size = self.beats.stat().st_size
+        self.assertGreater(size, 0, "the child never started")
+        time.sleep(1)
+        self.assertEqual(self.beats.stat().st_size, size, "the child is still running")
+
     def test_timeout_names_the_command_and_kills_its_children(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            beats = Path(tmp) / "beats.txt"
-            command = [sys.executable, "-c", WRAPPER, HEARTBEAT, str(beats)]
-            started = time.monotonic()
-            with self.assertRaises(RuntimeError) as raised:
-                pt._run(command, "Fake Maven", timeout=3)
-            self.assertLess(time.monotonic() - started, 30)
+        self.hanging_mvn()
+        self.set_limit("3")
+        started = time.monotonic()
+        with self.assertRaises(RuntimeError) as raised:
+            pt.build_core_classpath()
+        self.assertLess(time.monotonic() - started, 15)
 
-            message = str(raised.exception)
-            self.assertIn("Fake Maven did not finish in 3 s", message)
-            self.assertIn(str(beats), message)
-            self.assertIn("last line before hanging", message)
+        message = str(raised.exception)
+        self.assertIn("Maven build of java_core did not finish in 3 s", message)
+        self.assertIn("Its process tree was killed", message)
+        self.assertIn("dependency:build-classpath", message)
+        self.assertIn("last line before hanging", message)
+        self.assert_child_stopped()
 
-            size = beats.stat().st_size
-            self.assertGreater(size, 0, "the child never started")
-            time.sleep(1)
-            self.assertEqual(beats.stat().st_size, size, "the child is still running")
-
-    def test_interruption_kills_the_process_tree(self):
+    def test_cleanup_failure_keeps_the_label_and_is_reported(self):
+        self.hanging_mvn()
+        self.set_limit("2")
+        started = time.monotonic()
         with (
-            mock.patch.object(pt.subprocess.Popen, "wait", side_effect=[KeyboardInterrupt, 0]),
-            mock.patch.object(pt, "_kill_tree") as kill,
+            mock.patch.object(
+                process_tree.ProcessTree, "_terminate", side_effect=OSError("access denied")
+            ),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            pt.build_core_classpath()
+        self.assertLess(time.monotonic() - started, 15)
+
+        message = str(raised.exception)
+        self.assertIn("Maven build of java_core did not finish in 2 s", message)
+        self.assertIn("Cleanup FAILED", message)
+        self.assertIn("access denied", message)
+        self.assertNotIn("was killed", message)
+
+    def test_a_tree_that_survives_the_kill_is_reported_within_the_bound(self):
+        self.hanging_mvn()
+        self.set_limit("2")
+        started = time.monotonic()
+        with (
+            mock.patch.object(process_tree.ProcessTree, "_terminate"),
+            mock.patch.object(process_tree, "CLEANUP_TIMEOUT", 1),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            pt.build_core_classpath()
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertIn("Cleanup FAILED", str(raised.exception))
+        self.assertIn("still running after 1 s", str(raised.exception))
+
+    def test_interruption_kills_the_children(self):
+        self.hanging_mvn()
+        self.set_limit(None)
+        real_wait = subprocess.Popen.wait
+        interrupted = []
+
+        def interrupt_once(process, timeout=None):
+            if interrupted:
+                return real_wait(process, timeout)
+            deadline = time.monotonic() + 15
+            while not self.beats.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            interrupted.append(True)
+            raise KeyboardInterrupt
+
+        with (
+            mock.patch.object(subprocess.Popen, "wait", interrupt_once),
             self.assertRaises(KeyboardInterrupt),
         ):
-            pt._run([sys.executable, "-c", "pass"], "Fake Java", timeout=30)
-        kill.assert_called_once()
-        kill.call_args.args[0].communicate()
+            pt.build_core_classpath()
+        self.assert_child_stopped()
+
+    def test_without_a_limit_a_slow_run_is_left_to_finish(self):
+        self.fake_mvn(
+            "import sys, time\n"
+            "time.sleep(2)\n"
+            "target = [a for a in sys.argv if a.startswith('-Dmdep.outputFile=')]\n"
+            "open(target[0].split('=', 1)[1], 'w').write('dep.jar')\n"
+        )
+        self.set_limit(None)
+        self.assertTrue(pt.build_core_classpath().endswith("dep.jar"))
 
     def test_failure_reports_the_exit_code_and_both_streams(self):
-        script = "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"
+        self.fake_mvn("import sys\nprint('out')\nprint('err', file=sys.stderr)\nsys.exit(3)\n")
+        self.set_limit("30")
         with self.assertRaises(RuntimeError) as raised:
-            pt._run([sys.executable, "-c", script], "Fake Java", timeout=30)
+            pt.build_core_classpath()
         message = str(raised.exception)
-        self.assertIn("Fake Java failed (exit 3)", message)
+        self.assertIn("Maven build of java_core failed (exit 3)", message)
         self.assertIn("out", message)
         self.assertIn("err", message)
 
-    def test_success_returns(self):
-        pt._run([sys.executable, "-c", "print('ok')"], "Fake Java", timeout=30)
+    def test_a_limit_that_is_not_a_positive_number_is_refused(self):
+        for value in ("soon", "0", "-5", "nan", "inf"):
+            with self.subTest(value=value):
+                self.set_limit(value)
+                with self.assertRaisesRegex(RuntimeError, MAVEN):
+                    pt._limit(MAVEN)
 
 
 if __name__ == "__main__":

@@ -95,6 +95,9 @@ jobs:
       MAVEN_OPTS: >-
         -Daether.connector.connectTimeout=10000
         -Daether.connector.requestTimeout=60000
+      # Unset outside CI, where the possession commands have no limit.
+      TATIC_MAVEN_TIMEOUT: 300
+      TATIC_JAVA_TIMEOUT: 180
     defaults:
       run:
         working-directory: cv_pipeline
@@ -125,6 +128,9 @@ jobs:
 
       # TA-224: downloads in a step of their own, so a stalled one shows its URL
       # in the log instead of hanging inside a test.
+      - name: Show the Maven version
+        run: mvn -version
+
       - name: Fetch Maven dependencies
         timeout-minutes: 3
         run: >-
