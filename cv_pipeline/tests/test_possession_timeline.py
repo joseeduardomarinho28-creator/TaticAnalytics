@@ -6,6 +6,7 @@ A fake ``mvn`` wraps real Python processes, as ``mvn.cmd`` wraps Java.
 from __future__ import annotations
 
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -70,6 +71,24 @@ class FakeMavenTest(unittest.TestCase):
         if value is not None:
             os.environ[MAVEN] = value
 
+    def broken_kill(self, error: OSError | None = None):
+        """Make the kill do nothing, or raise, and reap the process after the test."""
+        trees = []
+
+        def terminate(tree):
+            trees.append(tree)
+            if error:
+                raise error
+
+        def reap():
+            for tree in trees:
+                if os.name != "nt":  # on Windows, closing the job already killed it
+                    os.killpg(tree.process.pid, signal.SIGKILL)
+                tree.process.wait(timeout=10)
+
+        self.addCleanup(reap)
+        return mock.patch.object(process_tree.ProcessTree, "_terminate", terminate)
+
     def assert_child_stopped(self) -> None:
         size = self.beats.stat().st_size
         self.assertGreater(size, 0, "the child never started")
@@ -86,7 +105,7 @@ class FakeMavenTest(unittest.TestCase):
 
         message = str(raised.exception)
         self.assertIn("Maven build of java_core did not finish in 3 s", message)
-        self.assertIn("Its process tree was killed", message)
+        self.assertIn(process_tree.ProcessTree.KILLED, message)
         self.assertIn("dependency:build-classpath", message)
         self.assertIn("last line before hanging", message)
         self.assert_child_stopped()
@@ -96,9 +115,7 @@ class FakeMavenTest(unittest.TestCase):
         self.set_limit("2")
         started = time.monotonic()
         with (
-            mock.patch.object(
-                process_tree.ProcessTree, "_terminate", side_effect=OSError("access denied")
-            ),
+            self.broken_kill(OSError("access denied")),
             self.assertRaises(RuntimeError) as raised,
         ):
             pt.build_core_classpath()
@@ -115,7 +132,7 @@ class FakeMavenTest(unittest.TestCase):
         self.set_limit("2")
         started = time.monotonic()
         with (
-            mock.patch.object(process_tree.ProcessTree, "_terminate"),
+            self.broken_kill(),
             mock.patch.object(process_tree, "CLEANUP_TIMEOUT", 1),
             self.assertRaises(RuntimeError) as raised,
         ):
@@ -156,6 +173,12 @@ class FakeMavenTest(unittest.TestCase):
         self.set_limit(None)
         self.assertTrue(pt.build_core_classpath().endswith("dep.jar"))
 
+    def test_the_largest_accepted_limit_can_be_waited_for(self):
+        self.fake_mvn("import sys\nsys.exit(3)\n")
+        self.set_limit(str(pt.MAX_TIMEOUT))
+        with self.assertRaisesRegex(RuntimeError, r"failed \(exit 3\)"):
+            pt.build_core_classpath()
+
     def test_failure_reports_the_exit_code_and_both_streams(self):
         self.fake_mvn("import sys\nprint('out')\nprint('err', file=sys.stderr)\nsys.exit(3)\n")
         self.set_limit("30")
@@ -167,7 +190,7 @@ class FakeMavenTest(unittest.TestCase):
         self.assertIn("err", message)
 
     def test_a_limit_that_is_not_a_positive_number_is_refused(self):
-        for value in ("soon", "0", "-5", "nan", "inf"):
+        for value in ("soon", "0", "-5", "nan", "inf", "1e300", "4294968"):
             with self.subTest(value=value):
                 self.set_limit(value)
                 with self.assertRaisesRegex(RuntimeError, MAVEN):

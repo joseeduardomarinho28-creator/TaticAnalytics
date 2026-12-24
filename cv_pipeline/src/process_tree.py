@@ -86,6 +86,13 @@ if os.name == "nt":
 class ProcessTree:
     """A command and every process it starts. Use as a context manager."""
 
+    # What a successful kill() has checked.
+    KILLED = (
+        "Its process tree was killed."
+        if os.name == "nt"
+        else "Its process group was sent SIGKILL and the main process exited."
+    )
+
     def __init__(self, command: list[str], output: IO[str]) -> None:
         self._job = None
         options = {"stdout": output, "stderr": subprocess.STDOUT}

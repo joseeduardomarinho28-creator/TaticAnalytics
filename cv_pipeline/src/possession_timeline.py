@@ -25,6 +25,8 @@ HELPER = Path(__file__).resolve().parents[1] / "java" / "PossessionTimeline.java
 # tracking file has no known ceiling. CI sets both.
 MAVEN_TIMEOUT_VARIABLE = "TATIC_MAVEN_TIMEOUT"
 JAVA_TIMEOUT_VARIABLE = "TATIC_JAVA_TIMEOUT"
+# Windows waits in 32-bit milliseconds (about 49 days).
+MAX_TIMEOUT = 4_294_967
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +46,10 @@ def _limit(variable: str) -> float | None:
         seconds = float(value)
     except ValueError:
         seconds = 0.0
-    if not 0 < seconds < float("inf"):
-        raise RuntimeError(f"{variable} must be a positive number of seconds, not {value!r}")
+    if not 0 < seconds <= MAX_TIMEOUT:
+        raise RuntimeError(
+            f"{variable} must be a number of seconds above 0 and up to {MAX_TIMEOUT}, not {value!r}"
+        )
     return seconds
 
 
@@ -72,7 +76,7 @@ def _run(command: list[str], label: str, limit_variable: str) -> None:
         outcome = (
             f"Cleanup FAILED, processes may still be running: {failure}."
             if failure
-            else "Its process tree was killed."
+            else tree.KILLED
         )
         raise RuntimeError(
             f"{label} did not finish in {timeout:g} s ({limit_variable}). {outcome}\n"
