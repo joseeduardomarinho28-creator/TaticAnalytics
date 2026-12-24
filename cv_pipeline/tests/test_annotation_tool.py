@@ -20,6 +20,25 @@ from src.annotation_tool.exporters import export
 from src.annotation_tool.frames import Frames
 from src.annotation_tool.session import Annotation, MaskRect, Session, Source
 
+_tk_root = None
+
+
+def new_window(test):
+    """A window on one shared Tk interpreter: a second Tk() fails intermittently on Windows."""
+    global _tk_root
+    try:
+        import tkinter as tk
+
+        if _tk_root is None:
+            _tk_root = tk.Tk()
+            _tk_root.withdraw()
+            unittest.addModuleCleanup(_tk_root.destroy)
+        return tk.Toplevel(_tk_root)
+    except ImportError as error:
+        test.skipTest(f"Tkinter unavailable: {error}")
+    except tk.TclError as error:
+        test.skipTest(f"Tk display unavailable: {error}")
+
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
@@ -169,17 +188,11 @@ class SessionTests(unittest.TestCase):
 
 class AppSmokeTest(unittest.TestCase):
     def test_video_mark_mask_export_and_resume(self):
-        try:
-            import tkinter as tk
-        except ImportError as error:
-            self.skipTest(f"Tkinter unavailable: {error}")
+        root = new_window(self)
+        import tkinter as tk
 
         from src.annotation_tool.app import WINDOWS, App
 
-        try:
-            root = tk.Tk()
-        except tk.TclError as error:
-            self.skipTest(f"Tk display unavailable: {error}")
         app = App(root)
         self.addCleanup(app.close)
         with tempfile.TemporaryDirectory() as tmp:
@@ -250,13 +263,14 @@ class AppSmokeTest(unittest.TestCase):
             self.assertEqual(written, [2, 3])
             root.update()
             left, top, sx, sy = app.view
-            for x, y in ((120, 90), (137, 101)):
+            for x, y, state in ((120, 90, 0), (137, 101, 0x0001)):
                 app.canvas.event_generate(
-                    "<ButtonPress-1>", x=int(left + (x + 0.5) * sx), y=int(top + (y + 0.5) * sy)
+                    "<ButtonPress-1>",
+                    x=int(left + (x + 0.5) * sx),
+                    y=int(top + (y + 0.5) * sy),
+                    state=state,
                 )
             app.visibility("blurred")
-            self.assertEqual(len(app.mark().candidates), 2)
-            app.canvas.event_generate("<Button-3>", x=int(left + 40 * sx), y=int(top + 40 * sy))
             self.assertEqual(len(app.mark().candidates), 2)
             app.canvas.event_generate("<MouseWheel>", x=450, y=270, delta=120)
             self.assertGreater(app.zoom, 1)
@@ -302,3 +316,197 @@ class AppSmokeTest(unittest.TestCase):
             self.assertEqual(len(json.loads(target.read_text(encoding="utf-8"))["rows"]), 2)
             app.frames.close()
             app.frames = None
+
+
+class AppClickTest(unittest.TestCase):
+    def setUp(self):
+        root = new_window(self)
+        from src.annotation_tool.app import App
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name, "frames")
+        self.folder.mkdir()
+        for name in ("f1.png", "f2.png"):
+            Image.new("RGB", (320, 180)).save(self.folder / name)
+        self.app = App(root)
+        self.addCleanup(self.app.close)
+        root.update()
+        self.app.open_source(self.folder)
+        root.update()
+
+    def click(self, x, y, state=0, button=1):
+        left, top, sx, sy = self.app.view
+        at = {"x": int(left + (x + 0.5) * sx), "y": int(top + (y + 0.5) * sy), "state": state}
+        for event in ("ButtonPress", "ButtonRelease"):
+            self.app.canvas.event_generate(f"<{event}-{button}>", **at)
+
+    def press_delete(self, state=0):
+        self.app.canvas.focus_force()
+        self.app.root.update()
+        self.app.canvas.event_generate("<KeyPress-Delete>", state=state)
+
+    def select_new_mask(self):
+        self.app.session.add_mask(MaskRect(1, 1, 2, 20, 20, 60, 40))
+        self.app.mask_mode.set(True)
+        self.click(40, 40)
+        self.assertIsNotNone(self.app.selected_mask)
+
+    def test_left_click_replaces_the_point_and_marks_it_visible(self):
+        self.click(40, 50)
+        self.app.visibility("occluded")
+        self.click(100, 90)
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),)))
+
+    def test_right_click_replaces_the_point_and_marks_it_occluded(self):
+        self.click(40, 50)
+        self.click(100, 90, state=0x0001)
+        self.click(200, 120, button=3)
+        self.assertEqual(self.app.mark(), Annotation(((200, 120),), "occluded"))
+
+    def test_shift_click_adds_a_candidate_and_keeps_visibility(self):
+        self.click(40, 50, button=3)
+        self.click(100, 90, state=0x0001)
+        self.assertEqual(self.app.mark(), Annotation(((40, 50), (100, 90)), "occluded"))
+
+    def test_click_on_a_point_selects_it_without_changing_the_frame(self):
+        self.click(40, 50, button=3)
+        before = self.app.mark()
+        for state in (0, 0x0001):
+            self.click(44, 53, state=state)
+            self.assertEqual(self.app.mark(), before)
+            self.assertEqual(self.app.selected_point, (40, 50))
+
+    def test_delete_removes_only_the_selected_point(self):
+        self.click(40, 50)
+        self.click(100, 90, state=0x0001)
+        self.click(40, 50)
+        self.press_delete()
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),)))
+        self.press_delete()
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),)))
+
+    def test_deleting_the_last_point_unmarks_the_frame(self):
+        self.click(40, 50, button=3)
+        self.press_delete()
+        self.assertEqual(self.app.session.ball, {})
+
+    def test_ctrl_and_mask_mode_add_no_point(self):
+        self.click(40, 50, state=0x0004)
+        self.click(40, 50, state=0x0005)
+        self.app.mask_mode.set(True)
+        self.click(40, 50, state=0x0001)
+        self.click(40, 50, button=3)
+        self.assertEqual(self.app.session.ball, {})
+
+    def test_delete_in_mask_mode_leaves_the_point(self):
+        self.click(40, 50)
+        self.app.mask_mode.set(True)
+        self.press_delete()
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+
+    def test_delete_in_mask_mode_removes_the_selected_mask_on_this_frame(self):
+        self.select_new_mask()
+        self.press_delete()
+        self.assertEqual(self.app.session.masks_at(1), [])
+        self.assertEqual(len(self.app.session.masks_at(2)), 1)
+
+    def test_ctrl_delete_removes_nothing(self):
+        self.click(40, 50)
+        self.press_delete(state=0x0004)
+        self.press_delete(state=0x0005)
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+        self.select_new_mask()
+        self.press_delete(state=0x0004)
+        self.assertEqual(len(self.app.session.masks_at(1)), 1)
+
+    def test_changing_mode_clears_the_selection(self):
+        self.click(40, 50)
+        self.app.mask_mode.set(True)
+        self.app.mask_mode.set(False)
+        self.press_delete()
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+        self.select_new_mask()
+        self.assertIsNone(self.app.selected_point)
+        self.app.mask_mode.set(False)
+        self.assertIsNone(self.app.selected_mask)
+
+    def test_changing_frame_clears_the_mask_selection(self):
+        self.select_new_mask()
+        self.app.step(1)
+        self.press_delete()
+        self.assertEqual(len(self.app.session.masks_at(2)), 1)
+
+    def test_right_click_is_ignored_during_a_pan(self):
+        self.click(40, 50)
+        for state in (0x0004, 0x0005):
+            self.click(100, 90, state=state, button=3)
+        self.app.canvas.event_generate("<ButtonPress-2>", x=10, y=10)
+        self.click(100, 90, button=3)
+        self.app.canvas.event_generate("<ButtonRelease-2>", x=10, y=10)
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+
+    def type_key(self, key):
+        """Send a key to whichever widget holds the focus, as the keyboard would."""
+        self.app.root.focus_lastfor().event_generate(f"<KeyPress-{key}>")
+        self.app.root.update()
+
+    def focus(self, widget):
+        widget.focus_force()
+        self.app.root.update()
+
+    def test_mouse_entering_the_canvas_never_takes_the_focus_from_a_field(self):
+        self.click(40, 50)
+        for widget, before in ((self.app.jump_entry, ""), (self.app.mask_duration, "1")):
+            self.focus(widget)
+            widget.icursor("end")
+            self.app.canvas.event_generate("<Enter>")
+            self.type_key("4")
+            self.assertEqual(widget.get(), before + "4")
+            self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+
+    def test_mouse_entering_the_canvas_takes_the_focus_from_other_widgets(self):
+        self.focus(self.app.root)
+        self.app.canvas.event_generate("<Enter>")
+        self.app.root.update()
+        self.assertIs(self.app.root.focus_lastfor(), self.app.canvas)
+
+    def test_enter_in_the_jump_field_jumps_and_frees_the_keys(self):
+        self.focus(self.app.jump_entry)
+        self.app.jump_entry.insert(0, "2")
+        self.type_key("Return")
+        self.assertEqual(self.app.session.current_frame, 2)
+        self.type_key("a")
+        self.assertEqual(self.app.session.current_frame, 1)
+
+    def test_a_failed_jump_keeps_the_focus_in_the_field(self):
+        for text in ("abc", "99"):
+            self.app.jump_entry.delete(0, "end")
+            self.app.jump_entry.insert(0, text)
+            self.focus(self.app.jump_entry)
+            with patch.object(self.app, "error"):
+                self.type_key("Return")
+            self.assertIs(self.app.root.focus_lastfor(), self.app.jump_entry)
+
+    def test_enter_in_the_duration_field_frees_the_keys_without_jumping(self):
+        self.app.jump_entry.insert(0, "2")
+        self.focus(self.app.mask_duration)
+        self.type_key("Return")
+        self.assertEqual(self.app.session.current_frame, 1)
+        self.assertIs(self.app.root.focus_lastfor(), self.app.canvas)
+        self.type_key("d")
+        self.assertEqual(self.app.session.current_frame, 2)
+
+    def test_jump_to_a_non_number_explains_in_portuguese(self):
+        self.app.jump_entry.insert(0, "abc")
+        with patch.object(self.app, "error") as error:
+            self.app.jump()
+        error.assert_called_once_with("Informe o número do quadro.")
+
+    def test_old_multi_candidate_frame_loads_and_is_replaced(self):
+        self.app.set_mark(Annotation(((10, 20), (30, 40)), "blurred"))
+        self.assertTrue(self.app.flush_save())
+        self.app.open_source(None, self.app.session_path)
+        self.assertEqual(self.app.mark().candidates, ((10, 20), (30, 40)))
+        self.click(100, 90)
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),)))
