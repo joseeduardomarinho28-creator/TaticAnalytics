@@ -32,6 +32,7 @@
                         <Text text="%home.hero.title.after" styleClass="hero-word"/>
                     </TextFlow>
                     <FlowPane alignment="CENTER" hgap="14.0" vgap="8.0" prefWrapLength="440.0" minHeight="-Infinity">
+                        <Button text="%camera.title" onAction="#handleCalibration"/>
                         <Button fx:id="uploadButton" text="%action.upload" onAction="#handleUpload"
                                 contentDisplay="RIGHT" styleClass="primary, hero-action"/>
                         <Button fx:id="sampleButton" text="%home.sample.open" onAction="#handleSample"

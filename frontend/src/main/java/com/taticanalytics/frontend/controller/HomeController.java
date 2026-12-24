@@ -318,6 +318,11 @@ public class HomeController {
     }
 
     @FXML
+    private void handleCalibration() {
+        com.taticanalytics.frontend.calibration.CalibrationEditor.open(root.getScene().getWindow());
+    }
+
+    @FXML
     private void handleUpload() {
         try {
             sceneManager.showMatchUpload();
