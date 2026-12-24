@@ -188,6 +188,18 @@ class SessionTests(unittest.TestCase):
                 frames.close()
 
 
+class FrameCacheTest(unittest.TestCase):
+    def test_keeps_the_last_40_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for number in range(1, 43):
+                Image.new("RGB", (8, 8)).save(Path(tmp, f"{number}.png"))
+            frames = Frames(tmp)
+            self.addCleanup(frames.close)
+            for number in range(1, 43):
+                frames.get(number)
+            self.assertEqual(list(frames.cache), list(range(3, 43)))
+
+
 class LinkedSessionTest(unittest.TestCase):
     """Without a display, so the file link is also tested where Windows refuses to create it."""
 

@@ -27,7 +27,7 @@ def digest(path):
 
 
 class Frames:
-    def __init__(self, path, *, capacity=12):
+    def __init__(self, path, *, capacity=40):
         self.path = Path(path).resolve(strict=True)
         self.capacity = integer(capacity, 1, 1024)
         self.cache = OrderedDict()

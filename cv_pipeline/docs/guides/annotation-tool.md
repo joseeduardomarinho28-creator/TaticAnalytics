@@ -73,6 +73,9 @@ Changed from earlier versions: a left click used to add a candidate, and a right
 remove the nearest one. A left click now also resets the visibility to visible, so press
 **2** (blurred) after placing the point. Sessions saved earlier load unchanged.
 
+The last 40 frames read stay in memory, so stepping back over them needs no decoding. At
+1920 x 1080 this takes about 320 MB.
+
 Autosave coalesces rapid changes and atomically writes snapshots on a background worker.
 Opening another source or closing the window flushes the latest changes.
 
