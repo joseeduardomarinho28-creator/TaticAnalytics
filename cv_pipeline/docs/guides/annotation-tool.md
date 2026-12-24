@@ -35,9 +35,10 @@ path no longer exists, resuming prompts for the new location and checks the fing
 - Clicks use the original frame coordinates at every zoom level.
 - Only one point or mask is selected at a time. Changing frame or mask mode clears the selection.
   **Ctrl + Delete** does nothing, and right-click is ignored while Ctrl is held or during a pan.
-- Moving the mouse over the image gives it the keyboard focus, so **A/D** and the other keys work
-  right after using the frame number or **Quadros** fields. Click a field again before typing:
-  once the focus has left it, the digits **1–4** set the visibility.
+- Moving the mouse over the image gives it the keyboard focus, except while the frame number or
+  **Quadros** field has it: then the keys keep going into the field. To leave a field, press
+  **Enter**, press **Tab**, or click on the image (which also marks, as any click does). After
+  **Enter**, **A/D** and the other keys work at once. A jump that fails keeps the field focused.
 - Press **1/2/3/4** for visible, blurred, occluded, or absent. Visibility applies to the
   whole frame. Absent clears its candidates. A visible frame with zero candidates is unmarked.
 - Scroll to zoom from 1x through 8x around the cursor. Use the arrow keys, middle-button drag,

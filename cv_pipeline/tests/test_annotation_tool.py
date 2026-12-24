@@ -446,13 +446,56 @@ class AppClickTest(unittest.TestCase):
         self.app.canvas.event_generate("<ButtonRelease-2>", x=10, y=10)
         self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
 
-    def test_mouse_entering_the_canvas_takes_the_keyboard_focus(self):
-        for widget in (self.app.jump_entry, self.app.mask_duration):
-            widget.focus_force()
-            self.app.root.update()
+    def type_key(self, key):
+        """Send a key to whichever widget holds the focus, as the keyboard would."""
+        self.app.root.focus_lastfor().event_generate(f"<KeyPress-{key}>")
+        self.app.root.update()
+
+    def focus(self, widget):
+        widget.focus_force()
+        self.app.root.update()
+
+    def test_mouse_entering_the_canvas_never_takes_the_focus_from_a_field(self):
+        self.click(40, 50)
+        for widget, before in ((self.app.jump_entry, ""), (self.app.mask_duration, "1")):
+            self.focus(widget)
+            widget.icursor("end")
             self.app.canvas.event_generate("<Enter>")
-            self.app.root.update()
-            self.assertIs(self.app.root.focus_lastfor(), self.app.canvas)
+            self.type_key("4")
+            self.assertEqual(widget.get(), before + "4")
+            self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+
+    def test_mouse_entering_the_canvas_takes_the_focus_from_other_widgets(self):
+        self.focus(self.app.root)
+        self.app.canvas.event_generate("<Enter>")
+        self.app.root.update()
+        self.assertIs(self.app.root.focus_lastfor(), self.app.canvas)
+
+    def test_enter_in_the_jump_field_jumps_and_frees_the_keys(self):
+        self.focus(self.app.jump_entry)
+        self.app.jump_entry.insert(0, "2")
+        self.type_key("Return")
+        self.assertEqual(self.app.session.current_frame, 2)
+        self.type_key("a")
+        self.assertEqual(self.app.session.current_frame, 1)
+
+    def test_a_failed_jump_keeps_the_focus_in_the_field(self):
+        for text in ("abc", "99"):
+            self.app.jump_entry.delete(0, "end")
+            self.app.jump_entry.insert(0, text)
+            self.focus(self.app.jump_entry)
+            with patch.object(self.app, "error"):
+                self.type_key("Return")
+            self.assertIs(self.app.root.focus_lastfor(), self.app.jump_entry)
+
+    def test_enter_in_the_duration_field_frees_the_keys_without_jumping(self):
+        self.app.jump_entry.insert(0, "2")
+        self.focus(self.app.mask_duration)
+        self.type_key("Return")
+        self.assertEqual(self.app.session.current_frame, 1)
+        self.assertIs(self.app.root.focus_lastfor(), self.app.canvas)
+        self.type_key("d")
+        self.assertEqual(self.app.session.current_frame, 2)
 
     def test_jump_to_a_non_number_explains_in_portuguese(self):
         self.app.jump_entry.insert(0, "abc")

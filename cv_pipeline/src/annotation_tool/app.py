@@ -73,7 +73,6 @@ class App:
             ttk.Button(bar, text=label, command=action).pack(side="left", padx=2)
         self.jump_entry = ttk.Entry(bar, width=7)
         self.jump_entry.pack(side="left", padx=(12, 2))
-        self.jump_entry.bind("<Return>", lambda _: self.jump())
         ttk.Button(bar, text="Ir ao quadro", command=self.jump).pack(side="left")
 
         tools = ttk.Frame(root, padding=(6, 0, 6, 6))
@@ -89,6 +88,9 @@ class App:
         self.mask_duration = ttk.Spinbox(tools, from_=1, to=999999, width=5)
         self.mask_duration.set("1")
         self.mask_duration.pack(side="left", padx=2)
+        for key in ("<Return>", "<KP_Enter>"):
+            self.jump_entry.bind(key, lambda _: self.jump())
+            self.mask_duration.bind(key, lambda _: self.canvas.focus_set())
         ttk.Button(tools, text="Remover máscara", command=self.remove_mask).pack(
             side="left", padx=2
         )
@@ -111,7 +113,7 @@ class App:
         self.canvas.pack(fill="both", expand=True)
         for event, action in (
             ("<Configure>", lambda _: self.draw()),
-            ("<Enter>", lambda _: self.canvas.focus_set()),
+            ("<Enter>", self.hover),
             ("<MouseWheel>", self.wheel),
             ("<ButtonPress-1>", self.press),
             ("<B1-Motion>", self.motion),
@@ -319,15 +321,24 @@ class App:
                 max(1, min(self.session.source.frame_count, self.session.current_frame + offset))
             )
 
-    def jump(self):
-        if self.session:
-            try:
-                frame = int(self.jump_entry.get())
-            except ValueError:
-                self.error("Informe o número do quadro.")
-            else:
-                self.go(frame)
+    def hover(self, _event):
+        # A field keeps the focus: digits typed next must not mark the frame.
+        if not isinstance(self.root.focus_lastfor(), tk.Entry):
             self.canvas.focus_set()
+
+    def jump(self):
+        if not self.session:
+            return
+        try:
+            frame = int(self.jump_entry.get())
+        except ValueError:
+            self.error("Informe o número do quadro.")
+        else:
+            self.go(frame)
+            if self.session.current_frame == frame:
+                self.canvas.focus_set()
+                return
+        self.jump_entry.focus_set()
 
     def search(self, multiple):
         if self.session:
