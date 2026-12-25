@@ -13,6 +13,8 @@ from pathlib import Path
 
 import cv2
 
+from video_io import read_frames_at
+
 TYPES = {
     "person": None,
     "player": "player",
@@ -118,14 +120,8 @@ def main():
     if not fps > 0:
         parser.error("Invalid FPS")
     indices = sample_indices(count)
-    frames = []
     try:
-        for index in indices if args.all_frames else indices[:1]:
-            capture.set(cv2.CAP_PROP_POS_FRAMES, index)
-            ok, frame = capture.read()
-            if not ok:
-                raise ValueError(f"Cannot decode frame {index}")
-            frames.append((index, frame))
+        frames = list(read_frames_at(capture, indices if args.all_frames else indices[:1]))
     finally:
         capture.release()
     import torch

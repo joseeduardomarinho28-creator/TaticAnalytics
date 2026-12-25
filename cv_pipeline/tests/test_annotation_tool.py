@@ -275,8 +275,14 @@ class FrameSizeTest(unittest.TestCase):
                     cv2.CAP_PROP_POS_FRAMES: self.position,
                 }.get(prop, 0)
 
-            def read(self):
+            def getBackendName(self):
+                return "SIMULATED"
+
+            def grab(self):
                 self.position += 1
+                return self.position <= len(frames)
+
+            def retrieve(self):
                 return True, frames[self.position - 1]
 
             def release(self):

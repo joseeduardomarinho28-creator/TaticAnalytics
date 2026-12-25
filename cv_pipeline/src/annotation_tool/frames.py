@@ -68,6 +68,102 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+class SequentialVideo:
+    """Frame N of a video is the N-th one decoded from the start, which is how the pipeline counts.
+
+    `CAP_PROP_POS_FRAMES` estimates the position from the average rate, so in a variable-rate video
+    it lands on another frame and still reports the requested one. Here a seek only brings the
+    decoder near: the timestamp of the decoded frame, recorded while reading in sequence, tells
+    which frame it really is. Where timestamps cannot tell, the video is read again from the start.
+    """
+
+    # Forward, decoding up to this many frames costs no more than a seek.
+    NEAR = 32
+    # Frames to aim before the target, one per attempt.
+    MARGINS = (8, 32, 128)
+
+    def __init__(self, path):
+        self.path = str(path)
+        self.capture = cv2.VideoCapture(self.path)
+        # Frames decoded so far in sequence; the next one to decode has this 0-based index.
+        self.position = 0
+        # Timestamp of every frame already reached, by index, and the index of each one but the
+        # last: only the following timestamp shows that a value is not repeated.
+        self.times = []
+        self.index = {}
+        # Other backends may derive the time from the position they estimate.
+        self.seekable = self.capture.isOpened() and self.capture.getBackendName() == "FFMPEG"
+
+    def isOpened(self):
+        return self.capture.isOpened()
+
+    def get(self, prop):
+        return self.capture.get(prop)
+
+    def release(self):
+        self.capture.release()
+
+    def restart(self):
+        self.capture.release()
+        self.capture = cv2.VideoCapture(self.path)
+        self.position = 0
+
+    def grab(self):
+        """Decode the next frame. False at the end, or if it is not the frame expected here."""
+        if not self.capture.grab():
+            return False
+        time = self.capture.get(cv2.CAP_PROP_POS_MSEC)
+        if self.position < len(self.times):
+            if self.seekable and self.times[self.position] != time:
+                return False
+        else:
+            if self.times:
+                if time <= self.times[-1]:
+                    self.seekable = False
+                self.index[self.times[-1]] = len(self.times) - 1
+            self.times.append(time)
+        self.position += 1
+        return True
+
+    def advance(self, target):
+        """Decode in sequence until the frame of index `target` is the last one decoded."""
+        while self.position <= target:
+            if not self.grab():
+                return False
+        return True
+
+    def seek(self, target):
+        """Land on a known frame up to `target` and decode from there to it."""
+        for margin in self.MARGINS:
+            aim = max(0, target - margin)
+            if not self.capture.set(cv2.CAP_PROP_POS_FRAMES, aim) or not self.capture.grab():
+                continue
+            landed = self.index.get(self.capture.get(cv2.CAP_PROP_POS_MSEC))
+            if landed is not None and landed <= target:
+                self.position = landed + 1
+                if self.advance(target):
+                    return True
+            if aim == 0:
+                break
+        return False
+
+    def read(self, frame):
+        """The image of `frame`, from 1, or None if the video ends before it."""
+        target = frame - 1
+        known = min(target, len(self.times) - 1)
+        far = self.position > target or known - self.position > self.NEAR
+        if far and not (self.seekable and self.seek(known)):
+            self.restart()
+        if not self.advance(target):
+            # The decoder state is unknown after a failure.
+            self.restart()
+            if not self.advance(target):
+                self.restart()
+                return None
+        ok, image = self.capture.retrieve()
+        return image if ok else None
+
+
 class Frames:
     def __init__(self, path, *, capacity=40):
         self.path = Path(path).resolve(strict=True)
@@ -98,7 +194,7 @@ class Frames:
                 fingerprint = manifest.hexdigest()
             else:
                 kind = "video"
-                self.capture = cv2.VideoCapture(str(self.path))
+                self.capture = SequentialVideo(self.path)
                 if not self.capture.isOpened():
                     raise ValueError("Não foi possível abrir o vídeo.")
                 check_size(
@@ -127,13 +223,12 @@ class Frames:
                     return image.convert("RGB")
             except Image.DecompressionBombError as error:
                 raise ValueError(f"Quadro {frame} grande demais para abrir.") from error
-        if self.capture.get(cv2.CAP_PROP_POS_FRAMES) != frame - 1 and not self.capture.set(
-            cv2.CAP_PROP_POS_FRAMES, frame - 1
-        ):
-            raise ValueError(f"Não foi possível buscar o quadro {frame}.")
-        ok, image = self.capture.read()
-        if not ok:
-            raise ValueError(f"Não foi possível ler o quadro {frame}.")
+        image = self.capture.read(frame)
+        if image is None:
+            raise ValueError(
+                f"Não foi possível ler o quadro {frame}: "
+                f"a leitura do vídeo chegou a {len(self.capture.times)} quadros."
+            )
         # The size the backend declares may be missing or wrong.
         check_size(image.shape[1], image.shape[0])
         return Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
