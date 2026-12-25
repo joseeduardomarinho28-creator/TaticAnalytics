@@ -314,6 +314,13 @@ def annotator_agreement(
     if [key(s) for s in left] != [key(s) for s in right]:
         raise IdentityMetricsError("both annotations must cover the same segments and strata")
     step = max(1, math.floor(rate + 0.5))
+    for segment in (*left, *right):
+        if step % segment.step:
+            raise IdentityMetricsError(
+                f"agreement compares one frame in every {step}, but segment "
+                f"{segment.segment_id!r} was sampled every {segment.step}: use an interval that "
+                f"divides {step}"
+            )
     segments = []
     for idx, (seg_a, seg_b) in enumerate(zip(left, right, strict=True)):
         part = _segment_agreement(
@@ -364,6 +371,7 @@ def annotator_agreement(
             draws.append(kappa)
     interval = percentile_interval(draws, level) if draws else None
     return {
+        "conditions": {"a": first.condition, "b": second.condition},
         "frame_step": step,
         "match_distance_m": match_distance_m,
         "gate_m": gate_m,
@@ -422,6 +430,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, TypeError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
+    for name, condition in result["conditions"].items():
+        print(f"Annotation {name}: {condition}")
     pooled = result["pooled"]
     print(
         f"pairs {pooled['pairs']}  raw agreement {pooled['observed_agreement']}  "

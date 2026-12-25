@@ -103,7 +103,8 @@ candidate on the frame. A mask-only frame gets one row with empty `x`, `y`, and
 ## Identity mode (TA-226)
 
 A separate window to mark which tracker IDs are the same person, over a run that already exists.
-It writes the ground truth of [identity evaluation](identity-evaluation.md). Ball marking and its
+It writes the ground truth of [identity evaluation](identity-evaluation.md), **conditioned** on what that
+run observed. To mark without tracker output, use the [independent mode](#independent-mode-ta-244). Ball marking and its
 session files are not touched: this mode saves to `<video name>.identidades.json`.
 
 ### Opening a run
@@ -203,8 +204,9 @@ run. The rule for such a window:
 
 - Do not shorten it, move it, split it, or draw another in its place. Any of these would favour
   easy stretches.
-- Leave it out and record it as excluded: clip, frames, stratum, first bad frame, and reason
-  (calibration or people). The tool does not store this; write it beside the exported files.
+- Record it as excluded: when **F** finds such a frame in a protocol window with a stratum, the window
+  offers to do it. The record has the frames, stratum, first bad frame, and reason, and goes to the
+  exported file and to every result.
 - Check all chosen windows before marking the first one, and before seeing any metric.
 - Report the exclusions with the results, as "N of M windows". Results then speak only for windows
   that could be marked. Fewer than 2 `random` or 1 `hard` window in a clip is below the minimum of
@@ -252,22 +254,28 @@ previous two stay. If another window is writing to the same files, the export is
   ignored, right or wrong. Misses that are not listed would stay as they are.
 
 - Compare only trackings made with the same calibration (`calibration_sha256`).
-- The second annotator of the agreement study must not see tracker output, so this mode does not
-  serve for that step.
+- The second annotator of the agreement study must not see tracker output: use the
+  [independent mode](#independent-mode-ta-244) for that step.
 
-#### Decision needed before TA-152
+### How results are conditioned
 
-This ground truth cannot rank trackers on its own. Choose one before comparing any:
+This ground truth cannot say whether an unmatched prediction is a false detection or a person the
+marked tracker missed. The exported file fixes what the evaluator does, before any candidate runs:
 
-1. **Independent presence and position.** A person marks, without tracker output, who is on the
-   pitch and where, in every frame of the windows. Detection and identity can then be compared in
-   full. It costs much more marking, and this mode does not do it.
-2. **Evaluation conditioned on the observations.** Keep this ground truth and state in every result
-   that it covers only what the marked tracker observed. Before running any candidate, fix which
-   frames, people, and predictions are excluded, and apply the same rule to every tracker. Do not
-   quote detection numbers, HOTA, or IDF1 as general quality.
+- **Unmatched predictions are ignored.** In each frame, predictions are matched one to one with the
+  people of the ground truth, up to 2.5 m. The rest are left out for every tracker.
+- **False and duplicate detections stop counting as errors in this mode.** `FP` is always 0. A tracker
+  that invents people is not penalised, so compare the number of **ignored predictions** between
+  candidates. The summary shows it first, and the report has it as `excluded_predictions`.
+- HOTA, DetA, IDF1, and MOTA are not general quality. HOTA needs a pair within 2.5 m even at its
+  loosest thresholds.
+- Windows that cannot be marked and segments left unfinished are listed in the file and in the
+  results.
 
-Neither is implemented.
+The evaluator refuses another `--max-distance-m`, `--id-similarity`, `--similarity`, or
+`--entity-types` with this file. The report has the SHA-256 of the ground truth: compare candidates
+only when it is the same. The tool cannot check when a candidate was run, so export once, before
+running any of them.
 
 ### Session JSON, version 1
 
@@ -276,5 +284,92 @@ calibration, and one SHA-256 of the contents of the run and boxes; a changed run
 `segments` has `id`, `start`, `end`, and `stratum`. `marks` has, for each `segment` and `track_id`,
 the `pieces` with their `start` frame and `person` (`null` when unmarked).
 
+`mode` is `conditioned`. A session without it comes from before the independent option and opens as
+conditioned. `excluded_windows` has the windows that cannot be marked.
+
 Sessions written by the first version of PR #406 (commit `f81ebb4`, never merged) have no
 calibration path and are refused. Mark them again.
+
+## Independent mode (TA-244)
+
+Mark by hand who is on the pitch and where, **without seeing any tracker output**: no boxes, IDs,
+positions, or suggestions. Use it to compare detection and identity in full. It costs far more
+marking than the identity mode. [Design](../research/ta244-identity-ground-truth.md).
+
+| | Independent mode | Identity mode |
+| --- | --- | --- |
+| Holds | everyone the annotator saw | only people the marked tracker observed |
+| Frames | one in every N | all |
+| Missed people and false detections | count | do not count |
+| Good for | comparing trackers in full; the second annotator | identity among observed people, at a low cost |
+
+The session records which option it is. One never opens as the other, and there is no conversion.
+
+### Opening
+
+```powershell
+cd cv_pipeline
+py -3.12 -m src.annotation_tool.independent_app `
+  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json"
+```
+
+Only the video and its `camera_calibration.json` are read. The calibration must name the same video
+and image size, and must be the one used by the trackings to be compared. The session is saved to
+`<video name>.independente.json`. The tool cannot know what the annotator saw elsewhere: do not look
+at an annotated video or at the identity mode of the same clip before marking.
+
+### Marking
+
+1. Choose **Arquivo > Intervalo entre amostras…**. The default is 10 frames. It is fixed after the
+   first segment. For a 120-frame window with 22 people, that is about 264 clicks; 15 frames gives
+   176, and 5 gives 528. For the agreement study, use an interval that divides the frame rate
+   (at 30 fps: 1, 2, 3, 5, 6, 10, 15, or 30).
+2. Create the segment with **I** and **F**, as in the identity mode.
+3. Click where a person touches the ground. The window goes to the next sample: click the same person
+   again. After the last sample it returns to the first one, and a click on someone else starts a new
+   person. A dashed grey circle shows **your own** previous mark of that person, moved with the
+   camera. It is a reference and is never saved.
+4. When the person is not a plain click:
+
+   | Action | Meaning |
+   | --- | --- |
+   | Right click | On the pitch but hidden: estimated position, not scored |
+   | **X** | Absent in this sample (off the pitch or out of view) |
+   | **Z** | Absent in every sample still without an answer |
+   | **Delete** | Remove the mark in this sample |
+   | **N** | Stop with this person; the next click is a new one |
+   | Click on a mark with nobody active | Continue with that person; a new click corrects the mark |
+
+5. For someone who enters later, go to the sample where they appear and click. The window first
+   asks for the later samples and then for the earlier ones; press **Z** there.
+6. Use **A/D** to look at the frames between samples when two people cross, **Q/E** to change sample,
+   and **W** to find a missing answer.
+7. Press **C** to declare that everyone is marked in every sample. Only checked segments are exported,
+   and any change removes the check.
+
+If someone on the pitch is hidden and their position cannot be estimated, do not guess: leave the
+segment unchecked. The export then lists it as unfinished.
+
+A click more than 2 m outside the pitch is refused; up to 2 m it is moved to the line, as the pipeline
+does by default. The [rule for windows that cannot be marked](#windows-that-cannot-be-marked) also
+applies: every frame needs calibration, not only the samples, so the interval does not decide which
+windows are used.
+
+### Exporting and limits
+
+**Exportar gabarito…** writes one file, read by `identity_metrics.py` with no conversion. There is no
+pairs file, because there are no tracker IDs.
+
+- Only the samples are written and scored. Nothing is interpolated.
+- An ID change that is undone between two samples is not seen, and `Frag` counts losses only at the
+  samples. Compare results only when they have the same interval.
+- Positions carry the error of the click and of the calibration, about the same for every tracker.
+- Compare only trackings made with the same calibration (`calibration_sha256`).
+
+### Session JSON, version 1
+
+`kind` is `tatic-independent-session` and `mode` is `independent`. `calibration` has the path and
+SHA-256. `sample_step` is the interval. `marks` has `frame`, `person`, `state` (`visible`, `occluded`,
+or `absent`), and `point`, the pixel of the feet (`null` when absent). `confirmed` lists the checked
+segments. The limit is 100,000 marks.
