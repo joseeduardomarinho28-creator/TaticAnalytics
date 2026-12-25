@@ -100,6 +100,181 @@ in the `masks` cell containing the masks active on that frame. This array repeat
 candidate on the frame. A mask-only frame gets one row with empty `x`, `y`, and
 `visibility` cells. Unmarked frames with no active masks are omitted.
 
-Future modes can reuse frame reading, display transforms, source fingerprints, and atomic
-persistence. Each new mode will need its own annotation model, session validation and version
-compatibility, controls, and output schema.
+## Identity mode (TA-226)
+
+A separate window to mark which tracker IDs are the same person, over a run that already exists.
+It writes the ground truth of [identity evaluation](identity-evaluation.md). Ball marking and its
+session files are not touched: this mode saves to `<video name>.identidades.json`.
+
+### Opening a run
+
+```powershell
+cd cv_pipeline
+$out = "$env:USERPROFILE\.taticanalytics\outputs"
+
+# Norway x France, 1,767 frames (start with this one)
+py -3.12 -m src.annotation_tool.identity_app `
+  --video "$env:USERPROFILE\Downloads\noruega-franca-60s.mp4" `
+  --tracking "$out\noruega\colab\analise\base"
+
+# teste_partida, 1,248 frames
+py -3.12 -m src.annotation_tool.identity_app `
+  --video "$env:USERPROFILE\Downloads\teste_partida.mp4" `
+  --tracking "$out\ta130\kaggle-run\agnostic" `
+  --boxes "$out\ta130\gta\ligacao\boxes.json" `
+  --calibration "$env:USERPROFILE\.taticanalytics\camera_motion\teste_partida\camera_calibration.json"
+```
+
+Without arguments, the window asks for the video and the run folder. To continue later, repeat the
+command or use **Retomar sessão…**. A run needs:
+
+- `work/checkpoint_meta.json` and `work/batches/batch_*.json`, written by the pipeline: tracker IDs
+  and positions in metres.
+- The boxes in pixels, as `{"<frame>": {"<tracker ID>": [x1, y1, x2, y2]}}`, in one file or in a
+  folder of files. `boxes/` and `boxes.json` inside the run folder are found automatically.
+- The `camera_calibration.json` used by the run, identified by its SHA-256. It is found
+  automatically in `work/camera_motion/`; otherwise pass `--calibration` or choose it in the window.
+
+**The pipeline does not write the boxes.** The files above came from separate analyses, so a new
+run cannot be opened until its boxes are saved too. Runs checked on 2026-12-24:
+
+| Run under `~/.taticanalytics/outputs` | Boxes | Frames with positions |
+| --- | --- | --- |
+| `noruega/colab/analise/base` | `boxes/` in the run | 1,767 of 1,767 |
+| `ta130/kaggle-run/agnostic` | `ta130/gta/ligacao/boxes.json` | 1,248 of 1,248 |
+| `noruega/analise/base`, `noruega/analise/match09` | `boxes/` in the run | 618 of 1,767 in `base`; avoid both |
+
+The video and the run must have the same SHA-256, and every person position must have a box of the
+same frame and ID. An equal number is not enough, because boxes of another run may use it for
+someone else. So every box is checked against the position: its foot, through the calibration, must
+land within 1.5 m, and no two people of a frame may fit better with their boxes exchanged. A run
+that fails is refused. This is a test of geometric consistency, not a proof of identity: boxes of
+another run that fit the positions as well would pass. The calibration must also name the same video
+as the run. On 2026-12-24 all 67,277 boxes of the two usable runs passed, with a largest
+error of 1.09 m.
+
+The files are treated as untrusted. Limits: 32 MB and 2 million JSON elements per file, 256 MB and
+2,000 files per run, 500,000 boxes, 200 IDs per frame, and 1,000 segments per session. Repeated JSON
+keys, a `calibrated` that is not `true` or `false`, and symbolic links or junctions inside the run
+folder are refused. Boxes or a calibration behind a link are not found automatically: choose the
+original file.
+
+When a session is resumed, the contents must match its fingerprint before they are parsed. The paths
+stored in it are followed only on a drive of this computer and without links on the way. For a
+network path, a mapped network drive, or a link, the window asks you to choose the video or folder.
+On Linux and macOS a mounted network folder looks like any other and is not detected.
+
+The IDs on screen are those of `work/batches`. `tracking.json` numbers people
+differently; the evaluator matches by position, so this does not matter.
+
+### Marking
+
+1. Go to the first frame of the segment and press **I**. Go to the last one, choose the stratum
+   (**Sorteado** is `random`, **Difícil** is `hard`), and press **F**. The protocol in the
+   evaluation guide uses frames `150k + 1` to `150k + 120`; the window asks before creating any
+   other `random` or `hard` segment. Segments cannot overlap or include a frame without calibration
+   or people: see [windows that cannot be marked](#windows-that-cannot-be-marked).
+2. Press **W** to select the next unmarked box, in yellow, and **N** to say it is a new person
+   (`P01`, `P02`...). That person becomes the active one, in blue.
+3. When a person comes back under another ID, click a box of that person to make them active, go to
+   the new ID, and **Shift + click** it (or select it and press **E**).
+4. When an ID moves to someone else, go to the first frame in which it is on the other person,
+   select it, and press **S**. The mark before that frame stays; the rest becomes unmarked. **J**
+   undoes the split: the mark before it extends to the rest. If the rest has another mark, **J**
+   asks before discarding it.
+5. Press **X** for a box that is not a person on the pitch, or that repeats someone already boxed.
+6. Watch the whole segment with **A/D**: a wrong ID change is only found by looking.
+
+A click only selects. A marked ID is never overwritten: press **Delete** first, which removes the
+mark of the selected ID. Changing frame clears the selection but keeps the active person. The same
+person cannot be on two IDs in one frame. Navigation, zoom, text fields, and
+**Ctrl + Delete** work as in ball mode. **Excluir trecho** asks before removing the marks.
+
+In both modes, a session can be open in only one window of this computer; the second one is
+refused, also when it opens the session through a symbolic link. This does not cover windows of a
+version without this check, or another computer.
+
+Use **Arquivo > Semente do sorteio…** to record the seed used to draw the `random` segments.
+
+### Windows that cannot be marked
+
+A protocol window may have a frame that this mode cannot mark: no calibration, or no people in the
+run. The rule for such a window:
+
+- Do not shorten it, move it, split it, or draw another in its place. Any of these would favour
+  easy stretches.
+- Leave it out and record it as excluded: clip, frames, stratum, first bad frame, and reason
+  (calibration or people). The tool does not store this; write it beside the exported files.
+- Check all chosen windows before marking the first one, and before seeing any metric.
+- Report the exclusions with the results, as "N of M windows". Results then speak only for windows
+  that could be marked. Fewer than 2 `random` or 1 `hard` window in a clip is below the minimum of
+  the protocol, and the clip is not used.
+
+A calibration failure does not depend on the tracker being compared. **A frame without people does**:
+excluding it hides a failure of the marked tracker, so list those windows separately.
+
+### Exporting
+
+**Exportar gabarito…** writes the finished segments (no yellow left) to two files. Neither can
+replace the session, the video, or a file of the run. If one of them cannot be written, the
+previous two stay. If another window is writing to the same files, the export is refused: try again.
+
+- `<name>.json`, read by the evaluator with no conversion:
+
+  ```powershell
+  py -3.12 src/identity_metrics.py --gt gabarito.json `
+    --tracking "$out\noruega\colab\analise\base\tracking.json" --output metricas.json
+  ```
+
+- `<name>.pares.json`, in the format of the TA-130 marking page. `pedacos` has one item for each
+  piece of ID (`id`, `f0`, `f1`, `pessoa`, with `"x"` for not a person). `perguntas` has one pair
+  for each ID change or return after a loss: `ids_antes` in frame `antes`, `ids_depois` in frame
+  `depois`, and in `respostas` the letter of the matching item of `ids_antes`. The answer is `outro`
+  when an ID moves to a person not seen before in the segment. `choques` is empty. When an ID goes
+  from a person to `"x"` and then to someone new, there is no pair: the box before is not a person.
+  If the same person comes back after the `"x"`, there is a normal pair across it. This suits the
+  TA-130 evaluator, which skips `"x"` pieces and `outro` answers.
+
+### Limits of this ground truth
+
+- **It holds only people the marked tracker observed.** No position is made up. `untracked_gaps`
+  lists only the frames a person is missing **between two observations** in the segment. Misses
+  before the first observation, after the last one, or of someone never observed are not listed
+  anywhere, so an empty list does not mean that nobody was missed.
+- **Detection numbers are biased.** Real misses of the marked tracker are absent and do not count
+  as `FN`, so its `DetA`, HOTA, and IDF1 may be inflated. Another tracker that correctly finds a
+  person missing here may get a false positive for it.
+- **Identity numbers may be biased in either direction.** `IDSW`, `id_transfers`,
+  `false_merge_ids`, and `extra_ids` are counted only over the people and frames present here. What
+  happens in the missing ones, often the hardest, is not seen for any tracker.
+- **Filling the gaps with interpolated `occluded` positions does not fix this.** Occluded people
+  are not scored: the misses still do not count, and a prediction near an interpolated position is
+  ignored, right or wrong. Misses that are not listed would stay as they are.
+
+- Compare only trackings made with the same calibration (`calibration_sha256`).
+- The second annotator of the agreement study must not see tracker output, so this mode does not
+  serve for that step.
+
+#### Decision needed before TA-152
+
+This ground truth cannot rank trackers on its own. Choose one before comparing any:
+
+1. **Independent presence and position.** A person marks, without tracker output, who is on the
+   pitch and where, in every frame of the windows. Detection and identity can then be compared in
+   full. It costs much more marking, and this mode does not do it.
+2. **Evaluation conditioned on the observations.** Keep this ground truth and state in every result
+   that it covers only what the marked tracker observed. Before running any candidate, fix which
+   frames, people, and predictions are excluded, and apply the same rule to every tracker. Do not
+   quote detection numbers, HOTA, or IDF1 as general quality.
+
+Neither is implemented.
+
+### Session JSON, version 1
+
+`kind` is `tatic-identity-session`. `tracking` has the paths of the run, the boxes, and the
+calibration, and one SHA-256 of the contents of the run and boxes; a changed run is refused.
+`segments` has `id`, `start`, `end`, and `stratum`. `marks` has, for each `segment` and `track_id`,
+the `pieces` with their `start` frame and `person` (`null` when unmarked).
+
+Sessions written by the first version of PR #406 (commit `f81ebb4`, never merged) have no
+calibration path and are refused. Mark them again.
