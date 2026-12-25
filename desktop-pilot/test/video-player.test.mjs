@@ -45,4 +45,5 @@ test('video settings are collapsed in a native details disclosure with localized
   assert.equal(hasOpen, false, 'video settings should start collapsed')
   assert.match(raw, /settings:\s*'Ajustes do vídeo'/)
   assert.match(raw, /settings:\s*'Video settings'/)
+  assert.match(raw, /opener=\{fullscreen \|\| settingsOpen \? ringToggle : settingsSummary\}/)
 })

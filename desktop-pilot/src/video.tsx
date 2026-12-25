@@ -78,7 +78,9 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
   const calibration = useCalibration(rings && id, linkRevision)
   const [size, setSize] = useState<{ width: number; height: number }>()
   const [showRings, setShowRings] = useState(ringsWanted)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const ringToggle = useRef<HTMLButtonElement>(null)
+  const settingsSummary = useRef<HTMLElement>(null)
   const unavailable = variant === 'original' && problem ? 'playback'
     : ringReason({ variant, state: calibration, size, fps: timing?.fps,
       frameCallbacks: 'requestVideoFrameCallback' in HTMLVideoElement.prototype })
@@ -286,7 +288,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
           {rings && mounted && !unavailable && calibration.status === 'available' &&
             // Stays mounted while hidden, so it keeps following the presented frames.
             <RingOverlay key={`rings:${revision}`} video={player} calibration={calibration.calibration}
-              language={language} options={rings} opener={ringToggle} hidden={!showRings} />}
+              language={language} options={rings} opener={fullscreen || settingsOpen ? ringToggle : settingsSummary} hidden={!showRings} />}
           {status && <p className="video-status" role="status">
             {status !== t.loading && <Warning aria-hidden />}{status}
           </p>}
@@ -335,8 +337,8 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
         </div>}
         {fullscreen && ringControls}
       </div>
-      <details className="video-settings">
-        <summary>{t.settings}</summary>
+      <details className="video-settings" onToggle={event => setSettingsOpen(event.currentTarget.open)}>
+        <summary ref={settingsSummary}>{t.settings}</summary>
         <div className="video-settings-body">
           {!fullscreen && ringControls}
           {association(variant)}

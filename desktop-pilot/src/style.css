@@ -117,6 +117,7 @@ p { margin: var(--space-4) 0 0; color: var(--muted); }
 }
 .video-transport-row, .video-audio {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
 }
@@ -180,12 +181,12 @@ p { margin: var(--space-4) 0 0; color: var(--muted); }
   user-select: none;
 }
 .video-settings > summary::before {
-  content: '▸';
+  content: '▸' / '';
   color: var(--muted);
   font-size: 12px;
 }
 .video-settings[open] > summary::before {
-  content: '▾';
+  content: '▾' / '';
 }
 .video-settings > summary:hover {
   background: var(--button);
@@ -465,14 +466,17 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 }
 .radius-actions input[aria-invalid="true"], #radius-error { color: #f2cf91; }
 .possession-table-wrap { overflow-x: auto; }
-.possession-panel .player-card-trigger-group {
+.possession-table-wrap .player-card-trigger-group {
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-4);
 }
-.possession-panel .player-card-trigger-group button { white-space: nowrap; }
-.possession-panel :is(td, th) { padding-inline-end: var(--space-8); white-space: nowrap; }
-.possession-panel td { font-variant-numeric: tabular-nums; }
+.possession-table-wrap .player-card-trigger-group button { white-space: nowrap; }
+.possession-table-wrap tbody :is(td:nth-child(3), td:nth-child(4)) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.possession-panel :is(td, th) { padding-inline-end: var(--space-8); }
 .possession-panel :is(td, th):last-child { padding-inline-end: 0; text-align: right; }
 .possession-panel tbody tr:last-child > * { border-bottom: 0; }
 .possession-scores { display: flex; justify-content: space-between; gap: var(--space-12); }
@@ -499,7 +503,9 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 @media (max-width: 480px) {
   .possession-panel, .possession-summary, .zone-panel { padding: var(--space-12); }
   .page-head { flex-wrap: wrap; }
-  .possession-panel .player-card-trigger-group button { padding: 0 var(--space-8); }
+  .possession-panel td { overflow-wrap: anywhere; }
+  .possession-table-wrap :is(th, td) { padding-inline-end: var(--space-4); font-size: 12px; }
+  .possession-table-wrap .player-card-trigger-group button { padding: 0 var(--space-8); gap: var(--space-4); }
 }
 .inbox-folder {
   display: flex;
