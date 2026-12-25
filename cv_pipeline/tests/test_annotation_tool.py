@@ -5,7 +5,9 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -23,6 +25,14 @@ from src.annotation_tool.gaussian import MAX_SPOTS
 from src.annotation_tool.session import Annotation, MaskRect, Session, Source
 
 _tk_root = None
+
+
+@contextmanager
+def lost_image(app):
+    """The source can no longer be read and its cached frames were discarded."""
+    app.frames.cache.clear()
+    with patch.object(app.frames, "_read", side_effect=ValueError("O vídeo mudou.")):
+        yield
 
 
 def new_window(test):
@@ -275,6 +285,9 @@ class FrameSizeTest(unittest.TestCase):
                     cv2.CAP_PROP_POS_FRAMES: self.position,
                 }.get(prop, 0)
 
+            def getBackendName(self):
+                return "SIMULATED"
+
             def read(self):
                 self.position += 1
                 return True, frames[self.position - 1]
@@ -507,6 +520,110 @@ class AppClickTest(unittest.TestCase):
         at = {"x": int(left + (x + 0.5) * sx), "y": int(top + (y + 0.5) * sy), "state": state}
         for event in ("ButtonPress", "ButtonRelease"):
             self.app.canvas.event_generate(f"<{event}-{button}>", **at)
+
+    def key(self, key):
+        self.app.canvas.focus_force()
+        self.app.root.update()
+        self.app.canvas.event_generate(f"<KeyPress-{key}>")
+
+    def drag(self, start, end, view):
+        for event, (x, y) in (
+            ("<ButtonPress-1>", start),
+            ("<B1-Motion>", end),
+            ("<ButtonRelease-1>", end),
+        ):
+            at = {"x": int(view[0] + x * view[2]), "y": int(view[1] + y * view[3])}
+            self.app.canvas.event_generate(event, **at)
+
+    def test_nothing_is_marked_without_an_image_on_screen(self):
+        app = self.app
+        points = Path(self.folder.parent, "points.csv")
+        points.write_text("frame,x,y\n2,5,5\n", encoding="utf-8")
+        view = app.view
+
+        def click(button=1, state=0):
+            at = {"x": int(view[0] + 200 * view[2]), "y": int(view[1] + 90 * view[3])}
+            for event in ("ButtonPress", "ButtonRelease"):
+                app.canvas.event_generate(f"<{event}-{button}>", state=state, **at)
+
+        def in_mask_mode(action):
+            app.mask_mode.set(True)
+            app.selected_mask = app.session.masks[0]
+            action()
+
+        actions = {
+            "click": click,
+            "shift + click": lambda: click(state=0x0001),
+            "right click": lambda: click(button=3),
+            **{f"key {number}": partial(self.key, number) for number in (1, 2, 3, 4)},
+            "Delete": lambda: self.key("Delete"),
+            "new mask": lambda: in_mask_mode(lambda: self.drag((150, 100), (250, 150), view)),
+            "move mask": lambda: in_mask_mode(lambda: self.drag((40, 40), (80, 60), view)),
+            "delete mask": lambda: in_mask_mode(lambda: self.key("Delete")),
+            "remove mask": lambda: in_mask_mode(app.remove_mask),
+            "predictions": app.load_predictions,
+        }
+        app.session.add_mask(MaskRect(1, 1, 2, 20, 20, 60, 40))
+        self.click(40, 120)
+        dialog = "src.annotation_tool.app."
+        for name, action in actions.items():
+            before = dict(app.session.ball), list(app.session.masks)
+            app.selected_point = (40, 120)
+            with (
+                self.subTest(name),
+                lost_image(app),
+                patch(dialog + "filedialog.askopenfilename", return_value=str(points)),
+                patch(dialog + "messagebox.showinfo"),
+                patch(dialog + "messagebox.showerror"),
+            ):
+                # First with the old image still on screen, then with the screen already blank.
+                for _ in range(2):
+                    action()
+                    self.assertEqual((dict(app.session.ball), list(app.session.masks)), before)
+                    self.assertIn("O vídeo mudou", app.status.get())
+                    self.assertIsNone(app.view)
+            app.mask_mode.set(False)
+            app.draw()
+        self.click(100, 90)
+        self.assertEqual(app.mark(), Annotation(((100, 90),)))
+
+    def test_a_mask_drag_is_dropped_when_the_image_is_lost_halfway(self):
+        self.app.mask_mode.set(True)
+        left, top, sx, sy = self.app.view
+        at = {"x": int(left + 20 * sx), "y": int(top + 20 * sy)}
+        self.app.canvas.event_generate("<ButtonPress-1>", **at)
+        with lost_image(self.app):
+            self.app.canvas.event_generate("<ButtonRelease-1>", x=at["x"] + 60, y=at["y"] + 60)
+        self.assertEqual(self.app.session.masks, [])
+        self.assertIn("O vídeo mudou", self.app.status.get())
+
+    def test_read_ahead_that_finds_another_video_blocks_the_marks(self):
+        clip = self.folder.parent / "clip.avi"
+        writer = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 180))
+        for shade in range(6):
+            writer.write(np.full((180, 320, 3), shade * 20, np.uint8))
+        writer.release()
+        app = self.app
+        app.open_source(clip)
+        self.click(40, 50)
+        marks, view = dict(app.session.ball), app.view
+        app.frames.pending.result(timeout=5)
+        with clip.open("ab") as stream:
+            stream.write(b"another content")
+        with self.assertLogs("src.annotation_tool.frames", "WARNING"):
+            app.frames.prefetch(2)
+            app.frames.pool.submit(int).result(timeout=5)
+        app.draw()
+        self.assertEqual(app.canvas.find_withtag("image"), ())
+        for _ in range(2):
+            at = {"x": int(view[0] + 200 * view[2]), "y": int(view[1] + 90 * view[3])}
+            app.canvas.event_generate("<ButtonPress-1>", **at)
+            self.assertEqual(app.session.ball, marks)
+        self.assertIn("mudou depois de aberto", app.status.get())
+        text = [app.canvas.itemcget(item, "text") for item in app.canvas.find_all()]
+        self.assertIn("mudou depois de aberto", " ".join(text))
+        self.assertTrue(app.flush_save())
+        self.assertEqual(Session.load(app.session_path).ball, marks)
 
     def press_delete(self, state=0):
         self.app.canvas.focus_force()

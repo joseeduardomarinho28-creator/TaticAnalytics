@@ -82,6 +82,19 @@ Opening another source or closing the window flushes the latest changes.
 The status bar reports elapsed time as `(frame - 1) / FPS` for video and shows a dash for image
 folders. Video time uses the FPS reported by OpenCV, so it is approximate for variable-rate video.
 
+Frame N of a video is always the N-th frame decoded from the start, the numbering of the pipeline.
+OpenCV seeks by an estimated position, which in variable-rate video lands on another frame, so the
+tool compares every frame it goes back to with a checksum recorded on the first read. The first jump
+over a stretch not read yet reads all of it (about 5 s per 1000 frames at 1920 x 1200), and the
+window waits; later jumps take about 0.1 s. Reading ends at the first frame that cannot be decoded,
+as in the pipeline: opening a later one shows an error with the number of frames read. If the video
+file changes while open, the tool refuses to read on; open the video again.
+While the current frame cannot be read, the window shows the reason in place of the image and no
+click, key or button changes the marks. What was marked before stays saved.
+
+Versions before TA-245 could show another frame after a jump, a step back or a resumed session in
+variable-rate video. Review the points marked with them: they stay at the recorded frame number.
+
 ## Lists of videos and folders
 
 **Arquivo > Abrir lista de vídeos ou pastas…** takes a folder and shows on the left its videos and

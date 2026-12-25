@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import os
@@ -5,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +16,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tests")]
 
-from test_annotation_tool import new_window
+from test_annotation_tool import lost_image, new_window
 
 import identity_metrics
 from src.annotation_tool import identities
@@ -772,6 +774,46 @@ class IdentityAppTest(IdentityCase):
         self.app.go(FRAMES)
         self.key("f")
         self.app.go(1)
+
+    def test_nothing_is_marked_without_an_image_on_screen(self):
+        app = self.app
+        self.whole_clip()
+        self.click(TOP)
+        self.key("n")
+        self.click(BOTTOM)
+        self.key("n")
+        self.app.go(6)
+        track = app.track_near((sum(box(TOP)[::2]) / 2, sum(box(TOP)[1::2]) / 2))
+        left, top, sx, sy = app.view
+        x1, y1, x2, y2 = box(TOP)
+        at = {"x": int(left + (x1 + x2) / 2 * sx), "y": int(top + (y1 + y2) / 2 * sy)}
+
+        def state():
+            return app.session.marks, app.session.segments, app.session.excluded
+
+        actions = {
+            "shift + click": lambda: app.canvas.event_generate(
+                "<ButtonPress-1>", state=0x0001, **at
+            ),
+            **{name: partial(self.key, name) for name in ("n", "e", "x", "s", "j", "Delete")},
+            "remove segment": app.remove_segment,
+        }
+        for name, action in actions.items():
+            app.selected, app.active = track, "P02"
+            before = copy.deepcopy(state())
+            with (
+                self.subTest(name),
+                lost_image(app),
+                patch("tkinter.messagebox.askyesno", return_value=True) as asked,
+            ):
+                # First with the old image still on screen, then with the screen already blank.
+                for _ in range(2):
+                    action()
+                    self.assertEqual(state(), before)
+                    self.assertIn("O vídeo mudou", app.status.get())
+                    self.assertIsNone(app.view)
+                asked.assert_not_called()
+            app.draw()
 
     def test_the_gaussian_preview_is_left_to_ball_mode(self):
         self.assertFalse(hasattr(self.app, "sigma_scale"))

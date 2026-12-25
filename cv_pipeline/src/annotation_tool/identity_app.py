@@ -113,7 +113,7 @@ class IdentityApp(SegmentApp):
         self.canvas.focus_set()
         if event.state & 0x0004:
             self.pan_start(event)
-        elif (point := self.point(event)) is not None:
+        elif self.has_image() and (point := self.point(event)) is not None:
             same_person = bool(event.state & 0x0001)
             self.select(self.track_near(point), activate=not same_person)
             if same_person and self.selected is not None:
@@ -141,7 +141,7 @@ class IdentityApp(SegmentApp):
         self.draw()
 
     def mark(self, person):
-        if not self.session:
+        if not self.has_image():
             return
         if self.selected is None:
             self.root.bell()
@@ -175,7 +175,7 @@ class IdentityApp(SegmentApp):
             self.change(self.session.split, self.session.current_frame, self.selected)
 
     def join(self):
-        if not self.session or self.selected is None:
+        if not self.has_image() or self.selected is None:
             return
         frame, track = self.session.current_frame, self.selected
         try:
