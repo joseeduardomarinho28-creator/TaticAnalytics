@@ -481,6 +481,24 @@ class AppClickTest(unittest.TestCase):
         self.type_key("a")
         self.assertEqual(self.app.session.current_frame, 1)
 
+    def test_two_windows_do_not_share_a_session(self):
+        from src.annotation_tool.app import App
+
+        second = App(new_window(self))
+        self.addCleanup(second.close)
+        with patch.object(second, "error") as error:
+            second.open_source(self.folder)
+            self.assertIn("outra janela", str(error.call_args.args[0]))
+            self.assertIsNone(second.session)
+            # The first window moves to another session and frees this one.
+            other = self.folder.with_name("other")
+            other.mkdir()
+            Image.new("RGB", (320, 180)).save(other / "1.png")
+            self.app.open_source(other)
+            second.open_source(self.folder)
+            error.assert_called_once()
+        self.assertIsNotNone(second.session)
+
     def test_a_failed_jump_keeps_the_focus_in_the_field(self):
         for text in ("abc", "99"):
             self.app.jump_entry.delete(0, "end")

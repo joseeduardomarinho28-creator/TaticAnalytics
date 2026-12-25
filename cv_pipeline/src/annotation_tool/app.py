@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 
 from .exporters import export
 from .frames import Frames
+from .lock import SessionLock
 from .session import VISIBILITIES, Annotation, MaskRect, Session
 
 WINDOWS = sys.platform == "win32"
@@ -40,7 +41,7 @@ class App:
 
     def __init__(self, root):
         self.root = root
-        self.frames = self.session = self.session_path = None
+        self.frames = self.session = self.session_path = self.lock = None
         self.photo = None
         self.export_events = None
         self.save_pool = ThreadPoolExecutor(max_workers=1)
@@ -177,6 +178,15 @@ class App:
         """Load what the mode needs besides the frames; False means the user cancelled."""
         return True
 
+    def source_exists(self, path):
+        """Whether the source path stored in a session can be opened."""
+        return Path(path).exists()
+
+    def lock_session(self, path):
+        if self.lock is not None and self.lock.covers(path):
+            return self.lock
+        return SessionLock(path)
+
     def clear_selection(self):
         self.selected_mask = self.selected_point = self.anchor = None
 
@@ -212,17 +222,19 @@ class App:
         if not self.flush_save():
             return
         reader = None
+        locks = [self.lock]
         try:
             if session_path is None:
                 source_path = Path(path).resolve()
                 session_path = source_path.with_name(source_path.name + self.session_suffix)
             session_path = Path(session_path)
+            locks.append(self.lock_session(session_path))
             session = self.session_type.load(session_path) if session_path.exists() else None
             if path is None:
                 if session is None:
                     raise ValueError("Arquivo de sessão não encontrado.")
                 path = session.source.path
-                if not Path(path).exists():
+                if not self.source_exists(path):
                     if session.source.kind == "video":
                         path = filedialog.askopenfilename(parent=self.root, title="Localizar vídeo")
                     else:
@@ -256,12 +268,18 @@ class App:
                 session_path = Path(target).resolve()
                 if session_path in (reader.path, *reader.files):
                     raise ValueError("Escolha um arquivo separado da origem.") from error
+                locks.append(self.lock_session(session_path))
                 session.save(session_path)
+            self.lock = locks[-1]
         except (OSError, ValueError) as error:
             if reader is not None:
                 reader.close()
             self.error(error)
             return
+        finally:
+            for lock in locks:
+                if lock is not None and lock is not self.lock:
+                    lock.release()
         if self.frames:
             self.frames.close()
         self.frames, self.session, self.session_path = reader, session, session_path
@@ -726,6 +744,8 @@ class App:
         if not self.flush_save():
             return
         self.save_pool.shutdown()
+        if self.lock is not None:
+            self.lock.release()
         if self.frames:
             self.frames.close()
         self.root.destroy()

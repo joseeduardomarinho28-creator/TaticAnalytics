@@ -3,17 +3,22 @@
 import argparse
 import tkinter as tk
 from functools import partial
+from operator import is_
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .app import App
 from .identities import (
     NOT_A_PERSON,
+    PROTOCOL_CELL,
+    PROTOCOL_WINDOW,
     STRATA,
     IdentitySession,
-    complete_segments,
+    check_destinations,
     export_identities,
     find_boxes,
+    find_calibration,
+    is_local,
     load_run,
 )
 
@@ -33,8 +38,9 @@ class IdentityApp(App):
         "Roda para zoom · Ctrl + arrastar, botão do meio ou setas para mover"
     )
 
-    def __init__(self, root, tracking=None, boxes=None):
-        self.requested = tracking, boxes
+    def __init__(self, root, tracking=None, boxes=None, calibration=None):
+        self.requested = tracking, boxes, calibration
+        self.counted = None
         self.selected = self.active = self.segment_start = None
         super().__init__(root)
 
@@ -90,26 +96,44 @@ class IdentityApp(App):
             button(people, label, action)
 
     def prepare(self, session, reader):
-        (folder, boxes), self.requested = self.requested, (None, None)
-        if folder is None and Path(session.run_path or "?").is_dir():
-            folder, boxes = session.run_path, session.boxes_path
+        (folder, boxes, calibration), self.requested = self.requested, (None, None, None)
+        if folder is None and self.stored(session.run_path):
+            folder = session.run_path
+            boxes = boxes or self.stored(session.boxes_path)
+            calibration = calibration or self.stored(session.calibration_path)
         if folder is None:
             folder = filedialog.askdirectory(
                 parent=self.root, title="Pasta do rastreamento (contém work/batches)"
             )
             if not folder:
                 return False
-        if boxes is None or not Path(boxes).exists():
-            boxes = find_boxes(folder) or filedialog.askopenfilename(
-                parent=self.root,
-                title="Arquivo de caixas deste rastreamento",
-                filetypes=[("Caixas JSON", "*.json")],
-            )
-            if not boxes:
-                return False
-        session.attach(load_run(folder, boxes, session.source.frame_count))
+        boxes = boxes or find_boxes(folder) or self.ask_file("Arquivo de caixas deste rastreamento")
+        if not boxes:
+            return False
+        calibration = (
+            calibration
+            or find_calibration(folder)
+            or self.ask_file("Calibração deste rastreamento (camera_calibration.json)")
+        )
+        if not calibration:
+            return False
+        frames, expected = session.source.frame_count, session.run_sha256
+        session.attach(load_run(folder, boxes, frames, calibration, expected))
         self.active = self.segment_start = None
         return True
+
+    @staticmethod
+    def stored(path):
+        """A path read from a session, if it can be followed without asking."""
+        return path if is_local(path) and Path(path).exists() else None
+
+    def source_exists(self, path):
+        return self.stored(path) is not None
+
+    def ask_file(self, title):
+        return filedialog.askopenfilename(
+            parent=self.root, title=title, filetypes=[("JSON", "*.json")]
+        )
 
     def clear_selection(self):
         super().clear_selection()
@@ -143,6 +167,19 @@ class IdentityApp(App):
             return
         stratum = STRATUM_LABELS[self.stratum.get()]
         end = self.session.current_frame
+        if (
+            stratum != "unspecified"
+            and not self.session.follows_protocol(self.segment_start, end)
+            and not messagebox.askyesno(
+                self.title,
+                f"O trecho de {self.segment_start} a {end} não é uma janela do protocolo "
+                f"({PROTOCOL_WINDOW} quadros, começando em {PROTOCOL_CELL}k + 1). "
+                f"Criar assim mesmo no estrato {self.stratum.get()}?",
+                default="no",
+                parent=self.root,
+            )
+        ):
+            return
         if self.change(self.session.add_segment, self.segment_start, end, stratum):
             self.segment_start = None
             self.draw()
@@ -243,8 +280,23 @@ class IdentityApp(App):
             self.change(self.session.split, self.session.current_frame, self.selected)
 
     def join(self):
-        if self.session and self.selected is not None:
-            self.change(self.session.join, self.session.current_frame, self.selected)
+        if not self.session or self.selected is None:
+            return
+        frame, track = self.session.current_frame, self.selected
+        try:
+            lost = self.session.join_loses(frame, track)
+        except ValueError as error:
+            self.error(error)
+            return
+        if lost is not None and not messagebox.askyesno(
+            self.title,
+            f"Juntar apaga a marcação {'de não pessoa' if lost == NOT_A_PERSON else lost} do "
+            f"ID {track} a partir da separação. Continuar?",
+            default="no",
+            parent=self.root,
+        ):
+            return
+        self.change(partial(self.session.join, discard=True), frame, track)
 
     def next_pending(self):
         if not self.session:
@@ -287,15 +339,24 @@ class IdentityApp(App):
             for offset, fill in ((1, "#000000"), (0, color)):
                 self.canvas.create_text(x + offset, y + offset, anchor="s", text=text, fill=fill)
 
+    def pending_counts(self):
+        """Segment -> unmarked pieces. Counted again only when segments or marks change."""
+        session = self.session
+        # Every change replaces these objects, so comparing them is enough.
+        key = session.segments, session.marks
+        if self.counted is None or not all(map(is_, self.counted[0], key)):
+            self.counted = key, {item: len(session.pending(item)) for item in session.segments}
+        return self.counted[1]
+
     def status_text(self, frame):
         session = self.session
         segment = session.segment_at(frame)
+        counts = self.pending_counts()
         if segment is None:
             where = "Fora dos trechos"
         else:
-            left = len(session.pending(segment))
-            where = f"Trecho {segment.start} a {segment.end}: faltam {left}"
-        parts = [where, f"Completos {len(complete_segments(session))}/{len(session.segments)}"]
+            where = f"Trecho {segment.start} a {segment.end}: faltam {counts[segment]}"
+        parts = [where, f"Completos {list(counts.values()).count(0)}/{len(counts)}"]
         if self.segment_start is not None:
             parts.append(f"Início em {self.segment_start}")
         parts.append(f"Pessoa ativa {self.active or '—'}")
@@ -315,7 +376,8 @@ class IdentityApp(App):
     def export(self):
         if not self.session:
             return
-        ready, total = len(complete_segments(self.session)), len(self.session.segments)
+        counts = self.pending_counts()
+        ready, total = list(counts.values()).count(0), len(counts)
         if not ready:
             self.error("Nenhum trecho está completo. Use W para achar o que falta.")
             return
@@ -335,21 +397,18 @@ class IdentityApp(App):
             return
         target = Path(path).resolve()
         pairs = target.with_name(f"{target.stem}.pares.json")
-        run = self.session.run
-        sources = [Path(run.path), Path(run.boxes_path)]
-        if (
-            target.suffix.lower() != ".json"
-            or {target, pairs} & {self.session_path.resolve(), self.frames.path}
-            or any(target.is_relative_to(source) for source in sources)
-        ):
-            self.error("Escolha um arquivo .json fora da pasta do rastreamento.")
+        protected = self.session_path, self.frames.path
+        try:
+            check_destinations(self.session, (target, pairs), protected)
+        except (OSError, ValueError) as error:
+            self.error(error)
             return
         if pairs.exists() and not messagebox.askyesno(
             self.title, f"Substituir {pairs.name}?", default="no", parent=self.root
         ):
             return
         try:
-            export_identities(self.session, self.frames.fps, target, pairs)
+            export_identities(self.session, self.frames.fps, target, pairs, protected)
         except (OSError, ValueError) as error:
             self.error(error)
             return
@@ -361,9 +420,10 @@ def main():
     parser.add_argument("--video", type=Path, help="video that was tracked")
     parser.add_argument("--tracking", type=Path, help="run folder with work/batches")
     parser.add_argument("--boxes", type=Path, help="boxes file or folder of the same run")
+    parser.add_argument("--calibration", type=Path, help="camera_calibration.json of the run")
     args = parser.parse_args()
     root = tk.Tk()
-    app = IdentityApp(root, args.tracking, args.boxes)
+    app = IdentityApp(root, args.tracking, args.boxes, args.calibration)
     if args.video:
         root.after_idle(partial(app.open_source, args.video))
     root.mainloop()

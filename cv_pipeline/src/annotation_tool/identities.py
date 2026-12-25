@@ -1,28 +1,53 @@
 """Identity marks over an existing tracking run, without interface.
 
 A run is a pipeline output folder: ``work/checkpoint_meta.json``, ``work/batches/*.json``
-(tracker IDs and positions in metres) and the pixel boxes of the same run, keyed by frame and
-tracker ID. The pipeline does not write the boxes; see ``docs/guides/annotation-tool.md``.
+(tracker IDs and positions in metres), the pixel boxes of the same run, keyed by frame and
+tracker ID, and the calibration that links both. The pipeline does not write the boxes; see
+``docs/guides/annotation-tool.md``.
 """
 
 import hashlib
 import json
 import math
+import os
 import re
+import shutil
+import stat
+import sys
+import tempfile
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
-from itertools import pairwise
+from itertools import islice, pairwise
 from pathlib import Path
 
-from .session import Source, atomic_write, integer, write_json
+import numpy as np
+
+from .session import Source, integer, write_json
 
 SESSION_KIND = "tatic-identity-session"
+SESSION_SUFFIXES = (".identidades.json", ".marcacao.json")
 STRATA = ("random", "hard", "unspecified")
 NOT_A_PERSON = "x"  # same value as in the TA-130 file
 PERSON = re.compile(r"P[0-9]{2,6}")
 CLASSES = {"player": "player", "goalkeeper": "player", "person": "player", "referee": "referee"}
 PAIR_RADIUS_M = 4.0  # TA-130 listed the people this close to the event
 MAX_PAIR_IDS = 16  # the TA-130 evaluator names them A to P
+PROTOCOL_CELL, PROTOCOL_WINDOW = 150, 120  # frames; docs/guides/identity-evaluation.md, part 4
+
+# Limits for untrusted files. The largest checked run has 36 files, 22 MB, 40,430 boxes, and
+# 162,330 elements in one file.
+MAX_FILE_BYTES = 32 * 2**20
+MAX_TOTAL_BYTES = 256 * 2**20
+MAX_FILES = 2_000
+MAX_ELEMENTS = 2_000_000
+MAX_BOXES = 500_000
+MAX_TRACKS = 200  # in one frame
+MAX_SEGMENTS = 1_000
+MAX_TRACK_ID = 2**31 - 1
+# In the two checked runs (67,277 boxes) the largest error is 1.09 m, for people clamped to the
+# pitch border, and exchanging two people never fits better.
+MAX_FOOT_ERROR_M = 1.5
+MAX_SWAP_GAIN_M = 0.05
 
 
 def is_digest(value):
@@ -41,6 +66,7 @@ class Observation:
 class Run:
     path: str
     boxes_path: str
+    calibration_path: str
     sha256: str
     video_sha256: str
     calibration_sha256: str
@@ -64,6 +90,53 @@ def _number(value, where):
     return float(value)
 
 
+# Reading files that may come from someone else
+
+
+def is_local(path):
+    """Whether a path written in a session may be opened without asking.
+
+    Looking at a network path already contacts the server, so this only reads the text.
+    """
+    if not path or "\0" in path:
+        return False
+    path = Path(path)
+    return path.is_absolute() and not str(path).startswith(("\\\\", "//"))
+
+
+def _read(path):
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError(f"{path.name} não é um arquivo comum")
+    with path.open("rb") as stream:
+        content = stream.read(MAX_FILE_BYTES + 1)
+    if len(content) > MAX_FILE_BYTES:
+        raise ValueError(f"{path.name} passa de {MAX_FILE_BYTES // 2**20} MB")
+    return content
+
+
+def _unique_keys(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("chave repetida no JSON")
+    return found
+
+
+def _parse(content, name):
+    # Every JSON value follows one of these, so this bounds the memory before parsing.
+    if sum(map(content.count, (b",", b"[", b"{"))) > MAX_ELEMENTS:
+        raise ValueError(f"{name} tem elementos demais")
+    return json.loads(content, object_pairs_hook=_unique_keys)
+
+
+def _json_files(folder, pattern):
+    files = sorted(islice(folder.glob(pattern), MAX_FILES + 1))
+    if len(files) > MAX_FILES:
+        raise ValueError(f"{folder.name} tem mais de {MAX_FILES} arquivos")
+    if any(not file.resolve().is_relative_to(folder) for file in files):
+        raise ValueError(f"{folder.name} tem um arquivo que aponta para fora da pasta")
+    return files
+
+
 def find_boxes(folder):
     """Boxes stored inside the run folder, or None."""
     for candidate in (Path(folder, "boxes"), Path(folder, "boxes.json")):
@@ -72,83 +145,174 @@ def find_boxes(folder):
     return None
 
 
-def _load_boxes(files, read):
+def find_calibration(folder):
+    """Calibration stored inside the run folder, or None."""
+    path = Path(folder, "work", "camera_motion", "camera_calibration.json")
+    return path if path.exists() else None
+
+
+def _index(text, low, high):
+    value = int(text)
+    if str(value) != text:  # "01" and "1" would be the same key
+        raise ValueError(f"número inválido: {text[:20]!r}")
+    return integer(value, low, high)
+
+
+def _load_boxes(documents, frame_count):
     boxes = {}
-    for file in files:
-        for frame, items in read(file).items():
+    for document in documents:
+        for frame, items in document.items():
+            frame = _index(frame, 1, frame_count)
             for track, box in items.items():
-                key = int(frame), int(track)
+                key = frame, _index(track, 0, MAX_TRACK_ID)
                 if key in boxes:
-                    raise ValueError(f"caixa repetida do ID {key[1]} no quadro {key[0]}")
-                if not isinstance(box, list) or len(box) < 4:
-                    raise ValueError(f"caixa inválida do ID {key[1]} no quadro {key[0]}")
+                    raise ValueError(f"caixa repetida do ID {key[1]} no quadro {frame}")
                 # Side files may add a fifth value (matched or estimated box).
-                x1, y1, x2, y2 = (_number(value, f"caixa no quadro {key[0]}") for value in box[:4])
+                if not isinstance(box, list) or len(box) not in (4, 5):
+                    raise ValueError(f"caixa inválida do ID {key[1]} no quadro {frame}")
+                x1, y1, x2, y2 = (_number(value, f"caixa no quadro {frame}") for value in box[:4])
                 if x2 <= x1 or y2 <= y1:
-                    raise ValueError(f"caixa vazia do ID {key[1]} no quadro {key[0]}")
+                    raise ValueError(f"caixa vazia do ID {key[1]} no quadro {frame}")
                 boxes[key] = (x1, y1, x2, y2)
+                if len(boxes) > MAX_BOXES:
+                    raise ValueError(f"há mais de {MAX_BOXES} caixas")
     return boxes
 
 
-def load_run(folder, boxes_path, frame_count):
-    """Read and check a run. Every person position must have the box of the same frame and ID."""
+def _load_people(item, frame, boxes):
+    if not isinstance(item["calibrated"], bool):
+        raise ValueError(f"'calibrated' inválido no quadro {frame}")
+    if not isinstance(item["tracks"], list) or len(item["tracks"]) > MAX_TRACKS:
+        raise ValueError(f"lista de IDs inválida no quadro {frame}")
+    people = {}
+    for track in item["tracks"]:
+        if track["class_name"] == "ball":
+            continue
+        if track["class_name"] not in CLASSES:
+            raise ValueError(f"classe desconhecida no quadro {frame}")
+        identity = integer(track["track_id"], 0, MAX_TRACK_ID)
+        if identity in people:
+            raise ValueError(f"ID {identity} repetido no quadro {frame}")
+        if (frame, identity) not in boxes:
+            raise ValueError(
+                f"o ID {identity} no quadro {frame} não tem caixa; as caixas são de outra execução?"
+            )
+        people[identity] = Observation(
+            track["class_name"],
+            _number(track["x_metres"], f"posição no quadro {frame}"),
+            _number(track["y_metres"], f"posição no quadro {frame}"),
+            boxes[frame, identity],
+        )
+    return people if item["calibrated"] else {}
+
+
+def _check_alignment(frames, calibration):
+    """Prove that each box is of the person at its position, not only of an equal ID number.
+
+    The foot of the box, through the calibration of the run, must land on the saved position,
+    and no two people of a frame may fit better with their boxes exchanged.
+    """
+    for frame, people in frames.items():
+        feet = calibration.entities_to_metre(frame, [seen.box for seen in people.values()])
+        if len(feet) != len(people):
+            raise ValueError(f"a calibração não tem o quadro {frame}, que o rastreamento usa")
+        saved = np.array([(seen.x, seen.y) for seen in people.values()])
+        away = np.linalg.norm(np.array(feet)[:, None] - saved[None], axis=2)
+        own = np.diag(away)
+        exchanged = own[:, None] + own[None] - away - away.T > MAX_SWAP_GAIN_M
+        wrong = ~(own <= MAX_FOOT_ERROR_M) | exchanged.any(axis=1)
+        if wrong.any():
+            raise ValueError(
+                f"a caixa do ID {list(people)[int(wrong.argmax())]} no quadro {frame} não "
+                "corresponde à posição dele; as caixas são de outra execução?"
+            )
+
+
+def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""):
+    """Read and check a run. Every person position must have the box of the same person.
+
+    ``expected`` is the SHA-256 a session recorded: another content is refused before it is
+    parsed.
+    """
+    # Loaded here because it brings in the pipeline modules, which import each other by name.
+    source = str(Path(__file__).resolve().parents[1])
+    if source not in sys.path:
+        sys.path.append(source)
+    from camera_motion import load_camera_calibration
+
     folder, boxes_path = Path(folder).resolve(), Path(boxes_path).resolve()
-    batch_files = sorted(folder.glob("work/batches/batch_*.json"))
-    if not batch_files:
-        raise ValueError("A pasta não é uma execução do pipeline: falta work/batches.")
-    box_files = sorted(boxes_path.glob("*.json")) if boxes_path.is_dir() else [boxes_path]
-    if not box_files:
-        raise ValueError("A pasta de caixas está vazia.")
-    fingerprint = hashlib.sha256()
-
-    def read(file):
-        content = file.read_bytes()
-        fingerprint.update(hashlib.sha256(content).digest())
-        return json.loads(content)
-
+    calibration_path = calibration_path or find_calibration(folder)
+    if calibration_path is None:
+        raise ValueError(
+            "Falta a calibração desta execução (camera_calibration.json). "
+            "Sem ela não dá para conferir se as caixas são das mesmas pessoas."
+        )
+    calibration_path = Path(calibration_path).resolve()
     try:
-        meta = read(folder / "work" / "checkpoint_meta.json")
+        batch_files = _json_files(folder, "work/batches/batch_*.json")
+        if not batch_files:
+            raise ValueError("a pasta não é uma execução do pipeline: falta work/batches")
+        box_files = _json_files(boxes_path, "*.json") if boxes_path.is_dir() else [boxes_path]
+        if not box_files:
+            raise ValueError("a pasta de caixas está vazia")
+        meta_files = _json_files(folder, "work/checkpoint_meta.json")
+        if not meta_files:
+            raise ValueError("falta work/checkpoint_meta.json")
+        # First only the bytes: nothing is parsed before the fingerprint is known.
+        fingerprint, digests, total = hashlib.sha256(), {}, 0
+        for file in (*meta_files, *batch_files, *box_files):
+            content = _read(file)
+            total += len(content)
+            if total > MAX_TOTAL_BYTES:
+                raise ValueError(f"os arquivos passam de {MAX_TOTAL_BYTES // 2**20} MB")
+            digests[file] = hashlib.sha256(content).digest()
+            fingerprint.update(digests[file])
+        if expected and fingerprint.hexdigest() != expected:
+            raise ValueError("o conteúdo é diferente do registrado na sessão")
+
+        def read(file):
+            content = _read(file)
+            if hashlib.sha256(content).digest() != digests[file]:
+                raise ValueError(f"{file.name} mudou durante a leitura")
+            return _parse(content, file.name)
+
+        meta = read(meta_files[0])
         video, calibration = meta["video_sha256"], meta["calibration_sha256"]
         if not is_digest(video) or not is_digest(calibration):
             raise ValueError("SHA-256 do vídeo ou da calibração inválido")
-        boxes = {}
-        batches = [read(file) for file in batch_files]
-        boxes = _load_boxes(box_files, read)
+        content = _read(calibration_path)
+        if hashlib.sha256(content).hexdigest() != calibration:
+            raise ValueError(f"{calibration_path.name} não é a calibração usada nesta execução")
+        _parse(content, calibration_path.name)
+        cameras = load_camera_calibration(calibration_path, content=content)
+        boxes = _load_boxes(map(read, box_files), frame_count)
         frames, seen = {}, set()
-        for batch in batches:
+        for file in batch_files:  # one at a time in memory
+            batch = read(file)
+            if not isinstance(batch["frames"], list):
+                raise ValueError(f"{file.name} não tem uma lista de quadros")
             for item in batch["frames"]:
                 frame = integer(item["frame_index"], 1, frame_count)
                 if frame in seen:
                     raise ValueError(f"quadro {frame} repetido")
                 seen.add(frame)
-                people = {}
-                for track in item["tracks"]:
-                    if track["class_name"] == "ball":
-                        continue
-                    if track["class_name"] not in CLASSES:
-                        raise ValueError(f"classe desconhecida no quadro {frame}")
-                    identity = integer(track["track_id"], 0, 2**31 - 1)
-                    if identity in people:
-                        raise ValueError(f"ID {identity} repetido no quadro {frame}")
-                    if (frame, identity) not in boxes:
-                        raise ValueError(
-                            f"o ID {identity} no quadro {frame} não tem caixa; "
-                            "as caixas são de outra execução?"
-                        )
-                    people[identity] = Observation(
-                        track["class_name"],
-                        _number(track["x_metres"], f"posição no quadro {frame}"),
-                        _number(track["y_metres"], f"posição no quadro {frame}"),
-                        boxes[frame, identity],
-                    )
                 # No calibration or no people: nothing is known about the frame.
-                if item["calibrated"] is True and people:
+                if people := _load_people(item, frame, boxes):
                     frames[frame] = people
+        _check_alignment(frames, cameras)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as error:
         raise ValueError(f"Rastreamento inválido: {error}") from error
     except RecursionError as error:
         raise ValueError("Rastreamento inválido: JSON aninhado demais") from error
-    return Run(str(folder), str(boxes_path), fingerprint.hexdigest(), video, calibration, frames)
+    return Run(
+        str(folder),
+        str(boxes_path),
+        str(calibration_path),
+        fingerprint.hexdigest(),
+        video,
+        calibration,
+        frames,
+    )
 
 
 @dataclass(frozen=True)
@@ -178,6 +342,7 @@ class IdentitySession:
     stratum_seed: int | None = None
     run_path: str = ""
     boxes_path: str = ""
+    calibration_path: str = ""
     run_sha256: str = ""
     segments: list[Segment] = field(default_factory=list)
     # (segment id, tracker ID) -> ((first frame, person), ...). A missing key is unmarked.
@@ -212,6 +377,7 @@ class IdentitySession:
             checked.check_people(segment)
         self.run = run
         self.run_path, self.boxes_path, self.run_sha256 = run.path, run.boxes_path, run.sha256
+        self.calibration_path = run.calibration_path
 
     # Segments
 
@@ -232,7 +398,8 @@ class IdentitySession:
         if empty is not None:
             raise ValueError(
                 f"O quadro {empty} não tem calibração ou pessoas no rastreamento. "
-                "Escolha um trecho sem ele."
+                "Escolha um trecho sem ele. Se for uma janela do protocolo, não encurte nem "
+                "troque: registre-a como excluída (veja o guia)."
             )
         if segment_id is None:
             segment_id = max((item.id for item in self.segments), default=0) + 1
@@ -241,6 +408,11 @@ class IdentitySession:
         segment = Segment(segment_id, start, end, stratum)
         self.segments = sorted([*self.segments, segment], key=lambda item: item.start)
         return segment
+
+    @staticmethod
+    def follows_protocol(start, end):
+        """Whether the frames are a window of the evaluation protocol."""
+        return start % PROTOCOL_CELL == 1 and end - start + 1 == PROTOCOL_WINDOW
 
     def remove_segment(self, segment):
         self.segments = [item for item in self.segments if item != segment]
@@ -323,11 +495,19 @@ class IdentitySession:
         cut = (frame, None)
         self._replace_cuts(segment, track, (*cuts[: index + 1], cut, *cuts[index + 1 :]))
 
-    def join(self, frame, track):
-        """Undo the split that starts the piece around ``frame``."""
-        segment, cuts, index = self._target(frame, track)
+    def join_loses(self, frame, track):
+        """Mark that undoing the split before ``frame`` would discard, or None."""
+        _, cuts, index = self._target(frame, track)
         if index == 0:
             raise ValueError("Este pedaço do ID não começa em uma separação.")
+        return cuts[index][1] if cuts[index][1] != cuts[index - 1][1] else None
+
+    def join(self, frame, track, *, discard=False):
+        """Undo the split that starts the piece around ``frame``. The part before it prevails."""
+        lost = self.join_loses(frame, track)
+        if lost is not None and not discard:
+            raise ValueError(f"Juntar apagaria a marcação {lost} do ID {track}.")
+        segment, cuts, index = self._target(frame, track)
         self._replace_cuts(segment, track, (*cuts[:index], *cuts[index + 1 :]))
 
     def new_person(self):
@@ -367,6 +547,7 @@ class IdentitySession:
                 "tracking": {
                     "path": self.run_path,
                     "boxes_path": self.boxes_path,
+                    "calibration_path": self.calibration_path,
                     "sha256": self.run_sha256,
                 },
                 "segments": [asdict(segment) for segment in self.segments],
@@ -385,7 +566,7 @@ class IdentitySession:
     def load(cls, path):
         """Read a session. ``attach`` completes the checks that need the run."""
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            data = _parse(_read(Path(path)), Path(path).name)
             if data["kind"] != SESSION_KIND:
                 raise ValueError("o arquivo é de outro modo")
             integer(data["version"], 1, 1)
@@ -395,20 +576,31 @@ class IdentitySession:
             session.stratum_seed = data["stratum_seed"]
             tracking = data["tracking"]
             session.run_path, session.boxes_path = tracking["path"], tracking["boxes_path"]
+            session.calibration_path = tracking["calibration_path"]
             session.run_sha256 = tracking["sha256"]
-            texts = (session.annotator, session.run_path, session.boxes_path)
+            texts = (
+                session.annotator,
+                session.run_path,
+                session.boxes_path,
+                session.calibration_path,
+            )
             if not all(isinstance(text, str) for text in texts):
                 raise ValueError("texto inválido")
             if not is_digest(session.run_sha256):
                 raise ValueError("SHA-256 do rastreamento inválido")
             if session.stratum_seed is not None:
                 integer(session.stratum_seed, 0, 2**63 - 1)
+            if len(data["segments"]) > MAX_SEGMENTS:
+                raise ValueError("trechos demais")
             for item in data["segments"]:
                 segment = Segment(**item)
                 integer(segment.id, 1, 2**31 - 1)
                 session.segments.append(segment)
             for item in data["marks"]:
-                key = (integer(item["segment"], 1, 2**31 - 1), integer(item["track_id"], 0, 2**31))
+                key = (
+                    integer(item["segment"], 1, 2**31 - 1),
+                    integer(item["track_id"], 0, MAX_TRACK_ID),
+                )
                 if key in session.marks:
                     raise ValueError(f"marcação repetida do ID {key[1]}")
                 cuts = []
@@ -443,8 +635,9 @@ def _paths(session, segment):
 def ground_truth(session, fps):
     """The document read by ``identity_metrics.py``, with the finished segments only.
 
-    It holds only what the tracker observed. A person the tracker lost for some frames is left
-    out of them and listed in ``untracked_gaps``: no position is made up.
+    It holds only what the tracker observed: no position is made up. ``untracked_gaps`` lists
+    only the frames a person is missing between two observations. Misses before the first one,
+    after the last one, or of someone never observed are not known and not listed.
     """
     segments = []
     for segment in complete_segments(session):
@@ -500,7 +693,10 @@ def ground_truth(session, fps):
                 for kind in ("player", "referee")
             },
             "interpolation": "none",
-            "coverage": "people observed by the tracker; see untracked_gaps",
+            "coverage": (
+                "only people observed by the marked tracker; untracked_gaps lists only the "
+                "misses between two observations of a person in the segment"
+            ),
             "tracking_sha256": session.run_sha256,
             "annotator": session.annotator or None,
             "tool": "TaticAnalytics annotation tool, identity mode 1",
@@ -536,7 +732,10 @@ def ta130_pairs(session):
     """The finished segments in the TA-130 file: ``pedacos`` (pieces) and ``perguntas`` (pairs).
 
     There is one pair for each time a person changes ID or comes back after a loss, and one
-    answered ``outro`` when an ID moves to somebody not seen before in the segment.
+    answered ``outro`` when an ID moves to somebody not seen before in the segment. A stretch
+    marked as not a person breaks that second kind: an ID that goes from a person to ``x`` and
+    then to somebody new makes no pair, because the ``x`` box is not the person before. The
+    TA-130 evaluator skips ``x`` pieces and ``outro`` answers, so its numbers do not change.
     """
     pieces, pairs = [], []
     for segment in complete_segments(session):
@@ -568,14 +767,68 @@ def ta130_pairs(session):
     }
 
 
-def export_identities(session, fps, gt_path, pairs_path):
-    for path, document in (
-        (gt_path, ground_truth(session, fps)),
-        (pairs_path, ta130_pairs(session)),
-    ):
-        atomic_write(
-            path,
-            lambda stream, data=document: json.dump(
-                data, stream, ensure_ascii=False, allow_nan=False
-            ),
-        )
+def check_destinations(session, paths, protected=()):
+    """Refuse to export over anything that was marked or read. Raises ``ValueError``."""
+    run = session.run
+    sources = [run.path, run.boxes_path, run.calibration_path, session.source.path, *protected]
+    sources = [Path(source).resolve() for source in sources]
+    for path in (Path(path).resolve() for path in paths):
+        if path.suffix.lower() != ".json":
+            raise ValueError("Escolha um arquivo .json.")
+        if path.name.lower().endswith(SESSION_SUFFIXES):
+            raise ValueError(f"{path.name} é nome de sessão de marcação. Escolha outro.")
+        if path.exists() and not path.is_file():
+            raise ValueError(f"{path.name} não é um arquivo.")
+        for source in sources:
+            if path.is_relative_to(source) or (
+                path.exists() and source.exists() and path.samefile(source)
+            ):
+                raise ValueError(
+                    f"{path.name} faz parte da sessão, do vídeo ou do rastreamento. "
+                    "Escolha outro lugar."
+                )
+
+
+def _replace_together(files):
+    """Write all the files or none. ``files`` is ((path, document), ...) in one folder.
+
+    The previous files leave before the new ones arrive, the last one first. So even a power cut
+    leaves a file missing, never a new one beside an old one.
+    """
+    folder = Path(tempfile.mkdtemp(prefix=".gabarito-", dir=files[0][0].parent))
+    moved, placed = [], []
+    try:
+        for path, document in files:
+            with (folder / f"novo-{path.name}").open("w", encoding="utf-8") as stream:
+                json.dump(document, stream, ensure_ascii=False, allow_nan=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+        for path, _ in reversed(files):
+            if path.exists():
+                os.replace(path, folder / f"anterior-{path.name}")
+                moved.append(path)
+        for path, _ in files:
+            os.replace(folder / f"novo-{path.name}", path)
+            placed.append(path)
+    except BaseException as error:
+        try:
+            for path in placed:
+                path.unlink()
+            for path in reversed(moved):
+                os.replace(folder / f"anterior-{path.name}", path)
+        except OSError as failure:
+            raise OSError(
+                f"A exportação falhou e os arquivos anteriores ficaram em {folder}: {failure}"
+            ) from error
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def export_identities(session, fps, gt_path, pairs_path, protected=()):
+    paths = [Path(path).resolve() for path in (gt_path, pairs_path)]
+    if paths[0] == paths[1] or paths[0].parent != paths[1].parent:
+        raise ValueError("Os dois arquivos precisam de nomes diferentes na mesma pasta.")
+    check_destinations(session, paths, protected)
+    documents = ground_truth(session, fps), ta130_pairs(session)
+    _replace_together(tuple(zip(paths, documents, strict=True)))

@@ -1,4 +1,6 @@
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,11 +17,13 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tests")]
 from test_annotation_tool import new_window
 
 import identity_metrics
+from src.annotation_tool import identities
 from src.annotation_tool.frames import Frames
 from src.annotation_tool.identities import (
     IdentitySession,
     export_identities,
     ground_truth,
+    is_local,
     load_run,
     ta130_pairs,
 )
@@ -47,7 +51,24 @@ def box(position):
 def write_run(folder, video_sha256, *, uncalibrated=()):
     batches = Path(folder, "work", "batches")
     batches.mkdir(parents=True)
-    meta = {"video_sha256": video_sha256, "calibration_sha256": "c" * 64}
+    # The foot of box() is at three pixels per metre.
+    matrix = [[1 / 3, 0, 0], [0, 1 / 3, 0], [0, 0, 1]]
+    calibration = {
+        "schema_version": 1,
+        "lens": {"width": 320, "height": 180},
+        "frames": [
+            {
+                "frame_index": frame,
+                "matrix_undistorted_pixel_to_metre": None if frame in uncalibrated else matrix,
+            }
+            for frame in range(1, FRAMES + 1)
+        ],
+    }
+    camera = Path(folder, "work", "camera_motion", "camera_calibration.json")
+    camera.parent.mkdir()
+    camera.write_text(json.dumps(calibration), encoding="utf-8")
+    digest = hashlib.sha256(camera.read_bytes()).hexdigest()
+    meta = {"video_sha256": video_sha256, "calibration_sha256": digest}
     Path(folder, "work", "checkpoint_meta.json").write_text(json.dumps(meta), encoding="utf-8")
     frames, boxes = [], {}
     for frame in range(1, FRAMES + 1):
@@ -177,10 +198,151 @@ class RunTests(IdentityCase):
         with self.assertRaisesRegex(ValueError, "outro vídeo"):
             session.attach(other)
         meta = self.run_folder / "work" / "checkpoint_meta.json"
-        changed = {"video_sha256": self.source.sha256, "calibration_sha256": "e" * 64}
+        changed = {**json.loads(meta.read_text(encoding="utf-8")), "other": 1}
         meta.write_text(json.dumps(changed), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "diferente do registrado"):
             session.attach(self.load())
+
+    def edit(self, name, change):
+        path = self.run_folder / name
+        data = json.loads(path.read_text(encoding="utf-8"))
+        change(data)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def assert_invalid(self, reason):
+        with self.assertRaisesRegex(ValueError, f"Rastreamento inválido: .*{reason}"):
+            self.load()
+
+    def test_a_changed_run_is_refused_before_it_is_parsed(self):
+        expected = self.load().sha256
+        (self.run_folder / "boxes.json").write_text("{", encoding="utf-8")
+        with (
+            patch.object(identities, "_parse", side_effect=AssertionError("parsed")),
+            self.assertRaisesRegex(ValueError, "diferente do registrado"),
+        ):
+            load_run(self.run_folder, self.run_folder / "boxes.json", FRAMES, expected=expected)
+
+    def test_limits(self):
+        for name, value, reason in (
+            ("MAX_FILE_BYTES", 100, "passa de"),
+            ("MAX_TOTAL_BYTES", 3000, "os arquivos passam de"),
+            ("MAX_FILES", 0, "mais de 0 arquivos"),
+            ("MAX_ELEMENTS", 20, "elementos demais"),
+            ("MAX_BOXES", 5, "mais de 5 caixas"),
+            ("MAX_TRACKS", 1, "lista de IDs"),
+        ):
+            with self.subTest(name), patch.object(identities, name, value):
+                self.assert_invalid(reason)
+
+    def test_rejects_malformed_runs(self):
+        batch = "work/batches/batch_000001_000012.json"
+        for name, change, reason in (
+            (batch, lambda d: d["frames"][0].update(calibrated=1), "calibrated"),
+            (batch, lambda d: d["frames"][0].update(tracks={}), "lista de IDs"),
+            (batch, lambda d: d.update(frames={}), "lista de quadros"),
+            ("boxes.json", lambda d: d.update({"01": d["1"]}), "número inválido"),
+            ("boxes.json", lambda d: d.update({"13": d["1"]}), "fora do intervalo"),
+        ):
+            original = (self.run_folder / name).read_bytes()
+            with self.subTest(reason):
+                self.edit(name, change)
+                self.assert_invalid(reason)
+            (self.run_folder / name).write_bytes(original)
+
+    def test_rejects_repeated_keys(self):
+        path = self.run_folder / "boxes.json"
+        path.write_text('{"1": {}, ' + path.read_text(encoding="utf-8")[1:], encoding="utf-8")
+        self.assert_invalid("chave repetida")
+
+    def test_only_regular_files_inside_the_folder_are_read(self):
+        batch = self.run_folder / "work" / "batches" / "batch_000001_000012.json"
+        content = batch.read_bytes()
+        batch.unlink()
+        batch.mkdir()
+        self.assert_invalid("não é um arquivo comum")
+        batch.rmdir()
+        outside = self.tmp / "outside.json"
+        outside.write_bytes(content)
+        try:
+            batch.symlink_to(outside)
+        except OSError:
+            self.skipTest("links need a privilege on this system")
+        self.assert_invalid("fora da pasta")
+
+    def test_one_batch_is_in_memory_at_a_time(self):
+        folder = self.run_folder / "work" / "batches"
+        whole = json.loads((folder / "batch_000001_000012.json").read_text(encoding="utf-8"))
+        for start in range(0, FRAMES, 4):
+            part = {"frames": whole["frames"][start : start + 4]}
+            (folder / f"batch_{start}.json").write_text(json.dumps(part), encoding="utf-8")
+        (folder / "batch_000001_000012.json").unlink()
+        steps, parse, people = [], identities._parse, identities._load_people
+
+        def spy_parse(content, name):
+            steps.append(name)
+            return parse(content, name)
+
+        def spy_people(*args):
+            steps.append("frame")
+            return people(*args)
+
+        with (
+            patch.object(identities, "_parse", spy_parse),
+            patch.object(identities, "_load_people", spy_people),
+        ):
+            self.load()
+        expected = [step for i in (0, 4, 8) for step in (f"batch_{i}.json", *["frame"] * 4)]
+        self.assertEqual(steps[-15:], expected)
+
+    def test_boxes_must_be_of_the_people_at_the_saved_positions(self):
+        def exchange(boxes):
+            boxes["3"]["1"], boxes["3"]["2"] = boxes["3"]["2"], boxes["3"]["1"]
+
+        def move(boxes):
+            boxes["7"]["3"] = [value + 9 for value in boxes["7"]["3"][:4]]
+
+        original = (self.run_folder / "boxes.json").read_bytes()
+        for change, reason in ((exchange, "ID 1 no quadro 3"), (move, "ID 3 no quadro 7")):
+            self.edit("boxes.json", change)
+            self.assert_invalid(f"{reason} não corresponde")
+            (self.run_folder / "boxes.json").write_bytes(original)
+
+    def test_two_close_people_with_exchanged_boxes_are_found(self):
+        class Camera:
+            @staticmethod
+            def entities_to_metre(_frame, boxes):
+                return [box[:2] for box in boxes]
+
+        def frame(first, second):
+            seen = identities.Observation
+            return {
+                1: {
+                    1: seen("player", 10.0, 10.0, (*first, 99, 99)),
+                    2: seen("player", 10.6, 10.0, (*second, 99, 99)),
+                }
+            }
+
+        identities._check_alignment(frame((10.1, 10), (10.5, 10)), Camera)
+        with self.assertRaisesRegex(ValueError, "não corresponde"):
+            identities._check_alignment(frame((10.5, 10), (10.1, 10)), Camera)
+
+    def test_needs_the_calibration_of_the_run(self):
+        camera = self.run_folder / "work" / "camera_motion" / "camera_calibration.json"
+        outside = camera.rename(self.tmp / "calibration.json")
+        with self.assertRaisesRegex(ValueError, "Falta a calibração"):
+            self.load()
+        boxes = self.run_folder / "boxes.json"
+        run = load_run(self.run_folder, boxes, FRAMES, outside)
+        self.assertEqual(run.calibration_path, str(outside.resolve()))
+        outside.write_bytes(outside.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "não é a calibração usada"):
+            load_run(self.run_folder, boxes, FRAMES, outside)
+
+    def test_network_and_relative_paths_are_not_followed(self):
+        self.assertTrue(is_local(str(self.tmp)))
+        for path in ("", "run", "//server/share", "\\\\server\\share", "\\\\?\\C:\\x", "C:\0"):
+            with self.subTest(path):
+                self.assertFalse(is_local(path))
 
 
 class MarkTests(IdentityCase):
@@ -230,6 +392,20 @@ class MarkTests(IdentityCase):
             session.join(8, 2)
         session.join(9, 2)
         self.assertEqual(session.person_at(segment, 9, 2), "P01")
+
+    def test_join_does_not_discard_a_mark_silently(self):
+        session = self.marked()
+        before = session.marks
+        with self.assertRaisesRegex(ValueError, "apagaria a marcação P03"):
+            session.join(9, 2)
+        self.assertEqual(session.marks, before)
+        session.join(9, 2, discard=True)
+        self.assertEqual(session.person_at(session.segments[0], 9, 2), "P02")
+
+    def test_protocol_windows(self):
+        for start, end, expected in ((1, 120, True), (301, 420, True), (1, 119, False)):
+            self.assertIs(IdentitySession.follows_protocol(start, end), expected)
+        self.assertFalse(IdentitySession.follows_protocol(2, 121))
 
     def test_next_pending_starts_with_the_current_frame_and_wraps(self):
         session = self.new_session()
@@ -290,6 +466,17 @@ class MarkTests(IdentityCase):
                 path.write_text(json.dumps(data), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     IdentitySession.load(path).attach(self.load())
+        path.write_text(original.replace("{", '{"kind": "x",', 1), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "chave repetida"):
+            IdentitySession.load(path)
+        path.write_text(original, encoding="utf-8")
+        for name in ("MAX_FILE_BYTES", "MAX_ELEMENTS", "MAX_SEGMENTS"):
+            with (
+                self.subTest(name),
+                patch.object(identities, name, 0),
+                self.assertRaisesRegex(ValueError, "Sessão inválida"),
+            ):
+                IdentitySession.load(path)
 
 
 class ExportTests(IdentityCase):
@@ -327,6 +514,106 @@ class ExportTests(IdentityCase):
         session.assign(9, 2, "x")
         (segment,) = ground_truth(session, 10.0)["segments"]
         self.assertEqual([e["gt_id"] for e in segment["frames"][9]["entities"]], ["P01"])
+
+    def test_gaps_list_only_misses_between_two_observations(self):
+        session = self.new_session()
+        session.add_segment(5, 8)  # ID 3 appears in frame 6: the miss in frame 5 is not known
+        session.assign(5, 2, "P01")
+        session.assign(6, 3, "P02")
+        (segment,) = ground_truth(session, 10.0)["segments"]
+        self.assertEqual(segment["untracked_gaps"], [])
+
+    def test_a_stretch_that_is_not_a_person_makes_no_outro_pair(self):
+        session = self.marked()
+        session.assign(9, 2, None)
+        session.assign(9, 2, "x")
+        session.split(11, 2)
+        session.assign(11, 2, "P03")
+        document = ta130_pairs(session)
+        people = [piece["pessoa"] for piece in document["pedacos"] if piece["id"] == 2]
+        self.assertEqual(people, ["P02", "x", "P03"])
+        self.assertEqual([pair["ids_depois"] for pair in document["perguntas"]], [[3]])
+        session.assign(11, 2, None)
+        session.assign(11, 2, "P02")
+        pair = ta130_pairs(session)["perguntas"][-1]
+        self.assertEqual((pair["antes"], pair["depois"], pair["respostas"]), (8, 11, {"0": "A"}))
+
+    def test_destinations_never_replace_an_input_or_a_session(self):
+        session = self.marked()
+        outside = self.tmp / "boxes-outside.json"
+        outside.write_bytes((self.run_folder / "boxes.json").read_bytes())
+        session.attach(load_run(self.run_folder, outside, FRAMES))
+        free = self.tmp / "free.json"
+        protected = self.tmp / "session.json"
+        protected.write_text("{}", encoding="utf-8")
+        linked = self.tmp / "linked.json"
+        os.link(outside, linked)
+        for path in (
+            outside,
+            linked,
+            protected,
+            self.run_folder / "gt.json",
+            self.tmp / "other.avi.marcacao.json",
+            self.tmp / "other.avi.identidades.json",
+            self.tmp / "gt.txt",
+        ):
+            for pair in ((path, free), (free, path)):
+                with self.subTest(path.name), self.assertRaises(ValueError):
+                    identities.check_destinations(session, pair, [protected])
+        identities.check_destinations(session, (free, self.tmp / "b.json"), [protected])
+        with self.assertRaises(ValueError):
+            export_identities(session, 10.0, free, outside)
+        self.assertFalse(free.exists())
+
+    def test_a_failed_write_keeps_both_previous_files(self):
+        gt, pairs = self.tmp / "gt.json", self.tmp / "gt.pares.json"
+        real = os.replace
+        for failing in (gt, pairs):
+            for previous in (True, False):
+                with self.subTest(failing=failing.name, previous=previous):
+                    for path in (gt, pairs):
+                        path.unlink(missing_ok=True)
+                        if previous:
+                            path.write_text(f"old {path.name}", encoding="utf-8")
+
+                    def replace(source, target, failing=failing):
+                        if Path(source).name.startswith("novo-") and Path(target) == failing:
+                            raise PermissionError(13, "in use")
+                        real(source, target)
+
+                    with (
+                        patch.object(identities.os, "replace", replace),
+                        self.assertRaises(PermissionError),
+                    ):
+                        export_identities(self.marked(), 10.0, gt, pairs)
+                    for path in (gt, pairs):
+                        self.assertEqual(path.exists(), previous)
+                        if previous:
+                            self.assertEqual(path.read_text(encoding="utf-8"), f"old {path.name}")
+                    self.assertEqual(list(self.tmp.glob(".gabarito-*")), [])
+        export_identities(self.marked(), 10.0, gt, pairs)
+        self.assertIn("pedacos", json.loads(pairs.read_text(encoding="utf-8")))
+
+    def test_files_are_kept_when_they_cannot_be_put_back(self):
+        gt, pairs = self.tmp / "gt.json", self.tmp / "gt.pares.json"
+        for path in (gt, pairs):
+            path.write_text("old", encoding="utf-8")
+        real = os.replace
+
+        def replace(source, target):
+            if Path(target) == pairs:
+                raise PermissionError(13, "in use")
+            real(source, target)
+
+        with (
+            patch.object(identities.os, "replace", replace),
+            self.assertRaisesRegex(OSError, "ficaram em"),
+        ):
+            export_identities(self.marked(), 10.0, gt, pairs)
+        self.assertEqual(gt.read_text(encoding="utf-8"), "old")
+        self.assertFalse(pairs.exists())
+        (kept,) = self.tmp.glob(".gabarito-*/anterior-gt.pares.json")
+        self.assertEqual(kept.read_text(encoding="utf-8"), "old")
 
     def test_only_complete_segments_are_exported(self):
         session = self.new_session()
@@ -473,6 +760,62 @@ class IdentityAppTest(IdentityCase):
         self.root.update()
         self.app.jump_entry.event_generate("<KeyPress-n>")
         self.assertEqual(self.app.session.marks, {})
+
+    def test_joining_asks_before_discarding_a_mark(self):
+        self.whole_clip()
+        self.click(BOTTOM)
+        self.key("n")
+        self.app.go(9)
+        self.click(THIRD)
+        self.key("s")
+        name = "src.annotation_tool.identity_app.messagebox.askyesno"
+        with patch(name) as asked:
+            self.key("j")
+        asked.assert_not_called()
+        self.key("s")
+        self.key("n")
+        marks = self.app.session.marks
+        with patch(name, return_value=False):
+            self.key("j")
+        self.assertEqual(self.app.session.marks, marks)
+        with patch(name, return_value=True):
+            self.key("j")
+        self.assertEqual(self.app.person(2), "P01")
+        self.errors.assert_not_called()
+
+    def test_a_segment_outside_the_protocol_asks_first(self):
+        self.app.stratum.set("Sorteado")
+        name = "src.annotation_tool.identity_app.messagebox.askyesno"
+        with patch(name, return_value=False):
+            self.whole_clip()
+        self.assertEqual(self.app.session.segments, [])
+        with patch(name, return_value=True):
+            self.whole_clip()
+        self.assertEqual(self.app.session.segments[0].stratum, "random")
+
+    def test_redrawing_does_not_count_the_pieces_again(self):
+        self.whole_clip()
+        with patch.object(IdentitySession, "pending", return_value=[]) as pending:
+            self.app.draw()
+            self.app.step(1)
+            pending.assert_not_called()
+            self.click(TOP)
+            self.key("n")
+            pending.assert_called()
+
+    def test_a_second_window_cannot_open_the_same_session(self):
+        self.whole_clip()
+        self.assertTrue(self.app.flush_save())
+        saved = self.app.session_path.read_bytes()
+        second = type(self.app)(new_window(self), self.run_folder)
+        self.addCleanup(second.close)
+        with patch.object(second, "error") as error:
+            second.open_source(self.clip)
+            second.open_source(None, self.app.session_path)
+        self.assertEqual(error.call_count, 2)
+        self.assertIn("outra janela", str(error.call_args.args[0]))
+        self.assertIsNone(second.session)
+        self.assertEqual(self.app.session_path.read_bytes(), saved)
 
     def test_removing_a_segment_asks_first(self):
         self.whole_clip()

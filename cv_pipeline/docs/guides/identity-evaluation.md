@@ -422,8 +422,9 @@ Every hit-within-distance or proportion-of-correct report includes a `chance_bas
 - The modules, tests and the TrackEval comparison are finished.
 - No real identity ground truth exists yet. The
   [identity mode of the annotation tool](annotation-tool.md#identity-mode-ta-226) writes the format
-  above. It starts from tracker output, so people the tracker missed are absent: read its limits
-  before quoting detection numbers, HOTA, or IDF1.
+  above. It starts from tracker output, so people the tracker missed are absent and every metric may
+  be biased. Its guide has the rule for windows that cannot be marked and the
+  [decision needed before TA-152](annotation-tool.md#decision-needed-before-ta-152).
 - The run on `ta130/kaggle-run` in `~/.taticanalytics/outputs/ta151/relatorio.md` treats one
   tracking as if it were the ground truth. It proves the program runs; its numbers are not an
   evaluation of anything.
