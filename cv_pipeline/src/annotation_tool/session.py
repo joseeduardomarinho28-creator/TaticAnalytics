@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 VISIBILITIES = ("visible", "blurred", "occluded", "absent")
+# "predicted" marks a point loaded from a model that nobody has confirmed yet.
+ORIGINS = ("manual", "predicted")
 
 
 def integer(value, low, high):
@@ -129,10 +131,12 @@ class Session:
 
     def set_ball(self, frame, annotation):
         self.frame(frame)
-        if annotation.visibility not in VISIBILITIES or annotation.origin != "manual":
+        if annotation.visibility not in VISIBILITIES or annotation.origin not in ORIGINS:
             raise ValueError("Visibilidade ou origem inválida.")
         if annotation.visibility == "absent" and annotation.candidates:
             raise ValueError("Um quadro sem bola não pode ter candidatos.")
+        if annotation.origin == "predicted" and not annotation.candidates:
+            raise ValueError("Um ponto previsto precisa de coordenadas.")
         for x, y in annotation.candidates:
             integer(x, 0, self.source.width - 1)
             integer(y, 0, self.source.height - 1)
@@ -161,11 +165,14 @@ class Session:
             if mask.start_frame <= frame < mask.start_frame + mask.duration
         ]
 
-    def next_frame(self, frame, *, multiple=False):
+    def next_frame(self, frame, *, multiple=False, predicted=False):
         self.frame(frame)
         for offset in range(1, self.source.frame_count):
             candidate = (frame + offset - 1) % self.source.frame_count + 1
-            if multiple:
+            if predicted:
+                if candidate in self.ball and self.ball[candidate].origin == "predicted":
+                    return candidate
+            elif multiple:
                 if candidate in self.ball and len(self.ball[candidate].candidates) > 1:
                     return candidate
             elif candidate not in self.ball:
@@ -201,7 +208,7 @@ class Session:
                     Annotation(
                         tuple(tuple(point) for point in mark["candidates"]),
                         mark["visibility"],
-                        mark["origin"],
+                        mark.get("origin", "manual"),
                     ),
                 )
             for mask in data["masks"]:
