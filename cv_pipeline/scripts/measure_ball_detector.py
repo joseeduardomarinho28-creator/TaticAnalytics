@@ -32,7 +32,7 @@ import time
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -129,7 +129,12 @@ def check_header(header: dict, where: object) -> None:
     if roi is not None and (not isinstance(roi, list) or len(roi) != 4):
         raise ValueError(f"roi of {where} must be null or four integers: {roi!r}")
     frame_mask(header).validate(header["width"], header["height"])
+    for name in ("ball_model_sha256", "device", "versions"):
+        need(header, name, where)
     detection = need(header, "detection", where)
+    # Without this, a missing setting would silently become today's default.
+    for setting in fields(DetectionConfig):
+        need(detection, setting.name, f"detection of {where}")
     try:
         DetectionConfig(**detection)
     except TypeError as error:
@@ -165,10 +170,13 @@ def frame_mask(header: Mapping[str, Any]) -> FrameMask:
 # --- detect ---------------------------------------------------------------------------
 
 
-def read_detections(path: Path) -> tuple[dict, dict[int, list[Detection]], int]:
+def read_detections(
+    path: Path, *, resume: bool = False
+) -> tuple[dict, dict[int, list[Detection]], int]:
     """Return the header, the candidates per frame and the size of the valid part.
 
-    An interrupted run can leave half a line at the end; it is not part of the valid size.
+    An interrupted run can leave half a line at the end. Only ``resume`` accepts it, outside the
+    valid size, because ``detect`` then writes that frame again.
     """
     header: dict | None = None
     frames: dict[int, list[Detection]] = {}
@@ -176,7 +184,9 @@ def read_detections(path: Path) -> tuple[dict, dict[int, list[Detection]], int]:
     with path.open("rb") as stream:
         for line in stream:
             if not line.endswith(b"\n"):
-                break
+                if resume:
+                    break
+                raise ValueError(f"{path} ends with an incomplete line")
             where = f"{path}, line {1 + (header is not None) + len(frames)}"
             row = parse_json(line, where)
             if header is None:
@@ -253,7 +263,7 @@ def detect(
     header = json.loads(json.dumps(header))
     done = 0
     if output.exists():
-        saved, frames, valid = read_detections(output)
+        saved, frames, valid = read_detections(output, resume=True)
         if saved != header:
             changed = sorted(k for k in saved | header if saved.get(k) != header.get(k))
             raise ValueError(f"{output} is from another run; different fields: {changed}")

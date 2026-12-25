@@ -39,7 +39,10 @@ HEADER = {
     "height": HEIGHT,
     "frame_count": 6,
     "roi": [0, 10, WIDTH, HEIGHT],
+    "ball_model_sha256": SHA,
     "detection": asdict(DetectionConfig()),
+    "device": "cpu",
+    "versions": {},
 }
 SOURCE = {"sha256": SHA, "width": WIDTH, "height": HEIGHT, "frame_count": 6}
 
@@ -318,6 +321,37 @@ class FilesTest(unittest.TestCase):
             with self.subTest(change):
                 raw = self.detections(header=HEADER | change)
                 self.refused("score", "--marks", marks, "--detections", raw)
+
+    def test_incomplete_header_is_refused_by_score_and_unpack(self) -> None:
+        marks, folder = self.marks(), self.folder / "out"
+        folder.mkdir()
+        headers = {
+            f"detection.{name}": HEADER
+            | {"detection": {k: v for k, v in HEADER["detection"].items() if k != name}}
+            for name in HEADER["detection"]
+        }
+        headers |= {name: {k: v for k, v in HEADER.items() if k != name} for name in HEADER}
+        for name, header in headers.items():
+            with self.subTest(name):
+                raw = self.detections(header=header)
+                message = self.refused("score", "--marks", marks, "--detections", raw)
+                self.assertIn(name.removeprefix("detection."), message)
+                archive = self.archive(**{"a.deteccoes.jsonl": raw.read_bytes()})
+                self.refused("unpack", "--archive", archive, "--clips", "a", "--output-dir", folder)
+                self.assertEqual(list(folder.iterdir()), [])
+
+    def test_half_a_line_after_the_last_frame_is_refused_by_score_and_unpack(self) -> None:
+        raw, folder = self.detections(), self.folder / "out"
+        folder.mkdir()
+        with raw.open("ab") as stream:
+            stream.write(b'{"frame": 7, "cand')
+        command = ("score", "--marks", self.marks(), "--detections", raw)
+        self.assertIn("incomplete line", self.refused(*command))
+        self.assertIn("incomplete line", self.refused(*command, "--allow-partial"))
+        archive = self.archive(**{"a.deteccoes.jsonl": raw.read_bytes()})
+        command = ("unpack", "--archive", archive, "--clips", "a", "--output-dir", folder)
+        self.assertIn("incomplete line", self.refused(*command))
+        self.assertEqual(list(folder.iterdir()), [])
 
     def test_malformed_marks_are_refused(self) -> None:
         raw = self.detections()
