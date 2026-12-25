@@ -6,6 +6,47 @@
 
 **Proposta:** (A) não processar os quadros repetidos e (B) aplicar uma média centrada de 0,1 s (3 quadros), sem atravessar saltos persistentes, antes da regra de velocidade. **B muda o contrato v1. A também muda, se for feita dentro do pipeline; convertendo o clipe antes, o texto do contrato continua valendo.** Na simulação, os descartes caem de 730 para 122 (`teste_partida`, A + B) e de 125 para 57 (Noruega, só B).
 
+## Resultado dos testes A1 e A1c (24/12/2026)
+
+As seções abaixo são a medição e a proposta originais, feitas por simulação. Depois delas, o caminho A1 (converter o clipe antes) foi testado no `teste_partida`, com o rastreamento rodado de novo no Colab (GPU L4) e a calibração renumerada, não refeita.
+
+- **A1:** clipe inteiro sem os quadros repetidos: 966 quadros a 23,22 fps, mantendo os 41,6 s.
+- **A1c:** clipe cortado antes do quadro original 1141, onde o player da gravação de tela foi pausado: 911 quadros a 23,976 fps. É a comparação principal.
+
+No critério da conversão, saíram 282 dos 1.248 quadros, 229 deles até o 1140. A contagem de 243 usada no resto deste relatório vem de um detector que falhava nos trechos parados.
+
+| Até o quadro original 1140 | atual (30 fps) | A1 (23,22 fps) | A1c (23,976 fps) |
+|---|---:|---:|---:|
+| Quadros | 1.140 | 911 | 911 |
+| Descartes por velocidade (jogador) | 730 | 311 | 331 |
+| Descartes por mil posições | 30,1 | 16,1 | 17,1 |
+| Descartes por velocidade (árbitro / bola) | 3 / 229 | 0 / 179 | 0 / 183 |
+| Lacunas nas trilhas de jogador | 566 | 346 | 359 |
+| Distância, `java_core` (m) | 1.742,3 | 1.875,7 | 1.852,1 |
+| Saltos persistentes barrados (proxy) | 23 de 23 | 20 de 20 | 14 de 15 |
+| Passos > 40 km/h (taxa declarada) | 0 | 0 | 0 |
+| Passos > 40 km/h se o tempo for 23,976 fps | não se aplica | 29 | 0 |
+| IDs de jogador | 57 | 48 | 53 |
+| Posse atribuída a jogadores (s) | 6,0 | 6,89 | 5,8 |
+| Posse time 1 / time 2 (s) | 2,57 / 4,00 | 2,84 / 4,22 | 2,54 / 3,71 |
+| Quadros com bola exportada | 666 | 533 | 530 |
+| Validador | passa | passa | passa |
+
+Do atual para o A1c, os descartes de jogador caem de 730 para 331 e as lacunas de 566 para 359. As conferências automáticas de sincronia do A1c (hash do vídeo, calibração, contagem de quadros, taxa, `frame_id`, `timestamp`, modelos e parâmetros) passaram.
+
+Ressalvas:
+
+- **Nenhuma rodada foi comparada com gabarito.** A tabela não diz qual delas está mais correta.
+- No A1c, 14 de 15 saltos persistentes foram barrados; um passou.
+- A posse do time 2 vai de 4,00 para 3,71 s, e não há gabarito para dizer qual valor está certo.
+- O A1c tem 53 IDs de jogador, contra 48 do A1 e 57 do atual.
+- **A diferença de posse do A1 no clipe inteiro** (de 6,17 / 4,00 para 2,84 / 6,59 s) se concentra no trecho pausado. Ali a posse é de um único jogador, de camisa verde, que na execução atual herda o time de branco por uma troca de identidade na trilha: o time é decidido uma vez por trilha. O A1 tem o mesmo defeito em outras trilhas, o que não mexeu na posse até o 1140, mas afeta o time atribuído.
+- O A1 está cerca de 3% abaixo da taxa do conteúdo, o que afrouxa o limite de velocidade. Reexportar as posições dele a 23,976 fps, sem rodar o rastreador de novo, dá 359 descartes, não 311.
+- A execução atual e as novas rodaram em ambientes diferentes (Kaggle e Colab).
+- É um clipe só.
+
+**Decisão:** os vídeos de entrada serão baixados ou gravações de tela, então a remoção de quadros repetidos virou a tarefa TA-246. A decisão sobre B (média de 0,1 s) continua aberta.
+
 ## O que foi medido
 
 | Execução salva | Quadros | Calibração | Descartes de jogador | Por mil posições |
@@ -159,7 +200,7 @@ Nenhum desses itens foi verificado nesta etapa.
 
 ## Decisão para o José Eduardo
 
-1. **Quadros repetidos (A):** testar A1, um clipe convertido sem os repetidos, com calibração e rastreamento refeitos? Recomendo sim, como teste. Pular quadros dentro do pipeline (A2) mudaria o contrato e o sidecar, e não recomendo agora.
+1. **Quadros repetidos (A):** decidido. A1 foi testado e a remoção virou a TA-246 (ver [o resultado](#resultado-dos-testes-a1-e-a1c-24122026)).
 2. **Média de 0,1 s com corte (B):** aceitar que o contrato passe a entregar posição suavizada? Recomendo decidir só **depois** de conferir no vídeo os 33 saltos persistentes dos dois clipes principais.
 
 ## O que falta
