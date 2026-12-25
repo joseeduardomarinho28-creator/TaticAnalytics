@@ -529,8 +529,13 @@ def tracking_from_payload(
 def load_tracking(
     path: str | Path, entity_types: Iterable[str] = DEFAULT_ENTITY_TYPES
 ) -> dict[int, list[Point]]:
+    """Points per frame of the original video, also when the run skipped repeated frames."""
+    from repeated_frames import load_frame_map  # Loads OpenCV: only when needed.
+
     with open(path, encoding="utf-8") as handle:
-        return tracking_from_payload(json.load(handle), entity_types)
+        frames = tracking_from_payload(json.load(handle), entity_types)
+    frame_map = load_frame_map(path)
+    return frames if frame_map is None else frame_map.to_original(frames)
 
 
 def tracking_from_entities(frames: Mapping[int, Iterable[Any]]) -> dict[int, list[Point]]:

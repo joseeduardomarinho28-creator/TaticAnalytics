@@ -12,12 +12,11 @@ Connects all stages in one reproducible, resumable command:
 
 from __future__ import annotations
 
-import functools
 import math
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -37,6 +36,7 @@ from exporter import (
     export_tracking_json,
 )
 from inbox_publish import (
+    _atomic_write_json,
     mark_fixed_camera_content,
     write_run_record,
 )
@@ -61,6 +61,13 @@ from pitch_filter import (
     BALL_POLICY_GROUND_MARGIN,
     PitchFilter,
     evaluate_box,
+)
+from repeated_frames import (
+    MAX_TIME_ERROR_SECONDS,
+    FrameMap,
+    detect_repeated_frames,
+    frame_map_path,
+    frame_map_payload,
 )
 from team_classifier import (
     TeamCentroids,
@@ -127,9 +134,10 @@ class PipelineSummary:
     tracking_seconds: float
     export_seconds: float
     lifecycle: dict[str, Any]
+    repeated_frames: dict[str, Any] | None = None  # None: detection was not requested
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "video_path": self.video_path,
             "output_path": self.output_path,
             "calibration_source": self.calibration_source,
@@ -178,6 +186,9 @@ class PipelineSummary:
                 "export_seconds": round(self.export_seconds, 3),
             },
         }
+        if self.repeated_frames is not None:
+            payload["repeated_frames"] = self.repeated_frames
+        return payload
 
     def format(self) -> str:
         ball_rate = (self.ball_frames / self.total_frames) if self.total_frames else 0.0
@@ -206,9 +217,42 @@ class PipelineSummary:
             f"track={self.tracking_seconds:.2f}s, export={self.export_seconds:.2f}s)",
         ]
         lines.append(format_lifecycle(self.lifecycle))
+        if self.repeated_frames is not None:
+            lines.append(_format_repeated_frames(self.repeated_frames))
         if self.team_fit_warning:
             lines.append(f"WARNING: {self.team_fit_warning}")
         return "\n".join(lines)
+
+
+def _format_repeated_frames(report: Mapping[str, Any]) -> str:
+    text = f"Repeated frames: found={report['found']}, skipped={report['skipped']}"
+    if not report["skipped"]:
+        return text
+    text += (
+        f"; frame_id counts the kept frames at {report['content_fps']:.3f} fps, "
+        f"original frames in {report['frame_map']}"
+    )
+    if report["max_time_error_seconds"] > MAX_TIME_ERROR_SECONDS:
+        text += (
+            "\nWARNING: the repeated frames are not spread evenly, so speeds use an approximate "
+            f"rate (times differ by up to {report['max_time_error_seconds']:.2f} s)"
+        )
+    return text
+
+
+def _run_frames(
+    frames: Iterable[tuple[int, np.ndarray]], frame_map: FrameMap | None
+) -> Iterator[tuple[int, np.ndarray]]:
+    """Number the frames as the run does, leaving out the repeated ones."""
+    if frame_map is None:
+        yield from frames
+        return
+    numbers = {old: new for new, old in enumerate(frame_map.kept, start=1)}
+    for original, frame in frames:
+        if original > frame_map.frame_count:
+            return
+        if original in numbers:
+            yield numbers[original], frame
 
 
 def _calibrated_result(matrix: np.ndarray, pitch_config: PitchConfig) -> CalibrationResult:
@@ -247,6 +291,7 @@ def _run_tracking_batches(
     work_dir: Path | None,
     batch_size: int,
     progress_every: int,
+    frame_map: FrameMap | None = None,
 ) -> None:
     resumed_frames = len(frame_records)
     id_offset = max(
@@ -306,7 +351,7 @@ def _run_tracking_batches(
             tracker_arg = tracker
 
         with open_frames(video_path) as frames:
-            for frame_index, frame in frames:
+            for frame_index, frame in _run_frames(frames, frame_map):
                 if frame_index > target_frames:
                     break
                 if frame_index <= resumed_frames:
@@ -560,10 +605,14 @@ def run_pipeline(
     write_calibration_video: bool = False,
     contract_version: int = 1,
     progress_every: int = 25,
+    skip_repeated_frames: bool = False,
 ) -> PipelineSummary:
     """Execute the full CV pipeline and emit validated tracking JSON.
 
     ``calibration_path`` may be ``None`` only with the ``fixed_camera`` propagation method.
+    With ``skip_repeated_frames`` (TA-246), a clip with frames repeated by rate conversion is
+    processed without them: ``frame_id`` counts the kept frames at the content rate and a frame
+    map beside the output gives the original ones. Any other clip gives the same result as without.
     """
     if max_frames is not None and (isinstance(max_frames, bool) or max_frames < 1):
         raise ValueError(f"max_frames must be a positive integer, got {max_frames!r}")
@@ -639,15 +688,27 @@ def run_pipeline(
         else None
     )
 
-    tracker_source, tracker_yaml_text = _prepare_tracker_config(
-        tracker, cfg, effective_conf, metadata.fps
-    )
-    target_frames = (
+    original_frames = (
         min(max_frames, metadata.reported_frame_count)
         if max_frames is not None
         else metadata.reported_frame_count
     )
     overall_start = time.perf_counter()
+    frame_map: FrameMap | None = None
+    repeated_report: dict[str, Any] | None = None
+    if skip_repeated_frames:
+        frame_map, found = detect_repeated_frames(
+            metadata.path, metadata.fps, original_frames, mask
+        )
+        repeated_report = {
+            "found": found,
+            "skipped": 0 if frame_map is None else original_frames - len(frame_map.kept),
+            "detection_seconds": round(time.perf_counter() - overall_start, 3),
+        }
+    # From here on, frames are numbered and timed as in the run.
+    target_frames = original_frames if frame_map is None else len(frame_map.kept)
+    fps = metadata.fps if frame_map is None else frame_map.content_fps
+    tracker_source, tracker_yaml_text = _prepare_tracker_config(tracker, cfg, effective_conf, fps)
     video_hash = sha256_file(metadata.path)
 
     frame_records: list[dict[str, Any]] = []
@@ -669,6 +730,8 @@ def run_pipeline(
             ball_policy=ball_policy,
             config=cfg,
         )
+        if frame_map is not None:
+            checkpoint_meta["kept_frames"] = list(frame_map.kept)
         frame_records, batches_sha256 = prepare_work_dir(
             resolved_work_dir,
             checkpoint_meta,
@@ -710,6 +773,13 @@ def run_pipeline(
         write_calibration_video=write_calibration_video,
         config_path=Path(config_path) if config_path is not None else None,
     )
+    for frame_index in range(1, original_frames + 1):
+        if frame_index not in calibration.matrices:
+            raise ValueError(
+                f"Calibration is missing frame {frame_index} (need 1..{original_frames})"
+            )
+    if frame_map is not None:
+        calibration = frame_map.calibration(calibration)
     if resolved_work_dir is not None:
         check_resumed_calibration(resolved_work_dir, calibration, batches_sha256)
     # From the loaded data: the report file may have been replaced since it was read.
@@ -726,11 +796,6 @@ def run_pipeline(
         ball_policy=ball_policy,
     )
     active_pitch_filter.validate_resolution(metadata.width, metadata.height)
-    for frame_index in range(1, target_frames + 1):
-        if frame_index not in calibration.matrices:
-            raise ValueError(
-                f"Calibration is missing frame {frame_index} (need 1..{target_frames})"
-            )
     calib_seconds = time.perf_counter() - calib_start
 
     # Stage 2: Detection, BoT-SORT tracking, dedicated ball, pitch filter, jersey features.
@@ -741,7 +806,7 @@ def run_pipeline(
             width=metadata.width,
             height=metadata.height,
             target_frames=target_frames,
-            fps=metadata.fps,
+            fps=fps,
             frame_records=frame_records,
             calibration=calibration,
             active_pitch_filter=active_pitch_filter,
@@ -760,6 +825,7 @@ def run_pipeline(
             work_dir=resolved_work_dir,
             batch_size=batch_size,
             progress_every=progress_every,
+            frame_map=frame_map,
         )
     track_seconds = model_load_seconds + time.perf_counter() - track_start
 
@@ -778,7 +844,7 @@ def run_pipeline(
     )
     ruled_frames, rules_report = apply_export_rules(
         frame_results,
-        frame_rate=metadata.fps,
+        frame_rate=fps,
         player_confidence=player_confidence,
         clamp_tolerance_metres=effective_margin,
         min_player_trail_frames=effective_min_trail,
@@ -795,19 +861,28 @@ def run_pipeline(
         for discard in frame.discarded
         if discard.reason == MISSING_TEAM
     }
+
+    def before_replace(tracking_sha256: str) -> None:
+        if calibration_method == "fixed_camera":
+            mark_fixed_camera_content(out_path, tracking_sha256)
+        if frame_map is not None:
+            _atomic_write_json(
+                frame_map_path(out_path, tracking_sha256),
+                frame_map_payload(frame_map, tracking_sha256, video_hash),
+                compact=True,
+            )
+
     export_summary = export_tracking_json(
         contract_version=contract_version,
         output_path=out_path,
         video_name=metadata.path.name,
-        frame_rate=metadata.fps,
+        frame_rate=fps,
         resolution=(metadata.width, metadata.height),
         frames=(frame.to_frame_observation() for frame in ruled_frames),
         clamp_tolerance_metres=effective_margin,
         expected_total_frames=len(ruled_frames),
         max_ball_speed_kmh=cfg.export.max_ball_speed_kmh,
-        before_replace=functools.partial(mark_fixed_camera_content, out_path)
-        if calibration_method == "fixed_camera"
-        else None,
+        before_replace=before_replace,
     )
     validation: ValidationReport = validate_file(
         out_path, max_ball_speed_kmh=cfg.export.max_ball_speed_kmh
@@ -816,6 +891,14 @@ def run_pipeline(
         details = "; ".join(issue.format() for issue in validation.errors[:5])
         raise ExportContractError(f"Exported JSON failed contract validation: {details}")
     write_run_record(out_path, calibration_method, export_summary.sha256)
+
+    if repeated_report is not None and frame_map is not None:
+        repeated_report.update(
+            original_fps=metadata.fps,
+            content_fps=frame_map.content_fps,
+            max_time_error_seconds=round(frame_map.max_time_error_seconds, 3),
+            frame_map=str(frame_map_path(out_path, export_summary.sha256)),
+        )
 
     export_seconds = time.perf_counter() - export_start
     elapsed_seconds = time.perf_counter() - overall_start
@@ -849,8 +932,8 @@ def run_pipeline(
         export_seconds=export_seconds,
         lifecycle=summarize_lifecycle(
             frame_records,
-            fps=metadata.fps,
-            limit=cfg.tracking.lost_frames(metadata.fps),
+            fps=fps,
+            limit=cfg.tracking.lost_frames(fps),
             configured_seconds=(
                 2.0
                 if cfg.tracking.max_lost_seconds is None and cfg.tracking.max_lost_frames is None
@@ -862,6 +945,7 @@ def run_pipeline(
                 "referee": len(rules_report.referee_ids),
             },
         ),
+        repeated_frames=repeated_report,
     )
     if summary_path is not None:
         _write_json_atomic(summary_path, summary.to_dict())

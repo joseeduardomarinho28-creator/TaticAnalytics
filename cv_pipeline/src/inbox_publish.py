@@ -481,6 +481,12 @@ def _read_run_record(tracking_path: Path, tracking_sha256: str) -> str | None:
     return method if digest == tracking_sha256 else None
 
 
+def _frame_map_path(tracking_path: Path, tracking_sha256: str) -> Path:
+    from repeated_frames import frame_map_path  # Loads OpenCV: only when needed.
+
+    return frame_map_path(tracking_path, tracking_sha256)
+
+
 def _publish_calibration(
     content: bytes | None, destination: Path, tracking: dict[str, Any], source_video: Path
 ) -> None:
@@ -671,6 +677,8 @@ def publish_run(
     dst_tracking = run_dir / TRACKING_FILENAME
     dst_descriptor = run_dir / DESCRIPTOR_FILENAME
     dst_calibration = run_dir / CALIBRATION_FILENAME
+    src_frame_map = _frame_map_path(src_tracking, tracking_digest)
+    dst_frame_map = _frame_map_path(dst_tracking, tracking_digest)
     dst_annotated: Path | None = (
         run_dir / generated_annotated_rel if generated_annotated_rel is not None else None
     )
@@ -684,6 +692,9 @@ def publish_run(
         if tracking_sha256 != tracking_digest:
             dst_tracking.unlink()
             raise InboxPublishError(f"Tracking JSON changed during publication: {src_tracking}")
+        # TA-246: without the map, nobody could tell which original frames these are.
+        if src_frame_map.is_file():
+            _atomic_copy_file(src_frame_map, dst_frame_map)
 
         source_descriptor = _describe_source_video(source_video, run_dir)
         annotated_ref: str | None = annotated_rel_normalized
@@ -717,7 +728,13 @@ def publish_run(
             "competition": _normalize_optional_text(competition),
             "home_team_id": validated_home_team_id,
         }
-        if calibration is not None:
+        if calibration is not None and dst_frame_map.is_file():
+            print(
+                "WARNING: This run skipped repeated frames, so its frame ids are not those of the "
+                "video: published without calibration and player rings",
+                file=sys.stderr,
+            )
+        elif calibration is not None:
             try:
                 _publish_calibration(
                     contents[calibration],
@@ -734,6 +751,7 @@ def publish_run(
         # Ensure match.json is never left behind on a failed or interrupted publish.
         dst_descriptor.unlink(missing_ok=True)
         dst_calibration.unlink(missing_ok=True)
+        dst_frame_map.unlink(missing_ok=True)
         if dst_annotated is not None:
             dst_annotated.unlink(missing_ok=True)
         # If tracking validation failed on the copied file, remove the invalid copy too.

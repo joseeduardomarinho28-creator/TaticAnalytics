@@ -102,6 +102,15 @@ def add_pipeline_arguments(
         help="Optional cap on processed frames (e.g. 60-90 for quick local CPU verification)",
     )
     parser.add_argument(
+        "--skip-repeated-frames",
+        action="store_true",
+        help=(
+            "Detect frames repeated by rate conversion (downloads, screen recordings) and process "
+            "the clip without them. Frame ids then count the kept frames, and a frame map beside "
+            "the output gives the original ones; such a run has no player rings in the app"
+        ),
+    )
+    parser.add_argument(
         "--work-dir",
         type=Path,
         help="Directory for calibration cache, batch checkpoints and progress.json",
@@ -332,6 +341,7 @@ def run_from_args(
                 write_calibration_video=args.write_calibration_video,
                 contract_version=args.contract_version,
                 progress_every=args.progress_every,
+                skip_repeated_frames=args.skip_repeated_frames,
             )
         except (
             VideoInspectionError,
