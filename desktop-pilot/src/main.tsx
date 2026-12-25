@@ -34,7 +34,8 @@ const Locale = createContext<Language>('pt-BR')
 function useCopy() {
   const language = useContext(Locale)
   return { t: { ...copy[language], ...libraryCopy[language] }, language,
-    format: new Intl.NumberFormat(language, { maximumFractionDigits: 2 }) }
+    format: new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    formatInt: new Intl.NumberFormat(language, { maximumFractionDigits: 0 }) }
 }
 
 type Result<T> = { status: 'loading' } | { status: 'error'; authFailed?: boolean } | { status: 'ready'; value: T }
@@ -103,7 +104,7 @@ function Heatmap({ data, teamId }: { data: Grid; teamId?: number | null }) {
       </div>
       {max > 0 && <ul className="legend" aria-hidden="true">{heatColors.map((color, index) =>
         <li key={color}><i style={{ backgroundColor: color }} />
-          {index === 0 ? '0 s' : `>${format.format(max * (index - 1) / 4)}–${format.format(max * index / 4)} s`}
+          {index === 0 ? `${format.format(0)} s` : `>${format.format(max * (index - 1) / 4)}–${format.format(max * index / 4)} s`}
         </li>)}</ul>}
       <TeamColorLegend colors={teamColors} team1Name={teamName(1)} team2Name={teamName(2)} language={language} activeTeamId={teamId} />
     </section>
@@ -147,7 +148,7 @@ function Profile({ player, players, configureTeams }: { player: Player; players:
 }
 
 function ProfilePosition({ player, players }: { player: Player; players: Player[] }) {
-  const { t, format } = useCopy()
+  const { t, formatInt } = useCopy()
   const matchId = useContext(ActiveMatch)?.session
   const [load] = useState(() => () => loadProfileRanking(players, matchId))
   const { result, retry } = useQuery(load)
@@ -156,7 +157,7 @@ function ProfilePosition({ player, players }: { player: Player; players: Player[
   const { entries, failed } = result.value
   const { position, total } = distancePosition([...entries.values()], entries.get(player.id)?.totalDistance)
   return <StatCard label={t.distancePosition} icon={<ChartBar />} value={<>
-    {position === undefined ? t.unavailable : t.rankOf(position, format.format(total))}
+    {position === undefined ? t.unavailable : t.rankOf(position, formatInt.format(total))}
     {failed && <div className="metric-state">
       <p>{t.partialRanking}</p><Button onClick={retry}><ArrowClockwise />{t.retry}</Button>
     </div>}
@@ -164,7 +165,7 @@ function ProfilePosition({ player, players }: { player: Player; players: Player[
 }
 
 function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: ReactNode; summary: ReactNode }) {
-  const { t, format } = useCopy()
+  const { t, format, formatInt } = useCopy()
   const distance = useDistance()
   const matchId = useContext(ActiveMatch)?.session
   const load = useCallback(() => Promise.all([
@@ -177,7 +178,7 @@ function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: 
       {stats && grid && <>
         <StatCard label={t.distance} value={distance(stats.totalDistance)} icon={<Path />} />
         <StatCard label={t.speed} value={stats.maxSpeedKmh == null ? t.unavailable : `${format.format(stats.maxSpeedKmh)} km/h`} icon={<Gauge />} />
-        <StatCard label={t.frames} value={format.format(player.frame_count)} icon={<GridFour />} />
+        <StatCard label={t.frames} value={formatInt.format(player.frame_count)} icon={<GridFour />} />
         <StatCard label={t.peak} value={`${format.format(occupiedZones(grid)[0]?.seconds ?? 0)} s`} icon={<Clock />} />
       </>}
       {metrics}
@@ -234,25 +235,28 @@ function Ranking({ players, open, openCard }: {
   return <div className="ranking" role="region" aria-label={t.ranking} tabIndex={0}>
     <Table headings={[
       ...labels.map(label => <th key={label} scope="col">{label}</th>),
-      <th key="distance" scope="col" aria-sort={sort === 'distance' ? 'descending' : undefined}>
+      <th key="distance" scope="col" className="ranking-sort-col" aria-sort={sort === 'distance' ? 'descending' : undefined}>
         <Button onClick={() => setSort('distance')} aria-label={t.sortDistance}>{t.distance}{sort === 'distance' && <ArrowDown />}</Button>
       </th>,
-      <th key="speed" scope="col" aria-sort={sort === 'speed' ? 'descending' : undefined}>
+      <th key="speed" scope="col" className="ranking-sort-col" aria-sort={sort === 'speed' ? 'descending' : undefined}>
         <Button onClick={() => setSort('speed')} aria-label={t.sortSpeed}>{t.speed}{sort === 'speed' && <ArrowDown />}</Button>
       </th>,
-      <th key="profile" scope="col"><span className="sr-only">{t.profile}</span></th>,
+      <th key="profile" scope="col"><span className="sr-only">{t.playerCard}</span></th>,
     ]}>
       {rankPlayers(result.value, sort).map((player, index) => <tr key={player.id}>
-        <td>{String(index + 1).padStart(2, '0')}</td><th scope="row">{t.player} {player.id}</th>
-        <td><span className="team">{player.team_id === 1 || player.team_id === 2
-          ? <TeamMarker color={teamColors[player.team_id]} teamId={player.team_id} /> : <Users />}{teamName(player.team_id)}</span></td>
-        <td>{distance(player.totalDistance)}</td>
-        <td>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
-        <td><div className="player-card-trigger-group">
+        <td className="ranking-pos">{String(index + 1).padStart(2, '0')}</td>
+        <th scope="row" className="ranking-player">
+          <Button className="ranking-player-link" onClick={() => open(player.id)}
+            aria-label={`${t.open} · ${t.player} ${player.id}`}>{t.player} {player.id}</Button>
+        </th>
+        <td className="ranking-team"><span className="team">{player.team_id === 1 || player.team_id === 2
+          ? <TeamMarker color={teamColors[player.team_id]} teamId={player.team_id} /> : <Users />}<span className="team-name">{teamName(player.team_id)}</span></span></td>
+        <td className="ranking-metric ranking-distance" data-label={t.distance}>{distance(player.totalDistance)}</td>
+        <td className="ranking-metric ranking-speed" data-label={t.speed}>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
+        <td className="ranking-action">
           <Button onClick={event => openCard(player.id, event.currentTarget, { stats: player })}
             aria-label={`${t.playerCard} · ${t.player} ${player.id}`}><IdentificationCard />{t.openCard}</Button>
-          <Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button>
-        </div></td>
+        </td>
       </tr>)}
     </Table>
   </div>
