@@ -209,6 +209,56 @@ class FrameCacheTest(unittest.TestCase):
                 self.assertEqual(frames.capacity, expected, size)
 
 
+class FrameSizeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def test_refuses_a_frame_that_alone_passes_the_limit(self):
+        Image.new("1", (9200, 9200)).save(self.folder / "1.png")
+        with (
+            patch.object(Image.Image, "convert") as convert,
+            self.assertRaisesRegex(ValueError, "9200 x 9200.*332 MB"),
+        ):
+            Frames(self.folder)
+        convert.assert_not_called()
+
+    def test_refuses_an_image_that_pillow_will_not_open(self):
+        Image.new("RGB", (64, 64)).save(self.folder / "1.png")
+        with (
+            patch.object(Image, "MAX_IMAGE_PIXELS", 100),
+            self.assertRaisesRegex(ValueError, "grande demais"),
+        ):
+            Frames(self.folder)
+
+    def test_refuses_a_larger_later_frame_before_decoding_it(self):
+        Image.new("RGB", (8, 8)).save(self.folder / "1.png")
+        Image.new("RGB", (64, 64)).save(self.folder / "2.png")
+        with patch("src.annotation_tool.frames.CACHE_BYTES", 8 * 8 * 4):
+            frames = Frames(self.folder)
+            self.addCleanup(frames.close)
+            with (
+                patch.object(Image.Image, "convert") as convert,
+                self.assertRaisesRegex(ValueError, "64 x 64"),
+            ):
+                frames.get(2)
+        convert.assert_not_called()
+
+    def test_refuses_a_large_video_before_reading_a_frame(self):
+        clip = self.folder / "clip.avi"
+        writer = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+        writer.write(np.zeros((48, 64, 3), np.uint8))
+        writer.release()
+        with (
+            patch("src.annotation_tool.frames.CACHE_BYTES", 64 * 48 * 4 - 1),
+            patch.object(Frames, "_read") as read,
+            self.assertRaisesRegex(ValueError, "64 x 48"),
+        ):
+            Frames(clip)
+        read.assert_not_called()
+
+
 class LinkedSessionTest(unittest.TestCase):
     """Without a display, so the file link is also tested where Windows refuses to create it."""
 
@@ -659,6 +709,9 @@ class AppClickTest(unittest.TestCase):
         self.assertNotIn("primeiros", self.app.status.get())
         self.app.set_mark(Annotation(points))
         self.assertIn(f"{MAX_SPOTS} primeiros pontos", self.app.status.get())
+        self.click(100, 150)
+        self.assertIn("Clique ignorado", self.app.status.get())
+        self.assertIn(f"{MAX_SPOTS} primeiros pontos", self.app.status.get())
 
     def test_sigma_control_redraws_the_preview(self):
         self.click(40, 50)
@@ -674,19 +727,19 @@ class AppClickTest(unittest.TestCase):
     def test_arrows_pan_by_a_fifth_of_the_visible_area(self):
         self.app.zoom = 8.0
         self.app.draw()
-        self.focus(self.app.canvas)
-        width, height = self.app.canvas.winfo_width(), self.app.canvas.winfo_height()
-        for key, expected in (
-            # The view goes the way of the arrow, so the image goes the other way.
-            ("Right", (-0.2 * width, 0)),
-            ("Left", (0.2 * width, 0)),
-            ("Down", (0, -0.2 * height)),
-            ("Up", (0, 0.2 * height)),
-        ):
-            self.app.pan = (0, 0)
-            self.type_key(key)
-            for moved, wanted in zip(self.app.pan, expected, strict=True):
-                self.assertAlmostEqual(moved, wanted)
+        # The view goes the way of the arrow, so the image goes the other way.
+        for key, dx, dy in (("Right", -1, 0), ("Left", 1, 0), ("Down", 0, -1), ("Up", 0, 1)):
+            # Tk drops a generated key while the application has no keyboard focus, which
+            # Windows can take away at any moment: ask for it again and resend.
+            for _ in range(5):
+                self.app.pan = (0, 0)
+                self.focus(self.app.canvas)
+                self.type_key(key)
+                if self.app.pan != (0, 0):
+                    break
+            width, height = self.app.canvas.winfo_width(), self.app.canvas.winfo_height()
+            self.assertAlmostEqual(self.app.pan[0], dx * 0.2 * width, msg=key)
+            self.assertAlmostEqual(self.app.pan[1], dy * 0.2 * height, msg=key)
 
     def test_old_multi_candidate_frame_loads_and_is_replaced(self):
         self.app.set_mark(Annotation(((10, 20), (30, 40)), "blurred"))

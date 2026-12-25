@@ -23,6 +23,15 @@ def natural_key(path):
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", path.name.lower())]
 
 
+def check_size(width, height):
+    """Refuse a frame that alone would not fit in the cache."""
+    if 4 * width * height > CACHE_BYTES:
+        raise ValueError(
+            f"Quadro grande demais: {width} x {height} ocupa {4 * width * height / 1e6:.0f} MB "
+            f"e o limite é {CACHE_BYTES / 1e6:.0f} MB. Reduza a resolução do vídeo ou das imagens."
+        )
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -61,13 +70,17 @@ class Frames:
                 self.capture = cv2.VideoCapture(str(self.path))
                 if not self.capture.isOpened():
                     raise ValueError("Não foi possível abrir o vídeo.")
+                check_size(
+                    int(self.capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
+                    int(self.capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                )
                 count = int(self.capture.get(cv2.CAP_PROP_FRAME_COUNT))
                 fps = self.capture.get(cv2.CAP_PROP_FPS)
                 self.fps = fps if math.isfinite(fps) and fps > 0 else None
                 fingerprint = digest(self.path)
             first = self._read(1)
             self.source = Source(kind, str(self.path), fingerprint, *first.size, count)
-            self.capacity = min(self.capacity, max(1, CACHE_BYTES // (4 * math.prod(first.size))))
+            self.capacity = min(self.capacity, CACHE_BYTES // (4 * math.prod(first.size)))
             self.cache[1] = first
             self.pool = ThreadPoolExecutor(max_workers=1)
         except BaseException:
@@ -77,8 +90,12 @@ class Frames:
 
     def _read(self, frame):
         if self.capture is None:
-            with Image.open(self.files[frame - 1]) as image:
-                return image.convert("RGB")
+            try:
+                with Image.open(self.files[frame - 1]) as image:
+                    check_size(*image.size)
+                    return image.convert("RGB")
+            except Image.DecompressionBombError as error:
+                raise ValueError(f"Quadro {frame} grande demais para abrir.") from error
         if self.capture.get(cv2.CAP_PROP_POS_FRAMES) != frame - 1 and not self.capture.set(
             cv2.CAP_PROP_POS_FRAMES, frame - 1
         ):

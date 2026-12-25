@@ -211,7 +211,7 @@ class App:
         self.draw()
         self.status.set(
             "Clique ignorado: com a gaussiana ligada, um quadro já marcado fica protegido. "
-            "Desligue com G para alterar."
+            "Desligue com G para alterar." + self.gaussian_status(self.mark())
         )
         return True
 

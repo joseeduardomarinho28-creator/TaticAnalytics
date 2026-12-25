@@ -59,9 +59,10 @@ remove the nearest one. A left click now also resets the visibility to visible, 
 **2** (blurred) after placing the point. Sessions saved earlier load unchanged. The arrow keys
 used to move the image instead of the view.
 
-The last 40 frames read stay in memory, so stepping back over them needs no decoding. At
-1920 x 1080 this takes about 320 MB, which is also the limit: larger frames keep fewer, about
-10 at 3840 x 2160.
+Up to 40 of the last frames read stay in memory, so stepping back over them needs no decoding. At
+1920 x 1080 the 40 frames take about 332 MB, which is also the limit: larger frames keep
+fewer, 10 at 3840 x 2160. A video or image whose single frame passes the limit (above about
+83 million pixels, such as 9200 x 9200) is refused when it is opened or reached.
 
 Autosave coalesces rapid changes and atomically writes snapshots on a background worker.
 Opening another source or closing the window flushes the latest changes.
@@ -76,7 +77,8 @@ follows zoom and pan, and covers visible, blurred, and occluded points. **Sigma*
 default 4) is in pixels of the 640 x 360 label, as in TracknetAnnotV2. The preview blends the
 whole frame half and half with the JET colour map. It is display only: it is not saved in the
 session or exported, and it starts off each time the tool opens. Only the first 8 points of a
-frame get a spot, so that a session with many points does not freeze the window.
+frame get a spot, which bounds the cost of computing the preview. The crosses are still drawn for
+every point, so a session with very many points still slows the window.
 
 While the preview is on, a frame that already has a point ignores left, right, and Shift clicks,
 and the status bar says so. Frames without a point can be marked once. **Delete**, **1/2/3/4**,
