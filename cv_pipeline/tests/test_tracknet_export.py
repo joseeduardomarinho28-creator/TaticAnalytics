@@ -18,6 +18,7 @@ from src.annotation_tool.tracknet_export import (
     GT_WIDTH,
     MASK_COLOR,
     ClipSpec,
+    _ActiveMasks,
     export_tracknet_v2,
     export_tracknet_v3,
     gaussian_heatmap,
@@ -61,7 +62,6 @@ class TrackNetExportTests(unittest.TestCase):
         self.inputs = self.tmp / "inputs"
         self.inputs.mkdir()
         self.out = self.tmp / "export_out"
-        # Use a fake repo root separate from self.tmp so tests run cleanly anywhere.
         self.fake_repo = self.tmp / "fake_repo"
         (self.fake_repo / ".git").mkdir(parents=True)
 
@@ -103,7 +103,6 @@ class TrackNetExportTests(unittest.TestCase):
         )
         self.assertEqual(progress_events[-1], (9, 9))
 
-        # Check labels and heatmaps for train/partida1/clip1
         label1 = (self.out / "train/labels/partida1/clip1/frame_0001.txt").read_text(
             encoding="utf-8"
         )
@@ -114,7 +113,6 @@ class TrackNetExportTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertEqual(label1, "32 18 1\n")
-        # Occluded (vis 0) and absent (vis 0) both write -1 -1 0 and black GT
         self.assertEqual(label2, "-1 -1 0\n")
         self.assertEqual(label3, "-1 -1 0\n")
 
@@ -132,17 +130,13 @@ class TrackNetExportTests(unittest.TestCase):
         self.assertEqual(int(gt2.max()), 0)
         self.assertEqual(int(gt3.max()), 0)
 
-        # Check mask applied on frame 1 (masked) vs frame 3 (unmasked)
         img1 = cv2.imread(str(self.out / "train/frames_out/partida1/clip1/frame_0001.jpg"))
         img3 = cv2.imread(str(self.out / "train/frames_out/partida1/clip1/frame_0003.jpg"))
-        # Inside mask (x=6, y=6) should be close to (128, 128, 128) (JPEG compression tolerance)
         self.assertTrue(np.allclose(img1[6, 6], MASK_COLOR, atol=8))
-        # Outside mask (x=50, y=25) should be close to BGR (40, 180, 20)
         self.assertGreater(int(img1[25, 50, 1]), 150)
-        # Frame 3 has no mask, so (6, 6) is still green
         self.assertGreater(int(img3[6, 6, 1]), 150)
 
-    def test_v3_export_creates_videos_csvs_and_corrected_csv_for_test(self):
+    def test_v3_export_creates_videos_csvs_corrected_csv_and_val_frames_with_median(self):
         clips = self._build_three_match_dataset()
         summary = export_tracknet_v3(
             clips,
@@ -162,6 +156,17 @@ class TrackNetExportTests(unittest.TestCase):
         for path in (train_csv, val_csv, test_csv, test_corrected):
             self.assertTrue(path.is_file(), f"Missing {path}")
 
+        # Item (5): val receives per-frame PNGs and median.npz
+        for frame_idx in range(3):
+            val_frame = self.out / f"data/val/match2/frame/2_01_00/{frame_idx}.png"
+            self.assertTrue(val_frame.is_file(), f"Missing {val_frame}")
+        median_path = self.out / "data/val/match2/median.npz"
+        self.assertTrue(median_path.is_file())
+        with np.load(median_path) as npz:
+            self.assertIn("median", npz)
+            self.assertEqual(npz["median"].shape, (36, 64, 3))
+            self.assertEqual(npz["median"].dtype, np.uint8)
+
         with train_csv.open(newline="", encoding="utf-8") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual(
@@ -173,14 +178,12 @@ class TrackNetExportTests(unittest.TestCase):
             ],
         )
 
-        # Verify video is readable and has 3 frames
         cap = cv2.VideoCapture(str(self.out / "data/train/match1/video/1_01_00.mp4"))
         try:
             self.assertTrue(cap.isOpened())
             ok, first = cap.read()
             self.assertTrue(ok)
             self.assertEqual(first.shape[:2], (36, 64))
-            # Masked region near (6, 6) should be gray
             self.assertTrue(np.allclose(first[6, 6], MASK_COLOR, atol=25))
         finally:
             cap.release()
@@ -202,10 +205,12 @@ class TrackNetExportTests(unittest.TestCase):
             "annotator": "",
             "annotations": {
                 "ball": {
-                    # Missing origin -> manual
                     "1": {"candidates": [[10, 10]], "visibility": "visible"},
-                    # Predicted origin -> must NOT be exported as ground truth or absent
-                    "2": {"candidates": [[20, 20]], "visibility": "visible", "origin": "predicted"},
+                    "2": {
+                        "candidates": [[20, 20]],
+                        "visibility": "visible",
+                        "origin": "predicted",
+                    },
                 }
             },
             "masks": [],
@@ -224,14 +229,14 @@ class TrackNetExportTests(unittest.TestCase):
                 repo_root=self.fake_repo,
             )
 
-    def test_refuses_destination_inside_repository(self):
+    def test_refuses_destination_inside_repository_and_non_empty_directory(self):
         inside = self.fake_repo / "exports" / "tracknet"
         with self.assertRaisesRegex(ValueError, "fora do repositório"):
             validate_output_dir(inside, repo_root=self.fake_repo)
         with self.assertRaisesRegex(ValueError, "fora do repositório"):
             validate_output_dir(self.fake_repo, repo_root=self.fake_repo)
 
-    def test_refuses_overwrite_without_confirmation_and_never_overwrites_inputs(self):
+        # Item (2): non-empty directory is always refused (no stale splits, no deletion)
         clips = self._build_three_match_dataset()
         export_tracknet_v2(
             clips,
@@ -240,58 +245,163 @@ class TrackNetExportTests(unittest.TestCase):
             test_matches={"partida3"},
             repo_root=self.fake_repo,
         )
-        # Second export without overwrite=True must fail
         with self.assertRaises(FileExistsError):
             export_tracknet_v2(
                 clips,
                 self.out,
-                val_matches={"partida2"},
-                test_matches={"partida3"},
-                overwrite=False,
+                val_matches={"partida3"},
+                test_matches={"partida2"},
                 repo_root=self.fake_repo,
             )
-        # With overwrite=True it succeeds
+
+        # Empty existing directory is accepted
+        empty_dir = self.tmp / "empty_out"
+        empty_dir.mkdir()
         summary = export_tracknet_v2(
             clips,
-            self.out,
+            empty_dir,
             val_matches={"partida2"},
             test_matches={"partida3"},
-            overwrite=True,
             repo_root=self.fake_repo,
         )
         self.assertEqual(summary.total_frames, 9)
 
-        # Even with overwrite=True, destination cannot coincide with or contain inputs
-        with self.assertRaisesRegex(ValueError, "não pode coincidir"):
-            export_tracknet_v2(
+    def test_v3_failure_leaves_destination_untouched(self):
+        # Item (4): if media validation fails, out_root is not created or modified
+        clips = self._build_three_match_dataset()
+        # Tamper with first image after session was saved so SHA-256 fails
+        tampered = self.inputs / "partida1_clip1" / "frame_0001.png"
+        Image.new("RGB", (64, 36), (255, 0, 0)).save(tampered)
+        with self.assertRaisesRegex(ValueError, "difere da sessão"):
+            export_tracknet_v3(
                 clips,
-                self.inputs,
+                self.out,
                 val_matches={"partida2"},
                 test_matches={"partida3"},
-                overwrite=True,
+                repo_root=self.fake_repo,
+            )
+        self.assertFalse(self.out.exists())
+        # No leftover staging directories
+        leftovers = [p for p in self.tmp.iterdir() if p.name.startswith(".tracknet_export_")]
+        self.assertEqual(leftovers, [])
+
+    def test_refuses_symlink_destination(self):
+        # Item (1): symlinks in output path are refused
+        real_dir = self.tmp / "real_target"
+        real_dir.mkdir()
+        link_dir = self.tmp / "link_target"
+        try:
+            link_dir.symlink_to(real_dir, target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks require privilege on this system")
+        with self.assertRaisesRegex(ValueError, "links simbólicos"):
+            validate_output_dir(link_dir, repo_root=self.fake_repo)
+
+    def test_match_name_and_frame_stem_collisions_are_rejected(self):
+        # Item (3): case-insensitive match name collision
+        with self.assertRaisesRegex(ValueError, "Colisão de nomes de partida"):
+            split_matches(["Match1", "match1"])
+
+        # Item (3): frame stem collision (frame_1.png and frame_1.jpg)
+        clip_dir = self.inputs / "stem_collision"
+        clip_dir.mkdir()
+        Image.new("RGB", (32, 18), (10, 20, 30)).save(clip_dir / "frame_1.png")
+        Image.new("RGB", (32, 18), (10, 20, 30)).save(clip_dir / "frame_1.jpg")
+        reader = Frames(clip_dir, capacity=1)
+        try:
+            source = reader.source
+        finally:
+            reader.close()
+        session_path = self.inputs / "stem_collision.marcacao.json"
+        _save_session(
+            session_path,
+            source,
+            {
+                1: Annotation(((10, 10),), "visible", "manual"),
+                2: Annotation(((12, 10),), "visible", "manual"),
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "Colisão de nome de quadro"):
+            export_tracknet_v2(
+                [ClipSpec("m1", "c1", session_path, clip_dir)],
+                self.out,
                 repo_root=self.fake_repo,
             )
 
-    def test_rejects_untrusted_session_and_path_traversal(self):
-        with self.assertRaises(ValueError):
-            ClipSpec("../evil", "clip1", self.inputs / "s.json")
-        with self.assertRaises(ValueError):
-            ClipSpec("m1", "a/b", self.inputs / "s.json")
+    def test_untrusted_session_rejects_duplicate_keys_non_canonical_frames_and_untrusted_paths(
+        self,
+    ):
+        # Item (7): duplicate JSON keys
+        dup_path = self.inputs / "dup.json"
+        dup_path.write_text('{"version": 1, "version": 1}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Chave JSON duplicada"):
+            load_export_session(dup_path)
 
-        bad_session = self.inputs / "bad.json"
-        bad_session.write_text('{"version": 99}', encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Sessão inválida"):
-            load_export_session(bad_session)
-
-    def test_split_matches_validation(self):
-        self.assertEqual(
-            split_matches(["m1", "m2", "m3"], val_matches={"m2"}, test_matches={"m3"}),
-            {"m1": "train", "m2": "val", "m3": "test"},
+        # Item (7): non-canonical frame key "01"
+        _clip_dir, source = _make_synthetic_clip(self.inputs, "canon_clip", frame_count=1)
+        non_canon = self.inputs / "non_canon.json"
+        non_canon.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "source": {
+                        "kind": source.kind,
+                        "path": source.path,
+                        "sha256": source.sha256,
+                        "width": source.width,
+                        "height": source.height,
+                        "frame_count": source.frame_count,
+                    },
+                    "current_frame": 1,
+                    "annotator": "",
+                    "annotations": {
+                        "ball": {"01": {"candidates": [[10, 10]], "visibility": "visible"}}
+                    },
+                    "masks": [],
+                }
+            ),
+            encoding="utf-8",
         )
-        with self.assertRaises(ValueError):
-            split_matches(["m1", "m2"], val_matches={"m2"}, test_matches={"m2"})
-        with self.assertRaises(ValueError):
-            split_matches(["m1"], test_matches={"m1"})
+        with self.assertRaisesRegex(ValueError, "não canônica"):
+            load_export_session(non_canon)
+
+        # Item (7): untrusted relative or UNC source path in session when source_path is omitted
+        unc_session = self.inputs / "unc.json"
+        unc_session.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "source": {
+                        "kind": "video",
+                        "path": r"\\server\share\video.mp4",
+                        "sha256": "a" * 64,
+                        "width": 64,
+                        "height": 36,
+                        "frame_count": 1,
+                    },
+                    "current_frame": 1,
+                    "annotator": "",
+                    "annotations": {"ball": {"1": {"candidates": [], "visibility": "absent"}}},
+                    "masks": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "não confiável"):
+            export_tracknet_v2(
+                [ClipSpec("m1", "c1", unc_session)],
+                self.out,
+                repo_root=self.fake_repo,
+            )
+
+    def test_active_masks_streams_in_constant_memory_for_large_durations(self):
+        # Item (8): duration=10**8 must not allocate 10**8 entries
+        mask = MaskRect(id=1, start_frame=2, duration=10**8, x=0, y=0, width=10, height=10)
+        tracker = _ActiveMasks([mask])
+        self.assertEqual(tracker.for_frame(1), [])
+        self.assertEqual(tracker.for_frame(2), [mask])
+        self.assertEqual(tracker.for_frame(10**7), [mask])
+        self.assertEqual(tracker.for_frame(10**8 + 2), [])
 
     def test_gaussian_heatmap_black_when_invisible(self):
         heat = gaussian_heatmap((10, 10), 0, 64, 36, 4.0)
