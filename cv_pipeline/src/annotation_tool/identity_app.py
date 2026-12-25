@@ -5,29 +5,24 @@ import tkinter as tk
 from functools import partial
 from operator import is_
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
-from .app import App
 from .identities import (
     NOT_A_PERSON,
-    PROTOCOL_CELL,
-    PROTOCOL_WINDOW,
-    STRATA,
     IdentitySession,
     check_destinations,
     export_identities,
     find_boxes,
     find_calibration,
-    is_local,
     load_run,
 )
+from .segment_app import SegmentApp, button
 
-STRATUM_LABELS = dict(zip(("Sorteado", "Difícil", "Sem estrato"), STRATA, strict=True))
 SELECTED, ACTIVE, MARKED, PENDING, OUTSIDE = "#ffa500", "#5cc8ff", "#6af8af", "#ffe45c", "#9aa3ad"
 
 
-class IdentityApp(App):
-    title = "Marcação de identidades"
+class IdentityApp(SegmentApp):
+    title = "Identidades condicionadas ao rastreamento"
     session_suffix = ".identidades.json"
     session_type = IdentitySession
     opening = "Abra o vídeo e depois a pasta do rastreamento, ou retome uma sessão."
@@ -41,7 +36,7 @@ class IdentityApp(App):
     def __init__(self, root, tracking=None, boxes=None, calibration=None):
         self.requested = tracking, boxes, calibration
         self.counted = None
-        self.selected = self.active = self.segment_start = None
+        self.selected = self.active = None
         super().__init__(root)
 
     def menu_commands(self):
@@ -69,23 +64,9 @@ class IdentityApp(App):
         )
 
     def build_tools(self, tools):
-        def button(parent, label, action):
-            ttk.Button(parent, text=label, command=action).pack(side="left", padx=2)
-
-        segments, people = ttk.Frame(tools), ttk.Frame(tools)
-        segments.pack(fill="x")
+        self.segment_tools(tools)
+        people = ttk.Frame(tools)
         people.pack(fill="x", pady=(4, 0))
-        button(segments, "Início do trecho [I]", self.start_segment)
-        button(segments, "Fim do trecho [F]", self.end_segment)
-        self.stratum = ttk.Combobox(
-            segments, values=list(STRATUM_LABELS), state="readonly", width=12
-        )
-        self.stratum.set("Sem estrato")
-        self.stratum.pack(side="left", padx=2)
-        # The keys must work again once an option is chosen.
-        self.stratum.bind("<<ComboboxSelected>>", lambda _: self.canvas.focus_set())
-        button(segments, "Excluir trecho", self.remove_segment)
-        button(segments, "Restaurar zoom [R]", self.reset_view)
         for label, action in (
             ("Pessoa nova [N]", self.mark_new),
             ("Mesma pessoa [E]", self.mark_active),
@@ -122,95 +103,9 @@ class IdentityApp(App):
         self.active = self.segment_start = None
         return True
 
-    @staticmethod
-    def stored(path):
-        """A path read from a session, if it can be followed without asking for it."""
-        return path if is_local(path) and Path(path).exists() else None
-
-    def source_exists(self, path):
-        return self.stored(path) is not None
-
-    def ask_file(self, title):
-        return filedialog.askopenfilename(
-            parent=self.root, title=title, filetypes=[("JSON", "*.json")]
-        )
-
     def clear_selection(self):
         super().clear_selection()
         self.selected = None
-
-    def change(self, action, *args):
-        """Apply one change to the marks, then save and redraw. False if it was refused."""
-        if not self.session:
-            return False
-        try:
-            action(*args)
-        except ValueError as error:
-            self.error(error)
-            return False
-        self.save()
-        self.draw()
-        return True
-
-    # Segments
-
-    def start_segment(self):
-        if self.session:
-            self.segment_start = self.session.current_frame
-            self.draw()
-
-    def end_segment(self):
-        if not self.session:
-            return
-        if self.segment_start is None:
-            self.error("Marque antes o início do trecho.")
-            return
-        stratum = STRATUM_LABELS[self.stratum.get()]
-        end = self.session.current_frame
-        if (
-            stratum != "unspecified"
-            and not self.session.follows_protocol(self.segment_start, end)
-            and not messagebox.askyesno(
-                self.title,
-                f"O trecho de {self.segment_start} a {end} não é uma janela do protocolo "
-                f"({PROTOCOL_WINDOW} quadros, começando em {PROTOCOL_CELL}k + 1). "
-                f"Criar assim mesmo no estrato {self.stratum.get()}?",
-                default="no",
-                parent=self.root,
-            )
-        ):
-            return
-        if self.change(self.session.add_segment, self.segment_start, end, stratum):
-            self.segment_start = None
-            self.draw()
-
-    def remove_segment(self):
-        segment = self.session and self.session.segment_at(self.session.current_frame)
-        if not segment:
-            self.root.bell()
-        elif messagebox.askyesno(
-            self.title,
-            f"Excluir o trecho de {segment.start} a {segment.end} e todas as marcações dele?",
-            default="no",
-            parent=self.root,
-        ):
-            self.clear_selection()
-            self.change(self.session.remove_segment, segment)
-
-    def set_seed(self):
-        if not self.session:
-            return
-        seed = simpledialog.askinteger(
-            "Semente do sorteio",
-            "Semente usada para sortear os trechos",
-            initialvalue=self.session.stratum_seed,
-            minvalue=0,
-            maxvalue=2**63 - 1,
-            parent=self.root,
-        )
-        if seed is not None:
-            self.session.stratum_seed = seed
-            self.save()
 
     # People
 
@@ -352,7 +247,9 @@ class IdentityApp(App):
         session = self.session
         segment = session.segment_at(frame)
         counts = self.pending_counts()
-        if segment is None:
+        if session.excluded_at(frame):
+            where = "Janela excluída"
+        elif segment is None:
             where = "Fora dos trechos"
         else:
             where = f"Trecho {segment.start} a {segment.end}: faltam {counts[segment]}"
@@ -361,17 +258,6 @@ class IdentityApp(App):
             parts.append(f"Início em {self.segment_start}")
         parts.append(f"Pessoa ativa {self.active or '—'}")
         return "  ·  ".join(parts)
-
-    # The base window's ball actions do not exist here.
-
-    def mark_occluded(self, _event):
-        pass
-
-    def motion(self, event):
-        self.pan_motion(event)
-
-    def release(self, _event):
-        self.pan_end()
 
     def export(self):
         if not self.session:
@@ -383,7 +269,8 @@ class IdentityApp(App):
             return
         if ready < total and not messagebox.askyesno(
             self.title,
-            f"Só {ready} de {total} trechos estão completos. Exportar apenas esses?",
+            f"Só {ready} de {total} trechos estão completos. Exportar apenas esses? Os outros "
+            "ficam declarados no gabarito como não terminados.",
             parent=self.root,
         ):
             return
