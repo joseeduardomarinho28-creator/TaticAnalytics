@@ -5,9 +5,9 @@ import logging
 import math
 import re
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 
 import cv2
 from PIL import Image
@@ -68,13 +68,19 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def image_digest(image):
+    return hashlib.sha256(image).digest()
+
+
 class SequentialVideo:
-    """Frame N of a video is the N-th one decoded from the start, which is how the pipeline counts.
+    """Frame N of a video is the N-th one read from the start, which is how the pipeline counts.
 
     `CAP_PROP_POS_FRAMES` estimates the position from the average rate, so in a variable-rate video
-    it lands on another frame and still reports the requested one. Here a seek only brings the
-    decoder near: the timestamp of the decoded frame, recorded while reading in sequence, tells
-    which frame it really is. Where timestamps cannot tell, the video is read again from the start.
+    it lands on another frame and still reports the requested one. Here one decoder only reads
+    forward, never seeks, and records the timestamp and the digest of every image. A second decoder
+    goes back to frames already read: the timestamp is only a hint of where a seek landed, and an
+    image is returned only if its digest is the recorded one. Otherwise the second decoder reads
+    from the start.
     """
 
     # Forward, decoding up to this many frames costs no more than a seek.
@@ -83,85 +89,144 @@ class SequentialVideo:
     MARGINS = (8, 32, 128)
 
     def __init__(self, path):
-        self.path = str(path)
-        self.capture = cv2.VideoCapture(self.path)
-        # Frames decoded so far in sequence; the next one to decode has this 0-based index.
-        self.position = 0
-        # Timestamp of every frame already reached, by index, and the index of each one but the
-        # last: only the following timestamp shows that a value is not repeated.
+        self.path = Path(path)
+        self.stamp = self.read_stamp()
+        self.fingerprint = None
+        self.changed = False
+        self.cancelled = Event()
+        self.forward = cv2.VideoCapture(str(path))
+        self.ended = False
+        # By 0-based index, for every frame read by `forward`.
         self.times = []
+        self.digests = []
         self.index = {}
-        # Other backends may derive the time from the position they estimate.
-        self.seekable = self.capture.isOpened() and self.capture.getBackendName() == "FFMPEG"
+        self.hasher = ThreadPoolExecutor(max_workers=1)
+        # The second decoder and the index of the next frame it decodes.
+        self.back = None
+        self.position = 0
+        # Without it seeks are not tried: other backends may derive the time from the position they
+        # estimate, and repeated times are poor hints.
+        self.seekable = self.forward.isOpened() and self.forward.getBackendName() == "FFMPEG"
 
     def isOpened(self):
-        return self.capture.isOpened()
+        return self.forward.isOpened()
 
     def get(self, prop):
-        return self.capture.get(prop)
+        return self.forward.get(prop)
+
+    def cancel(self):
+        """Interrupt a read in progress in another thread."""
+        self.cancelled.set()
 
     def release(self):
-        self.capture.release()
+        self.hasher.shutdown(wait=True)
+        self.forward.release()
+        if self.back is not None:
+            self.back.release()
 
-    def restart(self):
-        self.capture.release()
-        self.capture = cv2.VideoCapture(self.path)
-        self.position = 0
+    def read_stamp(self):
+        stat = self.path.stat()
+        return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
-    def grab(self):
-        """Decode the next frame. False at the end, or if it is not the frame expected here."""
-        if not self.capture.grab():
-            return False
-        time = self.capture.get(cv2.CAP_PROP_POS_MSEC)
-        if self.position < len(self.times):
-            if self.seekable and self.times[self.position] != time:
-                return False
-        else:
-            if self.times:
-                if time <= self.times[-1]:
-                    self.seekable = False
-                self.index[self.times[-1]] = len(self.times) - 1
-            self.times.append(time)
-        self.position += 1
-        return True
+    def identify(self):
+        """The SHA-256 of the file, which must stay the same from now on."""
+        self.fingerprint = digest(self.path)
+        if self.read_stamp() != self.stamp:
+            self.refuse()
+        return self.fingerprint
 
-    def advance(self, target):
-        """Decode in sequence until the frame of index `target` is the last one decoded."""
-        while self.position <= target:
-            if not self.grab():
-                return False
-        return True
+    def refuse(self):
+        # What was recorded may already mix both contents, so the refusal is final.
+        self.changed = True
+        raise ValueError("O arquivo do vídeo mudou depois de aberto. Abra o vídeo de novo.")
 
-    def seek(self, target):
-        """Land on a known frame up to `target` and decode from there to it."""
-        for margin in self.MARGINS:
-            aim = max(0, target - margin)
-            if not self.capture.set(cv2.CAP_PROP_POS_FRAMES, aim) or not self.capture.grab():
-                continue
-            landed = self.index.get(self.capture.get(cv2.CAP_PROP_POS_MSEC))
-            if landed is not None and landed <= target:
-                self.position = landed + 1
-                if self.advance(target):
-                    return True
-            if aim == 0:
-                break
-        return False
+    def check_unchanged(self, *, force=False):
+        stamp = self.read_stamp()
+        if self.changed or (
+            (force or stamp != self.stamp) and digest(self.path) != self.fingerprint
+        ):
+            self.refuse()
+        self.stamp = stamp
+
+    def check_cancelled(self):
+        if self.cancelled.is_set():
+            raise CancelledError
 
     def read(self, frame):
         """The image of `frame`, from 1, or None if the video ends before it."""
         target = frame - 1
-        known = min(target, len(self.times) - 1)
-        far = self.position > target or known - self.position > self.NEAR
-        if far and not (self.seekable and self.seek(known)):
-            self.restart()
-        if not self.advance(target):
-            # The decoder state is unknown after a failure.
-            self.restart()
-            if not self.advance(target):
-                self.restart()
+        image = self.advance(target) if target >= len(self.times) else self.revisit(target)
+        # After decoding, so that a change during the read is also refused.
+        self.check_unchanged()
+        return image
+
+    def advance(self, target):
+        """Read on to a frame not read yet. Like the pipeline, stop at the first failure."""
+        image = None
+        while len(self.times) <= target:
+            self.check_cancelled()
+            ok, image = (False, None) if self.ended else self.forward.read()
+            if not ok:
+                self.ended = True
                 return None
-        ok, image = self.capture.retrieve()
-        return image if ok else None
+            time = self.forward.get(cv2.CAP_PROP_POS_MSEC)
+            if self.times and time <= self.times[-1]:
+                self.seekable = False
+            self.index.setdefault(time, len(self.times))
+            self.times.append(time)
+            # Hashed while the next frame is decoded, one at a time to hold a single image.
+            if self.digests:
+                self.digests[-1].result()
+            self.digests.append(self.hasher.submit(image_digest, image))
+        return image
+
+    def reopen(self):
+        if self.back is not None:
+            self.back.release()
+        self.back = cv2.VideoCapture(str(self.path))
+        self.position = 0
+        self.check_unchanged(force=True)
+
+    def decode(self, target):
+        """Decode on to `target`; None if the image is not the one recorded for it."""
+        while self.position <= target:
+            self.check_cancelled()
+            if not self.back.grab():
+                return None
+            self.position += 1
+        ok, image = self.back.retrieve()
+        return image if ok and image_digest(image) == self.digests[target].result() else None
+
+    def seek(self, target):
+        for margin in self.MARGINS:
+            aim = max(0, target - margin)
+            if self.back.set(cv2.CAP_PROP_POS_FRAMES, aim) and self.back.grab():
+                landed = self.index.get(self.back.get(cv2.CAP_PROP_POS_MSEC))
+                if landed is not None and landed <= target:
+                    self.position = landed + 1
+                    image = self.decode(target)
+                    if image is not None:
+                        return image
+            if aim == 0:
+                break
+        return None
+
+    def revisit(self, target):
+        """Read again a frame that `forward` has passed."""
+        if self.back is None:
+            self.reopen()
+        image = None
+        if 0 <= target - self.position <= self.NEAR:
+            image = self.decode(target)
+        if image is None and self.seekable:
+            image = self.seek(target)
+        if image is None:
+            self.reopen()
+            image = self.decode(target)
+        if image is None:
+            self.position = len(self.times)
+            raise ValueError(f"O quadro {target + 1} foi decodificado diferente da primeira vez.")
+        return image
 
 
 class Frames:
@@ -204,7 +269,7 @@ class Frames:
                 count = int(self.capture.get(cv2.CAP_PROP_FRAME_COUNT))
                 fps = self.capture.get(cv2.CAP_PROP_FPS)
                 self.fps = fps if math.isfinite(fps) and fps > 0 else None
-                fingerprint = digest(self.path)
+                fingerprint = self.capture.identify()
             first = self._read(1)
             self.source = Source(kind, str(self.path), fingerprint, *first.size, count)
             self.capacity = min(self.capacity, CACHE_BYTES // (4 * math.prod(first.size)))
@@ -227,7 +292,7 @@ class Frames:
         if image is None:
             raise ValueError(
                 f"Não foi possível ler o quadro {frame}: "
-                f"a leitura do vídeo chegou a {len(self.capture.times)} quadros."
+                f"a leitura em sequência termina em {len(self.capture.times)} quadros."
             )
         # The size the backend declares may be missing or wrong.
         check_size(image.shape[1], image.shape[0])
@@ -256,10 +321,14 @@ class Frames:
 
     @staticmethod
     def report_prefetch_error(future):
-        if not future.cancelled() and (error := future.exception()) is not None:
+        if future.cancelled() or isinstance(error := future.exception(), CancelledError):
+            return
+        if error is not None:
             logging.getLogger(__name__).warning("Frame read-ahead failed: %s", error)
 
     def close(self):
+        if self.capture is not None:
+            self.capture.cancel()
         self.pool.shutdown(wait=True, cancel_futures=True)
         if self.capture is not None:
             self.capture.release()

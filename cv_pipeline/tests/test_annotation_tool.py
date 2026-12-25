@@ -278,11 +278,8 @@ class FrameSizeTest(unittest.TestCase):
             def getBackendName(self):
                 return "SIMULATED"
 
-            def grab(self):
+            def read(self):
                 self.position += 1
-                return self.position <= len(frames)
-
-            def retrieve(self):
                 return True, frames[self.position - 1]
 
             def release(self):

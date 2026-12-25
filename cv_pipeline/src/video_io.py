@@ -143,10 +143,9 @@ def read_frames_at(
         if index <= position:
             raise ValueError("Frame indices must be increasing and start at 0 or later")
         while position < index:
-            if not capture.grab():
-                raise ValueError(f"Cannot decode frame {index}")
+            # Not only grab(): iter_frames stops at a frame that cannot be retrieved.
+            success, frame = capture.read()
+            if not success:
+                raise ValueError(f"Cannot decode frame {index}: the video ends at {position + 1}")
             position += 1
-        success, frame = capture.retrieve()
-        if not success:
-            raise ValueError(f"Cannot decode frame {index}")
         yield index, frame

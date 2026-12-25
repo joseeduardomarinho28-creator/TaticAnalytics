@@ -1,9 +1,11 @@
 """Frame N is the N-th of the sequential read, even when the backend seeks to another one."""
 
+import os
 import random
 import sys
 import tempfile
 import unittest
+from concurrent.futures import CancelledError
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from src.annotation_tool.frames import Frames
-from video_io import read_frames_at
+from video_io import FrameCountMismatchError, iter_frames, read_frames_at
 
 COUNT = 400
 
@@ -22,8 +24,17 @@ COUNT = 400
 class VariableRateBackend:
     """Like FFmpeg on a variable-rate video: a seek lands some frames off and hides it."""
 
-    def __init__(self, *, count=COUNT, declared=COUNT, times=None, name="FFMPEG", offset=None):
-        self.count, self.declared, self.name = count, declared, name
+    def __init__(
+        self,
+        *,
+        count=COUNT,
+        declared=COUNT,
+        times=None,
+        name="FFMPEG",
+        offset=None,
+        broken=None,
+    ):
+        self.count, self.declared, self.name, self.broken = count, declared, name, broken
         if times is None:
             # Steps of 33 ms with a 50 ms one now and then, as in the screen recordings.
             times = np.cumsum([0, *(50 if i % 17 == 0 else 33 for i in range(1, count))])
@@ -65,6 +76,8 @@ class VariableRateBackend:
         return True
 
     def retrieve(self):
+        if self.next == self.broken:
+            return False, None
         # The pixel value identifies the frame: 1-based number in two channels.
         image = np.zeros((8, 8, 3), np.uint8)
         image[:] = (0, self.next // 256, self.next % 256)
@@ -86,8 +99,8 @@ class ExactFrameTest(unittest.TestCase):
     def open(self, *, capacity=1, **options):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        clip = Path(tmp.name, "clip.mp4")
-        clip.write_bytes(b"simulated")
+        self.clip = Path(tmp.name, "clip.mp4")
+        self.clip.write_bytes(b"simulated")
         self.backends = []
 
         def capture(_path):
@@ -97,7 +110,7 @@ class ExactFrameTest(unittest.TestCase):
         patcher = patch("src.annotation_tool.frames.cv2.VideoCapture", side_effect=capture)
         patcher.start()
         self.addCleanup(patcher.stop)
-        frames = Frames(clip, capacity=capacity)
+        frames = Frames(self.clip, capacity=capacity)
         self.addCleanup(frames.close)
         return frames
 
@@ -156,6 +169,64 @@ class ExactFrameTest(unittest.TestCase):
             frames.get(395)
         self.assert_exact(frames, [390, 389, 5])
 
+    def test_timestamp_repeated_by_a_frame_not_read_yet(self):
+        times = VariableRateBackend().times
+        times[143 - 1] = times[51 - 1]
+        frames = self.open(times=times, offset=lambda _: 100)
+        self.assert_exact(frames, [*range(1, 101), 51, 52, 50, 101, 143, 51])
+
+    def test_a_frame_that_cannot_be_retrieved_ends_the_video_as_in_the_pipeline(self):
+        frames = self.open(broken=60)
+        numbers = []
+        with self.assertRaises(FrameCountMismatchError):
+            for number, image in iter_frames(self.clip):
+                self.assertEqual(image[0, 0, 2], number)
+                numbers.append(number)
+        self.assertEqual(numbers, list(range(1, 60)))
+        for number in (100, 60, 61):
+            with self.assertRaisesRegex(ValueError, f"quadro {number}.*59 quadros"):
+                frames.get(number)
+        self.assert_exact(frames, [59, 58, 5])
+
+    def test_refuses_a_video_replaced_after_opening(self):
+        for name, before, after in (
+            ("reopen", 300, 5),
+            ("read on", 300, 301),
+            ("decoder already open", 300, 6),
+        ):
+            with self.subTest(name):
+                frames = self.open()
+                frames.get(before)
+                if name == "decoder already open":
+                    frames.get(5)
+                self.clip.write_bytes(b"replaced!")
+                # The refusal lasts, even with the original content back.
+                for content in (b"replaced!", b"simulated"):
+                    self.clip.write_bytes(content)
+                    with self.assertRaisesRegex(ValueError, "mudou"):
+                        frames.get(after)
+                self.assertNotIn(after, frames.cache)
+
+    def test_accepts_a_new_date_with_the_same_content(self):
+        frames = self.open()
+        frames.get(300)
+        os.utime(self.clip, (1, 1))
+        self.assert_exact(frames, [5, 301])
+
+    def test_closing_interrupts_a_long_read(self):
+        frames = self.open()
+        reached = []
+
+        def grab(backend, original=VariableRateBackend.grab):
+            reached.append(backend.next)
+            if len(reached) == 20:
+                frames.capture.cancel()
+            return original(backend)
+
+        with patch.object(VariableRateBackend, "grab", grab), self.assertRaises(CancelledError):
+            frames.get(COUNT)
+        self.assertEqual(len(reached), 20)
+
 
 class ReadFramesAtTest(unittest.TestCase):
     def test_reads_the_requested_indices_in_sequence(self):
@@ -168,6 +239,10 @@ class ReadFramesAtTest(unittest.TestCase):
     def test_fails_on_a_missing_frame(self):
         with self.assertRaisesRegex(ValueError, "frame 395"):
             list(read_frames_at(VariableRateBackend(count=390), [3, 395]))
+
+    def test_does_not_read_past_a_frame_that_cannot_be_retrieved(self):
+        with self.assertRaisesRegex(ValueError, "frame 300"):
+            list(read_frames_at(VariableRateBackend(broken=60), [3, 300]))
 
     def test_refuses_indices_out_of_order(self):
         for indices in ([5, 3], [5, 5], [-1]):

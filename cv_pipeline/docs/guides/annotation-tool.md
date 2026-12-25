@@ -84,10 +84,11 @@ folders. Video time uses the FPS reported by OpenCV, so it is approximate for va
 
 Frame N of a video is always the N-th frame decoded from the start, the numbering of the pipeline.
 OpenCV seeks by an estimated position, which in variable-rate video lands on another frame, so the
-tool checks the timestamp of every frame it seeks to. The first jump over a stretch not read yet
-decodes all of it (about 2 s per 1000 frames at 1920 x 1200); later jumps take about 0.1 s. If the
-container declares more frames than can be decoded, opening one of the missing frames shows an error
-with the number of frames that were read.
+tool compares every frame it goes back to with a digest recorded on the first read. The first jump
+over a stretch not read yet reads all of it (about 6 s per 1000 frames at 1920 x 1200), and the
+window waits; later jumps take about 0.1 s. Reading ends at the first frame that cannot be decoded,
+as in the pipeline: opening a later one shows an error with the number of frames read. If the video
+file changes while open, the tool refuses to read on; open the video again.
 
 Versions before TA-245 could show another frame after a jump, a step back or a resumed session in
 variable-rate video. Review the points marked with them: they stay at the recorded frame number.
