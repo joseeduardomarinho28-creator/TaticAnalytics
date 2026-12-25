@@ -300,15 +300,23 @@ main { width: 100%; margin: 0; padding: var(--space-16) var(--page-gutter) var(-
 .picker-status { flex-basis: 100%; color: var(--muted); }
 .profile-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(290px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-24);
+}
+.profile-possession {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
   align-items: start;
   gap: var(--space-16);
 }
-.profile-possession { display: grid; gap: var(--space-12); }
-.profile-layout .heat-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-16); }
 .compact-possession-table { max-height: 250px; overflow: auto; }
 .compact-possession-table tr[aria-current] { background: #323940; }
 .compact-possession-table :is(th, td) { padding-inline: var(--space-4); }
+.compact-possession-table tbody :is(td:nth-child(3), td:nth-child(4)) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .primary { background: #a8202b; border-color: #e0525c; }
 .primary:hover { background: #bc2633; border-color: #ff6b74; }
 button:disabled { opacity: .55; cursor: default; }
@@ -377,7 +385,7 @@ button:disabled { opacity: .55; cursor: default; }
 .metric-state button { margin-top: var(--space-8); }
 dt { display: flex; align-items: center; gap: var(--space-4); color: var(--muted); font-size: 12px; }
 dd { font-size: 30px; line-height: 1.33; margin-top: var(--space-4); }
-.metrics dd { margin-top: auto; padding-top: var(--space-4); }
+.metrics dd { margin-top: auto; padding-top: var(--space-4); font-variant-numeric: tabular-nums; }
 .heat-layout { display: grid; grid-template-columns: minmax(0, 1.63fr) minmax(0, 1fr); align-items: start; gap: var(--space-16); }
 .heat-layout > section:first-child { padding-top: var(--space-16); }
 .heat-layout p { font-size: 12px; margin-bottom: var(--space-4); }
@@ -406,26 +414,122 @@ table { border-collapse: collapse; width: 100%; text-align: left; }
 th, td { padding: var(--space-8) 0; border-bottom: 1px solid var(--line); }
 thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .zone-panel :is(th, td):last-child { text-align: right; }
-.zone-panel td:last-child { font-weight: 600; }
+.zone-panel td:last-child { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .zone-panel tr:last-child td { border-bottom: 0; }
-.ranking { position: relative; overflow-x: auto; padding-bottom: 22px; }
-.ranking table { min-width: 660px; }
+.ranking { position: relative; overflow-x: auto; padding-bottom: var(--space-24); }
 .ranking :is(th, td) { padding: var(--space-12) var(--space-16); }
 .ranking thead button { background: transparent; border-color: transparent; padding: 0; text-transform: inherit; }
+.ranking :is(th.ranking-sort-col, td.ranking-metric) { text-align: right; }
+.ranking th.ranking-sort-col button { margin-left: auto; }
+.ranking :is(.ranking-pos, .ranking-distance, .ranking-speed) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ranking td.ranking-action { text-align: right; white-space: nowrap; }
+.ranking-player-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  font-weight: 600;
+  text-align: left;
+  color: var(--paper);
+}
+.ranking-player-link:hover {
+  background: transparent;
+  border-color: transparent;
+  text-decoration: underline;
+}
 .ranking tbody tr:hover, .ranking tbody tr:focus-within { background: #323940; }
-.ranking { padding-bottom: var(--space-24); }
-.team { display: inline-flex; align-items: center; gap: var(--space-4); }
+.team { display: inline-flex; align-items: center; gap: var(--space-4); min-width: 0; }
+.team-name { overflow-wrap: anywhere; }
 .state { border-top: 1px solid var(--line); padding: var(--space-24) 0; }
 .state p { display: flex; align-items: center; gap: var(--space-8); margin: 0; }
 .state button { margin-top: var(--space-24); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 1180px) {
+  .profile-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 820px) {
-  .profile-layout { grid-template-columns: minmax(0, 1fr); }
+  .profile-layout, .profile-possession { grid-template-columns: minmax(0, 1fr); }
   h1 { font-size: 28px; }
   dd { font-size: 24px; }
   .page-head { margin-bottom: var(--space-16); }
-  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8) var(--space-12); }
+  .metrics, .profile-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8) var(--space-12); }
   .heat-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-32); }
+}
+@media (max-width: 660px) {
+  .ranking { padding-bottom: 0; overflow-x: visible; }
+  .ranking table { width: 100%; }
+  .ranking thead, .ranking tbody { display: block; }
+  .ranking thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8) var(--space-16);
+    padding: var(--space-8) var(--space-12);
+    border-bottom: 1px solid var(--line);
+  }
+  .ranking thead th:not(.ranking-sort-col) { display: none; }
+  .ranking thead th.ranking-sort-col {
+    display: block;
+    padding: 0;
+    border-bottom: 0;
+    text-align: left;
+  }
+  .ranking thead th.ranking-sort-col button { margin-left: 0; }
+  .ranking tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "pos player action"
+      "team team action"
+      "distance distance action"
+      "speed speed action";
+    column-gap: var(--space-8);
+    row-gap: var(--space-4);
+    align-items: center;
+    padding: var(--space-12);
+    border-bottom: 1px solid var(--line);
+  }
+  .ranking tbody tr:last-child { border-bottom: 0; }
+  .ranking tbody :is(th, td) {
+    display: block;
+    padding: 0;
+    border-bottom: 0;
+    text-align: left;
+    min-width: 0;
+  }
+  .ranking .ranking-pos {
+    grid-area: pos;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .ranking .ranking-player { grid-area: player; }
+  .ranking .ranking-team {
+    grid-area: team;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .ranking .ranking-distance { grid-area: distance; }
+  .ranking .ranking-speed { grid-area: speed; }
+  .ranking .ranking-metric {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-8);
+    font-size: 12px;
+    white-space: normal;
+  }
+  .ranking .ranking-metric::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .ranking .ranking-action {
+    grid-area: action;
+    align-self: center;
+  }
+  .ranking .ranking-action button {
+    padding: 0 var(--space-8);
+  }
 }
 @media (max-width: 600px) {
   :root { --page-gutter: var(--space-16); }
@@ -486,7 +590,7 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .possession-team:last-child dt { justify-content: end; }
 .possession-team i { width: 10px; height: 10px; background: var(--team-color); }
 .possession-team.team-1 i { border-radius: 50%; }
-.possession-team dd { color: var(--team-color); }
+.possession-team dd { color: var(--team-color); font-variant-numeric: tabular-nums; }
 .possession-team .possession-duration { font: inherit; color: var(--paper); }
 .possession-bar {
   display: flex;
