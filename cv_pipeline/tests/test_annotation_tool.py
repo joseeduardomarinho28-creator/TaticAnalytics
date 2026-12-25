@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -186,6 +186,47 @@ class SessionTests(unittest.TestCase):
                     frames.get(3)
             finally:
                 frames.close()
+
+
+class LinkedSessionTest(unittest.TestCase):
+    """Without a display, so the file link is also tested where Windows refuses to create it."""
+
+    def window(self):
+        try:
+            from src.annotation_tool.app import App
+        except ImportError as error:
+            self.skipTest(f"Tkinter unavailable: {error}")
+        app = App.__new__(App)
+        app.lock = app.frames = app.session = app.session_path = None
+        for name in ("flush_save", "clear_selection", "reset_view", "canvas", "error"):
+            setattr(app, name, Mock())
+        self.addCleanup(lambda: app.frames and app.frames.close())
+        self.addCleanup(lambda: app.lock and app.lock.release())
+        return app
+
+    def test_a_link_and_its_target_are_the_same_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            images = tmp / "frames"
+            images.mkdir()
+            Image.new("RGB", (32, 18)).save(images / "1.png")
+            target, link = tmp / "session.json", tmp / "link.json"
+            Session(Source("images", str(images), "a" * 64, 32, 18, 1)).save(target)
+            try:
+                link.symlink_to(target)
+            except OSError:
+                self.skipTest("links need a privilege on this system")
+            target.unlink()
+            first, second = self.window(), self.window()
+            first.open_source(images, link)
+            first.error.assert_not_called()
+            self.assertEqual(first.session_path, target)
+            self.assertTrue(link.is_symlink())
+            self.assertTrue(target.is_file())
+            for path in (link, target):
+                second.open_source(images, path)
+                self.assertIn("outra janela", str(second.error.call_args.args[0]))
+            self.assertIsNone(second.session)
 
 
 class AppSmokeTest(unittest.TestCase):

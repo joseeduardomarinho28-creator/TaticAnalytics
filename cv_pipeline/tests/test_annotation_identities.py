@@ -27,6 +27,7 @@ from src.annotation_tool.identities import (
     load_run,
     ta130_pairs,
 )
+from src.annotation_tool.lock import FileLock
 from src.annotation_tool.session import Session
 
 FRAMES = 12
@@ -55,6 +56,7 @@ def write_run(folder, video_sha256, *, uncalibrated=()):
     matrix = [[1 / 3, 0, 0], [0, 1 / 3, 0], [0, 0, 1]]
     calibration = {
         "schema_version": 1,
+        "video_sha256": video_sha256,
         "lens": {"width": 320, "height": 180},
         "frames": [
             {
@@ -91,6 +93,16 @@ def write_run(folder, video_sha256, *, uncalibrated=()):
         json.dumps({"frames": frames}), encoding="utf-8"
     )
     Path(folder, "boxes.json").write_text(json.dumps(boxes), encoding="utf-8")
+
+
+def link_folder(link, target):
+    """A folder link: a junction on Windows, where a symbolic link needs a privilege."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def write_clip(path):
@@ -267,7 +279,32 @@ class RunTests(IdentityCase):
             batch.symlink_to(outside)
         except OSError:
             self.skipTest("links need a privilege on this system")
-        self.assert_invalid("fora da pasta")
+        self.assert_invalid("é um link")
+
+    def test_linked_folders_are_not_followed(self):
+        work = self.run_folder / "work"
+        for name in ("batches", "camera_motion"):
+            with self.subTest(name):
+                outside = (work / name).rename(self.tmp / name)
+                link_folder(work / name, outside)
+                with self.assertRaisesRegex(ValueError, "é um link|Falta a calibração"):
+                    self.load()
+                os.unlink(work / name)
+                outside.rename(work / name)
+        outside = self.tmp / "boxes"
+        outside.mkdir()
+        (self.run_folder / "boxes.json").rename(outside / "a.json")
+        link_folder(self.run_folder / "boxes", outside)
+        self.assertIsNone(identities.find_boxes(self.run_folder))
+        # Choosing the same folder explicitly is allowed.
+        load_run(self.run_folder, outside, FRAMES)
+
+    def test_calibration_must_be_of_the_same_video(self):
+        meta = json.loads((self.run_folder / "work" / "checkpoint_meta.json").read_text("utf-8"))
+        meta["video_sha256"] = "d" * 64
+        path = self.run_folder / "work" / "checkpoint_meta.json"
+        path.write_text(json.dumps(meta), encoding="utf-8")
+        self.assert_invalid("é de outro vídeo")
 
     def test_one_batch_is_in_memory_at_a_time(self):
         folder = self.run_folder / "work" / "batches"
@@ -339,7 +376,11 @@ class RunTests(IdentityCase):
             load_run(self.run_folder, boxes, FRAMES, outside)
 
     def test_network_and_relative_paths_are_not_followed(self):
-        self.assertTrue(is_local(str(self.tmp)))
+        here = self.tmp.resolve()
+        self.assertTrue(is_local(str(here / "run")))
+        link_folder(here / "link", here / "run")
+        self.assertFalse(is_local(str(here / "link")))
+        self.assertFalse(is_local(str(here / "link" / "boxes.json")))
         for path in ("", "run", "//server/share", "\\\\server\\share", "\\\\?\\C:\\x", "C:\0"):
             with self.subTest(path):
                 self.assertFalse(is_local(path))
@@ -358,6 +399,26 @@ class MarkTests(IdentityCase):
         with self.assertRaises(ValueError):
             session.add_segment(9, 8)
         self.assertEqual([(s.start, s.end) for s in session.segments], [(1, 5)])
+
+    @unittest.skipUnless(sys.platform == "win32", "drive letters exist only on Windows")
+    def test_a_mapped_network_drive_is_not_followed(self):
+        with patch.object(identities.ctypes, "windll") as windll:
+            for kind, expected in ((3, True), (4, False), (1, False)):
+                windll.kernel32.GetDriveTypeW.return_value = kind
+                self.assertIs(is_local(str(self.tmp.resolve())), expected)
+
+    def test_the_segment_limit_is_the_same_when_creating_and_resuming(self):
+        session = self.new_session()
+        with patch.object(identities, "MAX_SEGMENTS", 2):
+            session.add_segment(1, 1)
+            session.add_segment(2, 2)
+            with self.assertRaisesRegex(ValueError, "já tem 2 trechos"):
+                session.add_segment(3, 3)
+            path = self.tmp / "session.json"
+            session.save(path)
+            resumed = IdentitySession.load(path)
+            resumed.attach(self.load())
+        self.assertEqual(resumed.segments, session.segments)
 
     def test_marking_needs_a_segment_and_never_overwrites(self):
         session = self.new_session()
@@ -593,6 +654,25 @@ class ExportTests(IdentityCase):
                     self.assertEqual(list(self.tmp.glob(".gabarito-*")), [])
         export_identities(self.marked(), 10.0, gt, pairs)
         self.assertIn("pedacos", json.loads(pairs.read_text(encoding="utf-8")))
+
+    def test_two_exports_to_the_same_files_do_not_mix(self):
+        gt, pairs = self.tmp / "gt.json", self.tmp / "gt.pares.json"
+        write, refused = identities._replace_together, []
+
+        def during(files):
+            # The other window starts while this one is writing.
+            for other in ((gt, pairs), (pairs, self.tmp / "gt.pares.pares.json")):
+                with self.assertRaisesRegex(ValueError, "Outra janela está exportando") as error:
+                    export_identities(self.marked(), 20.0, *other)
+                refused.append(error.exception)
+            write(files)
+
+        with patch.object(identities, "_replace_together", during):
+            export_identities(self.marked(), 10.0, gt, pairs)
+        self.assertEqual(len(refused), 2)
+        self.assertEqual(json.loads(gt.read_text("utf-8"))["clip"]["frame_rate"], 10.0)
+        export_identities(self.marked(), 20.0, gt, pairs)  # free again
+        FileLock(gt, "busy").release()
 
     def test_files_are_kept_when_they_cannot_be_put_back(self):
         gt, pairs = self.tmp / "gt.json", self.tmp / "gt.pares.json"

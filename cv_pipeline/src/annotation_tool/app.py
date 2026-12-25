@@ -14,7 +14,7 @@ from PIL import Image, ImageTk
 
 from .exporters import export
 from .frames import Frames
-from .lock import SessionLock
+from .lock import FileLock
 from .session import VISIBILITIES, Annotation, MaskRect, Session
 
 WINDOWS = sys.platform == "win32"
@@ -185,7 +185,11 @@ class App:
     def lock_session(self, path):
         if self.lock is not None and self.lock.covers(path):
             return self.lock
-        return SessionLock(path)
+        return FileLock(
+            path,
+            f"A sessão {path.name} já está aberta em outra janela. "
+            "Feche a outra janela antes de abrir aqui.",
+        )
 
     def clear_selection(self):
         self.selected_mask = self.selected_point = self.anchor = None
@@ -227,7 +231,8 @@ class App:
             if session_path is None:
                 source_path = Path(path).resolve()
                 session_path = source_path.with_name(source_path.name + self.session_suffix)
-            session_path = Path(session_path)
+            # Locked, read, and written under one name: saving through a link would replace it.
+            session_path = Path(session_path).resolve()
             locks.append(self.lock_session(session_path))
             session = self.session_type.load(session_path) if session_path.exists() else None
             if path is None:

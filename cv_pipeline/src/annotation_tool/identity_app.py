@@ -124,7 +124,7 @@ class IdentityApp(App):
 
     @staticmethod
     def stored(path):
-        """A path read from a session, if it can be followed without asking."""
+        """A path read from a session, if it can be followed without asking for it."""
         return path if is_local(path) and Path(path).exists() else None
 
     def source_exists(self, path):

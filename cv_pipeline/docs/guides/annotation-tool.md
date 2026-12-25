@@ -148,14 +148,21 @@ The video and the run must have the same SHA-256, and every person position must
 same frame and ID. An equal number is not enough, because boxes of another run may use it for
 someone else. So every box is checked against the position: its foot, through the calibration, must
 land within 1.5 m, and no two people of a frame may fit better with their boxes exchanged. A run
-that fails is refused. On 2026-12-24 all 67,277 boxes of the two usable runs passed, with a largest
+that fails is refused. This is a test of geometric consistency, not a proof of identity: boxes of
+another run that fit the positions as well would pass. The calibration must also name the same video
+as the run. On 2026-12-24 all 67,277 boxes of the two usable runs passed, with a largest
 error of 1.09 m.
 
 The files are treated as untrusted. Limits: 32 MB and 2 million JSON elements per file, 256 MB and
-2,000 files per run, 500,000 boxes, and 200 IDs per frame. Links that leave the folder, repeated
-JSON keys, and a `calibrated` that is not `true` or `false` are refused. When a session is resumed,
-the contents must match its fingerprint before they are parsed, and a network path stored in it is
-not followed: the window asks for the folder.
+2,000 files per run, 500,000 boxes, 200 IDs per frame, and 1,000 segments per session. Repeated JSON
+keys, a `calibrated` that is not `true` or `false`, and symbolic links or junctions inside the run
+folder are refused. Boxes or a calibration behind a link are not found automatically: choose the
+original file.
+
+When a session is resumed, the contents must match its fingerprint before they are parsed. The paths
+stored in it are followed only on a drive of this computer and without links on the way. For a
+network path, a mapped network drive, or a link, the window asks you to choose the video or folder.
+On Linux and macOS a mounted network folder looks like any other and is not detected.
 
 The IDs on screen are those of `work/batches`. `tracking.json` numbers people
 differently; the evaluator matches by position, so this does not matter.
@@ -184,7 +191,8 @@ person cannot be on two IDs in one frame. Navigation, zoom, text fields, and
 **Ctrl + Delete** work as in ball mode. **Excluir trecho** asks before removing the marks.
 
 In both modes, a session can be open in only one window of this computer; the second one is
-refused. This does not cover windows of a version without this check, or another computer.
+refused, also when it opens the session through a symbolic link. This does not cover windows of a
+version without this check, or another computer.
 
 Use **Arquivo > Semente do sorteio…** to record the seed used to draw the `random` segments.
 
@@ -209,7 +217,7 @@ excluding it hides a failure of the marked tracker, so list those windows separa
 
 **Exportar gabarito…** writes the finished segments (no yellow left) to two files. Neither can
 replace the session, the video, or a file of the run. If one of them cannot be written, the
-previous two stay.
+previous two stay. If another window is writing to the same files, the export is refused: try again.
 
 - `<name>.json`, read by the evaluator with no conversion:
 
@@ -264,6 +272,9 @@ Neither is implemented.
 ### Session JSON, version 1
 
 `kind` is `tatic-identity-session`. `tracking` has the paths of the run, the boxes, and the
-calibration, and one SHA-256 of the contents of the run and boxes; a changed run is refused. `segments` has `id`, `start`, `end`, and
-`stratum`. `marks` has, for each `segment` and `track_id`, the `pieces` with their `start` frame
-and `person` (`null` when unmarked).
+calibration, and one SHA-256 of the contents of the run and boxes; a changed run is refused.
+`segments` has `id`, `start`, `end`, and `stratum`. `marks` has, for each `segment` and `track_id`,
+the `pieces` with their `start` frame and `person` (`null` when unmarked).
+
+Sessions written by the first version of PR #406 (commit `f81ebb4`, never merged) have no
+calibration path and are refused. Mark them again.

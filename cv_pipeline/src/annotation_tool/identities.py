@@ -6,6 +6,7 @@ tracker ID, and the calibration that links both. The pipeline does not write the
 ``docs/guides/annotation-tool.md``.
 """
 
+import ctypes
 import hashlib
 import json
 import math
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .lock import FileLock
 from .session import Source, integer, write_json
 
 SESSION_KIND = "tatic-identity-session"
@@ -44,6 +46,7 @@ MAX_BOXES = 500_000
 MAX_TRACKS = 200  # in one frame
 MAX_SEGMENTS = 1_000
 MAX_TRACK_ID = 2**31 - 1
+LOCAL_DRIVES = (2, 3, 5, 6)  # GetDriveType: removable, fixed, CD, RAM disk
 # In the two checked runs (67,277 boxes) the largest error is 1.09 m, for people clamped to the
 # pitch border, and exchanging two people never fits better.
 MAX_FOOT_ERROR_M = 1.5
@@ -93,15 +96,32 @@ def _number(value, where):
 # Reading files that may come from someone else
 
 
-def is_local(path):
-    """Whether a path written in a session may be opened without asking.
+def _has_link(path, base=None):
+    """Whether ``path``, or a folder above it up to ``base``, is a symbolic link or junction.
 
-    Looking at a network path already contacts the server, so this only reads the text.
+    It looks from the top down and stops at the first link, so no link is followed.
+    """
+    parts = [path, *path.parents]
+    if base is not None:
+        parts = parts[: parts.index(base)]
+    return any(part.is_symlink() or part.is_junction() for part in reversed(parts))
+
+
+def is_local(path):
+    """Whether a path written in a session may be opened without the user choosing it.
+
+    Only a plain path on a drive of this computer. The checks do not contact a server.
     """
     if not path or "\0" in path:
         return False
     path = Path(path)
-    return path.is_absolute() and not str(path).startswith(("\\\\", "//"))
+    if not path.is_absolute() or str(path).startswith(("\\\\", "//")):
+        return False
+    if sys.platform == "win32":
+        kind = ctypes.windll.kernel32.GetDriveTypeW(f"{path.drive}\\")
+        if kind not in LOCAL_DRIVES:  # such as a mapped network drive
+            return False
+    return not _has_link(path)
 
 
 def _read(path):
@@ -128,27 +148,36 @@ def _parse(content, name):
     return json.loads(content, object_pairs_hook=_unique_keys)
 
 
-def _json_files(folder, pattern):
+def _json_files(root, pattern, folder="."):
+    folder = root / folder
+    if _has_link(folder, root):
+        raise ValueError(f"{folder.name} é um link; use a pasta original")
     files = sorted(islice(folder.glob(pattern), MAX_FILES + 1))
     if len(files) > MAX_FILES:
         raise ValueError(f"{folder.name} tem mais de {MAX_FILES} arquivos")
-    if any(not file.resolve().is_relative_to(folder) for file in files):
-        raise ValueError(f"{folder.name} tem um arquivo que aponta para fora da pasta")
+    for file in files:
+        if _has_link(file, root):
+            raise ValueError(f"{file.name} é um link; use o arquivo original")
     return files
+
+
+def _find(folder, *names):
+    """First of the names inside the folder. A link is not used: the user must choose it."""
+    folder = Path(folder).resolve()
+    for path in (folder / name for name in names):
+        if not _has_link(path, folder) and path.exists():
+            return path
+    return None
 
 
 def find_boxes(folder):
     """Boxes stored inside the run folder, or None."""
-    for candidate in (Path(folder, "boxes"), Path(folder, "boxes.json")):
-        if candidate.exists():
-            return candidate
-    return None
+    return _find(folder, "boxes", "boxes.json")
 
 
 def find_calibration(folder):
     """Calibration stored inside the run folder, or None."""
-    path = Path(folder, "work", "camera_motion", "camera_calibration.json")
-    return path if path.exists() else None
+    return _find(folder, "work/camera_motion/camera_calibration.json")
 
 
 def _index(text, low, high):
@@ -207,8 +236,9 @@ def _load_people(item, frame, boxes):
 
 
 def _check_alignment(frames, calibration):
-    """Prove that each box is of the person at its position, not only of an equal ID number.
+    """Geometric consistency test: an equal ID number alone does not tie a box to a position.
 
+    It does not prove who the person is, and boxes of another run that fit as well would pass.
     The foot of the box, through the calibration of the run, must land on the saved position,
     and no two people of a frame may fit better with their boxes exchanged.
     """
@@ -229,7 +259,7 @@ def _check_alignment(frames, calibration):
 
 
 def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""):
-    """Read and check a run. Every person position must have the box of the same person.
+    """Read and check a run. Every person position must have a box that fits it.
 
     ``expected`` is the SHA-256 a session recorded: another content is refused before it is
     parsed.
@@ -245,17 +275,17 @@ def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""
     if calibration_path is None:
         raise ValueError(
             "Falta a calibração desta execução (camera_calibration.json). "
-            "Sem ela não dá para conferir se as caixas são das mesmas pessoas."
+            "Sem ela não dá para conferir se as caixas combinam com as posições."
         )
     calibration_path = Path(calibration_path).resolve()
     try:
-        batch_files = _json_files(folder, "work/batches/batch_*.json")
+        batch_files = _json_files(folder, "batch_*.json", "work/batches")
         if not batch_files:
             raise ValueError("a pasta não é uma execução do pipeline: falta work/batches")
         box_files = _json_files(boxes_path, "*.json") if boxes_path.is_dir() else [boxes_path]
         if not box_files:
             raise ValueError("a pasta de caixas está vazia")
-        meta_files = _json_files(folder, "work/checkpoint_meta.json")
+        meta_files = _json_files(folder, "checkpoint_meta.json", "work")
         if not meta_files:
             raise ValueError("falta work/checkpoint_meta.json")
         # First only the bytes: nothing is parsed before the fingerprint is known.
@@ -283,7 +313,8 @@ def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""
         content = _read(calibration_path)
         if hashlib.sha256(content).hexdigest() != calibration:
             raise ValueError(f"{calibration_path.name} não é a calibração usada nesta execução")
-        _parse(content, calibration_path.name)
+        if _parse(content, calibration_path.name).get("video_sha256") != video:
+            raise ValueError(f"{calibration_path.name} é de outro vídeo")
         cameras = load_camera_calibration(calibration_path, content=content)
         boxes = _load_boxes(map(read, box_files), frame_count)
         frames, seen = {}, set()
@@ -391,6 +422,8 @@ class IdentitySession:
             raise ValueError("O fim do trecho vem antes do início.")
         if stratum not in STRATA:
             raise ValueError("Estrato inválido.")
+        if len(self.segments) >= MAX_SEGMENTS:
+            raise ValueError(f"A sessão já tem {MAX_SEGMENTS} trechos, o máximo permitido.")
         for other in self.segments:
             if start <= other.end and other.start <= end:
                 raise ValueError(f"O trecho cruza outro, de {other.start} a {other.end}.")
@@ -829,6 +862,14 @@ def export_identities(session, fps, gt_path, pairs_path, protected=()):
     paths = [Path(path).resolve() for path in (gt_path, pairs_path)]
     if paths[0] == paths[1] or paths[0].parent != paths[1].parent:
         raise ValueError("Os dois arquivos precisam de nomes diferentes na mesma pasta.")
-    check_destinations(session, paths, protected)
-    documents = ground_truth(session, fps), ta130_pairs(session)
-    _replace_together(tuple(zip(paths, documents, strict=True)))
+    locks = []
+    try:
+        for path in paths:
+            busy = f"Outra janela está exportando para {path.name}. Espere e exporte de novo."
+            locks.append(FileLock(path, busy))
+        check_destinations(session, paths, protected)
+        documents = ground_truth(session, fps), ta130_pairs(session)
+        _replace_together(tuple(zip(paths, documents, strict=True)))
+    finally:
+        for lock in locks:
+            lock.release()
