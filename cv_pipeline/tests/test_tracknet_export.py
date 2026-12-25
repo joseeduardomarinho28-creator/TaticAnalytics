@@ -260,17 +260,18 @@ class TrackNetExportTests(unittest.TestCase):
                 repo_root=self.fake_repo,
             )
 
-        # Empty existing directory is accepted
+        # Existing empty directory is also refused and left untouched
         empty_dir = self.tmp / "empty_out"
         empty_dir.mkdir()
-        summary = export_tracknet_v2(
-            clips,
-            empty_dir,
-            val_matches={"partida2"},
-            test_matches={"partida3"},
-            repo_root=self.fake_repo,
-        )
-        self.assertEqual(summary.total_frames, 9)
+        with self.assertRaisesRegex(FileExistsError, "ainda não exista"):
+            export_tracknet_v2(
+                clips,
+                empty_dir,
+                val_matches={"partida2"},
+                test_matches={"partida3"},
+                repo_root=self.fake_repo,
+            )
+        self.assertTrue(empty_dir.is_dir())
 
     def test_v3_failure_leaves_destination_untouched(self):
         # Item (4): if media validation fails, out_root is not created or modified

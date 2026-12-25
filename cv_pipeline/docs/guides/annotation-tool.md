@@ -56,8 +56,9 @@ path no longer exists, resuming prompts for the new location and checks the fing
 - Use **Exportar TrackNet V2/V3…** to export one or more sessions as a TrackNet V2 (`frames_out`,
   `labels`, `gts`) or TrackNet V3 (`data/<split>/matchN/{video,csv}`) dataset split by match into
   `train`, `val`, and `test`, with active masks painted on the exported frames. The destination must
-  be a new or empty folder outside the repository; the tree is staged in a sibling temporary folder
-  and published in a single rename without deleting existing data or following symbolic links.
+  be a new folder that does not exist yet, outside the repository; the tree is staged in a sibling
+  temporary folder and published in a single rename without deleting existing data or following
+  symbolic links.
   Duplicate sessions or media are refused to prevent leakage across splits, and unconfirmed
   predicted annotations (`origin: "predicted"`) are rejected rather than exported as ground truth or
   absent frames. In TrackNet V3, `val` also includes per-frame PNGs and an RGB `median.npz`

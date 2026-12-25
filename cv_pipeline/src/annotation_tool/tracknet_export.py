@@ -131,7 +131,7 @@ def validate_output_dir(
     repo_root: Path | None = None,
     protected_paths: tuple[Path, ...] = (),
 ) -> Path:
-    """Ensure the export destination is a new or empty directory outside the repository."""
+    """Ensure the export destination does not exist yet and is outside the repository."""
     raw = Path(out_root)
     if _has_symlink_component(raw):
         raise ValueError("O destino da exportação não pode usar links simbólicos.")
@@ -140,10 +140,9 @@ def validate_output_dir(
     if effective_repo is not None and _is_relative_to(resolved, effective_repo):
         raise ValueError("O destino da exportação deve ficar fora do repositório.")
     if raw.exists():
-        if not raw.is_dir():
-            raise FileExistsError(f"O destino já existe e não é uma pasta: {raw}")
-        if any(raw.iterdir()):
-            raise FileExistsError(f"O destino deve ser uma pasta nova ou vazia: {raw}")
+        raise FileExistsError(
+            f"O destino já existe: {raw}. Escolha uma pasta nova que ainda não exista."
+        )
     for protected in protected_paths:
         target = Path(protected).resolve()
         if (
@@ -440,16 +439,13 @@ def _create_staging_dir(out_root: Path) -> Path:
 
 
 def _publish_staging(staging_dir: Path, out_root: Path) -> None:
-    """Publish staged export in one atomic rename into a new or still-empty out_root."""
+    """Publish staged export in one atomic rename into a new out_root that does not exist."""
     if _has_symlink_component(out_root):
         raise ValueError("O destino da exportação não pode usar links simbólicos.")
     if out_root.exists():
-        if not out_root.is_dir():
-            raise FileExistsError(f"O destino já existe e não é uma pasta: {out_root}")
-        try:
-            out_root.rmdir()
-        except OSError as error:
-            raise FileExistsError(f"O destino não está mais vazio: {out_root}") from error
+        raise FileExistsError(
+            f"O destino já existe: {out_root}. Escolha uma pasta nova que ainda não exista."
+        )
     staging_dir.rename(out_root)
 
 
@@ -846,11 +842,26 @@ def open_export_dialog(parent, *, current_session_path: Path | None = None, sigm
         if not entries:
             messagebox.showwarning("Exportação", "Adicione pelo menos uma sessão.", parent=dialog)
             return
-        out_root = filedialog.askdirectory(
-            parent=dialog, title="Escolha uma pasta nova ou vazia (fora do repositório)"
+        parent_dir = filedialog.askdirectory(
+            parent=dialog,
+            title="Escolha a pasta pai para a nova pasta de saída (fora do repositório)",
         )
-        if not out_root:
+        if not parent_dir:
             return
+        folder_name = simpledialog.askstring(
+            "Nova pasta de saída",
+            "Nome da nova pasta (não pode existir ainda):",
+            initialvalue=f"tracknet_{fmt_var.get()}",
+            parent=dialog,
+        )
+        if not folder_name:
+            return
+        try:
+            clean_name = _validate_segment(folder_name.strip(), "Nome da pasta de saída")
+        except ValueError as error:
+            messagebox.showerror("Destino inválido", str(error), parent=dialog)
+            return
+        out_root = Path(parent_dir) / clean_name
         snapshot_entries = tuple(entries)
         val_set = tuple(v.strip() for v in val_var.get().split(",") if v.strip()) or None
         test_set = tuple(t.strip() for t in test_var.get().split(",") if t.strip()) or None
