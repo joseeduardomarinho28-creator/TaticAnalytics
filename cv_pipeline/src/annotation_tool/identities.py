@@ -27,7 +27,9 @@ from .lock import FileLock
 from .session import Source, integer, write_json
 
 SESSION_KIND = "tatic-identity-session"
-SESSION_SUFFIXES = (".identidades.json", ".marcacao.json")
+INDEPENDENT_KIND = "tatic-independent-session"
+CONDITIONED, INDEPENDENT = "conditioned", "independent"  # as in identity_metrics.py
+SESSION_SUFFIXES = (".identidades.json", ".independente.json", ".marcacao.json")
 STRATA = ("random", "hard", "unspecified")
 NOT_A_PERSON = "x"  # same value as in the TA-130 file
 PERSON = re.compile(r"P[0-9]{2,6}")
@@ -52,6 +54,20 @@ LOCAL_DRIVES = (2, 3, 5, 6)  # GetDriveType: removable, fixed, CD, RAM disk
 MAX_FOOT_ERROR_M = 1.5
 MAX_SWAP_GAIN_M = 0.05
 
+# What a conditioned evaluation leaves out, fixed in the exported file before any candidate runs.
+# The meaning is in identity_metrics.py, which refuses other values.
+UNMATCHED_PREDICTIONS = {
+    "rule": "ignore-unmatched-1",
+    "max_distance_m": 5.0,
+    "id_similarity": 0.5,
+    "entity_types": ["player", "referee"],
+}
+POSITION_ANCHOR = "foot point (bottom centre of the box)"
+BAD_FRAME = {
+    "calibration": "não tem calibração",
+    "people": "não tem pessoas no rastreamento",
+}
+
 
 def is_digest(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
@@ -74,6 +90,7 @@ class Run:
     video_sha256: str
     calibration_sha256: str
     frames: dict[int, dict[int, Observation]]
+    uncalibrated: frozenset[int] = frozenset()
     cache: dict = field(default_factory=dict)
 
     def tracks(self, start, end):
@@ -258,18 +275,30 @@ def _check_alignment(frames, calibration):
             )
 
 
+def use_pipeline_modules():
+    """The pipeline modules import each other by name. They are loaded only when needed."""
+    source = str(Path(__file__).resolve().parents[1])
+    if source not in sys.path:
+        sys.path.append(source)
+
+
+def read_calibration(path, video_sha256):
+    """Camera calibration of a video, checked, and its SHA-256."""
+    use_pipeline_modules()
+    from camera_motion import load_camera_calibration
+
+    content = _read(path)
+    if _parse(content, path.name).get("video_sha256") != video_sha256:
+        raise ValueError(f"{path.name} é de outro vídeo")
+    return load_camera_calibration(path, content=content), hashlib.sha256(content).hexdigest()
+
+
 def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""):
     """Read and check a run. Every person position must have a box that fits it.
 
     ``expected`` is the SHA-256 a session recorded: another content is refused before it is
     parsed.
     """
-    # Loaded here because it brings in the pipeline modules, which import each other by name.
-    source = str(Path(__file__).resolve().parents[1])
-    if source not in sys.path:
-        sys.path.append(source)
-    from camera_motion import load_camera_calibration
-
     folder, boxes_path = Path(folder).resolve(), Path(boxes_path).resolve()
     calibration_path = calibration_path or find_calibration(folder)
     if calibration_path is None:
@@ -310,14 +339,11 @@ def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""
         video, calibration = meta["video_sha256"], meta["calibration_sha256"]
         if not is_digest(video) or not is_digest(calibration):
             raise ValueError("SHA-256 do vídeo ou da calibração inválido")
-        content = _read(calibration_path)
-        if hashlib.sha256(content).hexdigest() != calibration:
+        cameras, digest = read_calibration(calibration_path, video)
+        if digest != calibration:
             raise ValueError(f"{calibration_path.name} não é a calibração usada nesta execução")
-        if _parse(content, calibration_path.name).get("video_sha256") != video:
-            raise ValueError(f"{calibration_path.name} é de outro vídeo")
-        cameras = load_camera_calibration(calibration_path, content=content)
         boxes = _load_boxes(map(read, box_files), frame_count)
-        frames, seen = {}, set()
+        frames, seen, uncalibrated = {}, set(), set()
         for file in batch_files:  # one at a time in memory
             batch = read(file)
             if not isinstance(batch["frames"], list):
@@ -330,6 +356,8 @@ def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""
                 # No calibration or no people: nothing is known about the frame.
                 if people := _load_people(item, frame, boxes):
                     frames[frame] = people
+                elif not item["calibrated"]:
+                    uncalibrated.add(frame)
         _check_alignment(frames, cameras)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as error:
         raise ValueError(f"Rastreamento inválido: {error}") from error
@@ -343,6 +371,7 @@ def load_run(folder, boxes_path, frame_count, calibration_path=None, expected=""
         video,
         calibration,
         frames,
+        frozenset(uncalibrated),
     )
 
 
@@ -352,6 +381,147 @@ class Segment:
     start: int
     end: int
     stratum: str = "unspecified"
+
+
+@dataclass(frozen=True)
+class ExcludedWindow:
+    """A window of the protocol that cannot be marked. It is reported, never replaced."""
+
+    start: int
+    end: int
+    stratum: str
+    first_bad_frame: int
+    reason: str
+
+
+def check_mode(data, kind, mode, found):
+    """Refuse the session of another window: the two options are never converted."""
+    names = {
+        SESSION_KIND: "avaliação condicionada ao rastreamento (identity_app)",
+        INDEPENDENT_KIND: "marcação independente (independent_app)",
+    }
+    if data["kind"] != kind:
+        other = names.get(data["kind"]) if isinstance(data["kind"], str) else None
+        raise ValueError(
+            f"o arquivo é de {other}. Uma opção não pode ser convertida na outra"
+            if other
+            else "o arquivo é de outro modo"
+        )
+    if found != mode:
+        raise ValueError("o modo registrado não corresponde ao tipo da sessão")
+    integer(data["version"], 1, 1)
+
+
+class SegmentSession:
+    """What both kinds of identity session share: segments and excluded windows.
+
+    A subclass has ``source``, ``current_frame``, ``annotator``, ``stratum_seed``, ``segments``,
+    ``excluded``, and ``first_bad``: the first frame that cannot be marked and the reason, or None.
+    """
+
+    def segment_at(self, frame):
+        return next((item for item in self.segments if item.start <= frame <= item.end), None)
+
+    def excluded_at(self, frame):
+        return next((item for item in self.excluded if item.start <= frame <= item.end), None)
+
+    def _check_window(self, start, end, stratum):
+        integer(start, 1, self.source.frame_count)
+        integer(end, 1, self.source.frame_count)
+        if end < start:
+            raise ValueError("O fim do trecho vem antes do início.")
+        if stratum not in STRATA:
+            raise ValueError("Estrato inválido.")
+        if len(self.segments) + len(self.excluded) >= MAX_SEGMENTS:
+            raise ValueError(f"A sessão já tem {MAX_SEGMENTS} trechos, o máximo permitido.")
+        for other in self.segments:
+            if start <= other.end and other.start <= end:
+                raise ValueError(f"O trecho cruza outro, de {other.start} a {other.end}.")
+        for other in self.excluded:
+            if start <= other.end and other.start <= end:
+                raise ValueError(
+                    f"O trecho cruza a janela excluída de {other.start} a {other.end}. "
+                    "Uma janela excluída não pode ser encurtada nem trocada."
+                )
+
+    def add_segment(self, start, end, stratum="unspecified", segment_id=None):
+        self._check_window(start, end, stratum)
+        if bad := self.first_bad(start, end):
+            raise ValueError(
+                f"O quadro {bad[0]} {BAD_FRAME[bad[1]]}. Escolha um trecho sem ele. Se for uma "
+                "janela do protocolo, não encurte nem troque: registre-a como excluída."
+            )
+        if segment_id is None:
+            segment_id = max((item.id for item in self.segments), default=0) + 1
+        if any(item.id == segment_id for item in self.segments):
+            raise ValueError("Identificador de trecho duplicado.")
+        segment = Segment(segment_id, start, end, stratum)
+        self.segments = sorted([*self.segments, segment], key=lambda item: item.start)
+        return segment
+
+    def exclude_window(self, start, end, stratum):
+        """Record a drawn window that cannot be marked, with the first frame that prevents it."""
+        self._check_window(start, end, stratum)
+        if stratum == "unspecified" or not self.follows_protocol(start, end):
+            raise ValueError("Só uma janela do protocolo, com estrato, é registrada como excluída.")
+        bad = self.first_bad(start, end)
+        if bad is None:
+            raise ValueError("Esta janela pode ser marcada; não há motivo para excluí-la.")
+        self.excluded = sorted(
+            [*self.excluded, ExcludedWindow(start, end, stratum, *bad)],
+            key=lambda item: item.start,
+        )
+
+    @staticmethod
+    def follows_protocol(start, end):
+        """Whether the frames are a window of the evaluation protocol."""
+        return start % PROTOCOL_CELL == 1 and end - start + 1 == PROTOCOL_WINDOW
+
+    def remove_segment(self, segment):
+        self.segments = [item for item in self.segments if item != segment]
+
+    def remove_exclusion(self, window):
+        self.excluded = [item for item in self.excluded if item != window]
+
+    def restore_windows(self, segments, excluded):
+        """Add the windows of a file again, one at a time, so each one passes every check."""
+        for segment in segments:
+            self.add_segment(segment.start, segment.end, segment.stratum, segment.id)
+        for window in excluded:
+            self.exclude_window(window.start, window.end, window.stratum)
+        if self.excluded != sorted(excluded, key=lambda item: item.start):
+            raise ValueError("Sessão inválida: o motivo de uma janela excluída não confere.")
+
+    # Persistence
+
+    def common_fields(self):
+        return {
+            "source": asdict(self.source),
+            "current_frame": self.current_frame,
+            "annotator": self.annotator,
+            "stratum_seed": self.stratum_seed,
+            "segments": [asdict(segment) for segment in self.segments],
+            "excluded_windows": [asdict(window) for window in self.excluded],
+        }
+
+    def read_common(self, data):
+        self.current_frame = integer(data["current_frame"], 1, self.source.frame_count)
+        self.annotator = data["annotator"]
+        self.stratum_seed = data["stratum_seed"]
+        if not isinstance(self.annotator, str):
+            raise ValueError("texto inválido")
+        if self.stratum_seed is not None:
+            integer(self.stratum_seed, 0, 2**63 - 1)
+        excluded = data.get("excluded_windows", [])  # missing in the first sessions
+        if len(data["segments"]) + len(excluded) > MAX_SEGMENTS:
+            raise ValueError("trechos demais")
+        self.segments = [Segment(**item) for item in data["segments"]]
+        for segment in self.segments:
+            integer(segment.id, 1, 2**31 - 1)
+        self.excluded = [ExcludedWindow(**item) for item in excluded]
+        for window in self.excluded:
+            for frame in (window.start, window.end, window.first_bad_frame):
+                integer(frame, 1, self.source.frame_count)
 
 
 @dataclass(frozen=True)
@@ -366,7 +536,9 @@ class Piece:
 
 
 @dataclass
-class IdentitySession:
+class IdentitySession(SegmentSession):
+    """Conditioned option: marks over what one tracker observed."""
+
     source: Source
     current_frame: int = 1
     annotator: str = ""
@@ -376,6 +548,7 @@ class IdentitySession:
     calibration_path: str = ""
     run_sha256: str = ""
     segments: list[Segment] = field(default_factory=list)
+    excluded: list[ExcludedWindow] = field(default_factory=list)
     # (segment id, tracker ID) -> ((first frame, person), ...). A missing key is unmarked.
     marks: dict[tuple[int, int], tuple[tuple[int, str | None], ...]] = field(default_factory=dict)
     run: Run | None = field(default=None, compare=False, repr=False)
@@ -388,9 +561,8 @@ class IdentitySession:
             raise ValueError("O rastreamento foi feito em outro vídeo.")
         if self.run_sha256 and self.run_sha256 != run.sha256:
             raise ValueError("O rastreamento é diferente do registrado na sessão.")
-        checked = replace(self, segments=[], marks={}, run=run)
-        for segment in self.segments:
-            checked.add_segment(segment.start, segment.end, segment.stratum, segment.id)
+        checked = replace(self, segments=[], excluded=[], marks={}, run=run)
+        checked.restore_windows(self.segments, self.excluded)
         for (segment_id, track), cuts in self.marks.items():
             segment = next((item for item in self.segments if item.id == segment_id), None)
             if segment is None or track not in run.tracks(segment.start, segment.end):
@@ -410,45 +582,20 @@ class IdentitySession:
         self.run_path, self.boxes_path, self.run_sha256 = run.path, run.boxes_path, run.sha256
         self.calibration_path = run.calibration_path
 
-    # Segments
+    def inputs(self):
+        """Files that an export must not replace."""
+        run = self.run
+        return [run.path, run.boxes_path, run.calibration_path, self.source.path]
 
-    def segment_at(self, frame):
-        return next((item for item in self.segments if item.start <= frame <= item.end), None)
-
-    def add_segment(self, start, end, stratum="unspecified", segment_id=None):
-        integer(start, 1, self.source.frame_count)
-        integer(end, 1, self.source.frame_count)
-        if end < start:
-            raise ValueError("O fim do trecho vem antes do início.")
-        if stratum not in STRATA:
-            raise ValueError("Estrato inválido.")
-        if len(self.segments) >= MAX_SEGMENTS:
-            raise ValueError(f"A sessão já tem {MAX_SEGMENTS} trechos, o máximo permitido.")
-        for other in self.segments:
-            if start <= other.end and other.start <= end:
-                raise ValueError(f"O trecho cruza outro, de {other.start} a {other.end}.")
-        empty = next((f for f in range(start, end + 1) if f not in self.run.frames), None)
-        if empty is not None:
-            raise ValueError(
-                f"O quadro {empty} não tem calibração ou pessoas no rastreamento. "
-                "Escolha um trecho sem ele. Se for uma janela do protocolo, não encurte nem "
-                "troque: registre-a como excluída (veja o guia)."
-            )
-        if segment_id is None:
-            segment_id = max((item.id for item in self.segments), default=0) + 1
-        if any(item.id == segment_id for item in self.segments):
-            raise ValueError("Identificador de trecho duplicado.")
-        segment = Segment(segment_id, start, end, stratum)
-        self.segments = sorted([*self.segments, segment], key=lambda item: item.start)
-        return segment
-
-    @staticmethod
-    def follows_protocol(start, end):
-        """Whether the frames are a window of the evaluation protocol."""
-        return start % PROTOCOL_CELL == 1 and end - start + 1 == PROTOCOL_WINDOW
+    def first_bad(self, start, end):
+        for frame in range(start, end + 1):
+            if frame not in self.run.frames:
+                calibrated = frame not in self.run.uncalibrated
+                return frame, "people" if calibrated else "calibration"
+        return None
 
     def remove_segment(self, segment):
-        self.segments = [item for item in self.segments if item != segment]
+        super().remove_segment(segment)
         self.marks = {key: cuts for key, cuts in self.marks.items() if key[0] != segment.id}
 
     # Pieces
@@ -573,17 +720,14 @@ class IdentitySession:
             {
                 "kind": SESSION_KIND,
                 "version": 1,
-                "source": asdict(self.source),
-                "current_frame": self.current_frame,
-                "annotator": self.annotator,
-                "stratum_seed": self.stratum_seed,
+                "mode": CONDITIONED,
+                **self.common_fields(),
                 "tracking": {
                     "path": self.run_path,
                     "boxes_path": self.boxes_path,
                     "calibration_path": self.calibration_path,
                     "sha256": self.run_sha256,
                 },
-                "segments": [asdict(segment) for segment in self.segments],
                 "marks": [
                     {
                         "segment": segment,
@@ -600,35 +744,19 @@ class IdentitySession:
         """Read a session. ``attach`` completes the checks that need the run."""
         try:
             data = _parse(_read(Path(path)), Path(path).name)
-            if data["kind"] != SESSION_KIND:
-                raise ValueError("o arquivo é de outro modo")
-            integer(data["version"], 1, 1)
+            # The first sessions have no mode: they were always marked over a tracking.
+            check_mode(data, SESSION_KIND, CONDITIONED, data.get("mode", CONDITIONED))
             session = cls(Source(**data["source"]))
-            session.current_frame = integer(data["current_frame"], 1, session.source.frame_count)
-            session.annotator = data["annotator"]
-            session.stratum_seed = data["stratum_seed"]
+            session.read_common(data)
             tracking = data["tracking"]
             session.run_path, session.boxes_path = tracking["path"], tracking["boxes_path"]
             session.calibration_path = tracking["calibration_path"]
             session.run_sha256 = tracking["sha256"]
-            texts = (
-                session.annotator,
-                session.run_path,
-                session.boxes_path,
-                session.calibration_path,
-            )
+            texts = session.run_path, session.boxes_path, session.calibration_path
             if not all(isinstance(text, str) for text in texts):
                 raise ValueError("texto inválido")
             if not is_digest(session.run_sha256):
                 raise ValueError("SHA-256 do rastreamento inválido")
-            if session.stratum_seed is not None:
-                integer(session.stratum_seed, 0, 2**63 - 1)
-            if len(data["segments"]) > MAX_SEGMENTS:
-                raise ValueError("trechos demais")
-            for item in data["segments"]:
-                segment = Segment(**item)
-                integer(segment.id, 1, 2**31 - 1)
-                session.segments.append(segment)
             for item in data["marks"]:
                 key = (
                     integer(item["segment"], 1, 2**31 - 1),
@@ -665,6 +793,49 @@ def _paths(session, segment):
     return paths
 
 
+def identity_document(session, fps, segments, complete, calibration_sha256, evaluation, clip):
+    """The parts of the ground truth file that do not depend on how the marks were made.
+
+    Segments left out because they are not finished are declared with the excluded windows.
+    """
+    if not segments:
+        raise ValueError("Nenhum trecho está completo.")
+    excluded = [
+        {
+            "start_frame": item.start,
+            "end_frame": item.end,
+            "stratum": item.stratum,
+            "reason": getattr(item, "reason", "unfinished"),
+            "first_bad_frame": getattr(item, "first_bad_frame", None),
+        }
+        for item in (*session.excluded, *(s for s in session.segments if s not in complete))
+    ]
+    return {
+        "format": "tatic-identity-gt",
+        "version": 1,
+        "evaluation": {**evaluation, "excluded_windows": excluded},
+        "clip": {
+            "video_name": Path(session.source.path).name,
+            "video_sha256": session.source.sha256,
+            "frame_rate": fps,
+            "frame_count": session.source.frame_count,
+            "calibration_file": "camera_calibration.json",
+            "calibration_sha256": calibration_sha256,
+            "position_transform": "per-frame homography of camera_calibration.json",
+            "frame_mapping": "frame_id = zero-based video frame index + 1",
+            "classes": {
+                kind: [name for name, target in CLASSES.items() if target == kind]
+                for kind in ("player", "referee")
+            },
+            "interpolation": "none",
+            "annotator": session.annotator or None,
+            "stratum_seed": session.stratum_seed,
+            **clip,
+        },
+        "segments": segments,
+    }
+
+
 def ground_truth(session, fps):
     """The document read by ``identity_metrics.py``, with the finished segments only.
 
@@ -672,8 +843,8 @@ def ground_truth(session, fps):
     only the frames a person is missing between two observations. Misses before the first one,
     after the last one, or of someone never observed are not known and not listed.
     """
-    segments = []
-    for segment in complete_segments(session):
+    segments, complete = [], complete_segments(session)
+    for segment in complete:
         frames = []
         for frame in range(segment.start, segment.end + 1):
             entities = []
@@ -706,37 +877,24 @@ def ground_truth(session, fps):
                 "frames": frames,
             }
         )
-    if not segments:
-        raise ValueError("Nenhum trecho está completo.")
-    return {
-        "format": "tatic-identity-gt",
-        "version": 1,
-        "clip": {
-            "video_name": Path(session.source.path).name,
-            "video_sha256": session.source.sha256,
-            "frame_rate": fps,
-            "frame_count": session.source.frame_count,
-            "calibration_file": "camera_calibration.json",
-            "calibration_sha256": session.run.calibration_sha256,
-            "position_transform": "per-frame homography of camera_calibration.json",
-            "position_anchor": "foot point (bottom centre of the box)",
-            "frame_mapping": "frame_id = zero-based video frame index + 1",
-            "classes": {
-                kind: [name for name, target in CLASSES.items() if target == kind]
-                for kind in ("player", "referee")
-            },
-            "interpolation": "none",
+    return identity_document(
+        session,
+        fps,
+        segments,
+        complete,
+        session.run.calibration_sha256,
+        {"mode": CONDITIONED, "predictions": UNMATCHED_PREDICTIONS},
+        {
+            # The same anchor text in both options: annotator_agreement.py compares it.
+            "position_anchor": POSITION_ANCHOR,
             "coverage": (
                 "only people observed by the marked tracker; untracked_gaps lists only the "
                 "misses between two observations of a person in the segment"
             ),
             "tracking_sha256": session.run_sha256,
-            "annotator": session.annotator or None,
-            "tool": "TaticAnalytics annotation tool, identity mode 1",
-            "stratum_seed": session.stratum_seed,
+            "tool": "TaticAnalytics annotation tool, identity mode 2",
         },
-        "segments": segments,
-    }
+    )
 
 
 def _question(session, before, after, track_before, track_after, same_person):
@@ -800,11 +958,22 @@ def ta130_pairs(session):
     }
 
 
+def _is_session(path):
+    """Whether a file holds a session of any mode, whatever its name. Exports never do."""
+    try:
+        data = _parse(_read(path), path.name)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False  # no session can be opened from it
+    except (ValueError, RecursionError) as error:
+        raise ValueError(
+            f"Não dá para conferir se {path.name} é uma sessão ({error}). Escolha outro nome."
+        ) from error
+    return isinstance(data, dict) and {"source", "current_frame"} <= data.keys()
+
+
 def check_destinations(session, paths, protected=()):
     """Refuse to export over anything that was marked or read. Raises ``ValueError``."""
-    run = session.run
-    sources = [run.path, run.boxes_path, run.calibration_path, session.source.path, *protected]
-    sources = [Path(source).resolve() for source in sources]
+    sources = [Path(source).resolve() for source in (*session.inputs(), *protected)]
     for path in (Path(path).resolve() for path in paths):
         if path.suffix.lower() != ".json":
             raise ValueError("Escolha um arquivo .json.")
@@ -820,6 +989,8 @@ def check_destinations(session, paths, protected=()):
                     f"{path.name} faz parte da sessão, do vídeo ou do rastreamento. "
                     "Escolha outro lugar."
                 )
+        if path.exists() and _is_session(path):
+            raise ValueError(f"{path.name} é uma sessão de marcação. Escolha outro nome.")
 
 
 def _replace_together(files):
@@ -858,9 +1029,10 @@ def _replace_together(files):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def export_identities(session, fps, gt_path, pairs_path, protected=()):
-    paths = [Path(path).resolve() for path in (gt_path, pairs_path)]
-    if paths[0] == paths[1] or paths[0].parent != paths[1].parent:
+def export_files(session, paths, build, protected=()):
+    """Write the documents of ``build`` to ``paths``, all or none, never over an input."""
+    paths = [Path(path).resolve() for path in paths]
+    if len(set(paths)) < len(paths) or len({path.parent for path in paths}) > 1:
         raise ValueError("Os dois arquivos precisam de nomes diferentes na mesma pasta.")
     locks = []
     try:
@@ -868,8 +1040,16 @@ def export_identities(session, fps, gt_path, pairs_path, protected=()):
             busy = f"Outra janela está exportando para {path.name}. Espere e exporte de novo."
             locks.append(FileLock(path, busy))
         check_destinations(session, paths, protected)
-        documents = ground_truth(session, fps), ta130_pairs(session)
-        _replace_together(tuple(zip(paths, documents, strict=True)))
+        _replace_together(tuple(zip(paths, build(), strict=True)))
     finally:
         for lock in locks:
             lock.release()
+
+
+def export_identities(session, fps, gt_path, pairs_path, protected=()):
+    export_files(
+        session,
+        (gt_path, pairs_path),
+        lambda: (ground_truth(session, fps), ta130_pairs(session)),
+        protected,
+    )
