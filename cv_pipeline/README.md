@@ -968,6 +968,28 @@ The omission also requires at least one person detected in the field and none un
 
 The rule acts after the speed check, keeps its references and records `stationary_ball` in the omission report. JSON tracking v1 accepts these tables without ball with the same validation contract.
 
+<a name="linha-de-base-da-bola-ta-155"></a>
+
+## Ball detector baseline (TA-155)
+
+`scripts/measure_ball_detector.py` compares the ball detector with hand-marked ball pixels (JSON export of the annotation tool). `detect` saves every candidate of the pipeline's detector, reading the video in sequence, and resumes if interrupted; on a CPU it takes about 11 s per frame, so use the [Colab notebook](notebooks/ta155_detector_bola_colab.ipynb) (in Portuguese). `score` needs neither the model nor the video:
+
+```powershell
+& $python scripts/measure_ball_detector.py score --marks <marks.json> `
+  --detections <clip.jsonl> --calibration <run>/work/camera_motion/camera_calibration.json `
+  --tracking-json <run>/tracking.json --output <report.json>
+```
+
+It reports four stages: the closest candidate (`ceiling`), the most confident one (`raw`), the pipeline's choice after the useful area and pitch filter (`filtered`), and the ball in `tracking.json` (`exported`). `--detections` alone gives the first two; `--calibration` with `--tracking-json` gives only the last.
+
+- **Hit:** the centre of the ball is at most 5, 10 or 20 px from the mark, in pixels of the original video. The tolerance does not change with the size of the ball.
+- **Recall:** hits over the frames marked with a point, including the frames without a detection.
+- **Precision:** hits over the frames where the stage gave a ball. A ball in a frame marked as `absent` is wrong, also in `ceiling`.
+- **Left out of both:** frames without a mark and frames marked as blurred or occluded without a point. The report counts them.
+- **By visibility:** the same ratios with only the frames of that class. The point of an occluded ball is an estimate.
+
+Detections of only part of the video are refused; `--allow-partial` scores the processed frames and marks the report as partial. Malformed files are refused, and so are files of different videos. `tracking.json` needs the `summary.json` of its run, beside it or in `--summary-json`: its hash links the two, and the totals and method must match the calibration. Two runs with the same totals and method cannot be told apart, so always take the calibration from the folder of that run. Keep videos, marks and results outside the repository.
+
 <a name="camera-fixa-automatica-ta-222"></a>
 
 ## Automatic fixed camera, without clicks (TA-222)
