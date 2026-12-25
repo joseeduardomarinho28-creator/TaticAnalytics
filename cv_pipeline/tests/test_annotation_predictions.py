@@ -21,6 +21,7 @@ from src.annotation_tool.frames import Frames
 from src.annotation_tool.identities import IdentitySession
 from src.annotation_tool.predictions import apply_predictions, read_predictions
 from src.annotation_tool.session import Annotation, MaskRect, Session, Source
+from src.annotation_tool.tracknet_export import ClipSpec, export_tracknet_v2, export_tracknet_v3
 
 
 def session(frames=10, width=20, height=10):
@@ -142,6 +143,32 @@ class OriginTests(Folder):
         data = json.loads((self.tmp / "ball.json").read_text(encoding="utf-8"))
         self.assertEqual([row["frame"] for row in data["rows"]], [2])
         self.assertNotIn("origin", data["rows"][0])
+
+
+class TrackNetTests(Folder):
+    """The TrackNet export over sessions written by this tool with loaded predictions."""
+
+    def test_a_predicted_point_stops_the_export_until_it_is_confirmed(self):
+        images = self.tmp / "clip"
+        images.mkdir()
+        for number in (1, 2):
+            Image.new("RGB", (64, 36)).save(images / f"{number}.png")
+        reader = Frames(images)
+        reader.close()
+        marks = Session(reader.source)
+        marks.set_ball(1, Annotation(((10, 10),)))
+        apply_predictions(marks, read_predictions(self.csv("frame,x,y\n2,20,20\n"), reader.source))
+        path, out = self.tmp / "clip.marcacao.json", self.tmp / "dataset"
+        marks.save(path)
+        clips = [ClipSpec("partida", "clip", path, images)]
+        for exporter in (export_tracknet_v2, export_tracknet_v3):
+            with self.assertRaisesRegex(ValueError, "quadro 2: previsão não confirmada"):
+                exporter(clips, out, repo_root=self.tmp / "repo")
+            self.assertFalse(out.exists())
+        marks.set_ball(2, Annotation(((20, 20),)))  # confirmed
+        marks.save(path)
+        summary = export_tracknet_v2(clips, out, repo_root=self.tmp / "repo")
+        self.assertEqual(summary.total_frames, 2)
 
 
 class SaveFallbackTests(Folder):
