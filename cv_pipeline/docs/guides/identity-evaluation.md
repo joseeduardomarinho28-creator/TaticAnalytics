@@ -247,13 +247,13 @@ and segment, in the bootstrap, and in the printed summary.
 
 - **`conditioned`**: marked over the output of one tracker. Rule `ignore-unmatched-1`: in each frame,
   predictions are matched one to one with the visible people within 2.5 m, with as many pairs as
-  possible and then preferring the pairs of the previous frame. Predictions left over are removed before any metric, as
-  TrackEval does in the ignore regions of KITTI. **False and duplicate detections do not
-  count as errors.** `FP` is not always 0: CLEAR prefers the pair of the previous frame, and that
-  can leave a kept prediction without a partner, as in TrackEval. The summary starts with the number of ignored
-  predictions (`excluded_predictions`): compare it between candidates. The chance baseline draws as many
-  predictions as the tracker made, ignored ones included (`predictions_drawn`). The values are fixed:
-  a file or an option with others is refused.
+  possible and then preferring the pairs of the previous frame. Predictions left over are removed
+  before any metric, as TrackEval does in the ignore regions of KITTI. **False and duplicate
+  detections do not count as errors.** The CLEAR counts use the same matching, so `FP` is 0 and the
+  recall counts pairs as the chance baseline does. This differs from TrackEval, which puts continuity
+  before the number of pairs. The summary starts with the number of ignored predictions
+  (`excluded_predictions`): compare it between candidates. The values are fixed: a file or an option
+  with others is refused.
 - **`independent`**: marked without tracker output. It has `sample_step` (1 to 1,000) in place of
   `predictions`. `frames` then lists exactly `start_frame + k * sample_step`, and only those frames
   are scored.
@@ -261,6 +261,10 @@ and segment, in the bootstrap, and in the printed summary.
   (`first_bad_frame` is `null` for the last one).
 - Without `evaluation`, the result says `UNDECLARED`. If the file has `clip.tracking_sha256`, it was
   marked over a tracking by the first identity mode, and it is refused: export it again.
+
+In every mode, the chance baseline reports `predictions_drawn`, the predictions drawn in each trial.
+It includes the ignored ones, but not those in frames without visible people, where there is nothing
+to hit.
 
 The report has `ground_truth_sha256`. Compare two candidates only when it is the same. In
 `annotator_agreement.py`, the interval of both files must divide the step of about one second.

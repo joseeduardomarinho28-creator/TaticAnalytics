@@ -289,8 +289,8 @@ marked tracker missed. The exported file fixes what the evaluator does, before a
 
 - **Unmatched predictions are ignored.** In each frame, predictions are matched one to one with the
   people of the ground truth, up to 2.5 m. The rest are left out for every tracker.
-- **False and duplicate detections stop counting as errors in this mode.** `FP` is
-  close to 0 by construction. A tracker that invents people is not penalised, so compare the number of **ignored predictions** between
+- **False and duplicate detections stop counting as errors in this mode.** `FP` is always 0. A tracker
+  that invents people is not penalised, so compare the number of **ignored predictions** between
   candidates. The summary shows it first, and the report has it as `excluded_predictions`.
 - HOTA, DetA, IDF1, and MOTA are not general quality. HOTA needs a pair within 2.5 m even at its
   loosest thresholds.

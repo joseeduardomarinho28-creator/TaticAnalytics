@@ -13,6 +13,7 @@ import numpy as np
 
 import identity_metrics as im
 from annotator_agreement import annotator_agreement
+from chance_baseline import count_distance_matches
 
 RULE = {
     "rule": "ignore-unmatched-1",
@@ -115,21 +116,55 @@ class ConditionedTests(unittest.TestCase):
         report = im.evaluate(truth, tracking(2, people))["clip"]
         self.assertEqual(report["excluded_predictions"], 0)
         self.assertEqual(report["tracker_detections"], 3)
+        # The recovered pair is a hit, as in the matching of the chance baseline.
+        counts = {key: report["CLEAR"][key] for key in ("TP", "FN", "FP")}
+        self.assertEqual(counts, {"TP": 3, "FN": 1, "FP": 0})  # b has no prediction in frame 1
+        self.assertEqual(report["chance_baseline"]["observed"], 3 / 4)
         kept, _ = im._drop_unmatched(truth.segments[0], tracking(2, people), im.MetricsConfig())
         self.assertEqual({p.identity for p in kept[2]}, {"1", "2"})
 
-    def test_kept_predictions_give_the_clear_counts_of_all_of_them(self):
+    def test_recall_uses_as_many_pairs_as_the_chance_baseline(self):
         rng = np.random.default_rng(7)
         plain = document(None, range(1, 31), 30)
         for frame in plain["segments"][0]["frames"]:
             for entity in frame["entities"]:
                 entity.update(x=float(rng.uniform(10, 16)), y=float(rng.uniform(10, 16)))
         ruled = im.parse_ground_truth({**plain, "evaluation": CONDITIONED})
-        free = im.parse_ground_truth(plain)
         tracks = tracking(30, lambda _: {i: rng.uniform(9, 17, 2) for i in "12345"})
-        first, second = (im.evaluate(t, tracks)["clip"] for t in (ruled, free))
-        self.assertEqual(first["CLEAR"]["TP"], second["CLEAR"]["TP"])
-        self.assertGreater(first["excluded_predictions"], 0)
+        report = im.evaluate(ruled, tracks)["clip"]
+        expected = sum(
+            count_distance_matches(
+                np.array([(p.x, p.y) for p in people]),
+                np.array([(p.x, p.y) for p in tracks[frame]]),
+                2.5,
+                assign_fn=im.linear_sum_assignment,
+            )
+            for frame, people in ruled.segments[0].frames.items()
+        )
+        self.assertEqual((report["CLEAR"]["TP"], report["CLEAR"]["FP"]), (expected, 0))
+        self.assertEqual(report["excluded_predictions"], 150 - expected)
+
+    def test_occluded_people_do_not_take_a_kept_prediction(self):
+        data = document(CONDITIONED, (1, 2), 2, lambda _: {"a": (10.0, 10.0), "o": (12.0, 10.0)})
+        for frame in data["segments"][0]["frames"]:
+            frame["entities"][1]["state"] = "occluded"
+        tracks = tracking(2, lambda _: {"1": (12, 10), "2": (13, 10)})
+        report = im.evaluate(im.parse_ground_truth(data), tracks)["clip"]
+        self.assertEqual((report["CLEAR"]["TP"], report["excluded_predictions"]), (2, 2))
+
+    def test_nothing_is_drawn_in_a_frame_without_visible_people(self):
+        def seen(frame):
+            return {} if frame > 6 else {"a": (10.0, 10.0), "b": (50.0, 30.0)}
+
+        tracks = tracking(10, lambda _: {"1": (10, 10), "2": (50, 30), "3": (90, 60)})
+        for evaluation in (CONDITIONED, None, independent(1)):
+            truth = im.parse_ground_truth(document(evaluation, range(1, 11), 10, seen))
+            result = im.evaluate(truth, tracks)
+            for report in (result["clip"], result["strata"]["random"], result["segments"][0]):
+                self.assertEqual(report["chance_baseline"]["predictions_drawn"], 18)
+        empty = im.parse_ground_truth(document(CONDITIONED, (1, 2), 2, lambda _: {}))
+        baseline = im.evaluate(empty, tracks)["clip"]["chance_baseline"]
+        self.assertEqual(baseline["predictions_drawn"], 0)
 
     def test_chance_draws_every_prediction(self):
         def people(_):

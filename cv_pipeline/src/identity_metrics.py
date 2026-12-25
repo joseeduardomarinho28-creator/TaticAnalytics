@@ -639,8 +639,8 @@ def _drop_unmatched(
 
     Rule ``ignore-unmatched-1`` of a conditioned ground truth: a leftover prediction may be a
     false positive or someone the marked tracker missed, and the file cannot tell. TrackEval does
-    the same in KITTI's ignore regions. The matching is one to one, within ``id_similarity``. It
-    keeps as many pairs as possible, and among those the ones that ``_clear`` would continue.
+    the same in KITTI's ignore regions. The matching is the one ``_clear`` repeats with
+    ``most_pairs``, so every kept prediction is a true positive there.
     """
     kept: dict[int, list[Point]] = {}
     dropped = 0
@@ -653,22 +653,25 @@ def _drop_unmatched(
         if gt and pred:
             sim = _similarity(gt, pred, cfg)
             same = np.array([[previous.get(g.identity) == p.identity for p in pred] for g in gt])
-            # One more pair is worth more than continuity in all of them.
-            _, cols = _match_pairs(sim, same, cfg, 1001.0 * (min(sim.shape) + 1))
-            kept[frame] = [pred[c] for c in cols]
-            rows, chosen = _match_pairs(sim[:, cols], same[:, cols], cfg)
-            previous = {
-                gt[r].identity: kept[frame][c].identity for r, c in zip(rows, chosen, strict=True)
-            }
+            rows, cols = _match_pairs(sim, same, cfg, most_pairs=True)
+            pairs = [(gt[r], pred[c]) for r, c in zip(rows, cols, strict=True)]
+            previous = {g.identity: p.identity for g, p in pairs}
+            kept[frame] = [p for _, p in pairs]
         dropped += len(pred) - len(kept[frame])
     return kept, dropped
 
 
 def _match_pairs(
-    sim: np.ndarray, continuing: np.ndarray, cfg: MetricsConfig, pair_bonus: float = 0.0
+    sim: np.ndarray, continuing: np.ndarray, cfg: MetricsConfig, *, most_pairs: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
-    """CLEAR matching of a frame: pairs within ``id_similarity``, preferring continuing ones."""
-    score = 1000.0 * continuing + sim + pair_bonus
+    """CLEAR matching of a frame: pairs within ``id_similarity``, preferring continuing ones.
+
+    With ``most_pairs`` the number of pairs comes first, as in the chance baseline: one more pair
+    is worth more than continuity in all of them.
+    """
+    score = 1000.0 * continuing + sim
+    if most_pairs:
+        score += 1001.0 * (min(sim.shape) + 1)
     score[sim < cfg.id_similarity - _EPS] = 0.0
     rows, cols = linear_sum_assignment(-score)
     keep = score[rows, cols] > _EPS
@@ -836,7 +839,7 @@ def _identity(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
     return res
 
 
-def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
+def _clear(seq: _Sequence, cfg: MetricsConfig, *, most_pairs: bool = False) -> dict[str, Any]:
     """CLEAR counts plus the ID transfers of this module.
 
     Matching and IDSW follow TrackEval: the preference for keeping the previous frame's pairs
@@ -846,7 +849,8 @@ def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
     it counts a person who, after having been matched, was annotated but not matched in at least
     one frame and then matched again, whatever the cause of the loss (also frames with no
     prediction at all). Absence from the annotation does not count. TrackEval counts both
-    differently when there are such gaps.
+    differently when there are such gaps. ``most_pairs`` is for a conditioned ground truth: see
+    ``_match_pairs``.
     """
     ng, nt = len(seq.gt_names), len(seq.tracker_names)
     res: dict[str, Any] = {
@@ -878,7 +882,7 @@ def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
             lost[g_ids[ever[g_ids]]] = True
             continue
         continuing = t_ids[None, :] == prev_step_tracker[g_ids[:, None]]
-        rows, cols = _match_pairs(sim, continuing, cfg)
+        rows, cols = _match_pairs(sim, continuing, cfg, most_pairs=most_pairs)
         m_gt, m_tr = g_ids[rows], t_ids[cols]
 
         previous = prev_tracker[m_gt]
@@ -933,16 +937,18 @@ def evaluate_sequence(
     config: MetricsConfig | None = None,
     *,
     sample_step: int = 1,
+    most_pairs: bool = False,
 ) -> dict[str, Any]:
     """Metrics for one sequence of frames with its own set of ground-truth identities.
 
     ``sample_step`` is the distance between annotated frames; ``min_frames`` stays in video frames.
+    ``most_pairs`` makes CLEAR count as many pairs as possible before it prefers continuity.
     """
     cfg = config or MetricsConfig()
     seq = _build_sequence(frame_ids, gt_frames, tracking, cfg)
     hota = _hota(seq)
     ident = _identity(seq, cfg)
-    clear = _clear(seq, cfg)
+    clear = _clear(seq, cfg, most_pairs=most_pairs)
     pair_frames = clear.pop("_pair_frames")
     return {
         "frames": len(frame_ids),
@@ -1053,8 +1059,14 @@ def _evaluate_segments(
             )
     parts = []
     for seg in ground_truth.segments:
-        scored, excluded = _drop_unmatched(seg, tracking, cfg) if conditioned else (tracking, 0)
-        part = evaluate_sequence(seg.frame_ids, seg.frames, scored, cfg, sample_step=seg.step)
+        people, scored, excluded = seg.frames, tracking, 0
+        if conditioned:
+            scored, excluded = _drop_unmatched(seg, tracking, cfg)
+            # Predictions on occluded people are already out: only visible ones keep a match.
+            people = {f: [p for p in seen if p.state == "visible"] for f, seen in people.items()}
+        part = evaluate_sequence(
+            seg.frame_ids, people, scored, cfg, sample_step=seg.step, most_pairs=conditioned
+        )
         parts.append({**part, "excluded_predictions": excluded})
     return parts
 
@@ -1200,7 +1212,8 @@ def _segment_chance_trials(
     *,
     trials: int,
     seed: int,
-) -> tuple[np.ndarray | None, np.ndarray] | None:
+) -> tuple[np.ndarray | None, np.ndarray, int] | None:
+    """Hits by chance (empirical pool, bounding box) and how many predictions each trial draws."""
     if cfg.similarity != "distance":
         return None
     gt_frames: list[list[tuple[float, float]]] = []
@@ -1210,8 +1223,9 @@ def _segment_chance_trials(
         preds = _unique_sorted(tracking.get(frame, ()), f"tracking frame {frame}")
         visible, preds = _ignore_occluded(gt_all, preds, cfg)
         gt_frames.append([(p.x, p.y) for p in visible])
-        pred_counts.append(len(preds))
-    return position_hit_chance_trials(
+        # Nothing can be hit in a frame without visible people, so nothing is drawn there.
+        pred_counts.append(len(preds) if visible else 0)
+    trial_hits = position_hit_chance_trials(
         gt_frames,
         pred_counts,
         cfg.id_distance_m,
@@ -1219,16 +1233,12 @@ def _segment_chance_trials(
         seed=seed,
         assign_fn=linear_sum_assignment,
     )
-
-
-def _raw_predictions(report: Mapping[str, Any]) -> int:
-    """Predictions before the exclusion rule: chance draws this many, not only the kept ones."""
-    return int(report["tracker_detections"]) + int(report["excluded_predictions"])
+    return *trial_hits, sum(pred_counts)
 
 
 def _position_baseline_for_report(
     report: Mapping[str, Any],
-    chance_trials: tuple[np.ndarray | None, np.ndarray] | None,
+    chance_trials: tuple[np.ndarray | None, np.ndarray, int] | None,
     cfg: MetricsConfig,
     *,
     trials: int,
@@ -1236,10 +1246,7 @@ def _position_baseline_for_report(
     denominator: int | None = None,
     observed_hits: float | None = None,
     excluded_single_frame_segments: int = 0,
-    predictions: int | None = None,
 ) -> dict[str, Any]:
-    if predictions is None:
-        predictions = _raw_predictions(report)
     denom = int(report["gt_detections"]) if denominator is None else denominator
     obs = float(report["CLEAR"]["TP"]) if observed_hits is None else observed_hits
     if cfg.similarity != "distance" or chance_trials is None:
@@ -1256,7 +1263,7 @@ def _position_baseline_for_report(
             excluded_single_frame_segments=excluded_single_frame_segments,
         )
         return {**baseline, "predictions_drawn": 0}
-    emp_trials, bbox_trials = chance_trials
+    emp_trials, bbox_trials, drawn = chance_trials
     baseline = build_position_baseline_report(
         measure="detection_recall_at_id_threshold",
         threshold_m=cfg.id_distance_m,
@@ -1268,14 +1275,14 @@ def _position_baseline_for_report(
         trials=trials,
         excluded_single_frame_segments=excluded_single_frame_segments,
     )
-    return {**baseline, "predictions_drawn": predictions}
+    return {**baseline, "predictions_drawn": drawn}
 
 
 def _pool_position_baseline(
     report: Mapping[str, Any],
     indices: Sequence[int],
     segments: Sequence[Mapping[str, Any]],
-    segment_chance_trials: Sequence[tuple[np.ndarray | None, np.ndarray] | None],
+    segment_chance_trials: Sequence[tuple[np.ndarray | None, np.ndarray, int] | None],
     cfg: MetricsConfig,
     *,
     trials: int,
@@ -1294,9 +1301,10 @@ def _pool_position_baseline(
             [segment_chance_trials[i][1] for i in indices if segment_chance_trials[i] is not None],
             axis=0,
         )
+        drawn = sum(segment_chance_trials[i][2] for i in indices if segment_chance_trials[i])
         return _position_baseline_for_report(
             report,
-            (None, bbox_sum),
+            (None, bbox_sum, drawn),
             cfg,
             trials=trials,
             seed=seed,
@@ -1308,14 +1316,13 @@ def _pool_position_baseline(
     obs = sum(float(segments[i]["CLEAR"]["TP"]) for i in defined)
     return _position_baseline_for_report(
         report,
-        (emp_sum, bbox_sum),
+        (emp_sum, bbox_sum, sum(segment_chance_trials[i][2] for i in defined)),
         cfg,
         trials=trials,
         seed=seed,
         denominator=denom,
         observed_hits=obs,
         excluded_single_frame_segments=excluded,
-        predictions=sum(_raw_predictions(segments[i]) for i in defined),
     )
 
 
