@@ -25,6 +25,7 @@ import numpy as np
 from camera_motion import CameraCalibration, load_camera_calibration, visible_pixels
 from keyframes import sha256_file
 from possession_timeline import Possession, possession_timeline
+from repeated_frames import check_original_rate, load_frame_map
 from video_io import FrameMask, open_frames
 
 
@@ -490,14 +491,21 @@ def annotate_video(
     calibration_file = Path(calibration_path)
     output_path = Path(output)
     frame_rate, frames = load_tracking(tracking)
+    frame_map = load_frame_map(tracking, video)
+    if frame_map is not None:  # The run skipped repeated frames; the video still has them.
+        frame_rate, frames = frame_map.fps, frame_map.to_original(frames)
     # Everything that can be refused is refused before Maven and Java run.
     check_outputs(output_path, stills, [video, tracking, calibration_file, *protected_inputs])
     first = round(start * frame_rate) + 1
     last = None if duration is None else first + max(1, round(duration * frame_rate)) - 1
     frame_range(frames, first, last)
     calibration = load_calibration(calibration_file, video)
+    if frame_map is None:
+        check_original_rate(frame_rate, video)
     print("Calculating possession with the Java Core...", flush=True)
     possession = possession_timeline(tracking, java_classpath)
+    if frame_map is not None:
+        possession = frame_map.to_original(possession)
     written = render(
         video,
         frames,
