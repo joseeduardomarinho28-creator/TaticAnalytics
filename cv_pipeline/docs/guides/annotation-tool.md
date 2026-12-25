@@ -16,12 +16,14 @@ Use **Arquivo** to open a video or a folder of images. The folder reader uses su
 directly inside the folder, in natural filename order. All frames must have the same dimensions.
 The tool saves a sibling file named `<source name>.marcacao.json` when a source is opened.
 Open the same source again or choose **Retomar sessão…** to resume. If the default session
-location is read-only, choose a writable location when prompted. Open that session file
-through **Retomar sessão** the next time. If a source has moved and its original
+location is read-only, choose a writable location when prompted. An existing file is accepted only
+if it is a session of the same source, and then it is resumed; any other file is refused and left as
+it is. Open that session file through **Retomar sessão** the next time. If a source has moved and its original
 path no longer exists, resuming prompts for the new location and checks the fingerprint.
 
-- Press **A/D** or use the mouse side buttons to step backward or forward. Enter a 1-based
-  frame number to jump.
+- Press **A/D** or use the mouse side buttons to step backward or forward. Type a number to
+  jump: for an image folder whose file names have numbers, it is the number of the file (the last
+  one in the name, so 1730 opens `frame_001730.png`); otherwise it is the frame position, from 1.
 - Press **W** for the next unmarked frame or **Q** for the next frame with multiple candidates.
   Both searches wrap and skip the current frame.
 - Left-click to mark the ball as visible. A frame holds one point: clicking elsewhere replaces
@@ -80,6 +82,43 @@ Opening another source or closing the window flushes the latest changes.
 The status bar reports elapsed time as `(frame - 1) / FPS` for video and shows a dash for image
 folders. Video time uses the FPS reported by OpenCV, so it is approximate for variable-rate video.
 
+## Lists of videos and folders
+
+**Arquivo > Abrir lista de vídeos ou pastas…** takes a folder and shows on the left its videos and
+image folders, including those one level down (`match/clip`), up to 1,000. Click one to open it.
+**D** on the last frame opens the next item at its first frame, and **A** on the first frame opens
+the previous one at its last frame; the mouse side buttons do the same. Each item keeps its own
+session file, created when it is opened. A source that is not in the list stops at its ends.
+
+## Predicted points
+
+Open the video or image folder, then choose **Arquivo > Carregar pontos previstos (CSV)…** to
+check a model's points. The header selects one of two formats:
+
+- `frame,x,y`, with the first frame as 1. Other columns are ignored, so an export of this tool is
+  accepted (only positions are read). A row with empty `x` and `y` has no point.
+- `Frame,Visibility,X,Y` (TrackNet), with the first frame as **0**. Visibility 0 has no point and
+  1 to 3 have one.
+
+Frame numbers are positions in the source, not file numbers. Coordinates are original pixels and
+decimals are cut off. The whole file is refused, with the line, if it has a repeated frame, a frame
+or point outside the source, or a bad value. Limits: UTF-8, 16 MB, and 500,000 rows.
+
+A predicted point is drawn in magenta and labelled **previsto**. It only goes to frames without a
+mark: manual marks, including absent ones, are never replaced, while unconfirmed predictions are
+replaced by the newly loaded ones. **P** finds the next predicted frame. It becomes manual when you:
+
+- press **1** to confirm it where it is (**2** and **3** also confirm, with that visibility);
+- click where the ball is, even right next to the point, or right-click there if it is occluded;
+- press **4** (there is no ball) or delete it.
+
+Shift + click on another spot adds no candidate to a predicted frame: confirm or move the point
+first. The Gaussian preview protects predicted frames from clicks too. Until confirmed, the point
+has `origin: "predicted"` in the session. A point without `origin` is manual.
+
+Predicted points are not ground truth, so **Exportar CSV…** and **Exportar JSON…** leave them out:
+such a frame is exported as unmarked, and the message at the end says how many were left out.
+
 ## Gaussian preview
 
 Press **G**, or tick **Gaussiana [G]**, to see the Gaussian label around the frame's points. It
@@ -117,7 +156,8 @@ of the original decoded frame. The mask rectangle covers the half-open pixel are
   Older sessions default to an empty string.
 - `annotations.ball` maps frame numbers (JSON object keys) to records with
   `candidates` (an array of `[x, y]` pairs, in marking order), `visibility` (`visible`,
-  `blurred`, `occluded`, or `absent`), and `origin` (`manual`).
+  `blurred`, `occluded`, or `absent`), and `origin` (`manual` or `predicted`; a record without it
+  is manual). Versions without predicted points refuse a session that has them.
 - `masks` contains rectangles with `id`, `start_frame`, `duration`, `x`, `y`, `width`, and
   `height`. An ID is unique within the saved list.
 
@@ -128,7 +168,7 @@ format. The header also includes the optional marker identifier `annotator` (nul
 `clip_id` (the source SHA-256, stable across paths), and `created_at` (UTC export timestamp).
 Each row has `frame`, `x`, `y`, and `visibility`. Each candidate gets its own row, ordered
 by frame and then by marking order. An annotated frame with zero candidates gets
-one row with null coordinates. Unmarked frames have no rows.
+one row with null coordinates. Unmarked frames and unconfirmed predicted points have no rows.
 
 CSV has columns `frame,x,y,visibility,masks,annotator,clip_id,created_at`. It repeats the
 export metadata on each row, uses empty cells for nulls, and stores a JSON array

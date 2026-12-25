@@ -13,9 +13,10 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from PIL import Image, ImageTk
 
 from .exporters import export
-from .frames import Frames
+from .frames import Frames, file_number, list_sources
 from .gaussian import MAX_SPOTS, overlay
 from .lock import FileLock
+from .predictions import apply_predictions, read_predictions
 from .session import VISIBILITIES, Annotation, MaskRect, Session
 from .tracknet_export import open_export_dialog
 
@@ -33,6 +34,8 @@ class App:
     title = "Marcação de bola"
     session_suffix = ".marcacao.json"
     session_type = Session
+    playlist = ()  # sources of the side list, which exists once a list is opened
+    listbox = side = None
     opening = "Abra um vídeo, uma pasta de imagens ou uma sessão."
     hint = (
         "Clique: bola visível · Direito: bola oculta · "
@@ -139,6 +142,8 @@ class App:
         return (
             ("Abrir vídeo…", self.open_video),
             ("Abrir pasta…", self.open_folder),
+            ("Abrir lista de vídeos ou pastas…", self.open_list),
+            ("Carregar pontos previstos (CSV)…", self.load_predictions),
             ("Identificar marcador...", self.identify_annotator),
             ("Retomar sessão…", self.resume),
             ("Exportar CSV…", lambda: self.start_export("csv")),
@@ -150,12 +155,14 @@ class App:
         return (
             ("Sem marcação [W]", lambda: self.search(False)),
             ("Vários candidatos [Q]", lambda: self.search(True)),
+            ("Previsto [P]", self.search_predicted),
         )
 
     def mode_keys(self):
         return (
             ("w", lambda: self.search(False)),
             ("q", lambda: self.search(True)),
+            ("p", self.search_predicted),
             ("m", lambda: self.mask_mode.set(not self.mask_mode.get())),
             ("g", lambda: self.show_gaussian.set(not self.show_gaussian.get())),
         )
@@ -266,6 +273,73 @@ class App:
         if path:
             self.open_source(None, path)
 
+    def open_list(self):
+        folder = filedialog.askdirectory(
+            parent=self.root, title="Abrir pasta com vídeos ou pastas de imagens"
+        )
+        if not folder:
+            return
+        try:
+            found = list_sources(folder)
+        except OSError as error:
+            self.error(error)
+            return
+        if not found:
+            self.error("A pasta não tem vídeos nem pastas de imagens.")
+            return
+        root, names = Path(folder).resolve(), []
+        for path in found:
+            try:
+                names.append(path.relative_to(root).as_posix())
+            except ValueError:
+                self.error(
+                    f"A lista não foi aberta: há um link para fora da pasta, para {path}. "
+                    "Tire o link ou escolha outra pasta."
+                )
+                return
+        if self.side is None:
+            self.build_list()
+        self.playlist = found
+        self.listbox.delete(0, "end")
+        self.listbox.insert("end", *names)
+        if not self.open_listed(0):
+            self.show_listed()
+
+    def build_list(self):
+        self.side = ttk.Frame(self.root, padding=(6, 0, 0, 0))
+        self.side.pack(side="left", fill="y", before=self.canvas)
+        self.listbox = tk.Listbox(self.side, width=28, exportselection=False, takefocus=False)
+        scroll = ttk.Scrollbar(self.side, orient="vertical", command=self.listbox.yview)
+        self.listbox.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.listbox.pack(side="left", fill="y")
+        self.listbox.bind("<<ListboxSelect>>", self.pick_listed)
+
+    def listed_index(self):
+        """Where the open source is in the list, or None."""
+        if self.frames is None or self.frames.path not in self.playlist:
+            return None
+        return self.playlist.index(self.frames.path)
+
+    def show_listed(self):
+        if self.listbox is None:
+            return
+        self.listbox.selection_clear(0, "end")
+        if (index := self.listed_index()) is not None:
+            self.listbox.selection_set(index)
+            self.listbox.see(index)
+
+    def pick_listed(self, _event):
+        chosen = self.listbox.curselection()
+        if chosen and chosen[0] != self.listed_index() and not self.open_listed(chosen[0]):
+            self.show_listed()
+
+    def open_listed(self, index):
+        """True when the source at `index` of the list is now open."""
+        path = self.playlist[index]
+        self.open_source(path)
+        return self.frames is not None and self.frames.path == path
+
     def open_source(self, path, session_path=None):
         if not self.flush_save():
             return
@@ -310,6 +384,8 @@ class App:
                     initialfile=session_path.name,
                     defaultextension=".json",
                     filetypes=[("Sessão JSON", "*.json")],
+                    # An existing file is never replaced by other content: see below.
+                    confirmoverwrite=False,
                 )
                 if not target:
                     reader.close()
@@ -318,6 +394,12 @@ class App:
                 if session_path in (reader.path, *reader.files):
                     raise ValueError("Escolha um arquivo separado da origem.") from error
                 locks.append(self.lock_session(session_path))
+                if session_path.exists():
+                    session = self.own_session(session_path, reader)
+                    if not self.prepare(session, reader):
+                        reader.close()
+                        return
+                    reader.get(session.current_frame)
                 session.save(session_path)
             self.lock = locks[-1]
         except (OSError, ValueError) as error:
@@ -334,8 +416,23 @@ class App:
         self.frames, self.session, self.session_path = reader, session, session_path
         self.clear_selection()
         self.reset_view()
+        self.show_listed()
         self.canvas.focus_set()
         reader.prefetch(session.current_frame)
+
+    def own_session(self, path, reader):
+        """The session already in `path`, which must be one of the open source."""
+        try:
+            session = self.session_type.load(path)
+        except ValueError:
+            session = None
+        if session is None or not session.source.matches(reader.source):
+            raise ValueError(
+                f"{path.name} não é uma sessão desta origem e não foi substituído. "
+                "Abra de novo e escolha outro nome."
+            )
+        session.source = reader.source
+        return session
 
     def error(self, error):
         messagebox.showerror(self.title, str(error), parent=self.root)
@@ -420,10 +517,17 @@ class App:
         self.frames.prefetch(frame, 1 if frame > previous else -1)
 
     def step(self, offset):
-        if self.session:
-            self.go(
-                max(1, min(self.session.source.frame_count, self.session.current_frame + offset))
-            )
+        """One frame back or forward; past either end, the neighbouring source of the list."""
+        if not self.session:
+            return
+        frame = self.session.current_frame + offset
+        index = self.listed_index()
+        if index is not None and not 1 <= frame <= self.session.source.frame_count:
+            other = index + offset
+            if 0 <= other < len(self.playlist) and self.open_listed(other):
+                self.go(1 if offset > 0 else self.session.source.frame_count)
+            return
+        self.go(max(1, min(self.session.source.frame_count, frame)))
 
     def hover(self, _event):
         # A field keeps the focus: digits typed next must not mark the frame.
@@ -434,15 +538,64 @@ class App:
         if not self.session:
             return
         try:
-            frame = int(self.jump_entry.get())
+            number = int(self.jump_entry.get())
         except ValueError:
             self.error("Informe o número do quadro.")
         else:
-            self.go(frame)
-            if self.session.current_frame == frame:
-                self.canvas.focus_set()
-                return
+            try:
+                frame = self.frame_of(number)
+            except ValueError as error:
+                self.error(error)
+            else:
+                self.go(frame)
+                if self.session.current_frame == frame:
+                    self.canvas.focus_set()
+                    return
         self.jump_entry.focus_set()
+
+    def frame_of(self, number):
+        """The frame of a typed number: of the image file when the names have numbers."""
+        numbers = [file_number(file) for file in self.frames.files]
+        if not any(value is not None for value in numbers):
+            return number
+        if number not in numbers:
+            known = [value for value in numbers if value is not None]
+            raise ValueError(
+                f"Nenhum arquivo com o número {number}. Vão de {min(known)} a {max(known)}."
+            )
+        return numbers.index(number) + 1
+
+    def search_predicted(self):
+        if self.session:
+            frame = self.session.next_frame(self.session.current_frame, predicted=True)
+            if frame is None:
+                self.root.bell()
+            else:
+                self.go(frame)
+
+    def load_predictions(self):
+        if not self.session:
+            self.error("Abra o vídeo ou a pasta antes de carregar os pontos previstos.")
+            return
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Carregar pontos previstos", filetypes=[("CSV", "*.csv")]
+        )
+        if not path:
+            return
+        try:
+            points = read_predictions(path, self.session.source)
+        except (OSError, ValueError) as error:
+            self.error(error)
+            return
+        loaded, kept = apply_predictions(self.session, points)
+        self.clear_selection()
+        self.save()
+        self.draw()
+        messagebox.showinfo(
+            "Pontos previstos",
+            f"{loaded} pontos previstos carregados. {kept} quadros já marcados foram mantidos.",
+            parent=self.root,
+        )
 
     def search(self, multiple):
         if self.session:
@@ -514,8 +667,9 @@ class App:
             self.canvas.create_image(x1, y1, anchor="nw", image=self.photo)
         self.draw_marks(frame)
         elapsed = f"{(frame - 1) / self.frames.fps:.3f} s" if self.frames.fps else "—"
+        name = f"  ·  Arquivo {self.frames.files[frame - 1].name}" if self.frames.files else ""
         self.status.set(
-            f"Quadro {frame}/{self.session.source.frame_count}  ·  Tempo {elapsed}  ·  "
+            f"Quadro {frame}/{self.session.source.frame_count}{name}  ·  Tempo {elapsed}  ·  "
             f"{self.status_text(frame)}  ·  Zoom {self.zoom:.1f}x"
         )
 
@@ -543,10 +697,14 @@ class App:
         if mark:
             for index, (x, y) in enumerate(mark.candidates, 1):
                 cx, cy = left + (x + 0.5) * sx, top + (y + 0.5) * sy
-                color = "#ffa500" if (x, y) == self.selected_point else "#6af8af"
+                predicted = mark.origin == "predicted"
+                color = "#ff5cf0" if predicted else "#6af8af"
+                if (x, y) == self.selected_point:
+                    color = "#ffa500"
                 self.canvas.create_line(cx - 7, cy, cx + 7, cy, fill=color, width=2)
                 self.canvas.create_line(cx, cy - 7, cx, cy + 7, fill=color, width=2)
-                self.canvas.create_text(cx + 12, cy - 10, text=index, fill=color)
+                label = f"{index} previsto" if predicted else index
+                self.canvas.create_text(cx + 12, cy - 10, text=label, fill=color, anchor="w")
 
     def status_text(self, frame):
         mark = self.session.ball.get(frame)
@@ -554,6 +712,10 @@ class App:
         label = LABELS[VISIBILITIES.index(mark.visibility)] if mark else "Sem marcação"
         total = self.session.source.frame_count
         text = f"Candidatos {count}  ·  {label}  ·  Marcados {len(self.session.ball)}/{total}"
+        if pending := sum(m.origin == "predicted" for m in self.session.ball.values()):
+            text += f"  ·  Previstos a conferir {pending}"
+        if mark and mark.origin == "predicted":
+            text += "  ·  Ponto previsto: 1 confirma, clique move"
         return text + self.gaussian_status(mark)
 
     def wheel(self, event):
@@ -622,9 +784,15 @@ class App:
             for cx, cy in mark.candidates
             if (cx - x) ** 2 + (cy - y) ** 2 <= SELECT_RADIUS**2
         ]
-        if near:
+        # On a predicted frame a plain click is the correction, even right next to the point.
+        if near and (add or mark.origin != "predicted"):
             self.selected_point = min(near, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
             self.draw()
+            return
+        if add and mark.origin == "predicted":
+            self.status.set(
+                "Confirme (1) ou mova o ponto previsto antes de adicionar outro candidato."
+            )
             return
         self.selected_point = point
         if add:
@@ -774,6 +942,11 @@ class App:
             self.error("Escolha um arquivo de exportação com a extensão correta.")
             return
         snapshot = self.session.snapshot()
+        pending = sum(mark.origin == "predicted" for mark in snapshot.ball.values())
+        done_message = "Gabarito exportado."
+        if pending:
+            done_message += f"\n{pending} pontos previstos ficaram de fora: confirme-os antes."
+        self.export_done_message = done_message
         events = self.export_events = Queue()
         self.progress.configure(maximum=snapshot.source.frame_count, value=0)
         self.progress.pack(side="bottom", fill="x", padx=6, pady=3)
@@ -804,7 +977,7 @@ class App:
                 if kind == "error":
                     self.error(value)
                 else:
-                    messagebox.showinfo("Exportação", "Gabarito exportado.", parent=self.root)
+                    messagebox.showinfo("Exportação", self.export_done_message, parent=self.root)
                 return
 
     def close(self):
