@@ -3,7 +3,10 @@ package com.taticanalytics.frontend.model;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.taticanalytics.frontend.client.TrackingFileValidator;
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,7 +17,11 @@ public record RadarTrack(double fps, List<Frame> frames) {
     public record Frame(int index, String source, List<Marker> markers) {}
 
     public static RadarTrack load(Path file) throws IOException {
-        return parse(new ObjectMapper().readTree(file.toFile()));
+        // Check the same open file that Jackson will read, before allocating the JSON tree.
+        try (var channel = FileChannel.open(file)) {
+            TrackingFileValidator.checkSize(channel.size());
+            return parse(new ObjectMapper().readTree(Channels.newInputStream(channel)));
+        }
     }
 
     public static RadarTrack parse(JsonNode root) throws IOException {
