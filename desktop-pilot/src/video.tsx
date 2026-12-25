@@ -23,6 +23,7 @@ const labels = {
     fullscreen: 'Tela cheia', exitFullscreen: 'Sair da tela cheia', fullscreenError: 'Não foi possível alternar a tela cheia.',
     play: 'Reproduzir', pause: 'Pausar', seek: 'Posição do vídeo', volume: 'Volume',
     mute: 'Silenciar', unmute: 'Ativar som', transport: 'Controles de reprodução', segment: 'Trecho',
+    settings: 'Ajustes do vídeo',
   },
   'en': {
     title: 'Match video', optional: 'Optional videos', original: 'Original', annotated: 'Annotated',
@@ -35,6 +36,7 @@ const labels = {
     fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', fullscreenError: 'Fullscreen could not be toggled.',
     play: 'Play', pause: 'Pause', seek: 'Playback position', volume: 'Volume',
     mute: 'Mute', unmute: 'Unmute', transport: 'Playback controls', segment: 'Segment',
+    settings: 'Video settings',
   },
 }
 const variants = ['original', 'annotated'] as const
@@ -208,22 +210,46 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
     </div>
   }
 
+  const ringControls = rings && <div className="video-rings">
+    <button type="button" ref={ringToggle} aria-pressed={showRings && !unavailable} disabled={Boolean(unavailable)}
+      onClick={() => {
+        ringsWanted = !showRings
+        setShowRings(ringsWanted)
+      }}><CircleDashed aria-hidden />{ringCopy[language].toggle}</button>
+    {unavailable ? <p role="status">{ringCopy[language].reasons[unavailable]}</p> : showRings && <>
+      <ul>{([1, 2] as const).map(team => <li key={team}>
+        <svg className={team === 2 ? 'ring ring-dashed' : 'ring'} style={teamColorVars(rings.colors[team])}
+          viewBox="0 0 28 14" width="28" height="14" aria-hidden="true">
+          <ellipse className="ring-outline" cx="14" cy="7" rx="11" ry="4.5" />
+          <ellipse className="ring-line" cx="14" cy="7" rx="11" ry="4.5" />
+        </svg>{ringCopy[language].team(rings.teamName(team), team === 2)}
+      </li>)}</ul>
+      <p>{ringCopy[language].keyboard}</p>
+    </>}
+  </div>
+
   return <section className={importing ? 'match-video import-videos' : 'match-video'} aria-label={importing ? t.optional : t.title}>
-    <div className="video-heading">
-      <h2>{importing ? t.optional : t.title}</h2>
-      {!importing && <div role="group" aria-label={t.title}>
-        {variants.map(kind => <button className="button" key={kind} type="button" disabled={busy}
-          aria-pressed={variant === kind} onClick={() => {
-            if (variant === kind) return
-            remember()
-            setOffsetDraft(undefined)
-            select(kind)
-            resetSource()
-          }}>{kind === 'original' ? <VideoCamera aria-hidden /> : <UserFocus aria-hidden />}{t[kind]}</button>)}
-      </div>}
-    </div>
-    {failed && <p role="alert">{t.error}</p>}
-    {importing ? variants.map(association) : <>
+    {importing ? <>
+      <div className="video-heading">
+        <h2>{t.optional}</h2>
+      </div>
+      {failed && <p role="alert">{t.error}</p>}
+      {variants.map(association)}
+    </> : <div className="video-stage">
+      <div className="video-heading">
+        <h2>{t.title}</h2>
+        <div role="group" aria-label={t.title}>
+          {variants.map(kind => <button className="button" key={kind} type="button" disabled={busy}
+            aria-pressed={variant === kind} onClick={() => {
+              if (variant === kind) return
+              remember()
+              setOffsetDraft(undefined)
+              select(kind)
+              resetSource()
+            }}>{kind === 'original' ? <VideoCamera aria-hidden /> : <UserFocus aria-hidden />}{t[kind]}</button>)}
+        </div>
+      </div>
+      {failed && <p role="alert">{t.error}</p>}
       <div className={fullscreen ? 'video-player video-fullscreen' : 'video-player'} ref={playerShell}
         role={fullscreen ? 'dialog' : undefined} aria-modal={fullscreen || undefined}
         aria-label={fullscreen ? t.title : undefined}>
@@ -307,40 +333,30 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
             </button>
           </div>
         </div>}
-        {rings && <div className="video-rings">
-          <button type="button" ref={ringToggle} aria-pressed={showRings && !unavailable} disabled={Boolean(unavailable)}
-            onClick={() => {
-              ringsWanted = !showRings
-              setShowRings(ringsWanted)
-            }}><CircleDashed aria-hidden />{ringCopy[language].toggle}</button>
-          {unavailable ? <p role="status">{ringCopy[language].reasons[unavailable]}</p> : showRings && <>
-            <ul>{([1, 2] as const).map(team => <li key={team}>
-              <svg className={team === 2 ? 'ring ring-dashed' : 'ring'} style={teamColorVars(rings.colors[team])}
-                viewBox="0 0 28 14" width="28" height="14" aria-hidden="true">
-                <ellipse className="ring-outline" cx="14" cy="7" rx="11" ry="4.5" />
-                <ellipse className="ring-line" cx="14" cy="7" rx="11" ry="4.5" />
-              </svg>{ringCopy[language].team(rings.teamName(team), team === 2)}
-            </li>)}</ul>
-            <p>{ringCopy[language].keyboard}</p>
-          </>}
-        </div>}
+        {fullscreen && ringControls}
       </div>
-      {association(variant)}
-      <div className="video-alignment">
-        <label>{t.offset}
-          <input type="number" min="0" step="any" value={offsetDraft ?? offset}
-            onChange={event => setOffsetDraft(event.currentTarget.value)} />
-        </label>
-        <button className="button" type="button" disabled={busy || !offsetDraft?.trim() ||
-          !Number.isFinite(Number(offsetDraft)) || Number(offsetDraft) < 0}
-          onClick={() => void change('video_offset', { variant, offset: Number(offsetDraft) }, false)}>{t.save}</button>
-        <button className="button" type="button" disabled={!linked?.available || Boolean(problem) || loading}
-          onClick={() => {
-            if (player.current) player.current.currentTime = switchTime(0, offset, player.current.duration)
-          }}>{t.jump}</button>
-        <span>{segment ? `${t.range} · ${new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(segment.duration)} s`
-          : t.unknown}</span>
-      </div>
-    </>}
+      <details className="video-settings">
+        <summary>{t.settings}</summary>
+        <div className="video-settings-body">
+          {!fullscreen && ringControls}
+          {association(variant)}
+          <div className="video-alignment">
+            <label>{t.offset}
+              <input type="number" min="0" step="any" value={offsetDraft ?? offset}
+                onChange={event => setOffsetDraft(event.currentTarget.value)} />
+            </label>
+            <button className="button" type="button" disabled={busy || !offsetDraft?.trim() ||
+              !Number.isFinite(Number(offsetDraft)) || Number(offsetDraft) < 0}
+              onClick={() => void change('video_offset', { variant, offset: Number(offsetDraft) }, false)}>{t.save}</button>
+            <button className="button" type="button" disabled={!linked?.available || Boolean(problem) || loading}
+              onClick={() => {
+                if (player.current) player.current.currentTime = switchTime(0, offset, player.current.duration)
+              }}>{t.jump}</button>
+            <span>{segment ? `${t.range} · ${new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(segment.duration)} s`
+              : t.unknown}</span>
+          </div>
+        </div>
+      </details>
+    </div>}
   </section>
 }
