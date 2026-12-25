@@ -19,7 +19,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
 
-final class TrackingFileValidator {
+public final class TrackingFileValidator {
     // Java Core's default per-file limit (spring.servlet.multipart.max-file-size=640MB); inclusive.
     static final long MAX_FILE_BYTES = 640L * 1024 * 1024;
     private static final JsonFactory JSON = new JsonFactory();
@@ -105,6 +105,11 @@ final class TrackingFileValidator {
             }
         }
         throw invalidFile(text("upload.file.frames"), null);
+    }
+
+    /** Shared inclusive tracking limit for local readers and uploads. */
+    public static void checkSize(long size) {
+        checkSize(size, MAX_FILE_BYTES);
     }
 
     private static void checkSize(long size, long maxBytes) {
