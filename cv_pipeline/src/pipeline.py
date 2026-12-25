@@ -63,7 +63,6 @@ from pitch_filter import (
     evaluate_box,
 )
 from repeated_frames import (
-    MAX_TIME_ERROR_SECONDS,
     FrameMap,
     detect_repeated_frames,
     frame_map_path,
@@ -228,16 +227,10 @@ def _format_repeated_frames(report: Mapping[str, Any]) -> str:
     text = f"Repeated frames: found={report['found']}, skipped={report['skipped']}"
     if not report["skipped"]:
         return text
-    text += (
+    return text + (
         f"; frame_id counts the kept frames at {report['content_fps']:.3f} fps, "
         f"original frames in {report['frame_map']}"
     )
-    if report["max_time_error_seconds"] > MAX_TIME_ERROR_SECONDS:
-        text += (
-            "\nWARNING: the repeated frames are not spread evenly, so speeds use an approximate "
-            f"rate (times differ by up to {report['max_time_error_seconds']:.2f} s)"
-        )
-    return text
 
 
 def _run_frames(
@@ -612,7 +605,8 @@ def run_pipeline(
     ``calibration_path`` may be ``None`` only with the ``fixed_camera`` propagation method.
     With ``skip_repeated_frames`` (TA-246), a clip with frames repeated by rate conversion is
     processed without them: ``frame_id`` counts the kept frames at the content rate and a frame
-    map beside the output gives the original ones. Any other clip gives the same result as without.
+    map beside the output gives the original ones. A clip with too few copies gives the same
+    result as without. ``ValueError``: there are copies, but not from one uniform conversion.
     """
     if max_frames is not None and (isinstance(max_frames, bool) or max_frames < 1):
         raise ValueError(f"max_frames must be a positive integer, got {max_frames!r}")

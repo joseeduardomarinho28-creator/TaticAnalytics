@@ -10,6 +10,16 @@ Só lê o vídeo, sem modelos e sem gravar nada:
 python src/repeated_frames.py --video <clipe.mp4>
 ```
 
+O comando responde uma de três coisas:
+
+| Resposta | O que a opção faz |
+|---|---|
+| conversão uniforme, com a taxa do conteúdo | pula as cópias |
+| poucas cópias (menos de 15 ou menos de 2%) | nada: o `tracking.json` sai igual, byte a byte, sem mapa |
+| `ERROR`: há quadros parecidos, mas sem uma cadência única | **recusa**, antes de carregar os modelos |
+
+A recusa existe porque velocidade e posse sairiam erradas. Ela acontece quando só parte do clipe foi convertida, quando a taxa é variável, quando há pausas longas ou quando os quadros parecidos são movimento lento de verdade. Rode sem a opção ou corte um trecho em que a conversão seja uniforme.
+
 ## Rodar
 
 ```powershell
@@ -25,7 +35,7 @@ python scripts/run_pipeline.py --video <clipe.mp4> --calibration <calibração d
 
 ## O que sai
 
-- **`tracking.json`**, no contrato de sempre, mas com `frame_id` de 1 até o número de quadros **mantidos** e `frame_rate` igual à taxa do conteúdo (ex.: 24,01). Assim o `java_core` calcula distância, velocidade e posse no tempo certo, sem mudança.
+- **`tracking.json`**, no contrato de sempre, mas com `frame_id` de 1 até o número de quadros **mantidos** e `frame_rate` igual à taxa do conteúdo (ex.: 24). Assim o `java_core` calcula distância, velocidade e posse no tempo certo, sem mudança.
 - **`tracking.json.<16 primeiros do SHA-256>.frame_map.json`**, o mapa. O item `k` das listas pertence ao `frame_id` `k + 1`:
 
 | Campo | Conteúdo |
@@ -33,30 +43,31 @@ python scripts/run_pipeline.py --video <clipe.mp4> --calibration <calibração d
 | `schema_version` | `1` |
 | `tracking_sha256`, `video_sha256` | arquivos a que o mapa pertence |
 | `original_fps`, `original_frame_count` | taxa do vídeo e quantos quadros originais foram lidos |
-| `content_fps` | taxa usada no `tracking.json` |
+| `content_fps` | taxa usada no `tracking.json`: 23,976, 24, 25, 29,97, 30, 48, 50 ou 59,94 |
 | `original_frames` | número do quadro original, a partir de 1, na leitura em sequência |
 | `original_timestamps` | `quadro original / original_fps`, a mesma regra de tempo do contrato |
 
-- **`repeated_frames`** no `summary.json`: cópias achadas, puladas, tempo da detecção e a maior diferença entre o tempo da execução e o do vídeo.
+- **`repeated_frames`** no `summary.json`: cópias achadas e puladas, tempo da detecção e a maior diferença entre o tempo da execução e o do vídeo.
 
-**Leve o mapa junto com o `tracking.json`.** Sem ele, nada no arquivo diz que os quadros foram renumerados. O nome leva o hash do conteúdo, então o mapa de uma execução nunca vale para outra. Quem ler o mapa deve tratá-lo como entrada não confiável: `load_frame_map` confere tamanho, hash, tipos, limites e ordem.
-
-Vídeo sem cópias, ou com menos de 2% delas, dá o mesmo `tracking.json`, byte a byte, e não gera mapa.
+**Leve o mapa junto com o `tracking.json`.** Sem ele, nada no arquivo diz que os quadros foram renumerados. O nome leva o hash do conteúdo, então o mapa de uma execução nunca vale para outra. Quem ler o mapa deve tratá-lo como entrada não confiável. `load_frame_map` confere tamanho, tipos, números finitos, ordem, tempos e cadência, e compara o mapa com o `tracking.json` (hash, taxa e quadros). Quando recebe o vídeo, compara também o hash, a taxa e o número de quadros.
 
 ## Quem usa o mapa
 
 | Uso | Comportamento |
 |---|---|
 | `identity_metrics.py` (gabarito) | volta aos números originais; a cópia recebe as posições do quadro que ela repete |
-| `annotate_video.py` e `--annotate` | desenha sobre o vídeo original, com todos os quadros |
-| `publish_run.py` e `--publish-inbox` | leva o mapa junto, avisa e publica **sem calibração** |
+| `annotate_video.py` e `--annotate` | confere o mapa com o vídeo e desenha sobre o original, com todos os quadros; sem o mapa, recusa, porque a taxa não é a do vídeo |
+| `publish_run.py` e `--publish-inbox` | confere o mapa antes de gravar qualquer coisa e recusa um mapa inválido; leva o mapa junto, avisa e publica **sem calibração**. Se o mapa se perdeu, também não há calibração: o publicador compara a taxa do `tracking.json` com a do próprio vídeo |
 | Anéis no aplicativo | **desligados** nessas partidas, com a mensagem de que não há calibração; o aplicativo ainda não lê o mapa |
 | `compare_calibrations.py`, `measure_frame_stages.py` | recusam a execução, porque cruzam dados pelo quadro original |
 
 ## Limites
 
-- **Vídeo muito comprimido:** parte das cópias passa despercebida e continua no resultado, como hoje. Em cópias geradas em 1080p, foram achadas 80 de 100 com CRF 28 e 7 de 100 com CRF 34.
-- **Uma taxa só para o clipe:** em trechos pausados, de taxa variável ou com cópias só em parte do vídeo, a velocidade fica aproximada. O resumo avisa quando os tempos se afastam mais de 0,25 s.
-- **Paradas de mais de 0,1 s ficam inteiras**, porque podem ser pausa ou cena parada.
-- O tempo vem do número do quadro e da taxa média, como no resto do pipeline, e não dos tempos gravados no arquivo.
+- **Movimento lento em cadência exata:** se um movimento real quase para em um quadro a cada cinco, durante todo o clipe, ele é igual a uma conversão de 24 para 30 fps, e esses quadros saem. O mesmo vale para as outras cadências padrão. Nenhuma medida só de imagem separa os dois casos.
+- **Movimento que não muda a imagem** (jogador liso sobre fundo da mesma cor) não é visto como movimento.
+- **Vídeo muito comprimido:** as cópias ficam parecidas com movimento. O clipe é recusado ou, com poucas achadas, processado como hoje.
+- **Pausas:** os quadros de uma pausa ficam, menos a cópia que a própria conversão fez dentro dela. Cada quadro mantido a mais desloca o relógio, e o clipe é recusado quando o total passa de 0,25 s. A 30 fps, isso dá perto de 1 s de pausa. Corte a pausa antes.
+- **Trechos curtos fora da cadência:** até cerca de 10 quadros sem conversão passam, porque o desvio do tempo fica dentro de 0,1 s.
+- **23,976 ou 24 fps:** em clipes curtos não dá para distinguir. A diferença é de 0,1% no tempo.
+- **Mapa perdido:** a comparação com gabarito (`identity_metrics.py`) não recebe o vídeo e não tem como perceber.
 - Relógio ou marca d'água que muda em todo quadro esconde as cópias: cubra com `--ignore-rect` ou use `--roi`.

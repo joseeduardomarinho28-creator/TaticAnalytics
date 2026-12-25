@@ -487,6 +487,17 @@ def _frame_map_path(tracking_path: Path, tracking_sha256: str) -> Path:
     return frame_map_path(tracking_path, tracking_sha256)
 
 
+def _check_frame_map(tracking_path: Path, source_video: str | Path) -> bool:
+    """Whether the run skipped repeated frames (TA-246). Refuse a map that cannot be trusted."""
+    from repeated_frames import load_frame_map  # Loads OpenCV: only when needed.
+
+    video = Path(source_video).expanduser()
+    try:
+        return load_frame_map(tracking_path, video if video.is_file() else None) is not None
+    except (OSError, ValueError, RuntimeError) as error:
+        raise InboxPublishError(f"Not published: {error}") from error
+
+
 def _publish_calibration(
     content: bytes | None, destination: Path, tracking: dict[str, Any], source_video: Path
 ) -> None:
@@ -511,6 +522,10 @@ def _publish_calibration(
         raise ValueError("camera report does not match the tracking frames, FPS or resolution")
     if compute_sha256(source_video) != report["video_sha256"]:
         raise ValueError("camera report does not match the original video digest")
+    from repeated_frames import check_original_rate  # Loads OpenCV: only when needed.
+
+    # The report could repeat the rate of a run that skipped frames (TA-246). Ask the video.
+    check_original_rate(tracking_info["frame_rate"], source_video)
     _atomic_write_json(
         destination,
         {
@@ -638,6 +653,8 @@ def publish_run(
                 "publish with --fixed-camera-reviewed"
             )
 
+    skipped_frames = _check_frame_map(src_tracking, source_video)
+
     annotated_rel_normalized: str | None = None
     if annotated_video_relative is not None:
         annotated_rel_normalized = _validate_run_relative_path(
@@ -693,8 +710,9 @@ def publish_run(
             dst_tracking.unlink()
             raise InboxPublishError(f"Tracking JSON changed during publication: {src_tracking}")
         # TA-246: without the map, nobody could tell which original frames these are.
-        if src_frame_map.is_file():
+        if skipped_frames:
             _atomic_copy_file(src_frame_map, dst_frame_map)
+            _check_frame_map(dst_tracking, source_video)  # The copied bytes, as above.
 
         source_descriptor = _describe_source_video(source_video, run_dir)
         annotated_ref: str | None = annotated_rel_normalized
@@ -728,7 +746,7 @@ def publish_run(
             "competition": _normalize_optional_text(competition),
             "home_team_id": validated_home_team_id,
         }
-        if calibration is not None and dst_frame_map.is_file():
+        if calibration is not None and skipped_frames:
             print(
                 "WARNING: This run skipped repeated frames, so its frame ids are not those of the "
                 "video: published without calibration and player rings",
@@ -742,7 +760,7 @@ def publish_run(
                     tracking,
                     Path(source_video).expanduser(),
                 )
-            except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
                 print(f"WARNING: Could not publish calibration sidecar: {error}", file=sys.stderr)
             else:
                 descriptor["calibration_file"] = CALIBRATION_FILENAME
