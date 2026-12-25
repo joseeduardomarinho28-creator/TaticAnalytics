@@ -20,6 +20,7 @@ from camera_motion import (
     CameraCalibration,
     load_camera_calibration,
     process_video,
+    warn_camera_cut,
 )
 from config import PipelineConfig
 from keyframes import MANIFEST_FILENAME, resolve_manifest_path, sha256_file
@@ -178,7 +179,9 @@ def resolve_calibration(
     """
     kind = check_calibration_input(calibration_path, config)
     if kind == "camera_calibration":
-        return load_camera_calibration(calibration_path, video_path=video_path, external=True), kind
+        supplied = load_camera_calibration(calibration_path, video_path=video_path, external=True)
+        warn_camera_cut(supplied.suspected_cut_frame, len(supplied.matrices))
+        return supplied, kind
 
     if work_dir is not None:
         calib_out = work_dir / "camera_motion"
@@ -196,6 +199,7 @@ def resolve_calibration(
         ):
             reused = _load_cached_calibration(cached, video_path)
             if reused is not None:
+                warn_camera_cut(reused.suspected_cut_frame, len(reused.matrices))
                 return reused, f"{kind}_cached"
         process_video(
             video_path,

@@ -122,6 +122,7 @@ class CameraCalibration:
     matrices: dict[int, np.ndarray | None]  # undistorted pixel -> metre
     provenance: dict[int, CalibrationProvenance] = field(default_factory=dict)
     fixed_camera: bool = False  # Whether the report says fixed_camera made it.
+    suspected_cut_frame: int | None = None
 
     def entities_to_metre(
         self, frame_index: int, boxes: Sequence[Sequence[float]]
@@ -1064,7 +1065,26 @@ def load_camera_calibration(
         if matrices[index] is not None:
             provenance[index] = _report_provenance(item, method, external=external)
     fixed_camera = "fixed_camera" in payload or method == "fixed_camera"
-    return CameraCalibration(_read_lens(payload["lens"]), matrices, provenance, fixed_camera)
+    diagnostics = payload.get("fixed_camera")
+    cut = diagnostics.get("suspected_cut_frame") if isinstance(diagnostics, dict) else None
+    if (
+        type(cut) is not int
+        or not 1 <= cut <= len(matrices)
+        or any(matrices[i] is not None for i in range(cut, len(matrices) + 1))
+    ):
+        cut = None
+    return CameraCalibration(_read_lens(payload["lens"]), matrices, provenance, fixed_camera, cut)
+
+
+def warn_camera_cut(cut: int | None, frame_count: int) -> None:
+    """Report a truncated shot once, keeping stdout free for machine-readable results."""
+    if cut is not None:
+        print(
+            f"AVISO: possível corte de câmera no quadro {cut}. "
+            f"Sem calibração desse quadro até o fim do vídeo (quadro {frame_count}). "
+            "Separe as tomadas e calibre cada trecho antes de analisar suas posições.",
+            file=sys.stderr,
+        )
 
 
 def _read_matrix(data: object, index: int) -> np.ndarray:
