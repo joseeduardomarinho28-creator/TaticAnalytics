@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from .frames import Frames
+from .identities import is_local
 from .session import VISIBILITIES, Annotation, MaskRect, Session, Source, integer
 
 GT_WIDTH, GT_HEIGHT = 640, 360
@@ -25,6 +26,7 @@ VALID_SPLITS = ("train", "val", "test")
 VALID_ORIGINS = ("manual", "predicted")
 VALID_FORMATS = ("v2", "v3")
 MEDIAN_SAMPLE_LIMIT = 50
+MEDIAN_BUFFER_BYTES = 128 * 1024 * 1024  # 128 MB cap for V3 val median sampling
 
 
 def natural_key(value: str):
@@ -166,12 +168,16 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
 
 
 def _validate_session_source_path(raw_path: str) -> Path:
-    candidate = Path(raw_path)
-    if not candidate.is_absolute() or _is_network_path(candidate):
+    if not is_local(raw_path):
         raise ValueError(f"Caminho de origem não confiável na sessão: {raw_path!r}")
-    if _has_symlink_component(candidate):
-        raise ValueError(f"Caminho de origem na sessão contém link simbólico: {raw_path!r}")
-    return candidate
+    return Path(raw_path)
+
+
+def _reject_symlink_children(source_path: Path) -> None:
+    if source_path.is_dir():
+        for child in source_path.iterdir():
+            if _has_symlink_component(child):
+                raise ValueError(f"Pasta de imagens contém link simbólico: {child.name}")
 
 
 def load_export_session(path: str | Path) -> Session:
@@ -355,6 +361,9 @@ def _prepare_clips(clips: list[ClipSpec]) -> list[tuple[ClipSpec, Session, Path]
         raise ValueError("Nenhum clip informado para exportação.")
     seen_matches: dict[str, str] = {}
     seen_clips: set[tuple[str, str]] = set()
+    seen_sessions: set[Path] = set()
+    seen_sources: set[Path] = set()
+    seen_digests: set[str] = set()
     prepared = []
     errors = []
     for spec in sorted(clips, key=lambda c: (natural_key(c.match_name), natural_key(c.clip_name))):
@@ -369,7 +378,19 @@ def _prepare_clips(clips: list[ClipSpec]) -> list[tuple[ClipSpec, Session, Path]
             raise ValueError(f"Clip duplicado ou colidente: {spec.match_name}/{spec.clip_name}")
         seen_clips.add(clip_key)
 
+        resolved_session = spec.session_path.resolve()
+        if resolved_session in seen_sessions:
+            raise ValueError(f"Sessão duplicada na exportação: {spec.session_path.name}")
+        seen_sessions.add(resolved_session)
+
         session = load_export_session(spec.session_path)
+        if session.source.sha256 in seen_digests:
+            raise ValueError(
+                f"Mídia duplicada na exportação ({spec.match_name}/{spec.clip_name}): "
+                "a mesma origem não pode aparecer mais de uma vez."
+            )
+        seen_digests.add(session.source.sha256)
+
         if spec.source_path is not None:
             if _has_symlink_component(spec.source_path):
                 raise ValueError(
@@ -378,10 +399,17 @@ def _prepare_clips(clips: list[ClipSpec]) -> list[tuple[ClipSpec, Session, Path]
             source_path = spec.source_path.resolve()
         else:
             source_path = _validate_session_source_path(session.source.path).resolve()
+        if source_path in seen_sources:
+            raise ValueError(
+                f"Origem duplicada na exportação ({spec.match_name}/{spec.clip_name}): "
+                f"{source_path.name}"
+            )
+        seen_sources.add(source_path)
         if not source_path.exists():
             raise ValueError(
                 f"Origem não encontrada para {spec.match_name}/{spec.clip_name}: {source_path}"
             )
+        _reject_symlink_children(source_path)
         for frame in range(1, session.source.frame_count + 1):
             try:
                 resolve_ball_label(session.ball.get(frame))
@@ -412,17 +440,17 @@ def _create_staging_dir(out_root: Path) -> Path:
 
 
 def _publish_staging(staging_dir: Path, out_root: Path) -> None:
-    """Publish staged export into a new or still-empty out_root without deleting anything."""
+    """Publish staged export in one atomic rename into a new or still-empty out_root."""
     if _has_symlink_component(out_root):
         raise ValueError("O destino da exportação não pode usar links simbólicos.")
-    if not out_root.exists():
-        os.replace(staging_dir, out_root)
-        return
-    if not out_root.is_dir() or any(out_root.iterdir()):
-        raise FileExistsError(f"O destino não está mais vazio: {out_root}")
-    for child in staging_dir.iterdir():
-        os.replace(child, out_root / child.name)
-    staging_dir.rmdir()
+    if out_root.exists():
+        if not out_root.is_dir():
+            raise FileExistsError(f"O destino já existe e não é uma pasta: {out_root}")
+        try:
+            out_root.rmdir()
+        except OSError as error:
+            raise FileExistsError(f"O destino não está mais vazio: {out_root}") from error
+    staging_dir.rename(out_root)
 
 
 def _write_exclusive_text(path: Path, text: str) -> None:
@@ -578,13 +606,25 @@ def export_tracknet_v3(
             csv_dir.mkdir(parents=True, exist_ok=True)
 
             val_median_samples: list[np.ndarray] = []
+            match_shape: tuple[int, int] | None = None
+            first_session = grouped[match_name][0][1]
+            frame_bytes = first_session.source.width * first_session.source.height * 3
+            max_samples = max(1, min(MEDIAN_SAMPLE_LIMIT, MEDIAN_BUFFER_BYTES // frame_bytes))
             match_total_frames = sum(s.source.frame_count for _, s, _ in grouped[match_name])
-            sample_stride = max(1, match_total_frames // MEDIAN_SAMPLE_LIMIT)
+            sample_stride = max(1, match_total_frames // max_samples)
             match_frame_cursor = 0
 
             for rally_number, (spec, session, source_path) in enumerate(
                 grouped[match_name], start=1
             ):
+                if split == "val":
+                    clip_shape = (session.source.width, session.source.height)
+                    if match_shape is None:
+                        match_shape = clip_shape
+                    elif clip_shape != match_shape:
+                        raise ValueError(
+                            f"Partida de validação {match_name} tem clips com dimensões diferentes."
+                        )
                 rally_id = f"{match_number}_{rally_number:02d}_00"
                 video_path = video_dir / f"{rally_id}.mp4"
                 csv_path = csv_dir / f"{rally_id}_ball.csv"
@@ -629,9 +669,11 @@ def export_tracknet_v3(
                                     raise OSError(f"Falha ao salvar quadro de val: {frame_png}")
                                 if (
                                     match_frame_cursor % sample_stride == 0
-                                    and len(val_median_samples) < MEDIAN_SAMPLE_LIMIT
+                                    and len(val_median_samples) < max_samples
                                 ):
-                                    val_median_samples.append(masked)
+                                    val_median_samples.append(
+                                        cv2.cvtColor(masked, cv2.COLOR_BGR2RGB)
+                                    )
                             match_frame_cursor += 1
                             rows.append((frame - 1, visibility, x, y))
                             done += 1

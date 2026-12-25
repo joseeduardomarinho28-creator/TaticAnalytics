@@ -46,6 +46,7 @@ class App:
         self.frames = self.session = self.session_path = self.lock = None
         self.photo = None
         self.export_events = None
+        self.tracknet_dialog = None
         self.save_pool = ThreadPoolExecutor(max_workers=1)
         self.save_job = self.save_callback = None
         self.dirty = False
@@ -746,8 +747,13 @@ class App:
     def export_tracknet(self):
         if self.export_events is not None or not self.flush_save():
             return
+        if self.tracknet_dialog is not None and self.tracknet_dialog.winfo_exists():
+            self.tracknet_dialog.lift()
+            return
         sigma = float(self.sigma_scale.get()) if hasattr(self, "sigma_scale") else 4.0
-        open_export_dialog(self.root, current_session_path=self.session_path, sigma=sigma)
+        self.tracknet_dialog = open_export_dialog(
+            self.root, current_session_path=self.session_path, sigma=sigma
+        )
 
     def start_export(self, kind):
         if not self.session or self.export_events is not None:

@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -29,12 +30,14 @@ from src.annotation_tool.tracknet_export import (
 )
 
 
-def _make_synthetic_clip(root: Path, name: str, frame_count: int = 3, size=(64, 36)):
+def _make_synthetic_clip(
+    root: Path, name: str, frame_count: int = 3, size=(64, 36), color=(20, 180, 40)
+):
     """Create a synthetic image folder clip and return its path and Frames metadata."""
     clip_dir = root / name
     clip_dir.mkdir(parents=True, exist_ok=True)
     for idx in range(1, frame_count + 1):
-        img = Image.new("RGB", size, (20, 180, 40))
+        img = Image.new("RGB", size, color)
         img.save(clip_dir / f"frame_{idx:04d}.png")
     reader = Frames(clip_dir, capacity=1)
     try:
@@ -67,9 +70,10 @@ class TrackNetExportTests(unittest.TestCase):
 
     def _build_three_match_dataset(self):
         clips = []
-        for match_name in ("partida1", "partida2", "partida3"):
+        colors = {"partida1": (20, 180, 40), "partida2": (20, 180, 41), "partida3": (20, 180, 42)}
+        for match_name, color in colors.items():
             clip_dir, source = _make_synthetic_clip(
-                self.inputs, f"{match_name}_clip1", frame_count=3
+                self.inputs, f"{match_name}_clip1", frame_count=3, color=color
             )
             session_path = self.inputs / f"{match_name}_clip1.marcacao.json"
             ball = {
@@ -156,7 +160,7 @@ class TrackNetExportTests(unittest.TestCase):
         for path in (train_csv, val_csv, test_csv, test_corrected):
             self.assertTrue(path.is_file(), f"Missing {path}")
 
-        # Item (5): val receives per-frame PNGs and median.npz
+        # Item (5): val receives per-frame PNGs and RGB median.npz
         for frame_idx in range(3):
             val_frame = self.out / f"data/val/match2/frame/2_01_00/{frame_idx}.png"
             self.assertTrue(val_frame.is_file(), f"Missing {val_frame}")
@@ -166,6 +170,8 @@ class TrackNetExportTests(unittest.TestCase):
             self.assertIn("median", npz)
             self.assertEqual(npz["median"].shape, (36, 64, 3))
             self.assertEqual(npz["median"].dtype, np.uint8)
+            # Unmasked pixel (25, 50) must be RGB (20, 180, 41), not BGR (41, 180, 20)
+            self.assertEqual(tuple(int(c) for c in npz["median"][25, 50]), (20, 180, 41))
 
         with train_csv.open(newline="", encoding="utf-8") as handle:
             rows = list(csv.DictReader(handle))
@@ -402,6 +408,101 @@ class TrackNetExportTests(unittest.TestCase):
         self.assertEqual(tracker.for_frame(2), [mask])
         self.assertEqual(tracker.for_frame(10**7), [mask])
         self.assertEqual(tracker.for_frame(10**8 + 2), [])
+
+    def test_duplicate_session_or_media_is_refused(self):
+        clip_dir, source = _make_synthetic_clip(self.inputs, "dup_media_clip", frame_count=1)
+        session1 = _save_session(
+            self.inputs / "s1.marcacao.json",
+            source,
+            {1: Annotation(((10, 10),), "visible", "manual")},
+        )
+        # Same session under two match names
+        with self.assertRaisesRegex(ValueError, "Sessão duplicada"):
+            export_tracknet_v2(
+                [
+                    ClipSpec("m1", "c1", session1, clip_dir),
+                    ClipSpec("m2", "c1", session1, clip_dir),
+                ],
+                self.out,
+                val_matches={"m2"},
+                repo_root=self.fake_repo,
+            )
+        # Two different session files pointing to the same media (same SHA-256)
+        session2 = _save_session(
+            self.inputs / "s2.marcacao.json",
+            source,
+            {1: Annotation(((10, 10),), "visible", "manual")},
+        )
+        with self.assertRaisesRegex(ValueError, "Mídia duplicada"):
+            export_tracknet_v2(
+                [
+                    ClipSpec("m1", "c1", session1, clip_dir),
+                    ClipSpec("m2", "c1", session2, clip_dir),
+                ],
+                self.out,
+                val_matches={"m2"},
+                repo_root=self.fake_repo,
+            )
+
+    def test_v3_val_rejects_mismatched_dimensions_in_same_match(self):
+        clip_a, src_a = _make_synthetic_clip(
+            self.inputs, "val_a", frame_count=1, size=(64, 36), color=(10, 20, 30)
+        )
+        clip_b, src_b = _make_synthetic_clip(
+            self.inputs, "val_b", frame_count=1, size=(32, 18), color=(10, 20, 31)
+        )
+        clip_t, src_t = _make_synthetic_clip(
+            self.inputs, "train_a", frame_count=1, size=(64, 36), color=(10, 20, 32)
+        )
+        sa = _save_session(
+            self.inputs / "va.json", src_a, {1: Annotation(((10, 10),), "visible", "manual")}
+        )
+        sb = _save_session(
+            self.inputs / "vb.json", src_b, {1: Annotation(((10, 10),), "visible", "manual")}
+        )
+        st = _save_session(
+            self.inputs / "ta.json", src_t, {1: Annotation(((10, 10),), "visible", "manual")}
+        )
+        with self.assertRaisesRegex(ValueError, "dimensões diferentes"):
+            export_tracknet_v3(
+                [
+                    ClipSpec("m_train", "c1", st, clip_t),
+                    ClipSpec("m_val", "c1", sa, clip_a),
+                    ClipSpec("m_val", "c2", sb, clip_b),
+                ],
+                self.out,
+                val_matches={"m_val"},
+                repo_root=self.fake_repo,
+            )
+
+    def test_mapped_network_drive_and_symlink_child_are_refused(self):
+        clip_dir, source = _make_synthetic_clip(self.inputs, "net_clip", frame_count=1)
+        session_path = _save_session(
+            self.inputs / "net.json",
+            source,
+            {1: Annotation(((10, 10),), "visible", "manual")},
+        )
+        with (
+            patch("src.annotation_tool.tracknet_export.is_local", return_value=False),
+            self.assertRaisesRegex(ValueError, "não confiável"),
+        ):
+            export_tracknet_v2(
+                [ClipSpec("m1", "c1", session_path)],
+                self.out,
+                repo_root=self.fake_repo,
+            )
+        with (
+            patch(
+                "src.annotation_tool.tracknet_export._has_symlink_component",
+                side_effect=[False, False, True],
+            ),
+            self.assertRaisesRegex(ValueError, "Pasta de imagens contém link simbólico"),
+        ):
+            export_tracknet_v2(
+                [ClipSpec("m1", "c1", session_path, clip_dir)],
+                self.out,
+                repo_root=self.fake_repo,
+            )
 
     def test_gaussian_heatmap_black_when_invisible(self):
         heat = gaussian_heatmap((10, 10), 0, 64, 36, 4.0)
