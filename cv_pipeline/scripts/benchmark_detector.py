@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from _inputs import check_file, load_manifest
 
@@ -128,21 +129,21 @@ def main(argv=None) -> int:
     import ultralytics
     from ultralytics import YOLO
 
+    from video_io import read_frames_at
+
     capture = cv2.VideoCapture(str(args.video))
     if not capture.isOpened():
         print(f"Could not open video: {args.video}", file=sys.stderr)
         return 1
     frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     indices = spaced_indices(frame_count, args.samples)
-    frames = []
-    for index in indices:
-        capture.set(cv2.CAP_PROP_POS_FRAMES, index)
-        ok, frame = capture.read()
-        if not ok:
-            print(f"Could not read frame {index}", file=sys.stderr)
-            return 1
-        frames.append(frame)
-    capture.release()
+    try:
+        frames = [frame for _, frame in read_frames_at(capture, indices)]
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    finally:
+        capture.release()
 
     model = YOLO(str(args.model))
     options = {

@@ -7,7 +7,7 @@ one place so every stage excludes the same pixels.
 
 from __future__ import annotations
 
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from math import isfinite
@@ -129,3 +129,23 @@ def iter_frames(video_path: str | Path) -> Generator[tuple[int, np.ndarray], Non
             f"Decoded {index} frames but the metadata of {metadata.path} reports "
             f"{metadata.reported_frame_count}. Re-encode the video or fix its container."
         )
+
+
+def read_frames_at(
+    capture: cv2.VideoCapture, indices: Iterable[int]
+) -> Generator[tuple[int, np.ndarray], None, None]:
+    """Yield ``(index, BGR frame)`` for increasing 0-based indices of a just opened capture.
+
+    Reads in sequence: ``CAP_PROP_POS_FRAMES`` lands on another frame in variable-rate videos.
+    """
+    position = -1
+    for index in indices:
+        if index <= position:
+            raise ValueError("Frame indices must be increasing and start at 0 or later")
+        while position < index:
+            # Not only grab(): iter_frames stops at a frame that cannot be retrieved.
+            success, frame = capture.read()
+            if not success:
+                raise ValueError(f"Cannot decode frame {index}: the video ends at {position + 1}")
+            position += 1
+        yield index, frame

@@ -1,7 +1,9 @@
+import copy
 import json
 import subprocess
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_annotation_identities as base
-from test_annotation_tool import new_window
+from test_annotation_tool import lost_image, new_window
 
 import identity_metrics
 from src.annotation_tool import identities, independent
@@ -349,6 +351,48 @@ class IndependentAppTest(IndependentCase):
         self.app.canvas.focus_force()
         self.root.update()
         self.app.canvas.event_generate(f"<KeyPress-{key}>")
+
+    def test_nothing_is_marked_without_an_image_on_screen(self):
+        app, session = self.app, self.app.session
+        self.click(TOP)
+        app.go(1)
+        left, top, sx, sy = app.view
+        at = {"x": round(left + (BOTTOM[0] + 0.5) * sx), "y": round(top + (BOTTOM[1] + 0.5) * sy)}
+
+        def state():
+            return session.marks, session.segments, session.confirmed, session.excluded
+
+        def segment():
+            app.segment_start = 1
+            app.end_segment()
+
+        actions = {
+            "click": lambda: app.canvas.event_generate("<ButtonPress-1>", **at),
+            "right click": lambda: app.canvas.event_generate("<Button-3>", **at),
+            **{name: partial(self.key, name) for name in ("x", "z", "c", "Delete")},
+            "erase person": app.erase_person,
+            "remove segment": app.remove_segment,
+            "new segment": segment,
+            "step": lambda: app.change(session.set_step, 2),
+        }
+        for name, action in actions.items():
+            app.active = "P01"
+            before = copy.deepcopy(state())
+            with (
+                self.subTest(name),
+                lost_image(app),
+                patch.object(type(session), "pending", return_value=[]),
+                patch("tkinter.messagebox.askyesno", return_value=True) as asked,
+            ):
+                # First with the old image still on screen, then with the screen already blank.
+                for _ in range(2):
+                    action()
+                    self.assertEqual(state(), before)
+                    self.assertIn("O vídeo mudou", app.status.get())
+                    self.assertIsNone(app.view)
+                asked.assert_not_called()
+            app.segment_start = None
+            app.draw()
 
     def test_one_click_per_person_and_sample(self):
         for place in (TOP, BOTTOM):

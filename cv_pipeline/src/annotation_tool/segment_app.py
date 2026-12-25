@@ -52,7 +52,7 @@ class SegmentApp(App):
 
     def change(self, action, *args):
         """Apply one change to the marks, then save and redraw. False if it was refused."""
-        if not self.session:
+        if not self.has_image():
             return False
         try:
             action(*args)
@@ -66,12 +66,12 @@ class SegmentApp(App):
     # Segments
 
     def start_segment(self):
-        if self.session:
+        if self.has_image():
             self.segment_start = self.session.current_frame
             self.draw()
 
     def end_segment(self):
-        if not self.session:
+        if not self.has_image():
             return
         if self.segment_start is None:
             self.error("Marque antes o início do trecho.")
@@ -109,7 +109,7 @@ class SegmentApp(App):
             self.draw()
 
     def remove_segment(self):
-        if not self.session:
+        if not self.has_image():
             return
         frame = self.session.current_frame
         segment, window = self.session.segment_at(frame), self.session.excluded_at(frame)
