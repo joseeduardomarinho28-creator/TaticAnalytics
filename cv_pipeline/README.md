@@ -980,7 +980,15 @@ The rule acts after the speed check, keeps its references and records `stationar
   --tracking-json <run>/tracking.json --output <report.json>
 ```
 
-It reports recall and precision at 5, 10 and 20 px, per visibility, for four stages: the closest candidate (`ceiling`), the most confident one (`raw`), the pipeline's choice after the useful area and pitch filter (`filtered`), and the ball in `tracking.json` (`exported`). `--detections` alone gives the first two; `--calibration` with `--tracking-json` gives only the last. Occluded marks are estimates. Keep videos, marks and results outside the repository.
+It reports four stages: the closest candidate (`ceiling`), the most confident one (`raw`), the pipeline's choice after the useful area and pitch filter (`filtered`), and the ball in `tracking.json` (`exported`). `--detections` alone gives the first two; `--calibration` with `--tracking-json` gives only the last.
+
+- **Hit:** the centre of the ball is at most 5, 10 or 20 px from the mark, in pixels of the original video. The tolerance does not change with the size of the ball.
+- **Recall:** hits over the frames marked with a point, including the frames without a detection.
+- **Precision:** hits over the frames where the stage gave a ball. A ball in a frame marked as `absent` is wrong, also in `ceiling`.
+- **Left out of both:** frames without a mark and frames marked as blurred or occluded without a point. The report counts them.
+- **By visibility:** the same ratios with only the frames of that class. The point of an occluded ball is an estimate.
+
+Detections of only part of the video are refused; `--allow-partial` scores the processed frames and marks the report as partial. Malformed files are refused, and so are files of different videos. `tracking.json` needs the `summary.json` of its run, beside it or in `--summary-json`: its hash links the two, and the totals and method must match the calibration. Two runs with the same totals and method cannot be told apart, so always take the calibration from the folder of that run. Keep videos, marks and results outside the repository.
 
 <a name="camera-fixa-automatica-ta-222"></a>
 

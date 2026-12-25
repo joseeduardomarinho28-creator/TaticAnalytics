@@ -4,12 +4,14 @@ Inputs and outputs stay outside the repository.
 
 * ``detect`` reads the video in sequence, calls the pipeline's ball detector on each frame
   and saves every candidate, one JSON line per frame. It resumes an interrupted file.
+* ``unpack`` takes the expected detection files, and nothing else, out of a zip.
 * ``score`` compares the marks with those candidates and, optionally, with the ball of an
   exported ``tracking.json``, projected back to pixels. It loads no model and no video.
 
 Stages of ``score``:
 
-* ``ceiling``: the candidate closest to the mark (what a perfect choice would get);
+* ``ceiling``: the candidate closest to the mark (what a perfect choice would get). In a frame
+  marked as absent there is nothing to be close to, so any candidate counts as a wrong ball;
 * ``raw``: the most confident candidate, before any filter;
 * ``filtered``: the choice of the pipeline, after the useful area and the pitch filter;
 * ``exported``: the ball of ``tracking.json``, after the export rules.
@@ -18,12 +20,16 @@ Stages of ``score``:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import platform
+import re
 import statistics
 import sys
+import tempfile
 import time
+import zipfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
@@ -40,11 +46,12 @@ from _inputs import sha256_file
 
 from ball_detector import detect_ball_candidates, select_ball
 from camera_motion import CameraCalibration, load_camera_calibration
-from config import load_config
+from config import DetectionConfig, load_config
 from field_model import FIELD_LENGTH, FIELD_WIDTH
 from models import Detection
 from pitch_filter import PitchFilter, anchor_point
 from track_video import _is_usable_anchor, load_ultralytics_detector
+from validate_output import validate_payload
 from video_io import FrameMask, PixelRect, inspect_video, open_frames
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "pipeline.default.json"
@@ -53,7 +60,94 @@ FAR_PX = 50.0
 ERROR_BINS_PX = (0, 2, 5, 10, 20, 50, 100, math.inf)
 VISIBILITIES = ("visible", "blurred", "occluded", "absent")
 
+FORMAT_VERSION = 1
+MAX_UNPACKED_BYTES = 100 * 1024 * 1024  # A 60 s clip takes about 1 MB.
+
 Point = tuple[float, float]
+Marks = Mapping[int, tuple[Point | None, str]]
+
+
+# --- untrusted input ------------------------------------------------------------------
+
+
+def parse_json(text: str | bytes, name: object) -> dict:
+    """Parse one JSON object, refusing NaN, Infinity and repeated keys."""
+
+    def constant(value: str) -> None:
+        raise ValueError(f"{value} is not a valid number")
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict:
+        if len({key for key, _ in pairs}) != len(pairs):
+            raise ValueError("repeated key")
+        return dict(pairs)
+
+    try:
+        value = json.loads(text, parse_constant=constant, object_pairs_hook=unique)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"Invalid JSON in {name}: {error}") from error
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {name}")
+    return value
+
+
+def need(data: object, name: str, where: object) -> Any:
+    if not isinstance(data, dict) or name not in data:
+        raise ValueError(f"Missing field {name!r} in {where}")
+    return data[name]
+
+
+def whole(value: object, low: int, high: int | None, name: str) -> int:
+    # type(), not isinstance(): True is an int.
+    if type(value) is not int or value < low or (high is not None and value > high):
+        limit = f"at least {low}" if high is None else f"from {low} to {high}"
+        raise ValueError(f"{name} must be an integer, {limit}: {value!r}")
+    return value
+
+
+def number(value: object, name: str) -> float:
+    try:
+        if type(value) in (int, float) and math.isfinite(value):
+            return float(value)
+    except OverflowError:
+        pass
+    raise ValueError(f"{name} must be a finite number: {value!r}")
+
+
+def check_video(data: object, digest: str, where: object) -> None:
+    """Check the hash, size and length of the video in ``data``."""
+    value = need(data, digest, where)
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise ValueError(f"{digest} of {where} is not a SHA-256")
+    for name in ("width", "height", "frame_count"):
+        whole(need(data, name, where), 1, None, f"{name} of {where}")
+
+
+def check_header(header: dict, where: object) -> None:
+    whole(need(header, "version", where), FORMAT_VERSION, FORMAT_VERSION, f"version of {where}")
+    check_video(header, "video_sha256", where)
+    roi = need(header, "roi", where)
+    if roi is not None and (not isinstance(roi, list) or len(roi) != 4):
+        raise ValueError(f"roi of {where} must be null or four integers: {roi!r}")
+    frame_mask(header).validate(header["width"], header["height"])
+    detection = need(header, "detection", where)
+    try:
+        DetectionConfig(**detection)
+    except TypeError as error:
+        raise ValueError(f"Invalid detection settings in {where}: {error}") from error
+
+
+def read_candidate(values: object, header: Mapping[str, Any], where: str) -> Detection:
+    if not isinstance(values, list) or len(values) != 5:
+        raise ValueError(f"A candidate of {where} must have four coordinates and a confidence")
+    *box, score = (number(value, f"Candidate value of {where}") for value in values)
+    detection = Detection(tuple(box), "ball", score, "ball_model")
+    left, top, right, bottom = box
+    # One pixel of slack for the rounding of the detector.
+    if left < -1 or top < -1 or right > header["width"] + 1 or bottom > header["height"] + 1:
+        raise ValueError(f"A candidate of {where} is outside the image: {box}")
+    if score < header["detection"]["dedicated_ball_confidence"]:
+        raise ValueError(f"A candidate of {where} is below the confidence limit: {score}")
+    return detection
 
 
 def parse_roi(text: str) -> PixelRect:
@@ -83,20 +177,66 @@ def read_detections(path: Path) -> tuple[dict, dict[int, list[Detection]], int]:
         for line in stream:
             if not line.endswith(b"\n"):
                 break
-            row = json.loads(line)
+            where = f"{path}, line {1 + (header is not None) + len(frames)}"
+            row = parse_json(line, where)
             if header is None:
+                check_header(row, where)
                 header = row
             else:
-                if row["frame"] != len(frames) + 1:
-                    raise ValueError(f"Frames out of sequence in {path}: {row['frame']}")
-                frames[row["frame"]] = [
-                    Detection(tuple(box), "ball", score, "ball_model")
-                    for *box, score in row["candidates"]
-                ]
+                index = whole(need(row, "frame", where), 1, header["frame_count"], "frame")
+                if index != len(frames) + 1:
+                    raise ValueError(f"Frames out of sequence in {path}: {index}")
+                candidates = need(row, "candidates", where)
+                if not isinstance(candidates, list):
+                    raise ValueError(f"The candidates of {where} must be a list")
+                frames[index] = [read_candidate(values, header, where) for values in candidates]
             valid += len(line)
     if header is None:
         raise ValueError(f"No header in {path}")
     return header, frames, valid
+
+
+def read_complete(path: Path) -> tuple[dict, dict[int, list[Detection]]]:
+    """Read detections that must cover the whole video."""
+    header, frames, _ = read_detections(path)
+    if len(frames) != header["frame_count"]:
+        raise ValueError(f"{path} has {len(frames)} of {header['frame_count']} frames")
+    return header, frames
+
+
+def unpack(archive: Path, names: Sequence[str], folder: Path) -> list[Path]:
+    """Take exactly ``names`` out of ``archive``, after checking the contents of all of them."""
+    targets = [folder / name for name in names]
+    for target in targets:
+        if target.exists():
+            raise ValueError(f"{target} already exists")
+    with zipfile.ZipFile(archive) as source, tempfile.TemporaryDirectory(dir=folder) as temporary:
+        found = [item.filename for item in source.infolist()]
+        if sorted(found) != sorted(names):
+            raise ValueError(f"{archive} must have only {sorted(names)}, found {sorted(found)}")
+        checked = []
+        for name in names:
+            with source.open(name) as stream:
+                # The size in the zip index can be false: limit what is really read.
+                content = stream.read(MAX_UNPACKED_BYTES + 1)
+            if len(content) > MAX_UNPACKED_BYTES:
+                raise ValueError(f"{name} is larger than {MAX_UNPACKED_BYTES} bytes")
+            path = Path(temporary) / name
+            path.write_bytes(content)
+            read_complete(path)
+            checked.append(path)
+        for path, target in zip(checked, targets, strict=True):
+            path.rename(target)
+    return targets
+
+
+def run_unpack(args: argparse.Namespace) -> int:
+    names = [f"{clip}.deteccoes.jsonl" for clip in args.clips]
+    if any(Path(name).name != name or "\\" in name or ":" in name for name in names):
+        raise ValueError("--clips takes names, not paths")
+    for path in unpack(args.archive, names, args.output_dir):
+        print(path)
+    return 0
 
 
 def detect(
@@ -156,7 +296,7 @@ def run_detect(args: argparse.Namespace) -> int:
 
     model = load_ultralytics_detector(str(args.ball_model))
     header = {
-        "version": 1,
+        "version": FORMAT_VERSION,
         "video_sha256": sha256_file(args.video),
         "width": metadata.width,
         "height": metadata.height,
@@ -190,27 +330,46 @@ def run_detect(args: argparse.Namespace) -> int:
 # --- score ----------------------------------------------------------------------------
 
 
-def load_marks(path: Path) -> tuple[dict, dict[int, tuple[Point | None, str]]]:
-    """Read an annotation-tool export: 1-based frame -> (ball centre, visibility)."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
+def load_marks(path: Path) -> tuple[dict, dict[int, tuple[Point | None, str]], int]:
+    """Read an annotation-tool export: 1-based frame -> (ball centre, visibility).
+
+    Also return how many frames are marked as blurred or occluded without a point; they cannot
+    be scored.
+    """
+    payload = parse_json(path.read_text(encoding="utf-8"), path)
+    whole(need(payload, "version", path), FORMAT_VERSION, FORMAT_VERSION, f"version of {path}")
+    source, rows = need(payload, "source", path), need(payload, "rows", path)
+    check_video(source, "sha256", f"source of {path}")
+    if not isinstance(rows, list):
+        raise ValueError(f"The rows of {path} must be a list")
     marks: dict[int, tuple[Point | None, str]] = {}
-    for row in payload["rows"]:
-        frame, visibility = row["frame"], row["visibility"]
-        if visibility is None:  # Frame without a mark.
-            continue
-        if visibility not in VISIBILITIES:
-            raise ValueError(f"Unknown visibility in frame {frame}: {visibility!r}")
-        if frame in marks:
+    seen: set[int] = set()
+    without_point = 0
+    for row in rows:
+        frame = whole(need(row, "frame", path), 1, source["frame_count"], "frame")
+        x, y, visibility = (need(row, name, path) for name in ("x", "y", "visibility"))
+        if frame in seen:
             raise ValueError(f"Frame {frame} is marked twice")
-        if visibility == "absent":
-            marks[frame] = None, visibility
-        elif row["x"] is None or row["y"] is None:
-            continue  # Marked as blurred or occluded, but without a point.
-        else:
-            marks[frame] = (float(row["x"]), float(row["y"])), visibility
+        seen.add(frame)
+        if visibility is not None and visibility not in VISIBILITIES:
+            raise ValueError(f"Unknown visibility in frame {frame}: {visibility!r}")
+        if x is None and y is None:
+            if visibility == "visible":
+                raise ValueError(f"Frame {frame} is marked as visible without a point")
+            if visibility == "absent":
+                marks[frame] = None, visibility
+            elif visibility is not None:
+                without_point += 1
+            continue
+        point = number(x, f"x of frame {frame}"), number(y, f"y of frame {frame}")
+        if visibility in (None, "absent"):
+            raise ValueError(f"Frame {frame} has a point but no ball: {visibility!r}")
+        if not (0 <= point[0] < source["width"] and 0 <= point[1] < source["height"]):
+            raise ValueError(f"The point of frame {frame} is outside the image: {point}")
+        marks[frame] = point, visibility
     if not marks:
         raise ValueError(f"No marks in {path}")
-    return payload["source"], marks
+    return source, marks, without_point
 
 
 def centre(detection: Detection) -> Point:
@@ -233,7 +392,53 @@ def pipeline_choice(
     )
 
 
-def exported_points(path: Path, calibration: CameraCalibration) -> tuple[dict[int, Point], int]:
+def load_tracking(
+    path: Path, summary_path: Path, camera: Mapping[str, Any], calibration: CameraCalibration
+) -> dict:
+    """Read a tracking file and check that it is from the run and video of the calibration.
+
+    The tracking file has no hash of its video. The run's summary has the hash of the tracking
+    file, and its totals and method must match the calibration.
+    """
+    content = path.read_bytes()
+    payload = parse_json(content, path)
+    summary = parse_json(summary_path.read_bytes(), summary_path)
+    if need(need(summary, "export", summary_path), "sha256", summary_path) != (
+        hashlib.sha256(content).hexdigest()
+    ):
+        raise ValueError(f"{summary_path} is from another run: the hash of {path} is different")
+    speed = need(need(summary, "export_rules", summary_path), "max_ball_speed_kmh", summary_path)
+    result = validate_payload(payload, max_ball_speed_kmh=speed)
+    if not result.is_valid:
+        raise ValueError(f"Invalid tracking file {path}: {result.errors[0].format()}")
+
+    video = need(camera, "video", "the calibration")
+    info = payload["match_info"]
+    calibrated = sum(matrix is not None for matrix in calibration.matrices.values())
+    lens = calibration.lens
+    for name, found, expected in (
+        ("video name", info["video_name"], need(video, "filename", "the calibration")),
+        ("frame rate", info["frame_rate"], need(video, "fps", "the calibration")),
+        ("resolution", info["resolution"], {"width": lens.width, "height": lens.height}),
+        ("frames", len(payload["frames"]), len(calibration.matrices)),
+        ("calibrated frames", need(summary, "calibrated_frames", summary_path), calibrated),
+        (
+            "fixed camera",
+            need(summary, "calibration_kind", summary_path) == "fixed_camera",
+            calibration.fixed_camera,
+        ),
+    ):
+        if found != expected:
+            raise ValueError(
+                f"{path} and the calibration are from different runs: "
+                f"{name} is {found!r} and {expected!r}"
+            )
+    return payload
+
+
+def exported_points(
+    payload: Mapping[str, Any], calibration: CameraCalibration
+) -> tuple[dict[int, Point], int]:
     """Ball of each exported frame in pixels, and how many sit on the pitch boundary.
 
     The export pulls a ball just outside the pitch to its boundary, so those pixels are wrong
@@ -241,7 +446,7 @@ def exported_points(path: Path, calibration: CameraCalibration) -> tuple[dict[in
     """
     points: dict[int, Point] = {}
     on_boundary = 0
-    for frame in json.loads(path.read_text(encoding="utf-8"))["frames"]:
+    for frame in payload["frames"]:
         for entity in frame["entities"]:
             if entity["type"] != "ball":
                 continue
@@ -275,7 +480,7 @@ def ratio(part: int, whole: int) -> float | None:
 
 
 def summarize(
-    marks: Mapping[int, tuple[Point | None, str]],
+    marks: Marks,
     points: Mapping[int, Point],
     *,
     tolerances: Sequence[float] = TOLERANCES_PX,
@@ -307,9 +512,7 @@ def summarize(
     }
 
 
-def stage_report(
-    marks: Mapping[int, tuple[Point | None, str]], points: Mapping[int, Point], *, top: int = 8
-) -> dict:
+def stage_report(marks: Marks, points: Mapping[int, Point], *, top: int = 8) -> dict:
     groups = {"all": marks}
     for name in VISIBILITIES:
         group = {f: mark for f, mark in marks.items() if mark[1] == name}
@@ -339,24 +542,44 @@ def stage_report(
 
 
 def score(
-    marks: Mapping[int, tuple[Point | None, str]],
+    marks: Marks,
     *,
     header: Mapping[str, Any] | None = None,
     candidates: Mapping[int, Sequence[Detection]] | None = None,
     pitch: PitchFilter | None = None,
     exported: Mapping[int, Point] | None = None,
+    allow_partial: bool = False,
 ) -> dict:
-    """Report each available stage on the frames that have a mark and were processed."""
+    """Report each available stage on the same marked frames.
+
+    Detections of only part of the video are refused, unless ``allow_partial``; every stage then
+    uses only the processed frames and the report says so.
+    """
+    report: dict[str, Any] = {"marked_frames": len(marks)}
     if candidates is not None:
+        total, marked = header["frame_count"], len(marks)
+        if len(candidates) != total and not allow_partial:
+            raise ValueError(
+                f"The detections cover {len(candidates)} of {total} frames; "
+                "finish them or pass --allow-partial"
+            )
         marks = {f: mark for f, mark in marks.items() if f in candidates}
         if not marks:
             raise ValueError("No marked frame has detections")
-    report: dict[str, Any] = {"marked_frames": len(marks), "stages": {}}
+        report |= {
+            "marked_frames": len(marks),
+            "partial": len(candidates) != total,
+            "processed_frames": len(candidates),
+            "marks_not_processed": marked - len(marks),
+        }
+    report["stages"] = {}
     stages = report["stages"]
     if candidates is not None:
         closest = {}
         for f, (point, _) in marks.items():
-            if candidates[f] and point is not None:
+            if candidates[f] and point is None:
+                closest[f] = centre(candidates[f][0])
+            elif candidates[f]:
                 closest[f] = min(
                     map(centre, candidates[f]), key=lambda pixel, ball=point: math.dist(pixel, ball)
                 )
@@ -418,25 +641,51 @@ def run_score(args: argparse.Namespace) -> int:
         raise ValueError("Pass --detections, --tracking-json or both")
     if args.tracking_json is not None and args.calibration is None:
         raise ValueError("--tracking-json needs the --calibration of the same run")
-    source, marks = load_marks(args.marks)
+    source, marks, without_point = load_marks(args.marks)
     header = candidates = pitch = exported = None
     on_boundary = None
     if args.detections is not None:
         header, candidates, _ = read_detections(args.detections)
-        if header["video_sha256"] != source["sha256"]:
+        saved = tuple(header[k] for k in ("video_sha256", "width", "height", "frame_count"))
+        if saved != tuple(source[k] for k in ("sha256", "width", "height", "frame_count")):
             raise ValueError("The marks and the detections are from different videos")
     if args.calibration is not None:
         content = args.calibration.read_bytes()
-        if json.loads(content).get("video_sha256") != source["sha256"]:
+        camera = parse_json(content, args.calibration)
+        if camera.get("video_sha256") != source["sha256"]:
             raise ValueError("The marks and the calibration are from different videos")
         calibration = load_camera_calibration(args.calibration, content=content)
+        if len(calibration.matrices) != source["frame_count"]:
+            raise ValueError("The calibration does not cover the frames of the marked video")
         pitch = PitchFilter(calibration, pitch_config=load_config(args.config).pitch)
         pitch.validate_resolution(source["width"], source["height"])
         if args.tracking_json is not None:
-            exported, on_boundary = exported_points(args.tracking_json, calibration)
-    report = score(marks, header=header, candidates=candidates, pitch=pitch, exported=exported)
+            summary = args.summary_json or args.tracking_json.with_name("summary.json")
+            tracking = load_tracking(args.tracking_json, summary, camera, calibration)
+            exported, on_boundary = exported_points(tracking, calibration)
+    unmarked = source["frame_count"] - len(marks) - without_point
+    report = {
+        "video_frames": source["frame_count"],
+        "frames_without_mark": unmarked,
+        "marks_without_point": without_point,
+        **score(
+            marks,
+            header=header,
+            candidates=candidates,
+            pitch=pitch,
+            exported=exported,
+            allow_partial=args.allow_partial,
+        ),
+    }
     if on_boundary is not None:
         report["exported_on_pitch_boundary"] = on_boundary
+    print(
+        f"{report['marked_frames']} of {report['video_frames']} frames scored; {unmarked} without "
+        f"a mark, {without_point} marked without a point, "
+        f"{report.get('marks_not_processed', 0)} marked but not processed"
+    )
+    if report.get("partial"):
+        print("PARTIAL: these numbers are not of the whole video")
     print(format_table(report))
     if args.output is not None:
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -460,11 +709,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     find.add_argument("--output", type=Path, required=True, help="JSON lines file")
     find.set_defaults(run=run_detect)
 
+    extract = commands.add_parser("unpack", help="take the detections out of the Colab zip")
+    extract.add_argument("--archive", type=Path, required=True)
+    extract.add_argument("--clips", nargs="+", required=True, help="video names, no extension")
+    extract.add_argument("--output-dir", type=Path, required=True)
+    extract.set_defaults(run=run_unpack)
+
     compare = commands.add_parser("score", help="compare the marks with the detections")
     compare.add_argument("--marks", type=Path, required=True, help="annotation-tool JSON export")
     compare.add_argument("--detections", type=Path, help="file written by detect")
     compare.add_argument("--calibration", type=Path, help="camera_calibration.json of a run")
     compare.add_argument("--tracking-json", type=Path, help="tracking.json of the same run")
+    compare.add_argument("--summary-json", type=Path, help="default: summary.json beside it")
+    compare.add_argument(
+        "--allow-partial", action="store_true", help="score detections of part of the video"
+    )
     compare.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     compare.add_argument("--output", type=Path, help="JSON report")
     compare.set_defaults(run=run_score)
@@ -472,7 +731,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.run(args)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
 
