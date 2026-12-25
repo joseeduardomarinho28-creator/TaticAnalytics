@@ -507,6 +507,9 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
   .possession-table-wrap :is(th, td) { padding-inline-end: var(--space-4); font-size: 12px; }
   .possession-table-wrap .player-card-trigger-group button { padding: 0 var(--space-8); gap: var(--space-4); }
 }
+@media (max-width: 400px) {
+  .possession-table-wrap .player-card-trigger-group button { padding: 0 var(--space-4); }
+}
 .inbox-folder {
   display: flex;
   flex-wrap: wrap;
