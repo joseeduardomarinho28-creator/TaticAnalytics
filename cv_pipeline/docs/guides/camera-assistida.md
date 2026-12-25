@@ -1,25 +1,138 @@
-# Câmera assistida e radar • validação da integração
+# Piloto de calibração e radar • acompanhamento da TA-65
 
-Estas instruções cobrem a combinação dos PRs de acompanhamento da TA-65.
-O método padrão continua manual. A câmera fixa é experimental e deve ser usada
-em uma tomada contínua da câmera principal alta, em campo de 105 × 68 m.
-Leia também o [guia da câmera fixa](camera-fixa.md).
+**Decisão atual** — a revisão do pipeline pode continuar. Manter os PRs
+#399, #401 e #403 em Draft até a migração para Tauri e nova avaliação da equipe.
+A correção pontual do #403 não libera a integração do radar JavaFX.
 
-## Ordem de revisão
+A calibração manual continua sendo o padrão. A câmera fixa é experimental,
+para uma tomada contínua da câmera principal alta, em campo de 105 × 68 m.
+Consulte o [guia da câmera fixa](camera-fixa.md).
 
-| Entrega | PRs na ordem de dependência |
+## O que pode avançar
+
+| Tarefa e PR | Entrega | Próxima verificação |
+| --- | --- | --- |
+| TA-231 · #386 | Divergência entre duas calibrações | Separar a concordância entre métodos da precisão medida com cliques independentes. |
+| TA-232 · #389 | Interrupção por corte e aviso no terminal | Conferir o aviso e o intervalo sem matrizes no vídeo emendado. |
+| TA-233 · #391 | Orientação da câmera | Revisar após #389 e testar inversões. |
+| TA-234 · #393 | Nova amostragem na inicialização | Revisar após #391 e testar trechos com poucas linhas. |
+| TA-235 · #396 | Estabilidade por trecho | Revisar após #393 e conferir as lacunas. |
+| TA-236 · #398 | Comparação de execuções | Repetir com detectores reais e cliques independentes. |
+| TA-240 · #405 | Documentação do piloto | Registrar o aceite e as decisões pendentes quando a equipe as confirmar. |
+
+Revise cada mudança contra a base imediata. Depois de integrar cada base,
+confira a base do próximo PR e rode o CI contra main. A revisão do pipeline
+independe da sequência de PRs de JavaFX.
+
+### Correções solicitadas
+
+- [x] **#389** — emitir um aviso em stderr com o primeiro e o último quadro
+  afetados. A calibração é interrompida no corte. O aviso recomenda separar
+  as tomadas. Na retomada ou ao fornecer um relatório, conferir se o corte
+  está registrado e se todo o trecho final está sem matriz. Lacunas comuns
+  não devem gerar esse aviso.
+- [x] **#403** — verificar o tamanho do arquivo aberto antes de interpretar o
+  JSON. Reutilizar o limite inclusivo de 640 MiB da importação. Acima dele,
+  recusar com a mensagem traduzida de arquivo muito grande. Isso não garante
+  memória suficiente para materializar todo arquivo abaixo do limite.
+
+Na revisão pontual, passaram 30 testes da câmera fixa e 26 do pipeline.
+O relatório do ensaio de 600 quadros produziu o aviso para o intervalo
+301–600. No frontend, 249 testes passaram e quatro foram ignorados. O teste
+do radar confirma que o tamanho exato permite chegar ao parser e que um
+byte acima do limite impede a leitura do JSON.
+
+## O que aguarda o Tauri
+
+A migração da interface mantém o Python no processamento e o Java Core
+nas análises. Hoje o pipeline roda antes da importação. O app Tauri reúne
+React, Rust e o Java Core local. O aceite comparativo [TA-229](https://linear.app/taticanalytics/issue/TA-229)
+e a decisão da [TA-169](https://linear.app/taticanalytics/issue/TA-169) orientam a troca do aplicativo padrão.
+
+- [ ] **TA-237 · #399** — preservar as regras e os testes da sessão. Após
+  a migração, decidir onde ficarão os estados, a prévia e a confirmação.
+- [ ] **TA-238 · #401** — aguardar também a decisão da
+  [TA-137](https://linear.app/taticanalytics/issue/TA-137) sobre execução local
+  ou externa. Medir tempo e uso de recursos antes de escolher. AWS é uma
+  possibilidade em avaliação. Não há provedor definido. Definir progresso,
+  cancelamento, retomada e tratamento de falhas antes de conectar o editor.
+- [ ] **TA-239 · #403** — após a migração, avaliar com a equipe se o radar
+  entra no Tauri. Se aprovado, investigar o compartilhamento das posições
+  dos anéis em [ring-data.ts](../../../desktop-pilot/src/ring-data.ts) e
+  [ring-overlay.tsx](../../../desktop-pilot/src/ring-overlay.tsx). O núcleo
+  Rust limita cada consulta a 300 quadros. Validar sincronização e lacunas.
+
+A ordem #399 → #401 → #403 descreve somente a dependência entre as branches
+experimentais. A retomada exige uma nova decisão da equipe.
+
+## Verificações independentes
+
+A partir de cv_pipeline, use as mesmas entradas de vídeo, detecção,
+máscara, configuração de tracking e regras de exportação em ambas as execuções.
+
+```sh
+python scripts/audit_camera_pair.py video.mp4 referencia.json candidata.json > diferencas.json
+python scripts/compare_calibrations.py manual automatica --no-possession --json comparacao.json
+python src/validate_calibration.py evaluate --camera-calibration candidata.json --validation validacao --video video.mp4 --json-output avaliacao.json
+```
+
+Cada diretório de execução contém tracking.json e work/camera_motion/camera_calibration.json.
+A referência é o primeiro argumento. O comparador mede distância da bola e
+distância simétrica ao jogador mais próximo entre formações. Ele não pressupõe
+identidade entre IDs de execuções diferentes. A grade de pixels mede a divergência
+entre métodos, restringindo a amostra ao gramado da referência.
+
+Reserve cliques independentes antes de ajustar parâmetros. Por quadro anotado,
+exija mediana de erro de até 1 m e pior clique de até 2 m. Apresente também cobertura,
+quadros ausentes e intervalos sem medida. Uma lacuna nunca conta como erro zero.
+Não use os cliques do editor como validação da mesma matriz.
+
+## Limites
+
+- A detecção de cortes usa diferença de cor e coerência de movimento em imagem
+  reduzida. Pode confundir iluminação ou movimento brusco com um corte e perder
+  mudanças sutis. A primeira suspeita encerra a tomada. Divida o vídeo para
+  processar as demais câmeras. Não há recuperação automática entre câmeras.
+- Uma segunda tentativa usa até 23 amostras se as 12 originais forem insuficientes.
+  Ela não resolve a falta permanente de linhas. Uma orientação válida não garante
+  que a posição do tripé esteja correta em outro estádio.
+- O diagnóstico de estabilidade mede passos dentro de trechos aceitos. A mesma
+  informação de movimento auxilia a estimação. Não equivale a validação externa.
+- Não há suavização nova, interpolação de lacunas ou reaproveitamento automático
+  da última matriz.
+
+## Registro do ensaio local anterior às correções
+
+Integração local sobre `4f0656d`, com os nove PRs acima e sem alterar a main.
+Os vídeos privados, pesos e relatórios não são versionados.
+
+| Ensaio | Resultado |
 | --- | --- |
-| Divergência entre duas calibrações | #386 |
-| Corte, orientação, inicialização, estabilidade | #389 → #391 → #393 → #396 |
-| Comparação de execuções | #398 |
-| Sessão, editor e radar | #399 → #401 → #403 |
+| Noruega × França em CPU, ROI 0,60,1920,1140 | 1.767/1.767 matrizes idênticas às da execução anterior às mudanças |
+| Continuidade nesse clipe | 1.766 passos, p95 0,016 m, máximo 0,0692 m, nenhum acima de 0,20 m |
+| Divergência contra a variante linhas do experimento TA-65 | Mediana das medianas por quadro 0,0956 m, p95 das medianas 0,1529 m |
+| Triagem dos três vídeos originais do pacote, imagem inteira | Nenhuma suspeita de corte |
+| MJPG a 29 FPS, primeiros 300 quadros da Noruega seguidos dos primeiros 300 da Argentina | Corte no quadro 301, 300 calibrados antes e nenhum depois |
+| Pipeline com vídeo renderizado, detecções controladas e cliques simulados | Diferença mediana da bola e das formações inferior a 0,1 m |
+| Python e Ruff | 720 testes, 3 ignorados, sem falhas. Verificação e formatação passaram |
+| Frontend em JDK 21 | 251 testes, 4 ignorados, sem falhas. Abertura do radar com o exemplo e do editor com o vídeo da Noruega verificada |
 
-Revise cada mudança contra sua base imediata. Depois de integrar a base,
-confira a base do próximo PR e rode o CI contra main. Teste o conjunto antes
-de disponibilizar o editor. A branch do editor sozinha não contém as proteções
-da outra sequência.
+O servidor da aplicação estava desligado no teste de abertura. A consulta de
+jogadores da tela inicial falhou, mas as duas ferramentas locais abriram.
+A ponte Python gerou uma cópia de 1.767 quadros com cliques simulados sobre
+a projeção do primeiro quadro e preservou a marca de câmera fixa.
 
-## Executar a partir do código-fonte
+Continuam pendentes a revisão visual por uma pessoa, a avaliação com marcações
+independentes, a comparação de execuções completas com os detectores reais
+e a verificação em outros estádios. Os números desta seção não aprovam
+automaticamente nenhum desses critérios.
+
+
+## Apêndice histórico • reprodução do protótipo JavaFX
+
+Somente para consulta nas branches experimentais. Estes passos descrevem
+o protótipo anterior à migração. O fluxo Python local do editor não define
+a arquitetura da TA-137.
 
 Use o ambiente Python do pipeline e JDK 21 com Maven. Exemplo em macOS/Linux,
 a partir da raiz do repositório, com o ambiente Python já ativado.
@@ -61,65 +174,3 @@ instala o pipeline no pacote Windows.
    índice dos quadros e pelo FPS. O radar usa apenas o tracking. Em v2, uma
    calibração nula oculta as entidades. Em v1 a origem é desconhecida e um
    quadro vazio não permite distinguir falha da câmera de falta de detecções.
-
-## Verificações independentes
-
-A partir de cv_pipeline, use as mesmas entradas de vídeo, detecção,
-máscara, configuração de tracking e regras de exportação em ambas as execuções.
-
-```sh
-python scripts/audit_camera_pair.py video.mp4 referencia.json candidata.json > diferencas.json
-python scripts/compare_calibrations.py manual automatica --no-possession --json comparacao.json
-python src/validate_calibration.py evaluate --camera-calibration candidata.json --validation validacao --video video.mp4 --json-output avaliacao.json
-```
-
-Cada diretório de execução contém tracking.json e work/camera_motion/camera_calibration.json.
-A referência é o primeiro argumento. O comparador mede distância da bola e
-distância simétrica ao jogador mais próximo entre formações. Ele não pressupõe
-identidade entre IDs de execuções diferentes. A grade de pixels mede a divergência
-entre métodos, restringindo a amostra ao gramado da referência.
-
-Reserve cliques independentes antes de ajustar parâmetros. Por quadro anotado,
-exija mediana de erro de até 1 m e pior clique de até 2 m. Apresente também cobertura,
-quadros ausentes e intervalos sem medida. Uma lacuna nunca conta como erro zero.
-Não use os cliques do editor como validação da mesma matriz.
-
-## Limites
-
-- A detecção de cortes usa diferença de cor e coerência de movimento em imagem
-  reduzida. Pode confundir iluminação ou movimento brusco com um corte e perder
-  mudanças sutis. A primeira suspeita encerra a tomada. Divida o vídeo para
-  processar as demais câmeras. Não há recuperação automática entre câmeras.
-- Uma segunda tentativa usa até 23 amostras se as 12 originais forem insuficientes.
-  Ela não resolve a falta permanente de linhas. Uma orientação válida não garante
-  que a posição do tripé esteja correta em outro estádio.
-- O diagnóstico de estabilidade mede passos dentro de trechos aceitos. A mesma
-  informação de movimento auxilia a estimação. Não equivale a validação externa.
-- Não há suavização nova, interpolação de lacunas ou reaproveitamento automático
-  da última matriz.
-
-## Registro do ensaio local
-
-Integração local sobre `4f0656d`, com os nove PRs acima e sem alterar a main.
-Os vídeos privados, pesos e relatórios não são versionados.
-
-| Ensaio | Resultado |
-| --- | --- |
-| Noruega × França em CPU, ROI 0,60,1920,1140 | 1.767/1.767 matrizes idênticas às da execução anterior às mudanças |
-| Continuidade nesse clipe | 1.766 passos, p95 0,016 m, máximo 0,0692 m, nenhum acima de 0,20 m |
-| Divergência contra a variante linhas do experimento TA-65 | Mediana das medianas por quadro 0,0956 m, p95 das medianas 0,1529 m |
-| Triagem dos três vídeos originais do pacote, imagem inteira | Nenhuma suspeita de corte |
-| MJPG a 29 FPS, primeiros 300 quadros da Noruega seguidos dos primeiros 300 da Argentina | Corte no quadro 301, 300 calibrados antes e nenhum depois |
-| Pipeline com vídeo renderizado, detecções controladas e cliques simulados | Diferença mediana da bola e das formações inferior a 0,1 m |
-| Python e Ruff | 720 testes, 3 ignorados, sem falhas. Verificação e formatação passaram |
-| Frontend em JDK 21 | 251 testes, 4 ignorados, sem falhas. Abertura do radar com o exemplo e do editor com o vídeo da Noruega verificada |
-
-O servidor da aplicação estava desligado no teste de abertura. A consulta de
-jogadores da tela inicial falhou, mas as duas ferramentas locais abriram.
-A ponte Python gerou uma cópia de 1.767 quadros com cliques simulados sobre
-a projeção do primeiro quadro e preservou a marca de câmera fixa.
-
-Continuam pendentes a revisão visual por uma pessoa, a avaliação com marcações
-independentes, a comparação de execuções completas com os detectores reais
-e a verificação em outros estádios. Os números desta seção não aprovam
-automaticamente nenhum desses critérios.
