@@ -426,16 +426,18 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
 .ranking-player-link {
   background: transparent;
   border: 0;
-  padding: 0;
-  min-height: 0;
+  padding: var(--space-4) 0;
+  min-height: 28px;
   font-weight: 600;
   text-align: left;
   color: var(--paper);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .ranking-player-link:hover {
   background: transparent;
   border-color: transparent;
-  text-decoration: underline;
+  color: var(--focus);
 }
 .ranking tbody tr:hover, .ranking tbody tr:focus-within { background: #323940; }
 .team { display: inline-flex; align-items: center; gap: var(--space-4); min-width: 0; }
@@ -467,7 +469,16 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
     padding: var(--space-8) var(--space-12);
     border-bottom: 1px solid var(--line);
   }
-  .ranking thead th:not(.ranking-sort-col) { display: none; }
+  .ranking thead th:not(.ranking-sort-col) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .ranking thead th.ranking-sort-col {
     display: block;
     padding: 0;
