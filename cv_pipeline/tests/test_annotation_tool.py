@@ -1,3 +1,4 @@
+import atexit
 import csv
 import json
 import os
@@ -8,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -18,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.annotation_tool.exporters import export
 from src.annotation_tool.frames import Frames
+from src.annotation_tool.gaussian import MAX_SPOTS
 from src.annotation_tool.session import Annotation, MaskRect, Session, Source
 
 _tk_root = None
@@ -32,7 +34,8 @@ def new_window(test):
         if _tk_root is None:
             _tk_root = tk.Tk()
             _tk_root.withdraw()
-            unittest.addModuleCleanup(_tk_root.destroy)
+            # Shared with test_annotation_identities, so it outlives this module.
+            atexit.register(_tk_root.destroy)
         return tk.Toplevel(_tk_root)
     except ImportError as error:
         test.skipTest(f"Tkinter unavailable: {error}")
@@ -184,6 +187,170 @@ class SessionTests(unittest.TestCase):
                     frames.get(3)
             finally:
                 frames.close()
+
+
+class FrameCacheTest(unittest.TestCase):
+    def test_keeps_the_last_40_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for number in range(1, 43):
+                Image.new("RGB", (8, 8)).save(Path(tmp, f"{number}.png"))
+            frames = Frames(tmp)
+            self.addCleanup(frames.close)
+            for number in range(1, 43):
+                frames.get(number)
+            self.assertEqual(list(frames.cache), list(range(3, 43)))
+
+    def test_the_cache_is_also_limited_in_bytes(self):
+        for size, expected in (((1920, 1080), 40), ((3840, 2160), 10), ((7680, 4320), 2)):
+            with tempfile.TemporaryDirectory() as tmp:
+                Image.new("RGB", size).save(Path(tmp, "1.png"), compress_level=1)
+                frames = Frames(tmp)
+                frames.close()
+                self.assertEqual(frames.capacity, expected, size)
+
+
+class FrameSizeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def test_refuses_a_frame_that_alone_passes_the_limit(self):
+        Image.new("1", (9200, 9200)).save(self.folder / "1.png")
+        with (
+            patch.object(Image.Image, "convert") as convert,
+            self.assertRaisesRegex(ValueError, "9200 x 9200.*332 MB"),
+        ):
+            Frames(self.folder)
+        convert.assert_not_called()
+
+    def test_refuses_an_image_that_pillow_will_not_open(self):
+        Image.new("RGB", (64, 64)).save(self.folder / "1.png")
+        with (
+            patch.object(Image, "MAX_IMAGE_PIXELS", 100),
+            self.assertRaisesRegex(ValueError, "grande demais"),
+        ):
+            Frames(self.folder)
+
+    def test_refuses_a_larger_later_frame_before_decoding_it(self):
+        Image.new("RGB", (8, 8)).save(self.folder / "1.png")
+        Image.new("RGB", (64, 64)).save(self.folder / "2.png")
+        with patch("src.annotation_tool.frames.CACHE_BYTES", 8 * 8 * 4):
+            frames = Frames(self.folder)
+            self.addCleanup(frames.close)
+            with (
+                patch.object(Image.Image, "convert") as convert,
+                self.assertRaisesRegex(ValueError, "64 x 64"),
+            ):
+                frames.get(2)
+        convert.assert_not_called()
+
+    def test_refuses_a_large_video_before_reading_a_frame(self):
+        clip = self.folder / "clip.avi"
+        writer = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+        writer.write(np.zeros((48, 64, 3), np.uint8))
+        writer.release()
+        with (
+            patch("src.annotation_tool.frames.CACHE_BYTES", 64 * 48 * 4 - 1),
+            patch.object(Frames, "_read") as read,
+            self.assertRaisesRegex(ValueError, "64 x 48"),
+        ):
+            Frames(clip)
+        read.assert_not_called()
+
+    def open_simulated(self, declared, *frames):
+        """Frames over a backend that declares one size and decodes the given arrays."""
+
+        class Backend:
+            position = 0
+
+            def isOpened(self):
+                return True
+
+            def get(self, prop):
+                return {
+                    cv2.CAP_PROP_FRAME_WIDTH: declared[0],
+                    cv2.CAP_PROP_FRAME_HEIGHT: declared[1],
+                    cv2.CAP_PROP_FRAME_COUNT: len(frames),
+                    cv2.CAP_PROP_POS_FRAMES: self.position,
+                }.get(prop, 0)
+
+            def read(self):
+                self.position += 1
+                return True, frames[self.position - 1]
+
+            def release(self):
+                pass
+
+        clip = self.folder / "clip.avi"
+        clip.write_bytes(b"simulated")
+        with patch("src.annotation_tool.frames.cv2.VideoCapture", return_value=Backend()):
+            return Frames(clip)
+
+    def test_checks_the_decoded_size_whatever_the_backend_declares(self):
+        large = np.zeros((48, 64, 3), np.uint8)
+        for declared in ((0, 0), (8, 8)):
+            with (
+                patch("src.annotation_tool.frames.CACHE_BYTES", 64 * 48 * 4 - 1),
+                patch("src.annotation_tool.frames.cv2.cvtColor") as convert,
+                self.assertRaisesRegex(ValueError, "Quadro grande demais: 64 x 48"),
+            ):
+                self.open_simulated(declared, large)
+            convert.assert_not_called()
+
+    def test_a_later_oversized_frame_is_neither_converted_nor_cached(self):
+        small, large = np.zeros((8, 8, 3), np.uint8), np.zeros((48, 64, 3), np.uint8)
+        with patch("src.annotation_tool.frames.CACHE_BYTES", 8 * 8 * 4):
+            frames = self.open_simulated((8, 8), small, large)
+            self.addCleanup(frames.close)
+            with (
+                patch("src.annotation_tool.frames.cv2.cvtColor") as convert,
+                self.assertRaisesRegex(ValueError, "Quadro grande demais: 64 x 48"),
+            ):
+                frames.get(2)
+        convert.assert_not_called()
+        self.assertEqual(list(frames.cache), [1])
+
+
+class LinkedSessionTest(unittest.TestCase):
+    """Without a display, so the file link is also tested where Windows refuses to create it."""
+
+    def window(self):
+        try:
+            from src.annotation_tool.app import App
+        except ImportError as error:
+            self.skipTest(f"Tkinter unavailable: {error}")
+        app = App.__new__(App)
+        app.lock = app.frames = app.session = app.session_path = None
+        for name in ("flush_save", "clear_selection", "reset_view", "canvas", "error"):
+            setattr(app, name, Mock())
+        self.addCleanup(lambda: app.frames and app.frames.close())
+        self.addCleanup(lambda: app.lock and app.lock.release())
+        return app
+
+    def test_a_link_and_its_target_are_the_same_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            images = tmp / "frames"
+            images.mkdir()
+            Image.new("RGB", (32, 18)).save(images / "1.png")
+            target, link = tmp / "session.json", tmp / "link.json"
+            Session(Source("images", str(images), "a" * 64, 32, 18, 1)).save(target)
+            try:
+                link.symlink_to(target)
+            except OSError:
+                self.skipTest("links need a privilege on this system")
+            target.unlink()
+            first, second = self.window(), self.window()
+            first.open_source(images, link)
+            first.error.assert_not_called()
+            self.assertEqual(first.session_path, target)
+            self.assertTrue(link.is_symlink())
+            self.assertTrue(target.is_file())
+            for path in (link, target):
+                second.open_source(images, path)
+                self.assertIn("outra janela", str(second.error.call_args.args[0]))
+            self.assertIsNone(second.session)
 
 
 class AppSmokeTest(unittest.TestCase):
@@ -479,6 +646,24 @@ class AppClickTest(unittest.TestCase):
         self.type_key("a")
         self.assertEqual(self.app.session.current_frame, 1)
 
+    def test_two_windows_do_not_share_a_session(self):
+        from src.annotation_tool.app import App
+
+        second = App(new_window(self))
+        self.addCleanup(second.close)
+        with patch.object(second, "error") as error:
+            second.open_source(self.folder)
+            self.assertIn("outra janela", str(error.call_args.args[0]))
+            self.assertIsNone(second.session)
+            # The first window moves to another session and frees this one.
+            other = self.folder.with_name("other")
+            other.mkdir()
+            Image.new("RGB", (320, 180)).save(other / "1.png")
+            self.app.open_source(other)
+            second.open_source(self.folder)
+            error.assert_called_once()
+        self.assertIsNotNone(second.session)
+
     def test_a_failed_jump_keeps_the_focus_in_the_field(self):
         for text in ("abc", "99"):
             self.app.jump_entry.delete(0, "end")
@@ -502,6 +687,112 @@ class AppClickTest(unittest.TestCase):
         with patch.object(self.app, "error") as error:
             self.app.jump()
         error.assert_called_once_with("Informe o número do quadro.")
+
+    def red_at_point(self, x, y):
+        left, top, sx, sy = self.app.view
+        at = (int(left + (x + 0.5) * sx - max(0, left)), int(top + (y + 0.5) * sy - max(0, top)))
+        return self.app.canvas.tk.call(str(self.app.photo), "get", *at)[0]
+
+    def test_g_toggles_the_gaussian_around_the_point_without_changing_the_frame(self):
+        self.click(40, 50)
+        before = self.app.mark()
+        self.focus(self.app.canvas)
+        self.assertEqual(self.red_at_point(40, 50), 0)
+        self.type_key("g")
+        self.assertGreater(self.red_at_point(40, 50), 50)
+        self.assertIn("Gaussiana ligada", self.app.status.get())
+        self.app.wheel(type("Wheel", (), {"x": 100, "y": 100, "num": 4, "delta": 120})())
+        self.app.draw()
+        self.app.shift(5, 5)
+        self.assertGreater(self.red_at_point(40, 50), 50)
+        self.type_key("G")
+        self.assertEqual(self.red_at_point(40, 50), 0)
+        self.assertNotIn("Gaussiana", self.app.status.get())
+        self.assertEqual(self.app.mark(), before)
+
+    def test_the_gaussian_is_also_shown_on_an_occluded_point(self):
+        self.click(40, 50, button=3)
+        self.app.show_gaussian.set(True)
+        self.assertGreater(self.red_at_point(40, 50), 50)
+
+    def test_g_typed_in_a_field_stays_in_the_field(self):
+        for widget in (self.app.jump_entry, self.app.mask_duration):
+            self.focus(widget)
+            widget.delete(0, "end")
+            self.type_key("g")
+            self.assertEqual(widget.get(), "g")
+            self.assertFalse(self.app.show_gaussian.get())
+
+    def test_the_gaussian_protects_a_frame_that_has_a_point_from_clicks(self):
+        self.click(40, 50)
+        self.app.show_gaussian.set(True)
+        before = self.app.mark()
+        for state, button in ((0, 1), (0x0001, 1), (0, 3)):
+            self.app.draw()
+            self.click(100, 90, state=state, button=button)
+            self.assertEqual(self.app.mark(), before)
+            self.assertIn("Clique ignorado", self.app.status.get())
+        self.app.show_gaussian.set(False)
+        self.click(100, 90)
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),)))
+
+    def test_the_gaussian_lets_a_frame_without_a_point_be_marked_once(self):
+        self.app.show_gaussian.set(True)
+        self.click(40, 50)
+        self.click(100, 90)
+        self.assertEqual(self.app.mark(), Annotation(((40, 50),)))
+        self.app.step(1)
+        self.click(100, 90, button=3)
+        self.assertEqual(self.app.mark(), Annotation(((100, 90),), "occluded"))
+
+    def test_the_gaussian_does_not_block_delete_visibility_or_masks(self):
+        self.app.show_gaussian.set(True)
+        self.click(40, 50)
+        self.app.visibility("blurred")
+        self.assertEqual(self.app.mark().visibility, "blurred")
+        self.press_delete()
+        self.assertEqual(self.app.session.ball, {})
+        self.click(40, 50)
+        self.select_new_mask()
+
+    def test_the_status_says_when_the_gaussian_leaves_points_out(self):
+        points = tuple((10 * i, 50) for i in range(MAX_SPOTS + 1))
+        self.app.set_mark(Annotation(points[:-1]))
+        self.app.show_gaussian.set(True)
+        self.assertNotIn("primeiros", self.app.status.get())
+        self.app.set_mark(Annotation(points))
+        self.assertIn(f"{MAX_SPOTS} primeiros pontos", self.app.status.get())
+        self.click(100, 150)
+        self.assertIn("Clique ignorado", self.app.status.get())
+        self.assertIn(f"{MAX_SPOTS} primeiros pontos", self.app.status.get())
+
+    def test_sigma_control_redraws_the_preview(self):
+        self.click(40, 50)
+        self.app.show_gaussian.set(True)
+        self.app.sigma_scale.set(1)
+        self.app.draw()
+        narrow = self.red_at_point(44, 50)
+        self.app.sigma_scale.set(20)
+        self.app.root.update()
+        self.assertGreater(self.red_at_point(44, 50), narrow)
+        self.assertEqual(self.app.sigma_label.cget("text"), "20.0")
+
+    def test_arrows_pan_by_a_fifth_of_the_visible_area(self):
+        self.app.zoom = 8.0
+        self.app.draw()
+        # The view goes the way of the arrow, so the image goes the other way.
+        for key, dx, dy in (("Right", -1, 0), ("Left", 1, 0), ("Down", 0, -1), ("Up", 0, 1)):
+            # Tk drops a generated key while the application has no keyboard focus, which
+            # Windows can take away at any moment: ask for it again and resend.
+            for _ in range(5):
+                self.app.pan = (0, 0)
+                self.focus(self.app.canvas)
+                self.type_key(key)
+                if self.app.pan != (0, 0):
+                    break
+            width, height = self.app.canvas.winfo_width(), self.app.canvas.winfo_height()
+            self.assertAlmostEqual(self.app.pan[0], dx * 0.2 * width, msg=key)
+            self.assertAlmostEqual(self.app.pan[1], dy * 0.2 * height, msg=key)
 
     def test_old_multi_candidate_frame_loads_and_is_replaced(self):
         self.app.set_mark(Annotation(((10, 20), (30, 40)), "blurred"))

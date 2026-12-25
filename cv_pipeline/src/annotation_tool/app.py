@@ -14,6 +14,8 @@ from PIL import Image, ImageTk
 
 from .exporters import export
 from .frames import Frames
+from .gaussian import MAX_SPOTS, overlay
+from .lock import FileLock
 from .session import VISIBILITIES, Annotation, MaskRect, Session
 
 WINDOWS = sys.platform == "win32"
@@ -25,9 +27,22 @@ LABELS = ("Visível", "Borrada", "Oculta", "Ausente")
 
 
 class App:
+    """Ball marking window. Other modes subclass it and override the parts below `__init__`."""
+
+    title = "Marcação de bola"
+    session_suffix = ".marcacao.json"
+    session_type = Session
+    opening = "Abra um vídeo, uma pasta de imagens ou uma sessão."
+    hint = (
+        "Clique: bola visível · Direito: bola oculta · "
+        "Shift + clique esquerdo: outro candidato\n"
+        "Delete: remove o selecionado · "
+        "Roda para zoom · Ctrl + arrastar, botão do meio ou setas para mover"
+    )
+
     def __init__(self, root):
         self.root = root
-        self.frames = self.session = self.session_path = None
+        self.frames = self.session = self.session_path = self.lock = None
         self.photo = None
         self.export_events = None
         self.save_pool = ThreadPoolExecutor(max_workers=1)
@@ -41,23 +56,18 @@ class App:
         self.view = None
         self.mask_mode = tk.BooleanVar()
         self.mask_mode.trace_add("write", lambda *_: self.change_mode())
+        self.show_gaussian = tk.BooleanVar()  # only ball mode has a control for it
+        self.show_gaussian.trace_add("write", lambda *_: self.draw())
         self.drag = None
         self.anchor = None
 
-        root.title("TaticAnalytics · Marcação de bola")
+        root.title(f"TaticAnalytics · {self.title}")
         root.geometry("1024x740")
         root.protocol("WM_DELETE_WINDOW", self.close)
 
         menu = tk.Menu(root)
         files = tk.Menu(menu, tearoff=False)
-        for label, action in (
-            ("Abrir vídeo…", self.open_video),
-            ("Abrir pasta…", self.open_folder),
-            ("Identificar marcador...", self.identify_annotator),
-            ("Retomar sessão…", self.resume),
-            ("Exportar CSV…", lambda: self.start_export("csv")),
-            ("Exportar JSON…", lambda: self.start_export("json")),
-        ):
+        for label, action in self.menu_commands():
             files.add_command(label=label, command=action)
         menu.add_cascade(label="Arquivo", menu=files)
         root.config(menu=menu)
@@ -67,8 +77,7 @@ class App:
         for label, action in (
             ("◀ Anterior [A]", lambda: self.step(-1)),
             ("Próximo [D] ▶", lambda: self.step(1)),
-            ("Sem marcação [W]", lambda: self.search(False)),
-            ("Vários candidatos [Q]", lambda: self.search(True)),
+            *self.search_commands(),
         ):
             ttk.Button(bar, text=label, command=action).pack(side="left", padx=2)
         self.jump_entry = ttk.Entry(bar, width=7)
@@ -77,36 +86,16 @@ class App:
 
         tools = ttk.Frame(root, padding=(6, 0, 6, 6))
         tools.pack(fill="x")
-        for number, (label, visibility) in enumerate(zip(LABELS, VISIBILITIES, strict=True), 1):
-            action = partial(self.visibility, visibility)
-            ttk.Button(tools, text=f"{label} [{number}]", command=action).pack(side="left", padx=2)
-            self.bind(str(number), action)
-        ttk.Checkbutton(tools, text="Máscara [M]", variable=self.mask_mode).pack(
-            side="left", padx=(12, 2)
-        )
-        ttk.Label(tools, text="Quadros:").pack(side="left")
-        self.mask_duration = ttk.Spinbox(tools, from_=1, to=999999, width=5)
-        self.mask_duration.set("1")
-        self.mask_duration.pack(side="left", padx=2)
+        self.build_tools(tools)
         for key in ("<Return>", "<KP_Enter>"):
             self.jump_entry.bind(key, lambda _: self.jump())
-            self.mask_duration.bind(key, lambda _: self.canvas.focus_set())
-        ttk.Button(tools, text="Remover máscara", command=self.remove_mask).pack(
-            side="left", padx=2
-        )
-        ttk.Button(tools, text="Restaurar zoom [R]", command=self.reset_view).pack(
-            side="left", padx=2
-        )
 
-        self.status = tk.StringVar(value="Abra um vídeo, uma pasta de imagens ou uma sessão.")
+        self.status = tk.StringVar(value=self.opening)
         ttk.Label(root, textvariable=self.status, padding=6).pack(side="bottom", fill="x")
         self.progress = ttk.Progressbar(root, mode="determinate")
         ttk.Label(
             root,
-            text="Clique: bola visível · Direito: bola oculta · "
-            "Shift + clique esquerdo: outro candidato\n"
-            "Delete: remove o selecionado · "
-            "Roda para zoom · Ctrl + arrastar, botão do meio ou setas para mover",
+            text=self.hint,
             padding=6,
         ).pack(side="bottom", fill="x")
         self.canvas = tk.Canvas(root, bg="#171b20", highlightthickness=0, takefocus=True)
@@ -137,14 +126,114 @@ class App:
         for key, action in (
             ("a", lambda: self.step(-1)),
             ("d", lambda: self.step(1)),
-            ("w", lambda: self.search(False)),
-            ("q", lambda: self.search(True)),
-            ("m", lambda: self.mask_mode.set(not self.mask_mode.get())),
             ("r", self.reset_view),
+            *self.mode_keys(),
         ):
             self.bind(key, action)
         for key, dx, dy in (("Left", -1, 0), ("Right", 1, 0), ("Up", 0, -1), ("Down", 0, 1)):
-            self.bind(key, lambda x=dx, y=dy: self.shift(x * 30, y * 30))
+            self.bind(key, partial(self.pan_step, dx, dy))
+
+    def menu_commands(self):
+        return (
+            ("Abrir vídeo…", self.open_video),
+            ("Abrir pasta…", self.open_folder),
+            ("Identificar marcador...", self.identify_annotator),
+            ("Retomar sessão…", self.resume),
+            ("Exportar CSV…", lambda: self.start_export("csv")),
+            ("Exportar JSON…", lambda: self.start_export("json")),
+        )
+
+    def search_commands(self):
+        return (
+            ("Sem marcação [W]", lambda: self.search(False)),
+            ("Vários candidatos [Q]", lambda: self.search(True)),
+        )
+
+    def mode_keys(self):
+        return (
+            ("w", lambda: self.search(False)),
+            ("q", lambda: self.search(True)),
+            ("m", lambda: self.mask_mode.set(not self.mask_mode.get())),
+            ("g", lambda: self.show_gaussian.set(not self.show_gaussian.get())),
+        )
+
+    def build_tools(self, tools):
+        for number, (label, visibility) in enumerate(zip(LABELS, VISIBILITIES, strict=True), 1):
+            action = partial(self.visibility, visibility)
+            ttk.Button(tools, text=f"{label} [{number}]", command=action).pack(side="left", padx=2)
+            self.bind(str(number), action)
+        ttk.Checkbutton(tools, text="Máscara [M]", variable=self.mask_mode).pack(
+            side="left", padx=(12, 2)
+        )
+        ttk.Label(tools, text="Quadros:").pack(side="left")
+        self.mask_duration = ttk.Spinbox(tools, from_=1, to=999999, width=5)
+        self.mask_duration.set("1")
+        self.mask_duration.pack(side="left", padx=2)
+        for key in ("<Return>", "<KP_Enter>"):
+            self.mask_duration.bind(key, lambda _: self.canvas.focus_set())
+        ttk.Button(tools, text="Remover máscara", command=self.remove_mask).pack(
+            side="left", padx=2
+        )
+        ttk.Button(tools, text="Restaurar zoom [R]", command=self.reset_view).pack(
+            side="left", padx=2
+        )
+        self.build_gaussian_controls()
+
+    def build_gaussian_controls(self):
+        row = ttk.Frame(self.root, padding=(6, 0, 6, 6))
+        row.pack(fill="x")
+        ttk.Checkbutton(row, text="Gaussiana [G]", variable=self.show_gaussian).pack(
+            side="left", padx=2
+        )
+        ttk.Label(row, text="Sigma:").pack(side="left", padx=(12, 2))
+        self.sigma_scale = ttk.Scale(row, from_=1, to=20, value=4, length=160, takefocus=False)
+        self.sigma_scale.pack(side="left")
+        self.sigma_label = ttk.Label(row, text="4.0")
+        self.sigma_label.pack(side="left", padx=4)
+        self.sigma_scale.configure(command=self.change_sigma)
+
+    def change_sigma(self, value):
+        self.sigma_label.configure(text=f"{float(value):.1f}")
+        if self.show_gaussian.get():
+            self.schedule_draw()
+
+    def gaussian_status(self, mark):
+        if not self.show_gaussian.get():
+            return ""
+        many = mark and len(mark.candidates) > MAX_SPOTS
+        limit = f" (só os {MAX_SPOTS} primeiros pontos)" if many else ""
+        return f"  ·  Gaussiana ligada{limit}"
+
+    def protected(self):
+        """With the Gaussian on, a frame that has a point takes no new click."""
+        if not (self.show_gaussian.get() and self.mark().candidates):
+            return False
+        self.draw()
+        self.status.set(
+            "Clique ignorado: com a gaussiana ligada, um quadro já marcado fica protegido. "
+            "Desligue com G para alterar." + self.gaussian_status(self.mark())
+        )
+        return True
+
+    def prepare(self, session, reader):
+        """Load what the mode needs besides the frames; False means the user cancelled."""
+        return True
+
+    def source_exists(self, path):
+        """Whether the source path stored in a session can be opened."""
+        return Path(path).exists()
+
+    def lock_session(self, path):
+        if self.lock is not None and self.lock.covers(path):
+            return self.lock
+        return FileLock(
+            path,
+            f"A sessão {path.name} já está aberta em outra janela. "
+            "Feche a outra janela antes de abrir aqui.",
+        )
+
+    def clear_selection(self):
+        self.selected_mask = self.selected_point = self.anchor = None
 
     def bind(self, key, action):
         def handler(event):
@@ -178,17 +267,20 @@ class App:
         if not self.flush_save():
             return
         reader = None
+        locks = [self.lock]
         try:
             if session_path is None:
                 source_path = Path(path).resolve()
-                session_path = source_path.with_name(source_path.name + ".marcacao.json")
-            session_path = Path(session_path)
-            session = Session.load(session_path) if session_path.exists() else None
+                session_path = source_path.with_name(source_path.name + self.session_suffix)
+            # Locked, read, and written under one name: saving through a link would replace it.
+            session_path = Path(session_path).resolve()
+            locks.append(self.lock_session(session_path))
+            session = self.session_type.load(session_path) if session_path.exists() else None
             if path is None:
                 if session is None:
                     raise ValueError("Arquivo de sessão não encontrado.")
                 path = session.source.path
-                if not Path(path).exists():
+                if not self.source_exists(path):
                     if session.source.kind == "video":
                         path = filedialog.askopenfilename(parent=self.root, title="Localizar vídeo")
                     else:
@@ -197,10 +289,13 @@ class App:
                         return
             reader = Frames(path)
             if session is None:
-                session = Session(reader.source)
+                session = self.session_type(reader.source)
             elif not session.source.matches(reader.source):
                 raise ValueError("O conteúdo da origem é diferente do registrado na sessão.")
             session.source = reader.source
+            if not self.prepare(session, reader):
+                reader.close()
+                return
             reader.get(session.current_frame)
             try:
                 session.save(session_path)
@@ -219,22 +314,28 @@ class App:
                 session_path = Path(target).resolve()
                 if session_path in (reader.path, *reader.files):
                     raise ValueError("Escolha um arquivo separado da origem.") from error
+                locks.append(self.lock_session(session_path))
                 session.save(session_path)
+            self.lock = locks[-1]
         except (OSError, ValueError) as error:
             if reader is not None:
                 reader.close()
             self.error(error)
             return
+        finally:
+            for lock in locks:
+                if lock is not None and lock is not self.lock:
+                    lock.release()
         if self.frames:
             self.frames.close()
         self.frames, self.session, self.session_path = reader, session, session_path
-        self.selected_mask = self.selected_point = self.anchor = None
+        self.clear_selection()
         self.reset_view()
         self.canvas.focus_set()
         reader.prefetch(session.current_frame)
 
     def error(self, error):
-        messagebox.showerror("Marcação de bola", str(error), parent=self.root)
+        messagebox.showerror(self.title, str(error), parent=self.root)
 
     def identify_annotator(self):
         if not self.session:
@@ -310,7 +411,7 @@ class App:
             self.error(error)
             return
         self.session.current_frame = frame
-        self.selected_mask = self.selected_point = self.anchor = None
+        self.clear_selection()
         self.save()
         self.draw()
         self.frames.prefetch(frame, 1 if frame > previous else -1)
@@ -358,6 +459,11 @@ class App:
             self.pan = (self.pan[0] + dx, self.pan[1] + dy)
             self.draw()
 
+    def pan_step(self, dx, dy):
+        """Move the view a fifth of the visible area the way of the arrow."""
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        self.shift(-dx * 0.2 * width, -dy * 0.2 * height)
+
     def schedule_draw(self):
         if self.redraw is None:
             self.redraw = self.root.after_idle(self.draw)
@@ -397,8 +503,21 @@ class App:
             visible = image.resize(
                 (int(x2 - x1), int(y2 - y1)), Image.Resampling.BILINEAR, box=crop
             )
+            gaussian = self.show_gaussian.get()
+            if gaussian and (mark := self.session.ball.get(frame)) and mark.candidates:
+                sigma, size = self.sigma_scale.get(), image.size
+                visible = overlay(visible, (x1, y1), self.view, mark.candidates, sigma, size)
             self.photo = ImageTk.PhotoImage(visible, master=self.canvas)
             self.canvas.create_image(x1, y1, anchor="nw", image=self.photo)
+        self.draw_marks(frame)
+        elapsed = f"{(frame - 1) / self.frames.fps:.3f} s" if self.frames.fps else "—"
+        self.status.set(
+            f"Quadro {frame}/{self.session.source.frame_count}  ·  Tempo {elapsed}  ·  "
+            f"{self.status_text(frame)}  ·  Zoom {self.zoom:.1f}x"
+        )
+
+    def draw_marks(self, frame):
+        left, top, sx, sy = self.view
         for mask in self.session.masks_at(frame):
             self.canvas.create_rectangle(
                 left + mask.x * sx,
@@ -425,14 +544,14 @@ class App:
                 self.canvas.create_line(cx - 7, cy, cx + 7, cy, fill=color, width=2)
                 self.canvas.create_line(cx, cy - 7, cx, cy + 7, fill=color, width=2)
                 self.canvas.create_text(cx + 12, cy - 10, text=index, fill=color)
-        elapsed = f"{(frame - 1) / self.frames.fps:.3f} s" if self.frames.fps else "—"
+
+    def status_text(self, frame):
+        mark = self.session.ball.get(frame)
         count = len(mark.candidates) if mark else 0
         label = LABELS[VISIBILITIES.index(mark.visibility)] if mark else "Sem marcação"
         total = self.session.source.frame_count
-        self.status.set(
-            f"Quadro {frame}/{total}  ·  Tempo {elapsed}  ·  Candidatos {count}  ·  "
-            f"{label}  ·  Marcados {len(self.session.ball)}/{total}  ·  Zoom {self.zoom:.1f}x"
-        )
+        text = f"Candidatos {count}  ·  {label}  ·  Marcados {len(self.session.ball)}/{total}"
+        return text + self.gaussian_status(mark)
 
     def wheel(self, event):
         if not self.view:
@@ -489,7 +608,7 @@ class App:
                 )
                 self.anchor = point
                 self.draw()
-        elif (point := self.point(event)) is not None:
+        elif (point := self.point(event)) is not None and not self.protected():
             self.click_point(point, add=bool(event.state & 0x0001))
 
     def click_point(self, point, *, add):
@@ -600,7 +719,7 @@ class App:
             self.set_mark(Annotation(() if visibility == "absent" else mark.candidates, visibility))
 
     def change_mode(self):
-        self.selected_mask = self.selected_point = self.anchor = None
+        self.clear_selection()
         self.draw()
 
     def mark_occluded(self, event):
@@ -608,7 +727,7 @@ class App:
         # Ctrl or an ongoing drag means the user is panning, not marking.
         if event.state & 0x0004 or self.drag is not None or self.mask_mode.get():
             return
-        if (point := self.point(event)) is not None:
+        if (point := self.point(event)) is not None and not self.protected():
             self.selected_point = point
             self.set_mark(Annotation((point,), "occluded"))
 
@@ -681,6 +800,8 @@ class App:
         if not self.flush_save():
             return
         self.save_pool.shutdown()
+        if self.lock is not None:
+            self.lock.release()
         if self.frames:
             self.frames.close()
         self.root.destroy()
