@@ -64,11 +64,13 @@ python scripts/run_pipeline.py --video <clipe.mp4> --calibration <calibração d
 ## Limites
 
 - **Movimento lento em cadência exata:** se um movimento real quase para em um quadro a cada cinco, durante todo o clipe, ele é igual a uma conversão de 24 para 30 fps, e esses quadros saem. O mesmo vale para as outras cadências padrão. Nenhuma medida só de imagem separa os dois casos.
+- **Movimento real ao lado de uma cópia:** se o quadro logo antes de uma cópia quase não se move, a detecção pode trocar os dois. De 24 para 30 fps, com mudanças `[4, 15]` no lugar de `[30, 4]`, sai o quadro real e a cópia fica. O número de quadros e o relógio continuam certos, mas uma imagem real se perde e a posição dela fica um quadro fora do tempo.
+- **A exceção de 2,5 quadros usa uma cota global:** é um intervalo a cada 100, contados no clipe inteiro, e não em cada trecho. Em um clipe longo, várias exceções podem ficar juntas no mesmo trecho; ali valem só os limites de tempo (0,1 s e 0,25 s).
 - **Movimento que não muda a imagem** (jogador liso sobre fundo da mesma cor) não é visto como movimento.
 - **Vídeo muito comprimido:** as cópias ficam parecidas com movimento. O clipe é recusado ou, com poucas achadas, processado como hoje.
 - **Pausas:** os quadros de uma pausa ficam, menos a cópia que a própria conversão fez dentro dela. Cada quadro mantido a mais desloca o relógio, e o clipe é recusado quando o total passa de 0,25 s. A 30 fps, isso dá perto de 1 s de pausa. Corte a pausa antes. Um único quadro repetido fora da cadência também faz o clipe ser recusado.
 - **O que o limite de 0,25 s garante:** a diferença entre o relógio da execução e o do vídeo varia no máximo 0,25 s entre dois quadros quaisquer do clipe. A duração e a posse total do clipe erram no máximo isso, e entre duas pausas o limite é 0,1 s. Ele **não** garante a velocidade em janelas curtas: em um trecho de 1 s, 0,1 s de diferença são 10%. O limite vale por clipe, e não se soma com a duração.
 - **Trechos sem conversão:** só passam se couberem na folga de um intervalo entre cópias: um quadro no meio do clipe e até 8 nas pontas, de 24 para 30 fps.
 - **23,976 ou 24 fps:** em clipes curtos não dá para distinguir. A diferença é de 0,1% no tempo.
-- **Mapa perdido:** sem o mapa, a comparação com gabarito (`identity_metrics.py`) não tem como perceber que os quadros foram renumerados.
+- **Mapa perdido:** a comparação com gabarito (`identity_metrics.py`) recusa a execução quando recebe `--video`, porque a taxa não é a do vídeo. Sem o mapa **e** sem `--video`, ela não tem como perceber que os quadros foram renumerados.
 - Relógio ou marca d'água que muda em todo quadro esconde as cópias: cubra com `--ignore-rect` ou use `--roi`.

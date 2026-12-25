@@ -434,6 +434,26 @@ class SkipRepeatedFramesTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertFalse((result.run_dir / "calibration.json").exists())
         self.assertIn("not available to check the frame map", errors)
 
+    def test_ground_truth_refuses_a_run_that_lost_its_map(self) -> None:
+        self._prepare(_converted(64))
+        output, summary = self._run("tracking.json", skip_repeated_frames=True)
+        Path(summary.repeated_frames["frame_map"]).unlink()
+        with self.assertRaisesRegex(ValueError, "are not those of the video"):
+            identity_metrics.load_tracking(output, video=self.video)
+        document = json.loads(output.read_text(encoding="utf-8"))
+        del document["match_info"]["frame_rate"]
+        output.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "frame_rate"):
+            identity_metrics.load_tracking(output, video=self.video)
+
+    def test_ground_truth_accepts_a_normal_run_with_its_video(self) -> None:
+        self._prepare(list(range(24)))
+        output, _ = self._run("tracking.json")
+        self.assertEqual(
+            identity_metrics.load_tracking(output),
+            identity_metrics.load_tracking(output, video=self.video),
+        )
+
     def test_normal_run_keeps_its_calibration(self) -> None:
         self._prepare(list(range(24)))
         output, _ = self._run("tracking.json", skip_repeated_frames=True)

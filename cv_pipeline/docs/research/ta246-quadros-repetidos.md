@@ -104,4 +104,6 @@ O TrackNet recebe quadros seguidos e aprende o movimento da bola. Uma cópia dá
 
 - O pipeline completo com modelos e GPU não foi rodado com a opção. Os 333 descartes vêm do rastreamento A1c, com os mesmos quadros mantidos até o 1140.
 - Nada foi comparado com gabarito de posições.
+- **Movimento real ao lado de uma cópia:** se o quadro logo antes de uma cópia quase não se move, a detecção pode trocar os dois. De 24 para 30 fps, com mudanças `[4, 15]` no lugar de `[30, 4]`, sai o quadro real e a cópia fica. O número de quadros e o relógio continuam certos, mas uma imagem real se perde e a posição dela fica um quadro fora do tempo. Reproduzido em sequência sintética; não foi medido quantas vezes acontece em clipes reais.
+- **A exceção de 2,5 quadros usa uma cota global:** é um intervalo a cada 100, contados no clipe inteiro, e não em cada trecho. Em um clipe longo, várias exceções podem ficar juntas no mesmo trecho; ali valem só os limites de tempo (0,1 s e 0,25 s).
 - Clipes reais convertidos só em parte e trocas de cena não foram medidos: a recusa foi testada com sequências sintéticas.
