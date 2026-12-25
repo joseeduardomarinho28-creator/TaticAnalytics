@@ -243,8 +243,8 @@ excluding it hides a failure of the marked tracker, so list those windows separa
 ### Exporting
 
 **Exportar gabarito…** writes the finished segments (no yellow left) to two files. Neither can
-replace a session (of any mode or name), the video, or a file of the run. If one of them cannot be written, the
-previous two stay. If another window is writing to the same files, the export is refused: try again.
+replace a session (of any mode or name), the video, or a file of the run. If one of them cannot be
+written, the previous two stay. If another window is writing to the same files, the export is refused: try again.
 
 - `<name>.json`, read by the evaluator with no conversion:
 
