@@ -208,7 +208,7 @@ export function MatchVideo({ id, language, timing, importing = false, onBusy, ri
     </div>
   }
 
-  return <section className="match-video" aria-label={importing ? t.optional : t.title}>
+  return <section className={importing ? 'match-video import-videos' : 'match-video'} aria-label={importing ? t.optional : t.title}>
     <div className="video-heading">
       <h2>{importing ? t.optional : t.title}</h2>
       {!importing && <div role="group" aria-label={t.title}>

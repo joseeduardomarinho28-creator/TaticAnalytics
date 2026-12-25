@@ -70,7 +70,7 @@ type UnreadyRun = { id: string; reason?: 'invalidTeamColor'; state: 'detected' |
 type ReadyRun = { id: string; state: 'ready'; hash: string; createdAt: string; metadata: Metadata;
   sourceVideo: SourceVideo; originalInRun: boolean; annotatedInRun: boolean; original: string | null; annotated: string | null }
 type Inbox = { path: string; connected: boolean; runs: (UnreadyRun | ReadyRun)[] }
-const verbatimPrefix = '\\\\?\\'
+const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1)
 const variants = ['original', 'annotated'] as const
 type Variant = typeof variants[number]
 type Suggestion = { name: string; path: string }
@@ -252,7 +252,7 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
     <div className="inbox-folder">
       <div role="status" className={inbox?.connected ? 'inbox-ready' : 'inbox-pending'}>
         {inbox && <><strong>{inbox.connected ? <CheckCircle aria-hidden="true" /> : <Warning aria-hidden="true" />}
-          {inbox.connected ? t.connected : t.disconnected}</strong><p>{inbox.path}</p></>}
+          {inbox.connected ? t.connected : t.disconnected}</strong></>}
       </div>
       <div className="library-actions">
         <button onClick={changeFolder} disabled={loading}>{inbox?.connected ? <FolderSimple aria-hidden="true" /> : <Plugs aria-hidden="true" />}
@@ -300,86 +300,90 @@ export function InboxPanel({ language, fields, setBusy, replaced }: {
       event.preventDefault()
       if (!saving && search !== 'picking') closeReview()
     }}>
-      <h2 id="inbox-review-title">{saved ? t.done : t.review}</h2>
-      {reviewError && <p role="alert">{t.failed}</p>}
-      {saved ? <>
-        {saved.linkFailed && <p role="status">{t.linkFailed}</p>}
-        {variants.map(variant => !linked[variant] && <div className="inbox-video" key={variant}>
-          <span>{t[variant]} · {t.unlinked}</span>
-          <button disabled={saving} onClick={() => locate(variant)} aria-label={`${t.locate} ${t[variant]}`}>{t.locate}</button>
-        </div>)}
-        <div className="library-actions"><button onClick={closeReview} disabled={saving}>{t.doneReview}</button></div>
-      </> : <form onSubmit={event => { event.preventDefault(); void save() }}>
-        {candidates.length > 0 && <fieldset className="inbox-choice" disabled={saving}>
-          <legend>{t.candidate}</legend>
-          {candidates.map(entry => {
-            const added = dateAdded(entry)
-            return <label key={entry.id}>
-              <input type="radio" name="inbox-reprocessing" value={entry.id} checked={replacement === entry.id}
-                onChange={() => setReplacement(entry.id)} required />
-              <span><strong>{matchTitle(entry.metadata)}</strong>
-                <small>{entry.metadata.competition ?? libraryLabels.noCompetition}</small>
-                <small>{added === undefined ? libraryLabels.noDate : libraryLabels.addedOn(addedDateFormat.format(added))}</small>
-                <span className="inbox-replace-label">{t.replace}</span>
-              </span>
-            </label>
-          })}
-          <label>
-            <input type="radio" name="inbox-reprocessing" value="keep" checked={replacement === 'keep'}
-              onChange={() => setReplacement('keep')} />
-            {t.keep}
-          </label>
-        </fieldset>}
-        {fields(target?.metadata ?? metadata, setMetadata, saving || !!target)}
-        {variants.map(variant => <div key={variant} className="inbox-video">
-          {review[variant] ? <label>
-            <input type="checkbox" disabled={saving} checked={!!links[variant]} onChange={event =>
-              setLinks(value => ({ ...value, [variant]: event.target.checked ? review[variant]! : undefined }))} />
-            {t.link} · {t[variant]}<small>{review[variant].startsWith(verbatimPrefix) ? review[variant].slice(verbatimPrefix.length) : review[variant]}</small>
-          </label> : <span>{t[variant]} · {t.unlinked}{(variant !== 'original' || !suggestion) && <small>{t.locateLater}</small>}</span>}
-        </div>)}
-        {canSearch && <fieldset className="inbox-choice inbox-suggestions" disabled={saving}>
-          <legend>{t.suggestions}</legend>
-          <div className="library-actions">
-            <button type="button" disabled={search === 'searching' || search === 'picking'}
-              onClick={() => void findVideos(review.id, true)}>
-              <FolderSimple aria-hidden="true" />{search === 'idle' ? t.chooseVideos : t.changeVideos}
-            </button>
-            {search === 'searching' && <button type="button" onClick={() => {
-              cancelSearch()
-              setSearch('cancelled')
-            }}>{t.cancelSearch}</button>}
-            {(search === 'cancelled' || search === 'error') && <button type="button"
-              onClick={() => void findVideos(review.id)}><MagnifyingGlass aria-hidden="true" />{t.searchAgain}</button>}
-          </div>
-          <div role="status">
-            {search === 'searching' && <p>{t.searching}</p>}
-            {search === 'error' && <p>{t.searchError}</p>}
-            {typeof search === 'object' && <>
-              {!search.matches.length && <p>{t.noMatches}</p>}
-              {search.limited && <p>{t.scanLimit}</p>}
-              {!!search.matches.length && <p>{t.sampleNotice}</p>}
-            </>}
-          </div>
-          {typeof search === 'object' && !!search.matches.length && <label>
-            <input type="radio" name="original-suggestion" checked={!suggestion}
-              onChange={() => setSuggestion(undefined)} />
-            {t.unlinked}
-          </label>}
-          {typeof search === 'object' && search.matches.map(file => <label key={file.path}>
-            <input type="radio" name="original-suggestion" checked={suggestion === file.path}
-              onChange={() => setSuggestion(file.path)} />
-            <span><strong>{t.link} · {file.name}</strong>
-              <small>{file.path.startsWith(verbatimPrefix) ? file.path.slice(verbatimPrefix.length) : file.path}</small>
-            </span>
-          </label>)}
-        </fieldset>}
-        <div className="library-actions">
-          <button type="button" onClick={closeReview} disabled={saving || search === 'picking'}>{t.cancel}</button>
-          <button className="primary" disabled={saving || search === 'picking' || (!target && !validMetadata(metadata))
-            || (candidates.length > 0 && !replacement)}>{t.submit}</button>
+      <form onSubmit={event => { event.preventDefault(); if (!saved) void save() }}>
+        <h2 id="inbox-review-title">{saved ? t.done : t.review}</h2>
+        <div className="dialog-content">
+          {reviewError && <p role="alert">{t.failed}</p>}
+          {saved ? <>
+            {saved.linkFailed && <p role="status">{t.linkFailed}</p>}
+            {variants.map(variant => !linked[variant] && <div className="inbox-video" key={variant}>
+              <span>{t[variant]} · {t.unlinked}</span>
+              <button type="button" disabled={saving} onClick={() => locate(variant)} aria-label={`${t.locate} ${t[variant]}`}>{t.locate}</button>
+            </div>)}
+          </> : <>
+            {candidates.length > 0 && <fieldset className="inbox-choice" disabled={saving}>
+              <legend>{t.candidate}</legend>
+              {candidates.map(entry => {
+                const added = dateAdded(entry)
+                return <label key={entry.id}>
+                  <input type="radio" name="inbox-reprocessing" value={entry.id} checked={replacement === entry.id}
+                    onChange={() => setReplacement(entry.id)} required />
+                  <span><strong>{matchTitle(entry.metadata)}</strong>
+                    <small>{entry.metadata.competition ?? libraryLabels.noCompetition}</small>
+                    <small>{added === undefined ? libraryLabels.noDate : libraryLabels.addedOn(addedDateFormat.format(added))}</small>
+                    <span className="inbox-replace-label">{t.replace}</span>
+                  </span>
+                </label>
+              })}
+              <label>
+                <input type="radio" name="inbox-reprocessing" value="keep" checked={replacement === 'keep'}
+                  onChange={() => setReplacement('keep')} />
+                {t.keep}
+              </label>
+            </fieldset>}
+            {fields(target?.metadata ?? metadata, setMetadata, saving || !!target)}
+            {variants.map(variant => <div key={variant} className="inbox-video">
+              {review[variant] ? <label>
+                <input type="checkbox" disabled={saving} checked={!!links[variant]} onChange={event =>
+                  setLinks(value => ({ ...value, [variant]: event.target.checked ? review[variant]! : undefined }))} />
+                {t.link} · {t[variant]}<small>{fileName(review[variant])}</small>
+              </label> : <span>{t[variant]} · {t.unlinked}{(variant !== 'original' || !suggestion) && <small>{t.locateLater}</small>}</span>}
+            </div>)}
+            {canSearch && <fieldset className="inbox-choice inbox-suggestions" disabled={saving}>
+              <legend>{t.suggestions}</legend>
+              <div className="library-actions">
+                <button type="button" disabled={search === 'searching' || search === 'picking'}
+                  onClick={() => void findVideos(review.id, true)}>
+                  <FolderSimple aria-hidden="true" />{search === 'idle' ? t.chooseVideos : t.changeVideos}
+                </button>
+                {search === 'searching' && <button type="button" onClick={() => {
+                  cancelSearch()
+                  setSearch('cancelled')
+                }}>{t.cancelSearch}</button>}
+                {(search === 'cancelled' || search === 'error') && <button type="button"
+                  onClick={() => void findVideos(review.id)}><MagnifyingGlass aria-hidden="true" />{t.searchAgain}</button>}
+              </div>
+              <div role="status">
+                {search === 'searching' && <p>{t.searching}</p>}
+                {search === 'error' && <p>{t.searchError}</p>}
+                {typeof search === 'object' && <>
+                  {!search.matches.length && <p>{t.noMatches}</p>}
+                  {search.limited && <p>{t.scanLimit}</p>}
+                  {!!search.matches.length && <p>{t.sampleNotice}</p>}
+                </>}
+              </div>
+              {typeof search === 'object' && !!search.matches.length && <label>
+                <input type="radio" name="original-suggestion" checked={!suggestion}
+                  onChange={() => setSuggestion(undefined)} />
+                {t.unlinked}
+              </label>}
+              {typeof search === 'object' && search.matches.map(file => <label key={file.path}>
+                <input type="radio" name="original-suggestion" checked={suggestion === file.path}
+                  onChange={() => setSuggestion(file.path)} />
+                <span><strong>{t.link} · {file.name}</strong>
+                </span>
+              </label>)}
+            </fieldset>}
+          </>}
         </div>
-      </form>}
+        <div className="library-actions dialog-actions">
+          {saved ? <button type="button" onClick={closeReview} disabled={saving}>{t.doneReview}</button> : <>
+            <button type="button" onClick={closeReview} disabled={saving || search === 'picking'}>{t.cancel}</button>
+            <button className="primary" disabled={saving || search === 'picking' || (!target && !validMetadata(metadata))
+              || (candidates.length > 0 && !replacement)}>{t.submit}</button>
+          </>}
+        </div>
+      </form>
     </dialog>}
   </>
 }

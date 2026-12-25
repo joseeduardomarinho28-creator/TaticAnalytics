@@ -773,6 +773,14 @@ class IdentityAppTest(IdentityCase):
         self.key("f")
         self.app.go(1)
 
+    def test_the_gaussian_preview_is_left_to_ball_mode(self):
+        self.assertFalse(hasattr(self.app, "sigma_scale"))
+        self.app.canvas.focus_force()
+        self.app.root.update()
+        self.app.canvas.event_generate("<KeyPress-g>")
+        self.assertFalse(self.app.show_gaussian.get())
+        self.assertNotIn("Gaussiana", self.app.status.get())
+
     def test_mark_save_resume_and_export(self):
         self.whole_clip()
         self.click(TOP)
