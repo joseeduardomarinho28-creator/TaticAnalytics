@@ -508,6 +508,7 @@ class App:
         try:
             self.frames.get(frame)
         except (OSError, ValueError) as error:
+            self.draw()  # the frame on screen may be refused too
             self.error(error)
             return
         self.session.current_frame = frame
@@ -577,6 +578,8 @@ class App:
         if not self.session:
             self.error("Abra o vídeo ou a pasta antes de carregar os pontos previstos.")
             return
+        if not self.has_image():
+            return
         path = filedialog.askopenfilename(
             parent=self.root, title="Carregar pontos previstos", filetypes=[("CSV", "*.csv")]
         )
@@ -586,6 +589,8 @@ class App:
             points = read_predictions(path, self.session.source)
         except (OSError, ValueError) as error:
             self.error(error)
+            return
+        if not self.has_image():
             return
         loaded, kept = apply_predictions(self.session, points)
         self.clear_selection()
@@ -624,6 +629,42 @@ class App:
         if self.redraw is None:
             self.redraw = self.root.after_idle(self.draw)
 
+    def has_image(self):
+        """Whether the current frame is on screen; every change to the marks asks this first.
+
+        The source may have changed since the last drawing, for example during the read-ahead.
+        Then the screen is cleared and shows why.
+        """
+        if not self.session:
+            return False
+        if self.view is not None:
+            try:
+                self.frames.get(self.session.current_frame)
+                return True
+            except (OSError, ValueError) as error:
+                self.blank(error)
+                return False
+        # If the image is back, the user must see it before marking.
+        self.draw()
+        return False
+
+    def blank(self, error):
+        """Show the reason in place of the image, with nothing left to click or change."""
+        self.view = self.photo = None
+        self.clear_selection()
+        self.canvas.delete("all")
+        reason = f"Sem imagem do quadro {self.session.current_frame}: {error}"
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        self.canvas.create_text(
+            width / 2,
+            height / 2,
+            text=f"{reason}\nNenhuma marcação pode ser feita ou alterada.",
+            fill="#ffffff",
+            justify="center",
+            width=max(1, width - 40),
+        )
+        self.status.set(f"{reason} Marcação bloqueada.")
+
     def draw(self):
         if self.redraw is not None:
             self.root.after_cancel(self.redraw)
@@ -632,7 +673,11 @@ class App:
         if not self.session:
             return
         frame = self.session.current_frame
-        image = self.frames.get(frame)
+        try:
+            image = self.frames.get(frame)
+        except (OSError, ValueError) as error:
+            self.blank(error)
+            return
         width, height = image.size
         cw, ch = self.canvas.winfo_width(), self.canvas.winfo_height()
         scale = min(cw / width, ch / height) * self.zoom
@@ -760,6 +805,8 @@ class App:
         self.canvas.focus_set()
         if event.state & 0x0004:
             self.pan_start(event)
+        elif not self.has_image():
+            return
         elif self.mask_mode.get():
             if (point := self.point(event)) is not None:
                 x, y = point
@@ -834,7 +881,7 @@ class App:
 
     def release(self, event):
         self.pan_end()
-        if not self.anchor:
+        if not self.anchor or not self.has_image():
             return
         point = self.point(event, clamp=True)
         x, y, width, height = self.mask_box(point)
@@ -869,7 +916,9 @@ class App:
         self.draw()
 
     def remove_mask(self):
-        if self.session and self.selected_mask in self.session.masks_at(self.session.current_frame):
+        if not self.has_image():
+            return
+        if self.selected_mask in self.session.masks_at(self.session.current_frame):
             self.session.edit_mask(self.selected_mask, self.session.current_frame)
             self.selected_mask = self.anchor = None
             self.save()
@@ -879,6 +928,8 @@ class App:
         return self.session.ball.get(self.session.current_frame, Annotation())
 
     def set_mark(self, mark):
+        if not self.has_image():
+            return
         frame = self.session.current_frame
         self.session.set_ball(frame, mark)
         self.save()
@@ -898,6 +949,8 @@ class App:
         # Ctrl or an ongoing drag means the user is panning, not marking.
         if event.state & 0x0004 or self.drag is not None or self.mask_mode.get():
             return
+        if not self.has_image():
+            return
         if (point := self.point(event)) is not None and not self.protected():
             self.selected_point = point
             self.set_mark(Annotation((point,), "occluded"))
@@ -905,7 +958,7 @@ class App:
     def delete_selected(self):
         if self.mask_mode.get():
             self.remove_mask()
-        elif self.session and self.selected_point in (mark := self.mark()).candidates:
+        elif self.has_image() and self.selected_point in (mark := self.mark()).candidates:
             candidates = list(mark.candidates)
             candidates.remove(self.selected_point)
             self.selected_point = None

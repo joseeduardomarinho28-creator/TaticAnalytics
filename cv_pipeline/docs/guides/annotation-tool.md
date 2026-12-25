@@ -89,6 +89,8 @@ over a stretch not read yet reads all of it (about 5 s per 1000 frames at 1920 x
 window waits; later jumps take about 0.1 s. Reading ends at the first frame that cannot be decoded,
 as in the pipeline: opening a later one shows an error with the number of frames read. If the video
 file changes while open, the tool refuses to read on; open the video again.
+While the current frame cannot be read, the window shows the reason in place of the image and no
+click, key or button changes the marks. What was marked before stays saved.
 
 Versions before TA-245 could show another frame after a jump, a step back or a resumed session in
 variable-rate video. Review the points marked with them: they stay at the recorded frame number.

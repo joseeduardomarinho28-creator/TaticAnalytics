@@ -148,14 +148,14 @@ class IndependentApp(SegmentApp):
         self.canvas.focus_set()
         if event.state & 0x0004:
             self.pan_start(event)
-        elif (point := self.point(event)) is not None:
+        elif self.has_image() and (point := self.point(event)) is not None:
             self.mark(point, "visible")
 
     def mark_occluded(self, event):
         self.canvas.focus_set()
         if event.state & 0x0004 or self.drag is not None:
             return
-        if (point := self.point(event)) is not None:
+        if self.has_image() and (point := self.point(event)) is not None:
             self.mark(point, "occluded")
 
     def person_near(self, point):
@@ -203,7 +203,9 @@ class IndependentApp(SegmentApp):
         self.draw()
 
     def with_person(self):
-        """Segment and active person, or None with a bell."""
+        """Segment and active person, or None, with a bell if there is an image."""
+        if self.session and not self.has_image():
+            return None
         person = self.session and self.current_person()
         if not person:
             self.root.bell()
@@ -244,6 +246,8 @@ class IndependentApp(SegmentApp):
             self.change(self.session.erase_person, *found)
 
     def confirm(self):
+        if self.session and not self.has_image():
+            return
         segment = self.segment()
         if not segment:
             self.root.bell()
