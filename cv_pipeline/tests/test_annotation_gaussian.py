@@ -1,12 +1,14 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.annotation_tool.gaussian import overlay
+from src.annotation_tool.gaussian import MAX_SPOTS, overlay
 
 GREY = (100, 100, 100)
 
@@ -38,6 +40,13 @@ class OverlayTests(unittest.TestCase):
         result = self.render(((20, 20), (80, 60)))
         self.assertEqual(self.red(result, 20, 20), self.red(result, 80, 60))
         self.assertGreater(self.red(result, 80, 60), self.red(result, 50, 40))
+
+    def test_the_cost_is_capped_whatever_the_number_of_points(self):
+        points = tuple((i % 100, i % 80) for i in range(0, 5000, 7))
+        with patch("src.annotation_tool.gaussian.np.outer", wraps=np.outer) as outer:
+            result = self.render(points)
+        self.assertEqual(outer.call_count, MAX_SPOTS)
+        self.assertEqual(result.tobytes(), self.render(points[:MAX_SPOTS]).tobytes())
 
     def test_follows_zoom_and_pan(self):
         # Screen = left + (image + 0.5) * scale, minus where the visible crop starts.

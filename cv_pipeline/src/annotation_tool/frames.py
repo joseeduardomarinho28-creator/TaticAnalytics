@@ -15,6 +15,8 @@ from PIL import Image
 from .session import Source, integer
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
+# 40 frames of 1920 x 1080; PIL holds an RGB pixel in 4 bytes.
+CACHE_BYTES = 40 * 1920 * 1080 * 4
 
 
 def natural_key(path):
@@ -65,6 +67,7 @@ class Frames:
                 fingerprint = digest(self.path)
             first = self._read(1)
             self.source = Source(kind, str(self.path), fingerprint, *first.size, count)
+            self.capacity = min(self.capacity, max(1, CACHE_BYTES // (4 * math.prod(first.size))))
             self.cache[1] = first
             self.pool = ThreadPoolExecutor(max_workers=1)
         except BaseException:

@@ -14,7 +14,7 @@ from PIL import Image, ImageTk
 
 from .exporters import export
 from .frames import Frames
-from .gaussian import overlay
+from .gaussian import MAX_SPOTS, overlay
 from .lock import FileLock
 from .session import VISIBILITIES, Annotation, MaskRect, Session
 
@@ -196,6 +196,13 @@ class App:
         self.sigma_label.configure(text=f"{float(value):.1f}")
         if self.show_gaussian.get():
             self.schedule_draw()
+
+    def gaussian_status(self, mark):
+        if not self.show_gaussian.get():
+            return ""
+        many = mark and len(mark.candidates) > MAX_SPOTS
+        limit = f" (só os {MAX_SPOTS} primeiros pontos)" if many else ""
+        return f"  ·  Gaussiana ligada{limit}"
 
     def protected(self):
         """With the Gaussian on, a frame that has a point takes no new click."""
@@ -453,9 +460,9 @@ class App:
             self.draw()
 
     def pan_step(self, dx, dy):
-        """Move by a fifth of the visible area."""
+        """Move the view a fifth of the visible area the way of the arrow."""
         width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
-        self.shift(dx * 0.2 * width, dy * 0.2 * height)
+        self.shift(-dx * 0.2 * width, -dy * 0.2 * height)
 
     def schedule_draw(self):
         if self.redraw is None:
@@ -544,7 +551,7 @@ class App:
         label = LABELS[VISIBILITIES.index(mark.visibility)] if mark else "Sem marcação"
         total = self.session.source.frame_count
         text = f"Candidatos {count}  ·  {label}  ·  Marcados {len(self.session.ball)}/{total}"
-        return text + ("  ·  Gaussiana ligada" if self.show_gaussian.get() else "")
+        return text + self.gaussian_status(mark)
 
     def wheel(self, event):
         if not self.view:

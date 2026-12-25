@@ -41,9 +41,9 @@ path no longer exists, resuming prompts for the new location and checks the fing
   **Enter**, **A/D** and the other keys work at once. A jump that fails keeps the field focused.
 - Press **1/2/3/4** for visible, blurred, occluded, or absent. Visibility applies to the
   whole frame. Absent clears its candidates. A visible frame with zero candidates is unmarked.
-- Scroll to zoom from 1x through 8x around the cursor. Use the arrow keys (each press moves a fifth of the visible
-  area), middle-button drag,
-  or Ctrl + left drag to pan. Press **R** to reset the view.
+- Scroll to zoom from 1x through 8x around the cursor. Use the arrow keys, middle-button drag,
+  or Ctrl + left drag to pan. Each arrow press moves the view a fifth of the visible area in the
+  direction of the arrow. Press **R** to reset the view.
 - Press **M** to toggle mask drawing. Set the duration in **Quadros** and drag a rectangle.
   The duration is limited to the remaining frames. Click an existing mask to select it.
   Drag it to move it from the current frame through the end of its interval. **Delete** (in mask
@@ -54,13 +54,29 @@ path no longer exists, resuming prompts for the new location and checks the fing
 - Use **Exportar CSV…** or **Exportar JSON…** to save ball ground truth. Export runs in the
   background on a snapshot of the current annotations.
 
+Changed from earlier versions: a left click used to add a candidate, and a right click used to
+remove the nearest one. A left click now also resets the visibility to visible, so press
+**2** (blurred) after placing the point. Sessions saved earlier load unchanged. The arrow keys
+used to move the image instead of the view.
+
+The last 40 frames read stay in memory, so stepping back over them needs no decoding. At
+1920 x 1080 this takes about 320 MB, which is also the limit: larger frames keep fewer, about
+10 at 3840 x 2160.
+
+Autosave coalesces rapid changes and atomically writes snapshots on a background worker.
+Opening another source or closing the window flushes the latest changes.
+
+The status bar reports elapsed time as `(frame - 1) / FPS` for video and shows a dash for image
+folders. Video time uses the FPS reported by OpenCV, so it is approximate for variable-rate video.
+
 ## Gaussian preview
 
 Press **G**, or tick **Gaussiana [G]**, to see the Gaussian label around the frame's points. It
 follows zoom and pan, and covers visible, blurred, and occluded points. **Sigma** (1 to 20,
 default 4) is in pixels of the 640 x 360 label, as in TracknetAnnotV2. The preview blends the
 whole frame half and half with the JET colour map. It is display only: it is not saved in the
-session or exported, and it starts off each time the tool opens.
+session or exported, and it starts off each time the tool opens. Only the first 8 points of a
+frame get a spot, so that a session with many points does not freeze the window.
 
 While the preview is on, a frame that already has a point ignores left, right, and Shift clicks,
 and the status bar says so. Frames without a point can be marked once. **Delete**, **1/2/3/4**,
@@ -69,19 +85,6 @@ and masks work as usual. Press **G** again to change a point.
 TracknetAnnotV2 also previews its visibility 0 (occluded) points, but writes a black label for
 them when it exports. This tool exports no heatmap, so whoever builds labels from the exported
 `visibility` decides what an occluded point becomes.
-
-Changed from earlier versions: a left click used to add a candidate, and a right click used to
-remove the nearest one. A left click now also resets the visibility to visible, so press
-**2** (blurred) after placing the point. Sessions saved earlier load unchanged.
-
-The last 40 frames read stay in memory, so stepping back over them needs no decoding. At
-1920 x 1080 this takes about 320 MB.
-
-Autosave coalesces rapid changes and atomically writes snapshots on a background worker.
-Opening another source or closing the window flushes the latest changes.
-
-The status bar reports elapsed time as `(frame - 1) / FPS` for video and shows a dash for image
-folders. Video time uses the FPS reported by OpenCV, so it is approximate for variable-rate video.
 
 ## File formats
 

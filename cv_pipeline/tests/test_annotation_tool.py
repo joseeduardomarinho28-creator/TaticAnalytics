@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.annotation_tool.exporters import export
 from src.annotation_tool.frames import Frames
+from src.annotation_tool.gaussian import MAX_SPOTS
 from src.annotation_tool.session import Annotation, MaskRect, Session, Source
 
 _tk_root = None
@@ -198,6 +199,14 @@ class FrameCacheTest(unittest.TestCase):
             for number in range(1, 43):
                 frames.get(number)
             self.assertEqual(list(frames.cache), list(range(3, 43)))
+
+    def test_the_cache_is_also_limited_in_bytes(self):
+        for size, expected in (((1920, 1080), 40), ((3840, 2160), 10), ((7680, 4320), 2)):
+            with tempfile.TemporaryDirectory() as tmp:
+                Image.new("RGB", size).save(Path(tmp, "1.png"), compress_level=1)
+                frames = Frames(tmp)
+                frames.close()
+                self.assertEqual(frames.capacity, expected, size)
 
 
 class LinkedSessionTest(unittest.TestCase):
@@ -643,6 +652,14 @@ class AppClickTest(unittest.TestCase):
         self.click(40, 50)
         self.select_new_mask()
 
+    def test_the_status_says_when_the_gaussian_leaves_points_out(self):
+        points = tuple((10 * i, 50) for i in range(MAX_SPOTS + 1))
+        self.app.set_mark(Annotation(points[:-1]))
+        self.app.show_gaussian.set(True)
+        self.assertNotIn("primeiros", self.app.status.get())
+        self.app.set_mark(Annotation(points))
+        self.assertIn(f"{MAX_SPOTS} primeiros pontos", self.app.status.get())
+
     def test_sigma_control_redraws_the_preview(self):
         self.click(40, 50)
         self.app.show_gaussian.set(True)
@@ -660,10 +677,11 @@ class AppClickTest(unittest.TestCase):
         self.focus(self.app.canvas)
         width, height = self.app.canvas.winfo_width(), self.app.canvas.winfo_height()
         for key, expected in (
-            ("Right", (0.2 * width, 0)),
-            ("Left", (-0.2 * width, 0)),
-            ("Down", (0, 0.2 * height)),
-            ("Up", (0, -0.2 * height)),
+            # The view goes the way of the arrow, so the image goes the other way.
+            ("Right", (-0.2 * width, 0)),
+            ("Left", (0.2 * width, 0)),
+            ("Down", (0, -0.2 * height)),
+            ("Up", (0, 0.2 * height)),
         ):
             self.app.pan = (0, 0)
             self.type_key(key)
