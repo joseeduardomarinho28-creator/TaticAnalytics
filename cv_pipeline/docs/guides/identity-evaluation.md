@@ -263,8 +263,8 @@ and segment, in the bootstrap, and in the printed summary.
   marked over a tracking by the first identity mode, and it is refused: export it again.
 
 In every mode, the chance baseline reports `predictions_drawn`, the predictions drawn in each trial.
-It includes the ignored ones, but not those in frames without visible people, where there is nothing
-to hit.
+In a conditioned file it includes the ignored ones. It never includes those in frames without visible
+people, where there is nothing to hit.
 
 The report has `ground_truth_sha256`. Compare two candidates only when it is the same. In
 `annotator_agreement.py`, the interval of both files must divide the step of about one second.

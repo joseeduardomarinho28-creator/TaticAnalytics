@@ -1212,6 +1212,7 @@ def _segment_chance_trials(
     *,
     trials: int,
     seed: int,
+    conditioned: bool = False,
 ) -> tuple[np.ndarray | None, np.ndarray, int] | None:
     """Hits by chance (empirical pool, bounding box) and how many predictions each trial draws."""
     if cfg.similarity != "distance":
@@ -1221,7 +1222,10 @@ def _segment_chance_trials(
     for frame in segment.frame_ids:
         gt_all = _unique_sorted(segment.frames[frame], f"ground truth frame {frame}")
         preds = _unique_sorted(tracking.get(frame, ()), f"tracking frame {frame}")
-        visible, preds = _ignore_occluded(gt_all, preds, cfg)
+        if conditioned:  # every prediction is drawn, also those the rule ignores
+            visible = [p for p in gt_all if p.state == "visible"]
+        else:
+            visible, preds = _ignore_occluded(gt_all, preds, cfg)
         gt_frames.append([(p.x, p.y) for p in visible])
         # Nothing can be hit in a frame without visible people, so nothing is drawn there.
         pred_counts.append(len(preds) if visible else 0)
@@ -1344,13 +1348,19 @@ def evaluate(
     """
     cfg = config or MetricsConfig()
     parts = _evaluate_segments(ground_truth, tracking, cfg)
-    # Chance gets every prediction, also the excluded ones: it draws as many as the tracker made.
+    conditioned = ground_truth.evaluation["mode"] == CONDITIONED
     segment_chance_trials = [
-        _segment_chance_trials(seg, tracking, cfg, trials=baseline_trials, seed=baseline_seed + idx)
+        _segment_chance_trials(
+            seg,
+            tracking,
+            cfg,
+            trials=baseline_trials,
+            seed=baseline_seed + idx,
+            conditioned=conditioned,
+        )
         for idx, seg in enumerate(ground_truth.segments)
     ]
     condition = ground_truth.condition
-    conditioned = ground_truth.evaluation["mode"] == CONDITIONED
     segments: list[dict[str, Any]] = []
     for idx, (seg, part) in enumerate(zip(ground_truth.segments, parts, strict=True)):
         report = _report([part])

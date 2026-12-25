@@ -151,6 +151,11 @@ class ConditionedTests(unittest.TestCase):
         tracks = tracking(2, lambda _: {"1": (12, 10), "2": (13, 10)})
         report = im.evaluate(im.parse_ground_truth(data), tracks)["clip"]
         self.assertEqual((report["CLEAR"]["TP"], report["excluded_predictions"]), (2, 2))
+        # Chance draws all four, also the two that would fit the occluded person.
+        self.assertEqual(report["chance_baseline"]["predictions_drawn"], 4)
+        del data["evaluation"]  # the other modes leave out what fits an occluded person
+        report = im.evaluate(im.parse_ground_truth(data), tracks)["clip"]
+        self.assertEqual(report["chance_baseline"]["predictions_drawn"], 2)
 
     def test_nothing_is_drawn_in_a_frame_without_visible_people(self):
         def seen(frame):
