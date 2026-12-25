@@ -258,6 +258,59 @@ class FrameSizeTest(unittest.TestCase):
             Frames(clip)
         read.assert_not_called()
 
+    def open_simulated(self, declared, *frames):
+        """Frames over a backend that declares one size and decodes the given arrays."""
+
+        class Backend:
+            position = 0
+
+            def isOpened(self):
+                return True
+
+            def get(self, prop):
+                return {
+                    cv2.CAP_PROP_FRAME_WIDTH: declared[0],
+                    cv2.CAP_PROP_FRAME_HEIGHT: declared[1],
+                    cv2.CAP_PROP_FRAME_COUNT: len(frames),
+                    cv2.CAP_PROP_POS_FRAMES: self.position,
+                }.get(prop, 0)
+
+            def read(self):
+                self.position += 1
+                return True, frames[self.position - 1]
+
+            def release(self):
+                pass
+
+        clip = self.folder / "clip.avi"
+        clip.write_bytes(b"simulated")
+        with patch("src.annotation_tool.frames.cv2.VideoCapture", return_value=Backend()):
+            return Frames(clip)
+
+    def test_checks_the_decoded_size_whatever_the_backend_declares(self):
+        large = np.zeros((48, 64, 3), np.uint8)
+        for declared in ((0, 0), (8, 8)):
+            with (
+                patch("src.annotation_tool.frames.CACHE_BYTES", 64 * 48 * 4 - 1),
+                patch("src.annotation_tool.frames.cv2.cvtColor") as convert,
+                self.assertRaisesRegex(ValueError, "Quadro grande demais: 64 x 48"),
+            ):
+                self.open_simulated(declared, large)
+            convert.assert_not_called()
+
+    def test_a_later_oversized_frame_is_neither_converted_nor_cached(self):
+        small, large = np.zeros((8, 8, 3), np.uint8), np.zeros((48, 64, 3), np.uint8)
+        with patch("src.annotation_tool.frames.CACHE_BYTES", 8 * 8 * 4):
+            frames = self.open_simulated((8, 8), small, large)
+            self.addCleanup(frames.close)
+            with (
+                patch("src.annotation_tool.frames.cv2.cvtColor") as convert,
+                self.assertRaisesRegex(ValueError, "Quadro grande demais: 64 x 48"),
+            ):
+                frames.get(2)
+        convert.assert_not_called()
+        self.assertEqual(list(frames.cache), [1])
+
 
 class LinkedSessionTest(unittest.TestCase):
     """Without a display, so the file link is also tested where Windows refuses to create it."""

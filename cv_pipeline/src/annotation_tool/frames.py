@@ -103,6 +103,8 @@ class Frames:
         ok, image = self.capture.read()
         if not ok:
             raise ValueError(f"Não foi possível ler o quadro {frame}.")
+        # The size the backend declares may be missing or wrong.
+        check_size(image.shape[1], image.shape[0])
         return Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
 
     def get(self, frame):
