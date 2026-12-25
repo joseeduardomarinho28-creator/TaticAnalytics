@@ -968,6 +968,20 @@ The omission also requires at least one person detected in the field and none un
 
 The rule acts after the speed check, keeps its references and records `stationary_ball` in the omission report. JSON tracking v1 accepts these tables without ball with the same validation contract.
 
+<a name="linha-de-base-da-bola-ta-155"></a>
+
+## Ball detector baseline (TA-155)
+
+`scripts/measure_ball_detector.py` compares the ball detector with hand-marked ball pixels (JSON export of the annotation tool). `detect` saves every candidate of the pipeline's detector, reading the video in sequence, and resumes if interrupted; on a CPU it takes about 11 s per frame, so use the [Colab notebook](notebooks/ta155_detector_bola_colab.ipynb) (in Portuguese). `score` needs neither the model nor the video:
+
+```powershell
+& $python scripts/measure_ball_detector.py score --marks <marks.json> `
+  --detections <clip.jsonl> --calibration <run>/work/camera_motion/camera_calibration.json `
+  --tracking-json <run>/tracking.json --output <report.json>
+```
+
+It reports recall and precision at 5, 10 and 20 px, per visibility, for four stages: the closest candidate (`ceiling`), the most confident one (`raw`), the pipeline's choice after the useful area and pitch filter (`filtered`), and the ball in `tracking.json` (`exported`). `--detections` alone gives the first two; `--calibration` with `--tracking-json` gives only the last. Occluded marks are estimates. Keep videos, marks and results outside the repository.
+
 <a name="camera-fixa-automatica-ta-222"></a>
 
 ## Automatic fixed camera, without clicks (TA-222)
