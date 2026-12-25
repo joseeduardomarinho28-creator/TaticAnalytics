@@ -4,6 +4,7 @@ import hashlib
 import logging
 import math
 import re
+import zlib
 from collections import OrderedDict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
@@ -68,8 +69,9 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def image_digest(image):
-    return hashlib.sha256(image).digest()
+def image_checksum(image):
+    """CRC-32 of every byte: it tells frames apart at half the cost of SHA-256."""
+    return zlib.crc32(image)
 
 
 class SequentialVideo:
@@ -77,9 +79,9 @@ class SequentialVideo:
 
     `CAP_PROP_POS_FRAMES` estimates the position from the average rate, so in a variable-rate video
     it lands on another frame and still reports the requested one. Here one decoder only reads
-    forward, never seeks, and records the timestamp and the digest of every image. A second decoder
+    forward, never seeks, and records the timestamp and a checksum of every image. A second decoder
     goes back to frames already read: the timestamp is only a hint of where a seek landed, and an
-    image is returned only if its digest is the recorded one. Otherwise the second decoder reads
+    image is returned only if its checksum is the recorded one. Otherwise the second decoder reads
     from the start.
     """
 
@@ -98,7 +100,9 @@ class SequentialVideo:
         self.ended = False
         # By 0-based index, for every frame read by `forward`.
         self.times = []
-        self.digests = []
+        self.checksums = []
+        # The last checksum, while it is computed.
+        self.pending = None
         self.index = {}
         self.hasher = ThreadPoolExecutor(max_workers=1)
         # The second decoder and the index of the next frame it decodes.
@@ -126,7 +130,9 @@ class SequentialVideo:
 
     def read_stamp(self):
         stat = self.path.stat()
-        return stat.st_ino, stat.st_size, stat.st_mtime_ns
+        # On Windows st_ctime is the creation time, so there a rewrite with the same size and a
+        # restored modification time goes unnoticed until the file is opened again.
+        return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
     def identify(self):
         """The SHA-256 of the file, which must stay the same from now on."""
@@ -174,11 +180,16 @@ class SequentialVideo:
                 self.seekable = False
             self.index.setdefault(time, len(self.times))
             self.times.append(time)
-            # Hashed while the next frame is decoded, one at a time to hold a single image.
-            if self.digests:
-                self.digests[-1].result()
-            self.digests.append(self.hasher.submit(image_digest, image))
+            # Computed while the next frame is decoded, one at a time to hold a single image.
+            self.settle()
+            self.pending = self.hasher.submit(image_checksum, image)
         return image
+
+    def settle(self):
+        """Record the checksum in progress, if any."""
+        if self.pending is not None:
+            self.checksums.append(self.pending.result())
+            self.pending = None
 
     def reopen(self):
         if self.back is not None:
@@ -195,7 +206,7 @@ class SequentialVideo:
                 return None
             self.position += 1
         ok, image = self.back.retrieve()
-        return image if ok and image_digest(image) == self.digests[target].result() else None
+        return image if ok and image_checksum(image) == self.checksums[target] else None
 
     def seek(self, target):
         for margin in self.MARGINS:
@@ -213,6 +224,7 @@ class SequentialVideo:
 
     def revisit(self, target):
         """Read again a frame that `forward` has passed."""
+        self.settle()
         if self.back is None:
             self.reopen()
         image = None
@@ -302,7 +314,13 @@ class Frames:
         integer(frame, 1, self.source.frame_count)
         with self.lock:
             if frame not in self.cache:
-                image = self._read(frame)
+                try:
+                    image = self._read(frame)
+                except ValueError:
+                    # A video that changed is refused as a whole, not only where it is read again.
+                    if self.capture is not None and self.capture.changed:
+                        self.cache.clear()
+                    raise
                 if image.size != (self.source.width, self.source.height):
                     raise ValueError(f"O quadro {frame} tem dimensões diferentes do primeiro.")
                 self.cache[frame] = image

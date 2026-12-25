@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from concurrent.futures import CancelledError
 from pathlib import Path
+from time import sleep
 from unittest.mock import patch
 
 import cv2
@@ -15,7 +16,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from src.annotation_tool.frames import Frames
+from src.annotation_tool.frames import Frames, image_checksum
 from video_io import FrameCountMismatchError, iter_frames, read_frames_at
 
 COUNT = 400
@@ -199,13 +200,44 @@ class ExactFrameTest(unittest.TestCase):
                 frames.get(before)
                 if name == "decoder already open":
                     frames.get(5)
-                self.clip.write_bytes(b"replaced!")
+                self.clip.write_bytes(b"replaced")
                 # The refusal lasts, even with the original content back.
-                for content in (b"replaced!", b"simulated"):
+                for content in (b"replaced", b"simulated"):
                     self.clip.write_bytes(content)
                     with self.assertRaisesRegex(ValueError, "mudou"):
                         frames.get(after)
                 self.assertNotIn(after, frames.cache)
+
+    def test_the_refusal_also_covers_cached_frames(self):
+        for name, refused in (("foreground", False), ("read-ahead", True)):
+            with self.subTest(name):
+                frames = self.open(capacity=40)
+                self.assert_exact(frames, [1, 2, 3])
+                self.clip.write_bytes(b"replaced")
+                if refused:
+                    with self.assertLogs("src.annotation_tool.frames", "WARNING"):
+                        frames.prefetch(3)
+                        with self.assertRaisesRegex(ValueError, "mudou"):
+                            frames.pending.result(timeout=5)
+                        frames.pool.submit(int).result(timeout=5)
+                else:
+                    with self.assertRaisesRegex(ValueError, "mudou"):
+                        frames.get(4)
+                self.assertEqual(list(frames.cache), [])
+                for number in (3, 1):
+                    with self.assertRaisesRegex(ValueError, "mudou"):
+                        frames.get(number)
+
+    @unittest.skipIf(os.name == "nt", "Windows does not expose the change time through stat")
+    def test_refuses_a_rewrite_that_keeps_size_and_modification_time(self):
+        frames = self.open()
+        before = self.clip.stat()
+        sleep(0.05)  # Longer than the clock tick of the file system.
+        self.clip.write_bytes(b"imitation")
+        os.utime(self.clip, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(self.clip.stat().st_size, before.st_size)
+        with self.assertRaisesRegex(ValueError, "mudou"):
+            frames.get(2)
 
     def test_accepts_a_new_date_with_the_same_content(self):
         frames = self.open()
@@ -226,6 +258,15 @@ class ExactFrameTest(unittest.TestCase):
         with patch.object(VariableRateBackend, "grab", grab), self.assertRaises(CancelledError):
             frames.get(COUNT)
         self.assertEqual(len(reached), 20)
+
+
+class ImageChecksumTest(unittest.TestCase):
+    def test_a_single_different_value_changes_the_checksum(self):
+        image = np.full((8, 8, 3), 100, np.uint8)
+        for place in ((0, 0, 0), (3, 5, 1), (7, 7, 2)):
+            other = image.copy()
+            other[place] += 1
+            self.assertNotEqual(image_checksum(image), image_checksum(other))
 
 
 class ReadFramesAtTest(unittest.TestCase):
