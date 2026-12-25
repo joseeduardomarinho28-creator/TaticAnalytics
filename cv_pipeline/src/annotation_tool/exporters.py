@@ -47,6 +47,9 @@ def export(session, path, kind, progress=lambda done, total: None):
                 if frame < mask.start_frame + mask.duration
             }
             annotation = session.ball.get(frame)
+            # An unconfirmed prediction is not ground truth: the frame counts as unmarked.
+            if annotation is not None and annotation.origin == "predicted":
+                annotation = None
             if annotation is not None or (kind == "csv" and active):
                 points = annotation.candidates if annotation else ()
                 for x, y in points or ((None, None),):

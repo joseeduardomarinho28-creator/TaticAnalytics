@@ -15,12 +15,43 @@ from PIL import Image
 from .session import Source, integer
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
+VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm"}
+MAX_SOURCES = 1000
 # 40 frames of 1920 x 1080; PIL holds an RGB pixel in 4 bytes.
 CACHE_BYTES = 40 * 1920 * 1080 * 4
 
 
 def natural_key(path):
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", path.name.lower())]
+
+
+def file_number(path):
+    """The last number in a file name, such as 1730 for frame_001730.png, or None."""
+    numbers = re.findall(r"[0-9]+", path.stem)
+    return int(numbers[-1]) if numbers else None
+
+
+def list_sources(folder):
+    """Videos and image folders of `folder`, also one level down (match/clip), in natural order."""
+    found = []
+
+    def scan(current, depth):
+        for entry in sorted(current.iterdir(), key=lambda item: (natural_key(item), item.name)):
+            if len(found) >= MAX_SOURCES:
+                return
+            if entry.is_dir() and not entry.is_symlink() and not entry.is_junction():
+                if any(
+                    item.suffix.lower() in IMAGE_EXTENSIONS and item.is_file()
+                    for item in entry.iterdir()
+                ):
+                    found.append(entry.resolve())
+                elif depth:
+                    scan(entry, depth - 1)
+            elif entry.suffix.lower() in VIDEO_EXTENSIONS and entry.is_file():
+                found.append(entry.resolve())
+
+    scan(Path(folder), 1)
+    return found
 
 
 def check_size(width, height):
