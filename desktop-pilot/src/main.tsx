@@ -392,7 +392,7 @@ function PossessionContent({ teams, players, open, openCard, playerStatus, retry
         <p>{t.totalAttributed} · {possessionDuration(rows.reduce((total, row) => total + row.seconds, 0), language)}</p>
       </> :
       <>{playerStatus && playerStatus !== 'ready' && <StatePanel state={playerStatus} retry={retryPlayers} />}
-      <div ref={tableRegion} className={compact ? 'compact-possession-table' : undefined}
+      <div ref={tableRegion} className={compact ? 'compact-possession-table' : 'possession-table-wrap'}
         tabIndex={compact ? 0 : undefined} role={compact ? 'region' : undefined}
         aria-label={compact ? t.playerPossession : undefined}>
       <Table headings={[t.player, t.team, t.possessionTime, t.share].map(label =>
