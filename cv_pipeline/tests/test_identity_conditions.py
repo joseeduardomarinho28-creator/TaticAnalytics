@@ -9,6 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
+import numpy as np
+
 import identity_metrics as im
 from annotator_agreement import annotator_agreement
 
@@ -101,6 +103,34 @@ class ConditionedTests(unittest.TestCase):
             self.assertEqual(ruled[key], free[key])
         self.assertEqual((ruled["FP"], free["FP"]), (0, 10))
 
+    def test_continuity_does_not_drop_a_second_valid_pair(self):
+        # In frame 2, ID 1 still fits a, but only ID 1 fits b: a-2 and b-1 keep both people.
+        truth = im.parse_ground_truth(
+            document(CONDITIONED, (1, 2), 2, lambda _: {"a": (10.0, 10.0), "b": (13.0, 10.0)})
+        )
+
+        def people(frame):
+            return {"1": (10, 10)} if frame == 1 else {"1": (12, 10), "2": (8, 10)}
+
+        report = im.evaluate(truth, tracking(2, people))["clip"]
+        self.assertEqual(report["excluded_predictions"], 0)
+        self.assertEqual(report["tracker_detections"], 3)
+        kept, _ = im._drop_unmatched(truth.segments[0], tracking(2, people), im.MetricsConfig())
+        self.assertEqual({p.identity for p in kept[2]}, {"1", "2"})
+
+    def test_kept_predictions_give_the_clear_counts_of_all_of_them(self):
+        rng = np.random.default_rng(7)
+        plain = document(None, range(1, 31), 30)
+        for frame in plain["segments"][0]["frames"]:
+            for entity in frame["entities"]:
+                entity.update(x=float(rng.uniform(10, 16)), y=float(rng.uniform(10, 16)))
+        ruled = im.parse_ground_truth({**plain, "evaluation": CONDITIONED})
+        free = im.parse_ground_truth(plain)
+        tracks = tracking(30, lambda _: {i: rng.uniform(9, 17, 2) for i in "12345"})
+        first, second = (im.evaluate(t, tracks)["clip"] for t in (ruled, free))
+        self.assertEqual(first["CLEAR"]["TP"], second["CLEAR"]["TP"])
+        self.assertGreater(first["excluded_predictions"], 0)
+
     def test_chance_draws_every_prediction(self):
         def people(_):
             return {"1": (10, 10), "2": (50, 30), "3": (90, 60), "4": (90, 10)}
@@ -111,6 +141,9 @@ class ConditionedTests(unittest.TestCase):
             for t in (self.truth, plain)
         ]
         self.assertEqual(chance[0], chance[1])
+        report = im.evaluate(self.truth, tracking(10, people))["clip"]
+        self.assertEqual(report["tracker_detections"], 20)
+        self.assertEqual(report["chance_baseline"]["predictions_drawn"], 40)
 
     def test_the_rule_cannot_be_changed_when_running(self):
         for config in (
@@ -140,6 +173,12 @@ class SampledTests(unittest.TestCase):
                 im.parse_ground_truth(document(independent(10), frames, 40))
         with self.assertRaisesRegex(im.IdentityMetricsError, "not annotated"):
             im.parse_ground_truth(document(None, range(1, 41, 10), 40))
+
+    def test_a_huge_segment_is_refused_without_listing_its_frames(self):
+        for evaluation in (None, independent(10)):
+            for end in (10**12 + 1, 10**30 + 1):
+                with self.assertRaisesRegex(im.IdentityMetricsError, r"first: \d+\)"):
+                    im.parse_ground_truth(document(evaluation, (1,), end))
 
     def test_min_frames_stays_in_video_frames(self):
         for step, expected in ((1, 5), (2, 3), (4, 2), (10, 2)):
@@ -198,6 +237,9 @@ class DeclarationTests(unittest.TestCase):
             {**CONDITIONED, "sample_step": 2},
             {**CONDITIONED, "predictions": {**RULE, "rule": "none"}},
             {**CONDITIONED, "predictions": {**RULE, "max_distance_m": 0}},
+            {**CONDITIONED, "predictions": {**RULE, "max_distance_m": 50.0}},
+            {**CONDITIONED, "predictions": {**RULE, "id_similarity": 0.1}},
+            {**CONDITIONED, "predictions": {**RULE, "entity_types": ["player"]}},
             {**CONDITIONED, "predictions": {**RULE, "entity_types": []}},
             {**CONDITIONED, "excluded_windows": None},
             {**CONDITIONED, "excluded_windows": [{**window, "reason": "hard to mark"}]},

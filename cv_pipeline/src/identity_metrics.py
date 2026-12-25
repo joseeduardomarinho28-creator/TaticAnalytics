@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import math
 import sys
@@ -66,11 +67,16 @@ MAX_REPORTED_MERGES = 50
 DEFAULT_MAX_DISTANCE_M = 5.0
 DEFAULT_ID_SIMILARITY = 0.5
 DEFAULT_MIN_FRAMES = 5
+UNMATCHED_RULE = {
+    "rule": "ignore-unmatched-1",
+    "max_distance_m": DEFAULT_MAX_DISTANCE_M,
+    "id_similarity": DEFAULT_ID_SIMILARITY,  # with the distance above, a pair is within 2.5 m
+    "entity_types": list(DEFAULT_ENTITY_TYPES),
+}
 MIN_MAX_DISTANCE_M = 1e-3  # smaller radii are out of scope (sub-millimetre tolerance)
 MIN_ID_SIMILARITY = 1e-6  # smaller values are out of scope (they are below the epsilon slack)
 INDEPENDENT, CONDITIONED, UNDECLARED = "independent", "conditioned", "undeclared"
 # The only exclusion rule for predictions, written in the ground truth before any candidate runs.
-UNMATCHED_RULE = "ignore-unmatched-1"
 EXCLUSION_REASONS = ("calibration", "people", "unfinished")
 MAX_SAMPLE_STEP = 1000
 
@@ -356,23 +362,10 @@ def _parse_evaluation(payload: Mapping[str, Any]) -> dict[str, Any]:
         result["sample_step"] = step
     else:
         known = {"mode", "predictions", "excluded_windows"}
-        rule = _mapping(raw.get("predictions"), "evaluation.predictions")
-        if rule.get("rule") != UNMATCHED_RULE or rule.keys() != {
-            "rule",
-            "max_distance_m",
-            "id_similarity",
-            "entity_types",
-        }:
-            raise IdentityMetricsError(f"evaluation.predictions must hold rule {UNMATCHED_RULE!r}")
-        types = rule["entity_types"]
-        if not isinstance(types, list) or not types or not all(isinstance(t, str) for t in types):
-            raise IdentityMetricsError("evaluation.predictions.entity_types must list types")
-        limits = {
-            key: _number(rule[key], f"evaluation.predictions.{key}")
-            for key in ("max_distance_m", "id_similarity")
-        }
-        MetricsConfig(**limits)
-        result["predictions"] = {"rule": UNMATCHED_RULE, **limits, "entity_types": sorted(types)}
+        rule = dict(_mapping(raw.get("predictions"), "evaluation.predictions"))
+        if rule != UNMATCHED_RULE:  # the file declares the rule, it does not choose it
+            raise IdentityMetricsError(f"evaluation.predictions must be {UNMATCHED_RULE}")
+        result["predictions"] = rule
     if unknown := raw.keys() - known:
         raise IdentityMetricsError(f"evaluation has unknown fields: {sorted(unknown)}")
     windows = raw.get("excluded_windows")
@@ -448,11 +441,13 @@ def parse_ground_truth(payload: Mapping[str, Any]) -> GroundTruth:
                 x, y = _position(entity, box, ewhere)
                 points.append(Point(gt_id, x, y, box, state))
             frames[frame_id] = points
-        missing = [f for f in range(start, end + 1, step) if f not in frames]
+        # Counted without a list: the bounds come from the file and may be huge.
+        missing = (end - start) // step + 1 - len(frames)
         if missing:
+            first = next(f for f in itertools.count(start, step) if f not in frames)
             raise IdentityMetricsError(
-                f"{where}: {len(missing)} frame(s) of the segment are not annotated "
-                f"(first: {missing[0]}); list every frame from {start} to {end}"
+                f"{where}: {missing} frame(s) of the segment are not annotated "
+                f"(first: {first}); list every frame from {start} to {end}"
                 + (f" in steps of {step}" if step > 1 else "")
             )
         segments.append(Segment(name, start, end, frames, stratum, step))
@@ -644,8 +639,8 @@ def _drop_unmatched(
 
     Rule ``ignore-unmatched-1`` of a conditioned ground truth: a leftover prediction may be a
     false positive or someone the marked tracker missed, and the file cannot tell. TrackEval does
-    the same in KITTI's ignore regions. The matching is the one of ``_clear`` (one to one, within
-    ``id_similarity``, preferring the pairs of the previous frame), so ID switches do not change.
+    the same in KITTI's ignore regions. The matching is one to one, within ``id_similarity``. It
+    keeps as many pairs as possible, and among those the ones that ``_clear`` would continue.
     """
     kept: dict[int, list[Point]] = {}
     dropped = 0
@@ -658,15 +653,26 @@ def _drop_unmatched(
         if gt and pred:
             sim = _similarity(gt, pred, cfg)
             same = np.array([[previous.get(g.identity) == p.identity for p in pred] for g in gt])
-            score = np.where(sim >= cfg.id_similarity - _EPS, 1000.0 * same + sim, 0.0)
-            rows, cols = linear_sum_assignment(-score)
-            pairs = [
-                (gt[r], pred[c]) for r, c in zip(rows, cols, strict=True) if score[r, c] > _EPS
-            ]
-            previous = {g.identity: p.identity for g, p in pairs}
-            kept[frame] = [p for _, p in pairs]
+            # One more pair is worth more than continuity in all of them.
+            _, cols = _match_pairs(sim, same, cfg, 1001.0 * (min(sim.shape) + 1))
+            kept[frame] = [pred[c] for c in cols]
+            rows, chosen = _match_pairs(sim[:, cols], same[:, cols], cfg)
+            previous = {
+                gt[r].identity: kept[frame][c].identity for r, c in zip(rows, chosen, strict=True)
+            }
         dropped += len(pred) - len(kept[frame])
     return kept, dropped
+
+
+def _match_pairs(
+    sim: np.ndarray, continuing: np.ndarray, cfg: MetricsConfig, pair_bonus: float = 0.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """CLEAR matching of a frame: pairs within ``id_similarity``, preferring continuing ones."""
+    score = 1000.0 * continuing + sim + pair_bonus
+    score[sim < cfg.id_similarity - _EPS] = 0.0
+    rows, cols = linear_sum_assignment(-score)
+    keep = score[rows, cols] > _EPS
+    return rows[keep], cols[keep]
 
 
 def _unique_sorted(points: Iterable[Point], where: str) -> list[Point]:
@@ -872,11 +878,7 @@ def _clear(seq: _Sequence, cfg: MetricsConfig) -> dict[str, Any]:
             lost[g_ids[ever[g_ids]]] = True
             continue
         continuing = t_ids[None, :] == prev_step_tracker[g_ids[:, None]]
-        score = 1000.0 * continuing + sim
-        score[sim < cfg.id_similarity - _EPS] = 0.0
-        rows, cols = linear_sum_assignment(-score)
-        keep = score[rows, cols] > _EPS
-        rows, cols = rows[keep], cols[keep]
+        rows, cols = _match_pairs(sim, continuing, cfg)
         m_gt, m_tr = g_ids[rows], t_ids[cols]
 
         previous = prev_tracker[m_gt]
@@ -1041,7 +1043,7 @@ def _evaluate_segments(
 ) -> list[dict[str, Any]]:
     conditioned = ground_truth.evaluation["mode"] == CONDITIONED
     if conditioned:
-        rule = ground_truth.evaluation["predictions"]
+        rule = UNMATCHED_RULE
         used = {"max_distance_m": cfg.max_distance_m, "id_similarity": cfg.id_similarity}
         if cfg.similarity != "distance" or any(rule[key] != used[key] for key in used):
             raise IdentityMetricsError(
@@ -1219,6 +1221,11 @@ def _segment_chance_trials(
     )
 
 
+def _raw_predictions(report: Mapping[str, Any]) -> int:
+    """Predictions before the exclusion rule: chance draws this many, not only the kept ones."""
+    return int(report["tracker_detections"]) + int(report["excluded_predictions"])
+
+
 def _position_baseline_for_report(
     report: Mapping[str, Any],
     chance_trials: tuple[np.ndarray | None, np.ndarray] | None,
@@ -1229,11 +1236,14 @@ def _position_baseline_for_report(
     denominator: int | None = None,
     observed_hits: float | None = None,
     excluded_single_frame_segments: int = 0,
+    predictions: int | None = None,
 ) -> dict[str, Any]:
+    if predictions is None:
+        predictions = _raw_predictions(report)
     denom = int(report["gt_detections"]) if denominator is None else denominator
     obs = float(report["CLEAR"]["TP"]) if observed_hits is None else observed_hits
     if cfg.similarity != "distance" or chance_trials is None:
-        return build_position_baseline_report(
+        baseline = build_position_baseline_report(
             measure="detection_recall_at_id_threshold",
             threshold_m=None,
             denominator=denom,
@@ -1245,8 +1255,9 @@ def _position_baseline_for_report(
             status="not_applicable: iou mode has no pitch-coordinate spatial envelope",
             excluded_single_frame_segments=excluded_single_frame_segments,
         )
+        return {**baseline, "predictions_drawn": 0}
     emp_trials, bbox_trials = chance_trials
-    return build_position_baseline_report(
+    baseline = build_position_baseline_report(
         measure="detection_recall_at_id_threshold",
         threshold_m=cfg.id_distance_m,
         denominator=denom,
@@ -1257,6 +1268,7 @@ def _position_baseline_for_report(
         trials=trials,
         excluded_single_frame_segments=excluded_single_frame_segments,
     )
+    return {**baseline, "predictions_drawn": predictions}
 
 
 def _pool_position_baseline(
@@ -1303,6 +1315,7 @@ def _pool_position_baseline(
         denominator=denom,
         observed_hits=obs,
         excluded_single_frame_segments=excluded,
+        predictions=sum(_raw_predictions(segments[i]) for i in defined),
     )
 
 
@@ -1431,7 +1444,8 @@ def _summary_block(label: str, report: Mapping[str, Any]) -> list[str]:
                 f"Pos hit <={cb['threshold_m']:.2f}m (n={cb['denominator']}): "
                 f"observed {cb['observed']:.4f}  chance {cb['chance_baseline']:.4f}  "
                 f"margin {cb['margin_over_baseline']:+.4f}  "
-                f"({cb['method']}, seed={cb['seed']}, trials={cb['trials']})"
+                f"({cb['method']}, {cb['predictions_drawn']} predictions drawn, "
+                f"seed={cb['seed']}, trials={cb['trials']})"
             )
         else:
             lines.append(f"Pos hit baseline (n={cb['denominator']}): {cb['status']}")
@@ -1513,7 +1527,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         content = args.gt.read_bytes()
         ground_truth = _ground_truth_from_bytes(content)
         rule = ground_truth.evaluation.get("predictions")
-        if rule and sorted(set(args.entity_types)) != rule["entity_types"]:
+        if rule and set(args.entity_types) != set(rule["entity_types"]):
             raise IdentityMetricsError(
                 f"a conditioned ground truth fixes --entity-types {' '.join(rule['entity_types'])}"
             )

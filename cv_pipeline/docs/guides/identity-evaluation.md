@@ -246,12 +246,14 @@ and segment, in the bootstrap, and in the printed summary.
 ```
 
 - **`conditioned`**: marked over the output of one tracker. Rule `ignore-unmatched-1`: in each frame,
-  predictions are matched one to one with the visible people within `id_similarity`, preferring the
-  pairs of the previous frame as CLEAR does. Predictions left over are removed before any metric, as
-  TrackEval does in the ignore regions of KITTI. So ID switches do not change, `FP` is 0, and **false
-  and duplicate detections do not count as errors**. The summary starts with the number of ignored
-  predictions (`excluded_predictions`): compare it between candidates. The chance baseline still draws
-  every prediction. Options that differ from the file are refused.
+  predictions are matched one to one with the visible people within 2.5 m, with as many pairs as
+  possible and then preferring the pairs of the previous frame. Predictions left over are removed before any metric, as
+  TrackEval does in the ignore regions of KITTI. **False and duplicate detections do not
+  count as errors.** `FP` is not always 0: CLEAR prefers the pair of the previous frame, and that
+  can leave a kept prediction without a partner, as in TrackEval. The summary starts with the number of ignored
+  predictions (`excluded_predictions`): compare it between candidates. The chance baseline draws as many
+  predictions as the tracker made, ignored ones included (`predictions_drawn`). The values are fixed:
+  a file or an option with others is refused.
 - **`independent`**: marked without tracker output. It has `sample_step` (1 to 1,000) in place of
   `predictions`. `frames` then lists exactly `start_frame + k * sample_step`, and only those frames
   are scored.

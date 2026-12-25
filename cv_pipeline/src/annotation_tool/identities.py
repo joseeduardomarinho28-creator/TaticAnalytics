@@ -958,6 +958,19 @@ def ta130_pairs(session):
     }
 
 
+def _is_session(path):
+    """Whether a file holds a session of any mode, whatever its name. Exports never do."""
+    try:
+        data = _parse(_read(path), path.name)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False  # no session can be opened from it
+    except (ValueError, RecursionError) as error:
+        raise ValueError(
+            f"Não dá para conferir se {path.name} é uma sessão ({error}). Escolha outro nome."
+        ) from error
+    return isinstance(data, dict) and {"source", "current_frame"} <= data.keys()
+
+
 def check_destinations(session, paths, protected=()):
     """Refuse to export over anything that was marked or read. Raises ``ValueError``."""
     sources = [Path(source).resolve() for source in (*session.inputs(), *protected)]
@@ -976,6 +989,8 @@ def check_destinations(session, paths, protected=()):
                     f"{path.name} faz parte da sessão, do vídeo ou do rastreamento. "
                     "Escolha outro lugar."
                 )
+        if path.exists() and _is_session(path):
+            raise ValueError(f"{path.name} é uma sessão de marcação. Escolha outro nome.")
 
 
 def _replace_together(files):

@@ -20,6 +20,7 @@ from src.annotation_tool.independent import (
     export_independent,
     independent_truth,
 )
+from src.annotation_tool.session import Session
 
 FRAMES, STEP = base.FRAMES, 5  # samples of the whole clip: 1, 6, 11
 TOP, BOTTOM = (60, 30), (90, 120)  # pixels; three pixels are one metre
@@ -296,6 +297,26 @@ class ExportTests(IndependentCase):
         for path in (self.calibration, self.clip, self.tmp / "a.avi.independente.json"):
             with self.subTest(path.name), self.assertRaises(ValueError):
                 export_independent(session, 10.0, path)
+
+    def test_a_session_with_another_name_is_not_replaced(self):
+        session, path = self.marked(), self.tmp / "backup.json"
+        ball = Session(self.source)
+        for other in (self.marked(), IdentitySession(self.source), ball):
+            other.save(path)
+            saved = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "é uma sessão"):
+                export_independent(session, 10.0, path)
+            self.assertEqual(path.read_bytes(), saved)
+        with (
+            patch.object(identities, "MAX_FILE_BYTES", 10),
+            self.assertRaisesRegex(ValueError, "Não dá para conferir"),
+        ):
+            export_independent(session, 10.0, path)
+        self.assertEqual(path.read_bytes(), saved)
+        path.write_text("not a session", encoding="utf-8")
+        for _ in range(2):  # the second one replaces a previous export
+            export_independent(session, 10.0, path)
+        identity_metrics.load_ground_truth(path)
 
 
 class IndependentAppTest(IndependentCase):
