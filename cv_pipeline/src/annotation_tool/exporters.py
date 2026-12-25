@@ -18,12 +18,9 @@ def export(session, path, kind, progress=lambda done, total: None):
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    # Only unconfirmed predictions carry `origin`; a manual point has no such field.
-    origin = ("origin",) if any(m.origin == "predicted" for m in session.ball.values()) else ()
-
     def write(stream):
         if kind == "csv":
-            fields = ("frame", "x", "y", "visibility", "masks", *metadata, *origin)
+            fields = ("frame", "x", "y", "visibility", "masks", *metadata)
             writer = csv.DictWriter(stream, fieldnames=fields)
             writer.writeheader()
         else:
@@ -50,6 +47,9 @@ def export(session, path, kind, progress=lambda done, total: None):
                 if frame < mask.start_frame + mask.duration
             }
             annotation = session.ball.get(frame)
+            # An unconfirmed prediction is not ground truth: the frame counts as unmarked.
+            if annotation is not None and annotation.origin == "predicted":
+                annotation = None
             if annotation is not None or (kind == "csv" and active):
                 points = annotation.candidates if annotation else ()
                 for x, y in points or ((None, None),):
@@ -59,8 +59,6 @@ def export(session, path, kind, progress=lambda done, total: None):
                         "y": y,
                         "visibility": annotation.visibility if annotation else None,
                     }
-                    if annotation and annotation.origin == "predicted":
-                        row["origin"] = annotation.origin
                     if kind == "csv":
                         writer.writerow(
                             {

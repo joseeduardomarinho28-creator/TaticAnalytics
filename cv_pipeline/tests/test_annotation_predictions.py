@@ -6,7 +6,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from time import monotonic
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -16,8 +17,10 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from test_annotation_tool import new_window
 
 from src.annotation_tool.exporters import export
+from src.annotation_tool.frames import Frames
+from src.annotation_tool.identities import IdentitySession
 from src.annotation_tool.predictions import apply_predictions, read_predictions
-from src.annotation_tool.session import Annotation, Session, Source
+from src.annotation_tool.session import Annotation, MaskRect, Session, Source
 
 
 def session(frames=10, width=20, height=10):
@@ -63,9 +66,11 @@ class ReadTests(Folder):
             ("frame,x,y\n1,-1,3\n", "Linha 2.*fora"),
             ("frame,x,y\n1,nan,3\n", "Linha 2.*fora"),
             ("frame,x,y\n1,abc,3\n", "Linha 2"),
+            ('frame,x,y\n1,"2"3,4\n', "Linha 2.*CSV"),
+            ('frame,x,y\n1,2,"3\n', "Linha 2.*CSV"),
             ("frame,x,y\n1,2,\n", "Linha 2"),
             ("Frame,Visibility,X,Y\n0,9,1,1\n", "Linha 2.*Visibility"),
-            ("frame,x,y\n1," + "9" * 200_000 + ",3\n", "CSV"),
+            ("frame,x,y\n1," + "9" * 200_000 + ",3\n", "Linha 2.*CSV"),
             ("frame,x,y\n", "nenhum ponto"),
         ):
             with self.subTest(text=text[:40]), self.assertRaisesRegex(ValueError, message):
@@ -119,26 +124,152 @@ class OriginTests(Folder):
         self.assertEqual(marks.next_frame(5, predicted=True), 4)
         self.assertIsNone(marks.next_frame(4, predicted=True))
 
-    def export_rows(self, marks):
+    def test_predictions_stay_out_of_the_ground_truth(self):
+        """The export is what the TA-155 evaluation reads: no prediction may be in it."""
+        marks = session()
+        marks.set_ball(1, Annotation(((1, 1),), origin="predicted"))
+        marks.set_ball(2, Annotation(((2, 2),)))
+        marks.set_ball(3, Annotation(((3, 3),), origin="predicted"))
+        marks.add_mask(MaskRect(1, 3, 1, 0, 0, 2, 2))
         export(marks, self.tmp / "ball.csv", "csv")
         export(marks, self.tmp / "ball.json", "json")
         with (self.tmp / "ball.csv").open(newline="", encoding="utf-8") as stream:
             reader = csv.DictReader(stream)
-            rows = list(reader)
+            rows = [(row["frame"], row["x"], row["visibility"]) for row in reader]
+        self.assertNotIn("origin", reader.fieldnames)
+        # The masked frame keeps its mask row, with no point, as an unmarked frame does.
+        self.assertEqual(rows, [("2", "2", "visible"), ("3", "", "")])
         data = json.loads((self.tmp / "ball.json").read_text(encoding="utf-8"))
-        return reader.fieldnames, rows, data["rows"]
+        self.assertEqual([row["frame"] for row in data["rows"]], [2])
+        self.assertNotIn("origin", data["rows"][0])
 
-    def test_exports_identify_only_the_predicted_points(self):
-        marks = session()
-        marks.set_ball(2, Annotation(((2, 2),)))
-        fields, rows, objects = self.export_rows(marks)
-        self.assertNotIn("origin", fields)
-        self.assertNotIn("origin", objects[0])
-        marks.set_ball(1, Annotation(((1, 1),), origin="predicted"))
-        fields, rows, objects = self.export_rows(marks)
-        self.assertEqual([row["origin"] for row in rows], ["predicted", ""])
-        self.assertEqual(objects[0]["origin"], "predicted")
-        self.assertNotIn("origin", objects[1])
+
+class SaveFallbackTests(Folder):
+    """The session cannot be written beside the source and another file is chosen.
+
+    No display is needed, so these also run on CI.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.images = self.folder("frames", 0)
+        self.sibling = self.tmp / "frames.marcacao.json"
+        self.target = self.tmp / "chosen.json"
+
+    def folder(self, name, shade):
+        folder = self.tmp / name
+        folder.mkdir()
+        Image.new("RGB", (32, 18), (shade, 0, 0)).save(folder / "1.png")
+        return folder
+
+    def window(self, mode=None):
+        try:
+            from src.annotation_tool.app import App
+        except ImportError as error:
+            self.skipTest(f"Tkinter unavailable: {error}")
+        app = (mode or App).__new__(mode or App)
+        app.lock = app.frames = app.session = app.session_path = None
+        for name in ("flush_save", "clear_selection", "reset_view", "canvas", "error", "root"):
+            setattr(app, name, Mock())
+        self.addCleanup(lambda: app.frames and app.frames.close())
+        self.addCleanup(lambda: app.lock and app.lock.release())
+        return app
+
+    def open_read_only(self, app, images, mode=Session, sibling=None):
+        """Open `images` while its default session file cannot be written."""
+        real_save = mode.save
+        sibling = sibling or images.with_name(images.name + ".marcacao.json")
+
+        def save(session, path):
+            if path == sibling:
+                raise PermissionError(13, "read-only")
+            real_save(session, path)
+
+        with (
+            patch.object(mode, "save", save),
+            patch(
+                "src.annotation_tool.app.filedialog.asksaveasfilename",
+                return_value=str(self.target),
+            ),
+        ):
+            app.open_source(images)
+
+    def mark_and_close(self, images, target):
+        app = self.window()
+        app.open_source(images, target)
+        app.session.set_ball(1, Annotation(((5, 6),)))
+        app.session.save(app.session_path)
+        app.frames.close()
+        app.lock.release()
+        app.frames = app.lock = None
+
+    def assert_refused(self, app, mode=Session, sibling=None):
+        before = self.target.read_bytes()
+        self.open_read_only(app, self.images, mode, sibling)
+        self.assertIn("não foi substituído", str(app.error.call_args.args[0]))
+        self.assertEqual(self.target.read_bytes(), before)
+
+    def test_never_replaces_the_session_of_another_video(self):
+        self.mark_and_close(self.folder("other", 200), self.target)
+        app = self.window()
+        self.assert_refused(app)
+        self.assertIsNone(app.session)
+
+    def test_never_replaces_the_session_that_was_open(self):
+        app = self.window()
+        app.open_source(self.folder("other", 200), self.target)
+        app.session.set_ball(1, Annotation(((5, 6),)))
+        app.session.save(self.target)
+        self.assert_refused(app)
+        self.assertEqual(app.session_path, self.target)
+
+    def test_never_replaces_a_file_that_is_not_a_session(self):
+        for content in ('{"notes": "mine"}', "[1]", "not json"):
+            self.target.write_text(content, encoding="utf-8")
+            self.assert_refused(self.window())
+
+    def test_never_replaces_the_identity_session_or_the_calibration(self):
+        """Ball mode: files of the other mode and of a run, for this very source."""
+        app = self.window()
+        app.open_source(self.images, self.tmp / "ball.json")
+        identity = IdentitySession(app.session.source, run_sha256="b" * 64)
+        app.frames.close()
+        app.lock.release()
+        identity.save(self.target)
+        self.assert_refused(self.window())
+        self.target.write_text('{"video_sha256": "' + "a" * 64 + '"}', encoding="utf-8")
+        self.assert_refused(self.window())
+
+    def test_identity_mode_only_takes_its_own_session(self):
+        from src.annotation_tool.identity_app import IdentityApp
+
+        def window():
+            app = self.window(IdentityApp)
+            app.prepare = Mock(return_value=True)
+            return app
+
+        sibling = self.tmp / "frames.identidades.json"
+        self.mark_and_close(self.images, self.target)  # a ball session of this source
+        self.assert_refused(window(), IdentitySession, sibling)
+        self.target.write_text('{"video_sha256": "' + "a" * 64 + '"}', encoding="utf-8")
+        self.assert_refused(window(), IdentitySession, sibling)
+        source = Frames(self.images)
+        source.close()
+        IdentitySession(source.source, annotator="kept", run_sha256="b" * 64).save(self.target)
+        app = window()
+        self.open_read_only(app, self.images, IdentitySession, sibling)
+        app.error.assert_not_called()
+        self.assertEqual(app.session.annotator, "kept")
+        self.assertEqual(IdentitySession.load(self.target).annotator, "kept")
+
+    def test_resumes_the_session_of_the_same_video_instead_of_replacing_it(self):
+        self.mark_and_close(self.images, self.target)
+        self.sibling.unlink(missing_ok=True)
+        app = self.window()
+        self.open_read_only(app, self.images)
+        app.error.assert_not_called()
+        self.assertEqual(app.session.ball[1], Annotation(((5, 6),)))
+        self.assertEqual(Session.load(self.target).ball[1], Annotation(((5, 6),)))
 
 
 class WindowTests(Folder):
@@ -185,9 +316,9 @@ class WindowTests(Folder):
             self.app.load_predictions()
         return info, error
 
-    def click(self, x, y):
+    def click(self, x, y, state=0):
         left, top, sx, sy = self.app.view
-        at = {"x": int(left + (x + 0.5) * sx), "y": int(top + (y + 0.5) * sy)}
+        at = {"x": int(left + (x + 0.5) * sx), "y": int(top + (y + 0.5) * sy), "state": state}
         for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
             self.app.canvas.event_generate(event, **at)
 
@@ -257,6 +388,39 @@ class WindowTests(Folder):
         self.assertEqual(
             [saved.ball[frame].origin for frame in (1, 2, 3)], ["manual", "manual", "predicted"]
         )
+
+    def test_shift_click_does_not_confirm_a_predicted_point(self):
+        self.app.open_source(self.first)
+        self.app.root.update()
+        self.load("frame,x,y\n1,50,60\n")
+        self.click(150, 90, state=0x0001)
+        self.assertEqual(self.app.mark(), Annotation(((50, 60),), origin="predicted"))
+        self.assertIn("Confirme", self.app.status.get())
+
+    def test_export_says_how_many_predictions_were_left_out(self):
+        self.app.open_source(self.first)
+        self.load("frame,x,y\n1,50,60\n2,70,80\n")
+        target = self.tmp / "export.json"
+        with (
+            patch("src.annotation_tool.app.filedialog.asksaveasfilename", return_value=str(target)),
+            patch("src.annotation_tool.app.messagebox.showinfo") as info,
+        ):
+            self.app.start_export("json")
+            deadline = monotonic() + 5
+            while self.app.export_events is not None and monotonic() < deadline:
+                self.app.root.update()
+        self.assertIn("2 pontos previstos ficaram de fora", info.call_args.args[1])
+
+    def test_a_link_out_of_the_folder_is_explained(self):
+        outside = Path(self.tmp.anchor) / "elsewhere" / "clip.mp4"
+        with (
+            patch("src.annotation_tool.app.list_sources", return_value=[outside]),
+            patch.object(self.app, "error") as error,
+        ):
+            self.open_list()
+        self.assertIn("link", str(error.call_args.args[0]))
+        self.assertEqual(self.app.playlist, ())
+        self.assertIsNone(self.app.session)
 
     def test_a_refused_csv_changes_nothing(self):
         self.app.open_source(self.first)

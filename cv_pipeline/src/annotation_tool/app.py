@@ -34,6 +34,8 @@ class App:
     title = "Marcação de bola"
     session_suffix = ".marcacao.json"
     session_type = Session
+    playlist = ()  # sources of the side list, which exists once a list is opened
+    listbox = side = None
     opening = "Abra um vídeo, uma pasta de imagens ou uma sessão."
     hint = (
         "Clique: bola visível · Direito: bola oculta · "
@@ -63,8 +65,6 @@ class App:
         self.show_gaussian.trace_add("write", lambda *_: self.draw())
         self.drag = None
         self.anchor = None
-        self.playlist = []
-        self.side = self.listbox = None
 
         root.title(f"TaticAnalytics · {self.title}")
         root.geometry("1024x740")
@@ -287,13 +287,21 @@ class App:
         if not found:
             self.error("A pasta não tem vídeos nem pastas de imagens.")
             return
+        root, names = Path(folder).resolve(), []
+        for path in found:
+            try:
+                names.append(path.relative_to(root).as_posix())
+            except ValueError:
+                self.error(
+                    f"A lista não foi aberta: há um link para fora da pasta, para {path}. "
+                    "Tire o link ou escolha outra pasta."
+                )
+                return
         if self.side is None:
             self.build_list()
         self.playlist = found
         self.listbox.delete(0, "end")
-        root = Path(folder).resolve()
-        for path in found:
-            self.listbox.insert("end", path.relative_to(root).as_posix())
+        self.listbox.insert("end", *names)
         if not self.open_listed(0):
             self.show_listed()
 
@@ -376,6 +384,8 @@ class App:
                     initialfile=session_path.name,
                     defaultextension=".json",
                     filetypes=[("Sessão JSON", "*.json")],
+                    # An existing file is never replaced by other content: see below.
+                    confirmoverwrite=False,
                 )
                 if not target:
                     reader.close()
@@ -384,6 +394,12 @@ class App:
                 if session_path in (reader.path, *reader.files):
                     raise ValueError("Escolha um arquivo separado da origem.") from error
                 locks.append(self.lock_session(session_path))
+                if session_path.exists():
+                    session = self.own_session(session_path, reader)
+                    if not self.prepare(session, reader):
+                        reader.close()
+                        return
+                    reader.get(session.current_frame)
                 session.save(session_path)
             self.lock = locks[-1]
         except (OSError, ValueError) as error:
@@ -403,6 +419,20 @@ class App:
         self.show_listed()
         self.canvas.focus_set()
         reader.prefetch(session.current_frame)
+
+    def own_session(self, path, reader):
+        """The session already in `path`, which must be one of the open source."""
+        try:
+            session = self.session_type.load(path)
+        except ValueError:
+            session = None
+        if session is None or not session.source.matches(reader.source):
+            raise ValueError(
+                f"{path.name} não é uma sessão desta origem e não foi substituído. "
+                "Abra de novo e escolha outro nome."
+            )
+        session.source = reader.source
+        return session
 
     def error(self, error):
         messagebox.showerror(self.title, str(error), parent=self.root)
@@ -759,6 +789,11 @@ class App:
             self.selected_point = min(near, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
             self.draw()
             return
+        if add and mark.origin == "predicted":
+            self.status.set(
+                "Confirme (1) ou mova o ponto previsto antes de adicionar outro candidato."
+            )
+            return
         self.selected_point = point
         if add:
             visibility = "visible" if mark.visibility == "absent" else mark.visibility
@@ -874,7 +909,7 @@ class App:
             candidates = list(mark.candidates)
             candidates.remove(self.selected_point)
             self.selected_point = None
-            kept = replace(mark, candidates=tuple(candidates), origin="manual")
+            kept = replace(mark, candidates=tuple(candidates))
             self.set_mark(kept if candidates else Annotation())
 
     def export_tracknet(self):
@@ -907,6 +942,11 @@ class App:
             self.error("Escolha um arquivo de exportação com a extensão correta.")
             return
         snapshot = self.session.snapshot()
+        pending = sum(mark.origin == "predicted" for mark in snapshot.ball.values())
+        done_message = "Gabarito exportado."
+        if pending:
+            done_message += f"\n{pending} pontos previstos ficaram de fora: confirme-os antes."
+        self.export_done_message = done_message
         events = self.export_events = Queue()
         self.progress.configure(maximum=snapshot.source.frame_count, value=0)
         self.progress.pack(side="bottom", fill="x", padx=6, pady=3)
@@ -937,7 +977,7 @@ class App:
                 if kind == "error":
                     self.error(value)
                 else:
-                    messagebox.showinfo("Exportação", "Gabarito exportado.", parent=self.root)
+                    messagebox.showinfo("Exportação", self.export_done_message, parent=self.root)
                 return
 
     def close(self):

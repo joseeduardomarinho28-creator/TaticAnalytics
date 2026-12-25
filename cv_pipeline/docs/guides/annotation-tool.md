@@ -16,8 +16,9 @@ Use **Arquivo** to open a video or a folder of images. The folder reader uses su
 directly inside the folder, in natural filename order. All frames must have the same dimensions.
 The tool saves a sibling file named `<source name>.marcacao.json` when a source is opened.
 Open the same source again or choose **Retomar sessão…** to resume. If the default session
-location is read-only, choose a writable location when prompted. Open that session file
-through **Retomar sessão** the next time. If a source has moved and its original
+location is read-only, choose a writable location when prompted. An existing file is accepted only
+if it is a session of the same source, and then it is resumed; any other file is refused and left as
+it is. Open that session file through **Retomar sessão** the next time. If a source has moved and its original
 path no longer exists, resuming prompts for the new location and checks the fingerprint.
 
 - Press **A/D** or use the mouse side buttons to step backward or forward. Type a number to
@@ -111,10 +112,12 @@ replaced by the newly loaded ones. **P** finds the next predicted frame. It beco
 - click where the ball is, even right next to the point, or right-click there if it is occluded;
 - press **4** (there is no ball) or delete it.
 
-Shift + click on another spot adds a candidate and confirms the frame, predicted point included.
-The Gaussian preview protects predicted frames from clicks too. Until confirmed, the point has
-`origin: "predicted"` in the session and in both exports. A point without `origin` is manual.
-Predicted points are not ground truth: check the pending count in the status bar before exporting.
+Shift + click on another spot adds no candidate to a predicted frame: confirm or move the point
+first. The Gaussian preview protects predicted frames from clicks too. Until confirmed, the point
+has `origin: "predicted"` in the session. A point without `origin` is manual.
+
+Predicted points are not ground truth, so **Exportar CSV…** and **Exportar JSON…** leave them out:
+such a frame is exported as unmarked, and the message at the end says how many were left out.
 
 ## Gaussian preview
 
@@ -165,16 +168,13 @@ format. The header also includes the optional marker identifier `annotator` (nul
 `clip_id` (the source SHA-256, stable across paths), and `created_at` (UTC export timestamp).
 Each row has `frame`, `x`, `y`, and `visibility`. Each candidate gets its own row, ordered
 by frame and then by marking order. An annotated frame with zero candidates gets
-one row with null coordinates. Unmarked frames have no rows. The row of an unconfirmed predicted
-point also has `"origin": "predicted"`; other rows have no `origin`.
+one row with null coordinates. Unmarked frames and unconfirmed predicted points have no rows.
 
 CSV has columns `frame,x,y,visibility,masks,annotator,clip_id,created_at`. It repeats the
 export metadata on each row, uses empty cells for nulls, and stores a JSON array
 in the `masks` cell containing the masks active on that frame. This array repeats for each
 candidate on the frame. A mask-only frame gets one row with empty `x`, `y`, and
-`visibility` cells. Unmarked frames with no active masks are omitted. Only when the session has
-unconfirmed predicted points, a last `origin` column is added, with `predicted` on their rows and
-empty on the others.
+`visibility` cells. Unmarked frames with no active masks are omitted.
 
 ## Identity mode (TA-226)
 

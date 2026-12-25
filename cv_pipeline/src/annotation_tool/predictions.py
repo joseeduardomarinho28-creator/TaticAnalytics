@@ -23,10 +23,11 @@ def read_predictions(path, source):
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise ValueError("O CSV não está em UTF-8.") from error
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
-        return _parse(csv.reader(io.StringIO(text, newline="")), source)
+        return _parse(reader, source)
     except csv.Error as error:
-        raise ValueError(f"CSV inválido: {error}") from error
+        raise ValueError(f"Linha {reader.line_num}: CSV inválido: {error}") from error
 
 
 def _parse(reader, source):
