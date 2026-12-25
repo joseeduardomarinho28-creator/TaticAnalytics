@@ -17,6 +17,7 @@ from .frames import Frames
 from .gaussian import MAX_SPOTS, overlay
 from .lock import FileLock
 from .session import VISIBILITIES, Annotation, MaskRect, Session
+from .tracknet_export import open_export_dialog
 
 WINDOWS = sys.platform == "win32"
 SIDE_BUTTON_DIRECTION = {4: -1, 5: 1} if WINDOWS else {8: -1, 9: 1}
@@ -141,6 +142,7 @@ class App:
             ("Retomar sessão…", self.resume),
             ("Exportar CSV…", lambda: self.start_export("csv")),
             ("Exportar JSON…", lambda: self.start_export("json")),
+            ("Exportar TrackNet V2/V3…", self.export_tracknet),
         )
 
     def search_commands(self):
@@ -740,6 +742,12 @@ class App:
             self.selected_point = None
             kept = replace(mark, candidates=tuple(candidates))
             self.set_mark(kept if candidates else Annotation())
+
+    def export_tracknet(self):
+        if self.export_events is not None or not self.flush_save():
+            return
+        sigma = float(self.sigma_scale.get()) if hasattr(self, "sigma_scale") else 4.0
+        open_export_dialog(self.root, current_session_path=self.session_path, sigma=sigma)
 
     def start_export(self, kind):
         if not self.session or self.export_events is not None:
