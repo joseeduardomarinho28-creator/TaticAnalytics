@@ -5,12 +5,12 @@ again, so they are close but not equal. The measure is the largest mean change o
 block in any colour channel, because a few moving players barely change the whole frame.
 
 A small change alone proves nothing: it may be slow or low-contrast movement. Frames are removed
-only when the copies follow one rate conversion from the start to the end of the clip: with the
-rest numbered at a standard content rate, the frames keep their real time within
-``MAX_CLOCK_DRIFT_SECONDS`` while there is movement. Pauses keep all of their frames, which may
-move the clock up to ``MAX_TOTAL_DRIFT_SECONDS`` in the clip. Copies that do not fit are
-refused, because speeds and possession would be computed with wrong times. Too few copies leave
-the run as it is.
+only when the copies follow one rate conversion from the start to the end of the clip: each
+interval between copies must be one that the conversion produces, and with the rest numbered at
+a standard content rate, the frames keep their real time within ``MAX_CLOCK_DRIFT_SECONDS``
+while there is movement. Pauses keep all of their frames, which may move the clock up to
+``MAX_TOTAL_DRIFT_SECONDS`` in the clip. Copies that do not fit are refused, because speeds and
+possession would be computed with wrong times. Too few copies leave the run as it is.
 
 The run numbers the kept frames 1, 2, ... at the content rate, which keeps the tracking contract
 unchanged. The frame map, written beside the tracking JSON, gives the original frame and time.
@@ -51,7 +51,12 @@ MIN_COPIES = 15  # fewer cannot show a cadence and leave the run as it is
 MIN_COPY_SHARE = 0.02  # likewise; also the smallest rate difference considered
 MAX_CLOCK_DRIFT_SECONDS = 0.1  # spread of (time in the run - time in the video) in movement
 MAX_TOTAL_DRIFT_SECONDS = 0.25  # the same in the whole clip, with the pauses
+EXACT_INTERVAL_ERROR_FRAMES = 0.75  # at least half of the intervals between copies
+MAX_INTERVAL_ERROR_FRAMES = 1.5  # any interval, against that of the conversion
+MAX_ODD_INTERVAL_ERROR_FRAMES = 2.5  # allowed once in every ODD_INTERVAL_EVERY intervals
+ODD_INTERVAL_EVERY = 100
 MAX_TIMESTAMP_ERROR_FRAMES = 1.5  # container times against frame / fps
+MAX_TIMESTAMP_INTERVAL_ERROR_MS = 1.5  # containers that round to 1 ms stay below 1
 CONTENT_RATES = (24000 / 1001, 24.0, 25.0, 30000 / 1001, 30.0, 48.0, 50.0, 60000 / 1001, 60.0)
 
 FRAME_MAP_SCHEMA_VERSION = 1
@@ -195,6 +200,45 @@ def _fill_cadence(
     return tuple(sorted(filled))
 
 
+def _has_pause(changes: Sequence[float], first: int, last: int, longest: int) -> bool:
+    """More than ``longest`` small changes in a row in the kept frames ``first..last``."""
+    still = 0
+    for frame in range(max(first, 2), last + 1):
+        still = still + 1 if changes[frame - 2] <= MAX_COPY_CHANGE else 0
+        if still > longest:
+            return True
+    return False
+
+
+def _regular_intervals(
+    copies: Sequence[int], changes: Sequence[float], period: float, longest: int
+) -> bool:
+    """Whether copies come every ``period`` frames all along the clip, not only on average.
+
+    A longer interval needs a pause in it, where copies cannot be told from the still frames.
+    """
+    total = len(changes) + 1
+    odd = exact = 0
+    for left, right in pairwise(copies):
+        error = right - left - period
+        if error > MAX_INTERVAL_ERROR_FRAMES and _has_pause(changes, left + 1, right - 1, longest):
+            continue
+        if abs(error) > MAX_ODD_INTERVAL_ERROR_FRAMES:
+            return False
+        odd += abs(error) > MAX_INTERVAL_ERROR_FRAMES
+        exact += abs(error) <= EXACT_INTERVAL_ERROR_FRAMES
+    # Copies in the first and last frames have movement on one side only and are not found.
+    edge = period + longest + MAX_INTERVAL_ERROR_FRAMES
+    for size, first, last in (
+        (copies[0] - 1, 1, copies[0] - 1),
+        (total - copies[-1], copies[-1] + 1, total),
+    ):
+        if size > edge and not _has_pause(changes, first, last, longest):
+            return False
+    intervals = len(copies) - 1
+    return odd <= intervals // ODD_INTERVAL_EVERY and exact >= intervals / 2
+
+
 def uniform_conversion(changes: Sequence[float], fps: float) -> tuple[tuple[int, ...], float]:
     """Kept frames and content rate of a clip converted as a whole.
 
@@ -218,7 +262,9 @@ def uniform_conversion(changes: Sequence[float], fps: float) -> tuple[tuple[int,
         if len(regular) < enough:
             continue
         # A short pause gets back at most the copy that the conversion made in it.
-        removed = set(_fill_cadence(regular, weak, changes, fps / (fps - rate)))
+        period = fps / (fps - rate)
+        filled = _fill_cadence(regular, weak, changes, period)
+        removed = set(filled)
         kept = tuple(i for i in range(1, frame_count + 1) if i not in removed)
         offsets = _clock_offsets(kept, fps, rate)
         total = max(offsets) - min(offsets)
@@ -227,6 +273,8 @@ def uniform_conversion(changes: Sequence[float], fps: float) -> tuple[tuple[int,
             closest_drift = total
             closest = f" (at {rate:.3f} fps, times drift {total:.2f} s, {drift:.2f} s in movement)"
         if total > MAX_TOTAL_DRIFT_SECONDS or drift > MAX_CLOCK_DRIFT_SECONDS:
+            continue
+        if not _regular_intervals(filled, changes, period, _longest_copy_run(fps)):
             continue
         # 48 fps also fits a 24 to 60 fps clip, by leaving copies in: prefer fewer kept frames.
         if best is None or (len(kept), total) < best[:2]:
@@ -246,11 +294,16 @@ def _check_constant_rate(timestamps_ms: Sequence[float], fps: float) -> None:
     first = timestamps_ms[0] if timestamps_ms else math.nan
     for position, value in enumerate(timestamps_ms):
         error = (value - first) * fps / 1000 - position
-        if not abs(error) <= MAX_TIMESTAMP_ERROR_FRAMES:  # Also catches NaN.
+        interval = value - timestamps_ms[position - 1] if position else 1000 / fps
+        if not (  # Also catches NaN.
+            abs(error) <= MAX_TIMESTAMP_ERROR_FRAMES
+            and abs(interval - 1000 / fps) <= MAX_TIMESTAMP_INTERVAL_ERROR_MS
+        ):
             raise ValueError(
-                f"The video has repeated frames and a variable or invalid frame rate: the time of "
-                f"frame {position + 1} is {error:+.1f} frames away from {fps:.3f} fps, so the "
-                f"speeds and possession would be wrong. {REFUSED}"
+                f"The video has repeated frames and a variable or invalid frame rate: "
+                f"frame {position + 1} comes {interval:.1f} ms after the one before and "
+                f"{error:+.1f} frames away from {fps:.3f} fps, so the speeds "
+                f"and possession would be wrong. {REFUSED}"
             )
 
 
@@ -368,13 +421,17 @@ def check_original_rate(frame_rate: float, video_path: str | Path) -> None:
         )
 
 
-def load_frame_map(
-    tracking_path: str | Path, video_path: str | Path | None = None
-) -> FrameMap | None:
+def has_frame_map(tracking_path: str | Path) -> bool:
+    """Whether there is a map for this exact tracking content, valid or not."""
+    tracking = Path(tracking_path)
+    return frame_map_path(tracking, sha256_file(tracking)).is_file()
+
+
+def load_frame_map(tracking_path: str | Path, video_path: str | Path) -> FrameMap | None:
     """Map of this exact tracking content, or ``None`` when there is no map for it.
 
-    The map is untrusted: it must agree with itself, with the tracking result and, when given,
-    with the video.
+    The map is untrusted: it must agree with itself, with the tracking result and with the video.
+    Without the video nothing proves that its frame numbers are right, so it cannot be used.
     """
     tracking = Path(tracking_path)
     digest = sha256_file(tracking)
@@ -408,15 +465,11 @@ def load_frame_map(
             != list(range(1, len(frame_map.kept) + 1))
         ):
             raise ValueError("its frames or rate are not those of the tracking file")
-        if video_path is not None:
-            if sha256_file(Path(video_path)) != video_sha256:
-                raise ValueError("it belongs to another video")
-            metadata = inspect_video(video_path)
-            if (
-                metadata.fps != frame_map.fps
-                or metadata.reported_frame_count < frame_map.frame_count
-            ):
-                raise ValueError("its rate or frame count is not that of the video")
+        if sha256_file(Path(video_path)) != video_sha256:
+            raise ValueError("it belongs to another video")
+        metadata = inspect_video(video_path)
+        if metadata.fps != frame_map.fps or metadata.reported_frame_count < frame_map.frame_count:
+            raise ValueError("its rate or frame count is not that of the video")
         return frame_map
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
         raise ValueError(f"Invalid frame map {path}: {error}") from error

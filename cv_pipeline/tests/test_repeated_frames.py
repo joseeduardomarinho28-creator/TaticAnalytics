@@ -157,10 +157,34 @@ class UniformConversionTest(unittest.TestCase):
                 *converted,
                 *_changes([int(i * 15 / 30) for i in range(120)]),
             ],
+            "copies every 3 or 7 frames": [
+                *([2.0, 40.0, 40.0] + [2.0] + [40.0] * 6) * 30,
+            ],
+            "copies every 4 or 6 frames": [
+                *([2.0] + [40.0] * 3 + [2.0] + [40.0] * 5) * 30,
+            ],
+            "ten native frames in the middle": [*converted, *[40.0] * 10, *converted],
+            "ten native frames at the start": [*[40.0] * 10, *converted],
+            "ten native frames at the end": [*converted, *[40.0] * 10],
             "irregular": [2.0 if i % 13 in (1, 3, 9) else 40.0 for i in range(300)],
         }.items():
             with self.subTest(name), self.assertRaisesRegex(ValueError, "regular cadence"):
                 uniform_conversion(changes, 30.0)
+
+    def test_one_odd_interval_in_a_hundred(self) -> None:
+        # teste_partida has one interval of 3 frames among 228.
+        def clip(odd: int) -> list[float]:
+            intervals = [5] * 40 + ([3] + [5] * 50) * odd + [5] * 40
+            return [40.0, 40.0, *(v for n in intervals for v in [2.0] + [40.0] * (n - 1))]
+
+        self.assertAlmostEqual(24.0, uniform_conversion(clip(1), 30.0)[1], delta=0.05)
+        with self.assertRaisesRegex(ValueError, "regular cadence"):
+            uniform_conversion(clip(2), 30.0)
+
+    def test_exact_cadence_is_a_conversion_whatever_its_origin(self) -> None:
+        # Known limit: real movement that stalls like this has the same changes as a conversion.
+        kept, rate = uniform_conversion([30.0, 30.0, 30.0, 4.0, 30.0] * 30, 30.0)
+        self.assertEqual((121, 24.0), (len(kept), rate))
 
     def test_short_pause_keeps_its_frames(self) -> None:
         converted = _changes(_converted(80))
@@ -322,7 +346,9 @@ class SkipRepeatedFramesTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertIn("Repeated frames", summary.format())
 
         # Ground truth: the original frame numbers, copies included.
-        tracking = identity_metrics.load_tracking(output)
+        tracking = identity_metrics.load_tracking(output, video=self.video)
+        with self.assertRaisesRegex(ValueError, "pass its original clip"):
+            identity_metrics.load_tracking(output)
         self.assertEqual(set(range(1, len(content) + 1)), set(tracking))
         by_image = {f["frame_id"]: f["entities"] for f in document["frames"]}
         for original, image in enumerate(content, start=1):
@@ -363,7 +389,7 @@ class SkipRepeatedFramesTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertNotIn("calibration_file", result.descriptor)
         self.assertFalse((result.run_dir / "calibration.json").exists())
         self.assertIn("player rings", errors.getvalue())
-        self.assertIsNotNone(load_frame_map(result.tracking_path))
+        self.assertIsNotNone(load_frame_map(result.tracking_path, self.video))
 
     def _publish(self, tracking: Path, calibration: Path) -> tuple[object, str]:
         errors = io.StringIO()
@@ -397,6 +423,16 @@ class SkipRepeatedFramesTest(TrackerYamlFixtureMixin, unittest.TestCase):
             annotate_video.annotate_video(
                 self.video, output, self.calib, self.root / "annotated.mp4"
             )
+
+    def test_map_is_not_used_without_the_video(self) -> None:
+        self._prepare(_converted(64))
+        output, _ = self._run("tracking.json", skip_repeated_frames=True)
+        self.video = self.root / "moved.avi"
+        result, errors = self._publish(output, self.calib)
+        self.assertEqual([], list(result.run_dir.glob("*.frame_map.json")))
+        self.assertNotIn("calibration_file", result.descriptor)
+        self.assertFalse((result.run_dir / "calibration.json").exists())
+        self.assertIn("not available to check the frame map", errors)
 
     def test_normal_run_keeps_its_calibration(self) -> None:
         self._prepare(list(range(24)))
@@ -441,15 +477,15 @@ class SkipRepeatedFramesTest(TrackerYamlFixtureMixin, unittest.TestCase):
         self.assertFalse((self.root / "inbox").exists())
         path.write_text(json.dumps({**good, "video_sha256": "x"}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "identify the video"):
-            load_frame_map(output)
+            load_frame_map(output, self.video)
         # The map belongs to one content: another run on the same path does not inherit it.
         output.write_text("{ }", encoding="utf-8")
-        self.assertIsNone(load_frame_map(output))
+        self.assertIsNone(load_frame_map(output, self.video))
 
     def test_map_must_agree_with_the_tracking_file(self) -> None:
         self._prepare(_converted(64))
         output, _ = self._run("tracking.json", skip_repeated_frames=True)
-        good = load_frame_map(output)
+        good = load_frame_map(output, self.video)
         document = json.loads(output.read_text(encoding="utf-8"))
         for name, change in {
             "rate": lambda d: d["match_info"].update(frame_rate=30),
@@ -464,7 +500,7 @@ class SkipRepeatedFramesTest(TrackerYamlFixtureMixin, unittest.TestCase):
             payload = frame_map_payload(good, digest, sha256_file(self.video))
             frame_map_path(tracking, digest).write_text(json.dumps(payload), encoding="utf-8")
             with self.subTest(name), self.assertRaisesRegex(ValueError, "tracking file"):
-                load_frame_map(tracking)
+                load_frame_map(tracking, self.video)
 
     def test_localized_conversion_stops_before_loading_models(self) -> None:
         self._prepare([*_converted(64), *range(64, 120)])
@@ -498,8 +534,11 @@ class SkipRepeatedFramesTest(TrackerYamlFixtureMixin, unittest.TestCase):
 
         self.assertEqual(16, detect(times))
         self.assertEqual(16, detect([value + 500 for value in times]))
+        self.assertEqual(16, detect([float(round(value)) for value in times]))  # Matroska.
         for name, values in {
             "gap": [*times[:40], *(value + 100 for value in times[40:])],
+            "alternating 12 ms": [t + 12 * (-1) ** i for i, t in enumerate(times)],
+            "one late frame": [*times[:40], times[40] + 12, *times[41:]],
             "nan": [*times[:40], float("nan"), *times[41:]],
             "infinite": [*times[:40], float("inf"), *times[41:]],
             "no times": [0.0] * 80,

@@ -28,8 +28,9 @@ As faixas se cruzam em vídeo muito comprimido, e nenhum limiar fixo serve.
 
 - são pelo menos **15** e **2%** do clipe; com menos, a execução não muda;
 - sequências mais longas do que a conversão produz ficam (de 24 para 30 fps, duas cópias seguidas não existem): são pausas curtas;
+- **cada intervalo** entre cópias é o da conversão (5 quadros de 24 para 30 fps), com até 1,5 quadro de diferença, e pelo menos metade deles com até 0,75. Um intervalo maior só vale se houver uma pausa dentro dele. A cada 100 intervalos, um pode diferir até 2,5;
 - com os quadros mantidos numerados em uma taxa padrão (23,976, 24, 25, 29,97, 30, 48, 50, 59,94), a diferença entre o tempo da execução e o do vídeo varia no máximo **0,1 s** nos trechos com movimento e **0,25 s** no clipe inteiro, com as pausas;
-- os tempos gravados no arquivo são os de taxa constante, com até 1,5 quadro de diferença.
+- os tempos gravados no arquivo são os de taxa constante: cada intervalo com até 1,5 ms de diferença (o Matroska arredonda para 1 ms) e o acumulado com até 1,5 quadro.
 
 Se há candidatas suficientes e alguma dessas condições falha, a execução é **recusada**. A primeira versão usava uma taxa média para o clipe todo: um clipe convertido só pela metade era aceito a 27 fps, com a velocidade errada nas duas metades.
 
@@ -47,9 +48,13 @@ Se há candidatas suficientes e alguma dessas condições falha, a execução é
 
 Os limites foram escolhidos nestes mesmos clipes e no `teste_partida`, então a tabela não é um teste independente.
 
-**Folga dos limites**, em sequências sintéticas de 24 para 30 fps: passam até 11 quadros sem conversão no fim do clipe, 8 no meio, e uma pausa de 26 quadros. Acima disso, recusa.
+**Folga dos limites**, em sequências sintéticas de 24 para 30 fps: passam até 8 quadros sem conversão no fim do clipe, 1 no meio, e uma pausa de até 26 quadros. Acima disso, recusa. Uma pausa de um só quadro também é recusada, por parecer uma cópia fora da cadência.
 
-**O que continua indistinguível:** movimento real que quase para exatamente na cadência de uma conversão padrão, no clipe inteiro. `[20, 20, 20, 4, 20]` repetido por 80 quadros ou mais é igual a 24 → 30 fps e perde um quadro em cinco.
+**O que continua indistinguível:** movimento real que quase para exatamente na cadência de uma conversão padrão, no clipe inteiro. `[30, 30, 30, 4, 30]` repetido por 75 quadros ou mais tem exatamente os intervalos de 24 → 30 fps e perde um quadro em cinco. A regularidade local não ajuda, porque a sequência é regular, e o tamanho da mudança também não: as cópias reais com CRF 28 mudam 8,4 (mediana), mais do que esses 4.
+
+**Intervalos medidos.** Nos clipes gerados e aceitos, todos os intervalos são de 5 (ou 6, de 25 para 30 fps), menos um de 4 em cada clipe de 23,976. O `teste_partida` é menos regular: 184 intervalos de 5, 29 de 6, 28 de 4, um de 3 e três de 9 a 13 com pausa dentro. O de 3 fica entre os quadros 119 e 122, e as duas são cópias claras (mudanças de 2,3 e 1,4 entre movimentos de 23 a 50). **A exceção de um intervalo em 100 existe por causa dele**: sem ela, o clipe real seria recusado.
+
+**Efeito da exigência local:** nenhum dos oito clipes gerados e nenhum dos clipes locais mudou de resultado.
 
 ## Clipes locais
 

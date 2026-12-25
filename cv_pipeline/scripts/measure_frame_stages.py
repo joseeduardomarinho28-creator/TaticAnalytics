@@ -43,7 +43,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from pitch_coverage import ensure_within_root  # noqa: E402
-from repeated_frames import load_frame_map  # noqa: E402
+from repeated_frames import has_frame_map  # noqa: E402
 
 PLAYER_CLASSES = frozenset({"player", "goalkeeper"})
 MAX_INPUT_BYTES = 512 * 1024 * 1024
@@ -157,7 +157,7 @@ def load_calibration_categories(path: Path, root: Path) -> dict[int, str]:
 def load_exported_players(path: Path, root: Path) -> tuple[dict[int, int], float | None]:
     """Players per ``frame_id`` in an exported ``tracking.json`` and its frame rate."""
     payload = _read_json(path, root)
-    if load_frame_map(path) is not None:
+    if has_frame_map(path):
         raise ValueError(f"The run of {path} skipped repeated frames: its frames are renumbered")
     frames = payload.get("frames") if isinstance(payload, dict) else None
     if not isinstance(frames, list):

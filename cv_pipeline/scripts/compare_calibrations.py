@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from camera_motion import load_camera_calibration
 from possession_timeline import build_core_classpath, possession_timeline
-from repeated_frames import load_frame_map
+from repeated_frames import has_frame_map
 
 CALIBRATION = Path("work") / "camera_motion" / "camera_calibration.json"
 
@@ -41,7 +41,7 @@ def run_names(folders: list[Path]) -> list[str]:
 
 def read_run(folder: Path) -> tuple[list[int], list[bool], list[bool]]:
     """Players, ball and calibration of every frame."""
-    if load_frame_map(folder / "tracking.json") is not None:
+    if has_frame_map(folder / "tracking.json"):
         raise ValueError(f"The run in {folder} skipped repeated frames: its frames are renumbered")
     frames = json.loads((folder / "tracking.json").read_text(encoding="utf-8"))["frames"]
     matrices = load_camera_calibration(folder / CALIBRATION).matrices

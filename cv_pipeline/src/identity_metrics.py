@@ -527,14 +527,23 @@ def tracking_from_payload(
 
 
 def load_tracking(
-    path: str | Path, entity_types: Iterable[str] = DEFAULT_ENTITY_TYPES
+    path: str | Path,
+    entity_types: Iterable[str] = DEFAULT_ENTITY_TYPES,
+    video: str | Path | None = None,
 ) -> dict[int, list[Point]]:
-    """Points per frame of the original video, also when the run skipped repeated frames."""
-    from repeated_frames import load_frame_map  # Loads OpenCV: only when needed.
+    """Points per frame of the original video.
+
+    A run that skipped repeated frames (TA-246) needs ``video``, to check its frame map.
+    """
+    from repeated_frames import has_frame_map, load_frame_map  # Loads OpenCV: only when needed.
 
     with open(path, encoding="utf-8") as handle:
         frames = tracking_from_payload(json.load(handle), entity_types)
-    frame_map = load_frame_map(path)
+    if video is None:
+        if has_frame_map(path):
+            raise ValueError("The run skipped repeated frames: pass its original clip with --video")
+        return frames
+    frame_map = load_frame_map(path, video)
     return frames if frame_map is None else frame_map.to_original(frames)
 
 
@@ -1503,6 +1512,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--gt", type=Path, required=True, help="Identity ground-truth JSON")
     parser.add_argument("--tracking", type=Path, required=True, help="tracking.json (v1)")
+    parser.add_argument(
+        "--video", type=Path, help="Original clip, required by runs that skipped repeated frames"
+    )
     parser.add_argument("--output", type=Path, help="Write the full report as JSON")
     parser.add_argument("--max-distance-m", type=float, default=DEFAULT_MAX_DISTANCE_M)
     parser.add_argument("--id-similarity", type=float, default=DEFAULT_ID_SIMILARITY)
@@ -1553,7 +1565,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise IdentityMetricsError(
                 f"a conditioned ground truth fixes --entity-types {' '.join(rule['entity_types'])}"
             )
-        tracking = load_tracking(args.tracking, args.entity_types)
+        tracking = load_tracking(args.tracking, args.entity_types, args.video)
         result = evaluate(
             ground_truth,
             tracking,
@@ -1566,7 +1578,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result["bootstrap"] = bootstrap_intervals(
                 ground_truth, tracking, config, samples=args.bootstrap, seed=args.seed
             )
-    except (OSError, ValueError, TypeError) as error:  # ValueError includes JSON errors
+    except (OSError, ValueError, TypeError, RuntimeError) as error:  # ValueError: also JSON
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
     print(format_summary(result))

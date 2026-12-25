@@ -488,12 +488,24 @@ def _frame_map_path(tracking_path: Path, tracking_sha256: str) -> Path:
 
 
 def _check_frame_map(tracking_path: Path, source_video: str | Path) -> bool:
-    """Whether the run skipped repeated frames (TA-246). Refuse a map that cannot be trusted."""
-    from repeated_frames import load_frame_map  # Loads OpenCV: only when needed.
+    """Whether the run has a frame map (TA-246) that matches the video.
+
+    An invalid map is refused. Without the video the map cannot be checked, so it is not used:
+    the run goes without it and, as the video is also needed for that, without calibration.
+    """
+    from repeated_frames import has_frame_map, load_frame_map  # Loads OpenCV: only when needed.
 
     video = Path(source_video).expanduser()
     try:
-        return load_frame_map(tracking_path, video if video.is_file() else None) is not None
+        if not video.is_file():
+            if has_frame_map(tracking_path):
+                print(
+                    "WARNING: This run skipped repeated frames and its video is not available to "
+                    "check the frame map: published without the map, calibration and player rings",
+                    file=sys.stderr,
+                )
+            return False
+        return load_frame_map(tracking_path, video) is not None
     except (OSError, ValueError, RuntimeError) as error:
         raise InboxPublishError(f"Not published: {error}") from error
 
@@ -712,7 +724,8 @@ def publish_run(
         # TA-246: without the map, nobody could tell which original frames these are.
         if skipped_frames:
             _atomic_copy_file(src_frame_map, dst_frame_map)
-            _check_frame_map(dst_tracking, source_video)  # The copied bytes, as above.
+            if not _check_frame_map(dst_tracking, source_video):  # The copied bytes, as above.
+                raise InboxPublishError(f"The video changed during publication: {source_video}")
 
         source_descriptor = _describe_source_video(source_video, run_dir)
         annotated_ref: str | None = annotated_rel_normalized
