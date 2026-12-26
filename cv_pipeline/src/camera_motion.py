@@ -40,6 +40,9 @@ from main import inspect_video
 from video_io import FrameMask, PixelRect, open_frames
 
 REPORT_SCHEMA_VERSION = 1
+# Bump when fixed-camera estimation or its required diagnostics change.
+# External v1 reports and manual checkpoint identities are independent of this version.
+FIXED_CAMERA_CACHE_VERSION = 1
 _K1_CANDIDATES = np.round(np.arange(-0.12, 0.1201, 0.01), 3)
 _LENS_MIN_MOTION_DIAGONAL = 0.01
 _LENS_MIN_PAIRS = 1
@@ -1398,6 +1401,7 @@ def process_video(
         results, continuity, extra["fixed_camera"] = process_fixed_camera(
             video_path, estimator, manifest["video"]["frame_count"]
         )
+        extra["fixed_camera"]["cache_version"] = FIXED_CAMERA_CACHE_VERSION
     elif ground_flow:
         from ground_flow import process_ground_flow
 
