@@ -151,6 +151,24 @@ class CompareRunsTest(unittest.TestCase):
             compare_calibrations.displacement([a], [b], [False])["ball_median_delta_m"]
         )
 
+    def test_parse_tracking_once_per_folder_even_for_the_reference(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            paths = [self.run_folder(root, str(i), [1, 2], [True, False, True]) for i in range(3)]
+            reads = []
+            original = json.loads
+
+            def counted(content, *args, **kwargs):
+                document = original(content, *args, **kwargs)
+                if "frames" in document and "frame_id" in document["frames"][0]:
+                    reads.append(document)
+                return document
+
+            with mock.patch.object(compare_calibrations.json, "loads", side_effect=counted):
+                rows = compare_calibrations.compare(paths, None)
+            self.assertEqual(len(reads), len(paths))
+            self.assertEqual([row["common_frames"] for row in rows], [1, 1, 1])
+
     def test_counts_all_frames_and_the_common_ones(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
