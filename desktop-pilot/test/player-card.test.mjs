@@ -56,9 +56,9 @@ test('treats missing, null, non-finite and negative metrics as unavailable while
   }
   assert.equal(formatCountValue(1.5, 'en', 'Unavailable'), 'Unavailable')
 
-  assert.equal(formatDistanceValue(0, 'pt-BR', 'Indisponível'), '0 m')
-  assert.equal(formatSpeedValue(0, 'en', 'Unavailable'), '0 km/h')
-  assert.equal(formatAccelerationValue(0, 'pt-BR', 'Indisponível'), '0 m/s²')
+  assert.equal(formatDistanceValue(0, 'pt-BR', 'Indisponível'), '0,00 m')
+  assert.equal(formatSpeedValue(0, 'en', 'Unavailable'), '0.00 km/h')
+  assert.equal(formatAccelerationValue(0, 'pt-BR', 'Indisponível'), '0,00 m/s²')
   assert.equal(formatCountValue(0, 'pt-BR', 'Indisponível'), '0')
   assert.equal(formatPossessionValue(0, 'pt-BR', 'Indisponível'), '00:00,0')
   assert.equal(formatPossessionValue(0, 'en', 'Unavailable'), '00:00.0')
@@ -70,7 +70,7 @@ test('builds core and intensity cards and handles older payloads missing optiona
   assert.deepEqual(
     metrics.map(item => [item.id, item.group, item.available, item.value]),
     [
-      ['distance', 'core', true, '840,5 m'],
+      ['distance', 'core', true, '840,50 m'],
       ['speed', 'core', false, 'Indisponível'],
       ['possession', 'core', false, 'Indisponível'],
       ['sprints', 'intensity', false, 'Indisponível'],
@@ -190,7 +190,7 @@ test('summarizes top heatmap zones with coordinates and localized seconds', () =
       noZones: copy['pt-BR'].noZones,
       topZones: copy['pt-BR'].topZones,
     }),
-    'Principais zonas: Linha 2, Coluna 1 (1,25 s); Linha 1, Coluna 2 (0,5 s); Linha 2, Coluna 3 (0,1 s).',
+    'Principais zonas: Linha 2, Coluna 1 (1,25 s); Linha 1, Coluna 2 (0,50 s); Linha 2, Coluna 3 (0,10 s).',
   )
   assert.equal(
     summarizeTopZones(grid, 'en', {
@@ -199,7 +199,7 @@ test('summarizes top heatmap zones with coordinates and localized seconds', () =
       noZones: copy.en.noZones,
       topZones: copy.en.topZones,
     }),
-    'Top zones: Row 2, Column 1 (1.25 s); Row 1, Column 2 (0.5 s); Row 2, Column 3 (0.1 s).',
+    'Top zones: Row 2, Column 1 (1.25 s); Row 1, Column 2 (0.50 s); Row 2, Column 3 (0.10 s).',
   )
   assert.equal(
     summarizeTopZones({ rows: 1, cols: 1, grid: [[0]] }, 'en', {

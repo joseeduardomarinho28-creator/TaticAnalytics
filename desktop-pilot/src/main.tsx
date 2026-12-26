@@ -34,7 +34,8 @@ const Locale = createContext<Language>('pt-BR')
 function useCopy() {
   const language = useContext(Locale)
   return { t: { ...copy[language], ...libraryCopy[language] }, language,
-    format: new Intl.NumberFormat(language, { maximumFractionDigits: 2 }) }
+    format: new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    formatInt: new Intl.NumberFormat(language, { maximumFractionDigits: 0 }) }
 }
 
 type Result<T> = { status: 'loading' } | { status: 'error'; authFailed?: boolean } | { status: 'ready'; value: T }
@@ -61,8 +62,8 @@ function Button(props: ComponentProps<'button'>) {
   return <button type="button" {...props} />
 }
 
-function StatePanel({ state, retry, message, authFailed }: {
-  state: 'loading' | 'empty' | 'error'; retry?: () => void; message?: string; authFailed?: boolean
+function StatePanel({ state, retry, message, authFailed, action }: {
+  state: 'loading' | 'empty' | 'error'; retry?: () => void; message?: string; authFailed?: boolean; action?: ReactNode
 }) {
   const { t } = useCopy()
   const Icon = { loading: Spinner, error: Warning, empty: SquaresFour }[state]
@@ -71,6 +72,7 @@ function StatePanel({ state, retry, message, authFailed }: {
       <Icon size={state === 'error' ? 24 : 20} />{message ?? (state === 'error' && authFailed ? t.serverAuthFailed : t[state])}
     </p>
     {state === 'error' && <Button onClick={retry}><ArrowClockwise />{t.retry}</Button>}
+    {action}
   </div>
 }
 
@@ -102,7 +104,7 @@ function Heatmap({ data, teamId }: { data: Grid; teamId?: number | null }) {
       </div>
       {max > 0 && <ul className="legend" aria-hidden="true">{heatColors.map((color, index) =>
         <li key={color}><i style={{ backgroundColor: color }} />
-          {index === 0 ? '0 s' : `>${format.format(max * (index - 1) / 4)}–${format.format(max * index / 4)} s`}
+          {index === 0 ? `${format.format(0)} s` : `>${format.format(max * (index - 1) / 4)}–${format.format(max * index / 4)} s`}
         </li>)}</ul>}
       <TeamColorLegend colors={teamColors} team1Name={teamName(1)} team2Name={teamName(2)} language={language} activeTeamId={teamId} />
     </section>
@@ -146,7 +148,7 @@ function Profile({ player, players, configureTeams }: { player: Player; players:
 }
 
 function ProfilePosition({ player, players }: { player: Player; players: Player[] }) {
-  const { t, format } = useCopy()
+  const { t, formatInt } = useCopy()
   const matchId = useContext(ActiveMatch)?.session
   const [load] = useState(() => () => loadProfileRanking(players, matchId))
   const { result, retry } = useQuery(load)
@@ -155,7 +157,7 @@ function ProfilePosition({ player, players }: { player: Player; players: Player[
   const { entries, failed } = result.value
   const { position, total } = distancePosition([...entries.values()], entries.get(player.id)?.totalDistance)
   return <StatCard label={t.distancePosition} icon={<ChartBar />} value={<>
-    {position === undefined ? t.unavailable : t.rankOf(position, format.format(total))}
+    {position === undefined ? t.unavailable : t.rankOf(position, formatInt.format(total))}
     {failed && <div className="metric-state">
       <p>{t.partialRanking}</p><Button onClick={retry}><ArrowClockwise />{t.retry}</Button>
     </div>}
@@ -163,7 +165,7 @@ function ProfilePosition({ player, players }: { player: Player; players: Player[
 }
 
 function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: ReactNode; summary: ReactNode }) {
-  const { t, format } = useCopy()
+  const { t, format, formatInt } = useCopy()
   const distance = useDistance()
   const matchId = useContext(ActiveMatch)?.session
   const load = useCallback(() => Promise.all([
@@ -176,7 +178,7 @@ function ProfileDetail({ player, metrics, summary }: { player: Player; metrics: 
       {stats && grid && <>
         <StatCard label={t.distance} value={distance(stats.totalDistance)} icon={<Path />} />
         <StatCard label={t.speed} value={stats.maxSpeedKmh == null ? t.unavailable : `${format.format(stats.maxSpeedKmh)} km/h`} icon={<Gauge />} />
-        <StatCard label={t.frames} value={format.format(player.frame_count)} icon={<GridFour />} />
+        <StatCard label={t.frames} value={formatInt.format(player.frame_count)} icon={<GridFour />} />
         <StatCard label={t.peak} value={`${format.format(occupiedZones(grid)[0]?.seconds ?? 0)} s`} icon={<Clock />} />
       </>}
       {metrics}
@@ -226,30 +228,35 @@ function Ranking({ players, open, openCard }: {
   const matchId = useContext(ActiveMatch)?.session
   const [load] = useState(() => () => loadRanking(players, matchId))
   const { result, retry } = useQuery<RankedPlayer[]>(load)
-  if (result.status !== 'ready') return <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} />
+  if (result.status !== 'ready') return <StatePanel state={result.status}
+    message={result.status === 'loading' ? t.loadingRanking : undefined}
+    authFailed={result.status === 'error' && result.authFailed} retry={retry} />
   const labels = [t.position, t.player, t.team]
   return <div className="ranking" role="region" aria-label={t.ranking} tabIndex={0}>
     <Table headings={[
       ...labels.map(label => <th key={label} scope="col">{label}</th>),
-      <th key="distance" scope="col" aria-sort={sort === 'distance' ? 'descending' : undefined}>
+      <th key="distance" scope="col" className="ranking-sort-col" aria-sort={sort === 'distance' ? 'descending' : undefined}>
         <Button onClick={() => setSort('distance')} aria-label={t.sortDistance}>{t.distance}{sort === 'distance' && <ArrowDown />}</Button>
       </th>,
-      <th key="speed" scope="col" aria-sort={sort === 'speed' ? 'descending' : undefined}>
+      <th key="speed" scope="col" className="ranking-sort-col" aria-sort={sort === 'speed' ? 'descending' : undefined}>
         <Button onClick={() => setSort('speed')} aria-label={t.sortSpeed}>{t.speed}{sort === 'speed' && <ArrowDown />}</Button>
       </th>,
-      <th key="profile" scope="col"><span className="sr-only">{t.profile}</span></th>,
+      <th key="profile" scope="col"><span className="sr-only">{t.playerCard}</span></th>,
     ]}>
       {rankPlayers(result.value, sort).map((player, index) => <tr key={player.id}>
-        <td>{String(index + 1).padStart(2, '0')}</td><th scope="row">{t.player} {player.id}</th>
-        <td><span className="team">{player.team_id === 1 || player.team_id === 2
-          ? <TeamMarker color={teamColors[player.team_id]} teamId={player.team_id} /> : <Users />}{teamName(player.team_id)}</span></td>
-        <td>{distance(player.totalDistance)}</td>
-        <td>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
-        <td><div className="player-card-trigger-group">
+        <td className="ranking-pos">{String(index + 1).padStart(2, '0')}</td>
+        <th scope="row" className="ranking-player">
+          <Button className="ranking-player-link" onClick={() => open(player.id)}
+            aria-label={`${t.open} · ${t.player} ${player.id}`}>{t.player} {player.id}</Button>
+        </th>
+        <td className="ranking-team"><span className="team">{player.team_id === 1 || player.team_id === 2
+          ? <TeamMarker color={teamColors[player.team_id]} teamId={player.team_id} /> : <Users />}<span className="team-name">{teamName(player.team_id)}</span></span></td>
+        <td className="ranking-metric ranking-distance" data-label={t.distance}>{distance(player.totalDistance)}</td>
+        <td className="ranking-metric ranking-speed" data-label={t.speed}>{player.maxSpeedKmh == null ? t.unavailable : `${format.format(player.maxSpeedKmh)} km/h`}</td>
+        <td className="ranking-action">
           <Button onClick={event => openCard(player.id, event.currentTarget, { stats: player })}
             aria-label={`${t.playerCard} · ${t.player} ${player.id}`}><IdentificationCard />{t.openCard}</Button>
-          <Button onClick={() => open(player.id)} aria-label={`${t.open} · ${t.player} ${player.id}`}><User />{t.open}</Button>
-        </div></td>
+        </td>
       </tr>)}
     </Table>
   </div>
@@ -389,7 +396,7 @@ function PossessionContent({ teams, players, open, openCard, playerStatus, retry
         <p>{t.totalAttributed} · {possessionDuration(rows.reduce((total, row) => total + row.seconds, 0), language)}</p>
       </> :
       <>{playerStatus && playerStatus !== 'ready' && <StatePanel state={playerStatus} retry={retryPlayers} />}
-      <div ref={tableRegion} className={compact ? 'compact-possession-table' : undefined}
+      <div ref={tableRegion} className={compact ? 'compact-possession-table' : 'possession-table-wrap'}
         tabIndex={compact ? 0 : undefined} role={compact ? 'region' : undefined}
         aria-label={compact ? t.playerPossession : undefined}>
       <Table headings={[t.player, t.team, t.possessionTime, t.share].map(label =>
@@ -554,7 +561,7 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
         fields={(value, change, disabled) => <MetadataFields {...{ value, change, disabled }} />} />
         : view === 'library' ? <LibraryPanel {...{ activate, setBusy }} editing={Boolean(editing)}
         onEdit={(entry, refresh) => setEditing({ entry, refresh })}
-        focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} /> :
+        focusHeading={() => heading.current?.focus()} onDelete={removeActiveEntry} onImport={() => navigate('import')} /> :
         view === 'import' ? <ImportPanel {...{activate, setBusy}} /> : null}
       {inMatch && matchViews.map(tab => <section key={tab} role="tabpanel" id={'match-panel-' + tab}
         aria-labelledby={'match-tab-' + tab} tabIndex={0} hidden={view !== tab}>
@@ -574,7 +581,9 @@ function Workspace({ language, setLanguage, activate, showSample, updateEntry, r
           {tab === 'ranking' && configureTeams && <div className="match-tab-heading">
             <Button onClick={configureTeams}><PencilSimple />{t.setTeams}</Button>
           </div>}
-          {result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !player ?
+          {result.status !== 'ready' ? <StatePanel state={result.status}
+            message={result.status === 'loading' ? tab === 'ranking' ? t.loadingRanking : t.loadingPlayers : undefined}
+            authFailed={result.status === 'error' && result.authFailed} retry={retry} /> : !player ?
             <StatePanel state="empty" /> : tab === 'ranking' ?
             <Ranking players={players} open={open} openCard={openCard} /> : <>
               <div className="page-head match-tab-heading">
@@ -697,9 +706,11 @@ function EditMetadataDialog({ entry, close, onSaved }: { entry: Entry; close: ()
     onCancel={event => { if (saving) event.preventDefault() }}>
     <form onSubmit={event => { event.preventDefault(); void save() }}>
       <h2 id="edit-metadata-title">{t.edit}</h2>
-      <MetadataFields value={metadata} change={setMetadata} disabled={saving} />
-      {issue && <p className="import-notice" role="alert">{t[issue]}</p>}
-      <div className="library-actions">
+      <div className="dialog-content">
+        <MetadataFields value={metadata} change={setMetadata} disabled={saving} />
+        {issue && <p className="import-notice" role="alert">{t[issue]}</p>}
+      </div>
+      <div className="library-actions dialog-actions">
         <Button disabled={saving} onClick={() => dialog.current?.close()}>{t.cancel}</Button>
         <button className="primary" type="submit" disabled={saving || !validMetadata(metadata)}>{t.save}</button>
       </div>
@@ -723,11 +734,12 @@ async function activateEntry(entry: Entry, activate: Activate, signal?: AbortSig
     session: new MatchSession(registration, async () => (await openEntry(entry.id)).matchId) })
 }
 
-function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDelete }: {
+function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDelete, onImport }: {
   activate: Activate; setBusy: (busy: boolean) => void; onEdit: (entry: Entry, refresh: () => void) => void
   editing: boolean
   focusHeading: () => void
   onDelete: (id: string) => void
+  onImport: () => void
 }) {
   const { t, language } = useCopy()
   const { result, retry } = useQuery(listEntries)
@@ -788,8 +800,11 @@ function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDele
   }
 
   return <section className="library-panel" aria-label={t.library}>
-    {result.status !== 'ready' ? <StatePanel state={result.status} authFailed={result.status === 'error' && result.authFailed} retry={retry} /> :
-      !entries.length ? <StatePanel state="empty" message={t.emptyLibrary} /> : <>
+    {result.status !== 'ready' ? <StatePanel state={result.status}
+      message={result.status === 'loading' ? t.loadingLibrary : result.authFailed ? undefined : t.libraryFailed}
+      authFailed={result.status === 'error' && result.authFailed} retry={retry} /> :
+      !entries.length ? <StatePanel state="empty" message={t.emptyLibrary}
+        action={<Button className="primary" onClick={onImport}><UploadSimple />{t.importTitle}</Button>} /> : <>
         <div className="library-tools">
           <label className="player-search"><MagnifyingGlass /><span className="sr-only">{t.search}</span>
             <input type="search" value={search} placeholder={t.search} onChange={event => setSearch(event.target.value)} />
@@ -802,10 +817,9 @@ function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDele
             <option value="recent">{t.recent}</option><option value="oldest">{t.oldest}</option>
           </select>
         </div>
-        {!visible.length ? <>
-          <StatePanel state="empty" message={t.noResults} />
-          <Button onClick={() => { setSearch(''); setCompetition('') }}>{t.clear}</Button>
-        </> : <ul className="library-list">
+        {!visible.length ? <StatePanel state="empty" message={t.noResults}
+          action={<Button onClick={() => { setSearch(''); setCompetition(''); setOldest(false) }}>{t.clear}</Button>} /> :
+          <ul className="library-list">
           {visible.map(entry => {
             const added = dateAdded(entry)
             return <li key={entry.id}>
@@ -830,9 +844,11 @@ function LibraryPanel({ activate, setBusy, editing, onEdit, focusHeading, onDele
       onCancel={event => { if (saving) event.preventDefault() }}>
       {removing && <form onSubmit={event => { event.preventDefault(); void remove() }}>
         <h2 id="library-dialog-title">{t.remove}</h2>
-        <p>{matchTitle(removing.metadata)}</p><p>{t.removePrompt}</p>
-        {issue && <p className="import-notice" role="alert">{t[issue.text]}</p>}
-        <div className="library-actions">
+        <div className="dialog-content">
+          <p>{matchTitle(removing.metadata)}</p><p>{t.removePrompt}</p>
+          {issue && <p className="import-notice" role="alert">{t[issue.text]}</p>}
+        </div>
+        <div className="library-actions dialog-actions">
           <Button autoFocus disabled={saving} onClick={() => dialog.current?.close()}>{t.cancel}</Button>
           <button className="primary" type="submit" disabled={saving}>{t.remove}</button>
         </div>
@@ -856,7 +872,7 @@ function ImportPanel({ activate, setBusy }: {
   const [sending, setSending] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [progress, setProgress] = useState<number>()
-  const [notice, setNotice] = useState<{ text: ImportNotice | ReturnType<typeof libraryIssue>; detail?: string }>()
+  const [notice, setNotice] = useState<{ text: ImportNotice | ReturnType<typeof libraryIssue> }>()
   const [metadata, setMetadata] = useState<Metadata>({ homeTeam: '', awayTeam: '' })
   const [saved, setSaved] = useState<{ entry: Entry; created: boolean }>()
   const [videoBusy, setVideoBusy] = useState(false)
@@ -898,7 +914,7 @@ function ImportPanel({ activate, setBusy }: {
         const text = isServerAuthError(error) ? 'serverAuthFailed'
           : response?.status === 400 ? 'invalidFile' : response?.status === 413 ? 'tooLarge'
           : response?.status === 415 ? 'invalidFormat' : error instanceof LibraryError ? libraryIssue(error) : 'uploadFailed'
-        setNotice({ text, detail: response?.detail })
+        setNotice({ text })
       }
     } finally {
       if (pending.current === operation) {
@@ -959,7 +975,7 @@ function ImportPanel({ activate, setBusy }: {
       <p id="tracking-selection" role="status"><FileText /> {file?.name ?? t.noFile}</p>
     </div>
     {notice && <p className="import-notice" id="tracking-notice" role={notice.text === 'cancelled' ? 'status' : 'alert'}>
-      <Warning /> <span>{t[notice.text]} {notice.detail && <span lang="pt-BR">{notice.detail}</span>}</span>
+      <Warning /> <span>{t[notice.text]}</span>
     </p>}
     {sending && <div className="upload-progress">
       <progress aria-label={t.uploadProgress} max={1} value={progress} />
