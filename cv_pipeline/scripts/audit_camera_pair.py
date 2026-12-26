@@ -9,8 +9,37 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from camera_motion import load_camera_calibration, project
+from camera_motion import load_camera_calibration
 from field_model import FIELD_LENGTH, FIELD_WIDTH
+from main import VideoInspectionError, inspect_video
+
+
+def audit(video, reference, candidate):
+    metadata = inspect_video(video, verify_frame_count=True)
+    if metadata.decoded_frame_count != metadata.reported_frame_count:
+        raise ValueError("Decoded and reported frame counts differ")
+    cameras = []
+    for path in (reference, candidate):
+        camera = load_camera_calibration(path, video)
+        if len(camera.matrices) != metadata.decoded_frame_count:
+            raise ValueError(
+                f"{path}: expected {metadata.decoded_frame_count} frames, "
+                f"found {len(camera.matrices)}"
+            )
+        if (camera.lens.width, camera.lens.height) != (metadata.width, metadata.height):
+            raise ValueError(f"{path}: resolution differs from the video")
+        cameras.append(camera)
+    return compare(*cameras)
+
+
+def checked_projection(matrix, pixels, index):
+    # OpenCV can map a point on the horizon to (0, 0), a valid pitch corner.
+    homogeneous = np.c_[pixels, np.ones(len(pixels))]
+    mapped = homogeneous @ matrix.T
+    scale = np.abs(homogeneous) @ np.abs(matrix[2])
+    if np.any(np.abs(mapped[:, 2]) <= 1e-9 * scale) or not np.isfinite(mapped).all():
+        raise ValueError(f"Invalid projection at frame {index}")
+    return mapped[:, :2] / mapped[:, 2:]
 
 
 def compare(reference, candidate):
@@ -30,10 +59,10 @@ def compare(reference, candidate):
         other = candidate.matrices[i]
         if h is None or other is None:
             continue
-        ground = project(h, a)
+        ground = checked_projection(h, a, i)
         inside = ((ground >= 0) & (ground <= [FIELD_LENGTH, FIELD_WIDTH])).all(axis=1)
         if inside.any():
-            d = np.linalg.norm(ground[inside] - project(other, b[inside]), axis=1)
+            d = np.linalg.norm(ground[inside] - checked_projection(other, b[inside], i), axis=1)
             if not np.all(np.isfinite(d)):
                 raise ValueError(f"Invalid projection at frame {i}")
             rows.append(
@@ -59,11 +88,7 @@ if __name__ == "__main__":
     for name in ("video", "reference", "candidate"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
-    print(
-        json.dumps(
-            compare(
-                *(load_camera_calibration(p, args.video) for p in (args.reference, args.candidate))
-            ),
-            allow_nan=False,
-        )
-    )
+    try:
+        print(json.dumps(audit(args.video, args.reference, args.candidate), allow_nan=False))
+    except (OSError, VideoInspectionError, ValueError) as error:
+        parser.error(str(error))
