@@ -90,26 +90,26 @@ export function summarizeTopZones(
 ): string {
   const zones = occupiedZones(grid).slice(0, limit)
   if (!zones.length) return labels.noZones
-  const format = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
+  const format = new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   const items = zones.map(zone => `${labels.row} ${zone.row}, ${labels.col} ${zone.col} (${format.format(zone.seconds)} s)`)
   return `${labels.topZones}: ${items.join('; ')}.`
 }
 
 export function formatDistanceValue(meters: unknown, language: Language, unavailable: string): string {
   if (!isMeasuredNumber(meters)) return unavailable
-  const format = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
+  const format = new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   return meters >= 1000 ? `${format.format(meters / 1000)} km` : `${format.format(meters)} m`
 }
 
 export function formatSpeedValue(kmh: unknown, language: Language, unavailable: string): string {
   if (!isMeasuredNumber(kmh)) return unavailable
-  const format = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
+  const format = new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   return `${format.format(kmh)} km/h`
 }
 
 export function formatAccelerationValue(ms2: unknown, language: Language, unavailable: string): string {
   if (!isMeasuredNumber(ms2)) return unavailable
-  const format = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
+  const format = new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   return `${format.format(ms2)} m/s²`
 }
 
