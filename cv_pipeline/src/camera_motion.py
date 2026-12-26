@@ -42,7 +42,7 @@ from video_io import FrameMask, PixelRect, open_frames
 REPORT_SCHEMA_VERSION = 1
 # Bump when fixed-camera estimation or its required diagnostics change.
 # External v1 reports and manual checkpoint identities are independent of this version.
-FIXED_CAMERA_CACHE_VERSION = 2
+FIXED_CAMERA_CACHE_VERSION = 3
 _K1_CANDIDATES = np.round(np.arange(-0.12, 0.1201, 0.01), 3)
 _LENS_MIN_MOTION_DIAGONAL = 0.01
 _LENS_MIN_PAIRS = 1

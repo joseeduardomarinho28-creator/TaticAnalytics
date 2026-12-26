@@ -134,6 +134,23 @@ class StartTest(unittest.TestCase):
         self.assertLess(np.linalg.norm(found.position - POSITION), 0.6)
         self.assertAlmostEqual(found.lens.k1, LENS.k1, delta=0.004)
 
+    def test_extra_views_recover_position_and_lens_when_uniform_sample_is_blank(self):
+        # With 23 frames the first 12 samples have odd indices. Only the
+        # intermediate frames contain enough evidence to fit the real solver.
+        blank = np.zeros((SIZE[1], SIZE[0]), np.uint8)
+        landmarks = {
+            2 * (i + 1): draw_lines(turned(view, 2.0 * i - 4))
+            for i, view in enumerate((MIDFIELD, LEFT_AREA, MIDFIELD, LEFT_AREA, MIDFIELD))
+        }
+        dense = [fixed.Evidence(i, landmarks.get(i, blank)) for i in range(1, 24)]
+        with self.assertRaises(fixed.InsufficientLines):
+            fixed.estimate_camera(dense[::2], SIZE)
+        recovered = fixed.estimate_camera(dense, SIZE)
+        self.assertGreaterEqual(len(recovered.frames), fixed.MIN_POSITION_FRAMES)
+        self.assertTrue(set(recovered.frames).issubset(landmarks))
+        self.assertLess(np.linalg.norm(recovered.position - POSITION), 0.6)
+        self.assertAlmostEqual(recovered.lens.k1, LENS.k1, delta=0.004)
+
     def test_without_lines_it_stops_and_says_what_to_use(self):
         blank = np.zeros((SIZE[1], SIZE[0]), np.uint8)
         with self.assertRaisesRegex(ValueError, "quadros-chave"):
