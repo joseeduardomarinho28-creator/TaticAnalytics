@@ -15,6 +15,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import cv2
+import numpy as np
+
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC_DIR = str(_ROOT / "src")
 _SCRIPTS_DIR = str(_ROOT / "scripts")
@@ -94,7 +97,15 @@ class InboxPublishTests(unittest.TestCase):
             },
         )
         video = folder / "video.mp4"
-        video.write_bytes(b"synthetic video")
+        # A real one: the publisher asks the video for its rate (TA-246).
+        clip = folder / "clip.avi"
+        writer = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"MJPG"), 30, (640, 360))
+        if not writer.isOpened():
+            self.skipTest("OpenCV MJPG codec unavailable")
+        for level in (0, 100):
+            writer.write(np.full((360, 640, 3), level, np.uint8))
+        writer.release()
+        clip.replace(video)
         expected["video_sha256"] = compute_sha256(video)
         return tracking, video, expected
 
