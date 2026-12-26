@@ -11,12 +11,22 @@ import csv
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from process_tree import ProcessTree
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HELPER = Path(__file__).resolve().parents[1] / "java" / "PossessionTimeline.java"
+
+# Optional limits in seconds. Unset means no limit: a first download or a large
+# tracking file has no known ceiling. CI sets both.
+MAVEN_TIMEOUT_VARIABLE = "TATIC_MAVEN_TIMEOUT"
+JAVA_TIMEOUT_VARIABLE = "TATIC_JAVA_TIMEOUT"
+# Windows waits in 32-bit milliseconds (about 49 days).
+MAX_TIMEOUT = 4_294_967
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,11 +38,53 @@ class Possession:
     holder_team: int | None
 
 
-def _run(command: list[str], label: str) -> None:
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
-    if result.returncode != 0:
-        tail = "\n".join((result.stdout + result.stderr).strip().splitlines()[-20:])
-        raise RuntimeError(f"{label} failed (exit {result.returncode}):\n{tail}")
+def _limit(variable: str) -> float | None:
+    value = os.environ.get(variable)
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = 0.0
+    if not 0 < seconds <= MAX_TIMEOUT:
+        raise RuntimeError(
+            f"{variable} must be a number of seconds above 0 and up to {MAX_TIMEOUT}, not {value!r}"
+        )
+    return seconds
+
+
+def _run(command: list[str], label: str, limit_variable: str) -> None:
+    timeout = _limit(limit_variable)
+    failure = None
+    # The output goes to a file, not a pipe: a descendant that outlives the
+    # command keeps a pipe open and blocks the reader.
+    with tempfile.TemporaryFile("w+", errors="replace") as output:
+        with ProcessTree(command, output) as tree:
+            try:
+                code = tree.process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                code = None
+                failure = tree.kill()
+            except BaseException:
+                # On POSIX the new session does not receive Ctrl+C from the terminal.
+                if problem := tree.kill():
+                    print(f"{label}: cleanup failed: {problem}", file=sys.stderr)
+                raise
+        output.seek(0)
+        tail = "\n".join(output.read().strip().splitlines()[-20:])
+    if code is None:
+        outcome = (
+            f"Cleanup FAILED, processes may still be running: {failure}."
+            if failure
+            else tree.KILLED
+        )
+        raise RuntimeError(
+            f"{label} did not finish in {timeout:g} s ({limit_variable}). {outcome}\n"
+            f"Command: {subprocess.list2cmdline(command)}\n"
+            f"End of output:\n{tail or '(no output)'}"
+        )
+    if code != 0:
+        raise RuntimeError(f"{label} failed (exit {code}):\n{tail}")
 
 
 def _tool(name: str) -> str:
@@ -49,7 +101,6 @@ def build_core_classpath(core_dir: Path = REPO_ROOT / "java_core") -> str:
         _run(
             [
                 _tool("mvn"),
-                "-q",
                 "-B",
                 "-f",
                 str(core_dir / "pom.xml"),
@@ -58,6 +109,7 @@ def build_core_classpath(core_dir: Path = REPO_ROOT / "java_core") -> str:
                 f"-Dmdep.outputFile={listing}",
             ],
             "Maven build of java_core",
+            MAVEN_TIMEOUT_VARIABLE,
         )
         dependencies = listing.read_text(encoding="utf-8").strip()
     return os.pathsep.join([str(core_dir / "target" / "classes"), dependencies])
@@ -80,6 +132,7 @@ def possession_timeline(
                 str(output),
             ],
             "Java possession calculation",
+            JAVA_TIMEOUT_VARIABLE,
         )
         with output.open(encoding="utf-8", newline="") as handle:
             return {
