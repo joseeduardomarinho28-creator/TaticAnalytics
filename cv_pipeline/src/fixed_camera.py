@@ -24,7 +24,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import islice, pairwise
+from itertools import groupby, islice, pairwise
 from pathlib import Path
 
 import cv2
@@ -801,6 +801,28 @@ def calibrate_frames(
     return results
 
 
+def stability_segments(results, errors):
+    """Aggregate motion residuals within uninterrupted calibrated runs only."""
+    segments = []
+    pairs = zip(results, errors, strict=True)
+    for valid, group in groupby(pairs, key=lambda pair: pair[0].matrix is not None):
+        rows = list(group)
+        # The first incoming step belongs to the preceding gap.
+        values = [v for _, v in rows[1:] if v is not None and np.isfinite(v)] if valid else []
+        segments.append(
+            {
+                "start": rows[0][0].frame_index,
+                "end": rows[-1][0].frame_index,
+                "calibrated": valid,
+                "measured_steps": len(values),
+                "steps_over_20cm": sum(int(v > 0.2) for v in values),
+                "p95_m": float(np.percentile(values, 95)) if values else None,
+                "max_m": float(max(values)) if values else None,
+            }
+        )
+    return segments
+
+
 def process_fixed_camera(
     video: str | Path, estimator: MotionEstimator, frame_count: int
 ) -> tuple[list[FrameCalibration], list[float | None], dict]:
@@ -837,6 +859,7 @@ def process_fixed_camera(
             results.append(FrameCalibration(i, None, (), None, None, "possível corte de câmera"))
             errors.append(None)
     diagnostics = {
+        "stability_segments": stability_segments(results, errors),
         "retried_initialization": retried,
         "suspected_cut_frame": cut,
         "position_metre": position.tolist(),
