@@ -134,6 +134,23 @@ class StartTest(unittest.TestCase):
         self.assertLess(np.linalg.norm(found.position - POSITION), 0.6)
         self.assertAlmostEqual(found.lens.k1, LENS.k1, delta=0.004)
 
+    def test_extra_views_recover_position_and_lens_when_uniform_sample_is_blank(self):
+        # With 23 frames the first 12 samples have odd indices. Only the
+        # intermediate frames contain enough evidence to fit the real solver.
+        blank = np.zeros((SIZE[1], SIZE[0]), np.uint8)
+        landmarks = {
+            2 * (i + 1): draw_lines(turned(view, 2.0 * i - 4))
+            for i, view in enumerate((MIDFIELD, LEFT_AREA, MIDFIELD, LEFT_AREA, MIDFIELD))
+        }
+        dense = [fixed.Evidence(i, landmarks.get(i, blank)) for i in range(1, 24)]
+        with self.assertRaises(fixed.InsufficientLines):
+            fixed.estimate_camera(dense[::2], SIZE)
+        recovered = fixed.estimate_camera(dense, SIZE)
+        self.assertGreaterEqual(len(recovered.frames), fixed.MIN_POSITION_FRAMES)
+        self.assertTrue(set(recovered.frames).issubset(landmarks))
+        self.assertLess(np.linalg.norm(recovered.position - POSITION), 0.6)
+        self.assertAlmostEqual(recovered.lens.k1, LENS.k1, delta=0.004)
+
     def test_without_lines_it_stops_and_says_what_to_use(self):
         blank = np.zeros((SIZE[1], SIZE[0]), np.uint8)
         with self.assertRaisesRegex(ValueError, "quadros-chave"):
@@ -164,6 +181,21 @@ class TimeTest(unittest.TestCase):
             for i in range(2, 61)
         }
         self.quality = quality
+
+    def test_retry_only_samples_the_first_shot(self):
+        estimator = MotionEstimator(SIZE, FrameMask(), METHOD)
+        start = fixed.CameraEstimate(POSITION, LENS, [1], [0.0])
+        with (
+            mock.patch.object(fixed, "sample_evidence", return_value=([], 31)),
+            mock.patch.object(fixed, "prefix_samples", return_value=[]) as read,
+            mock.patch.object(
+                fixed, "estimate_camera", side_effect=[fixed.InsufficientLines(), start]
+            ),
+            mock.patch.object(fixed, "solve_frames", return_value=(self.poses, self.motions)),
+        ):
+            _, _, info = fixed.process_fixed_camera("test", estimator, 60)
+        self.assertTrue(info["retried_initialization"])
+        self.assertEqual([c.args[2:] for c in read.call_args_list], [(30, 12), (30, 23)])
 
     def test_mirror_and_singular_pose_leave_no_matrix(self):
         for matrix in (np.array([[-0.05, 0, 100], [0, 0.05, 0], [0, 0, 1]]), np.zeros((3, 3))):
