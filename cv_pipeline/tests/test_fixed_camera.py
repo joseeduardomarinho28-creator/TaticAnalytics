@@ -141,12 +141,13 @@ class StartTest(unittest.TestCase):
 
 
 class TimeTest(unittest.TestCase):
-    def check(self, poses, motions):
+    def check(self, poses, motions, cut=None):
         """The time check exactly as ``process_fixed_camera`` runs it."""
         estimator = MotionEstimator(SIZE, FrameMask(), METHOD)
         start = fixed.CameraEstimate(POSITION, LENS, [1], [0.0])
         with (
-            mock.patch.object(fixed, "sample_evidence", return_value=[]),
+            mock.patch.object(fixed, "sample_evidence", return_value=([], cut)),
+            mock.patch.object(fixed, "prefix_samples", return_value=[]),
             mock.patch.object(fixed, "estimate_camera", return_value=start),
             mock.patch.object(fixed, "solve_frames", return_value=(poses, motions)),
         ):
@@ -163,6 +164,27 @@ class TimeTest(unittest.TestCase):
             for i in range(2, 61)
         }
         self.quality = quality
+
+    def test_cut_ends_the_shot_even_with_good_later_poses(self):
+        with redirect_stderr(io.StringIO()) as warning:
+            results, errors, info = self.check(self.poses, self.motions, 31)
+        self.assertEqual(warning.getvalue().count("possível corte"), 1)
+        self.assertIn("quadro 31", warning.getvalue())
+        self.assertIn("Sem calibração", warning.getvalue())
+        self.assertIn("quadro 60", warning.getvalue())
+        self.assertEqual(info["suspected_cut_frame"], 31)
+        self.assertEqual(len(errors), 60)
+        self.assertEqual([r.frame_index for r in results if r.matrix is None], list(range(31, 61)))
+
+    def test_no_cut_warning_for_missing_motion(self):
+        with redirect_stderr(io.StringIO()) as warning:
+            self.check(self.poses, self.motions | {30: None, 31: None})
+        self.assertNotIn("corte", warning.getvalue())
+
+    def test_cut_and_pan(self):
+        a = np.random.default_rng(42).integers(40, 130, (180, 320, 3), dtype=np.uint8)
+        self.assertFalse(fixed.likely_cut(a, np.roll(a, 2, axis=1)))
+        self.assertTrue(fixed.likely_cut(a, np.full_like(a, 230)))
 
     def test_isolated_jump_is_refused_and_not_filled(self):
         self.poses[30] = fixed.Pose(turned(self.views[30], 0.6), self.quality, "motion")
@@ -422,6 +444,86 @@ class EndToEndTest(TrackerYamlFixtureMixin, unittest.TestCase):
         errors = self.exported("flat_tracking.json")
         self.assertGreater(errors["player"], 0.5)
         self.assertGreater(errors["ball"], 0.5)
+
+    def test_supplied_cut_report_warns_only_for_an_uncalibrated_tail(self):
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        payload["fixed_camera"]["suspected_cut_frame"] = 6
+        path = self.root / "cut.json"
+        for missing in (False, True):
+            if missing:
+                for row in payload["frames"][5:]:
+                    row["matrix_undistorted_pixel_to_metre"] = None
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with redirect_stderr(io.StringIO()) as warning:
+                resolve_calibration(
+                    calibration_path=path,
+                    video_path=self.video,
+                    video_sha256=sha256_file(self.video),
+                    config=PipelineConfig(),
+                    frame_mask=FrameMask(),
+                    work_dir=None,
+                    resume=False,
+                    write_calibration_video=False,
+                    config_path=None,
+                )
+            self.assertEqual(warning.getvalue().count("possível corte"), int(missing))
+
+    def test_resume_recomputes_legacy_fixed_camera_before_reusing_batches(self):
+        import shutil
+
+        from pipeline_checkpoint import calibration_fingerprint, check_resumed_calibration
+
+        work = self.root / "legacy-cache"
+        folder = work / "camera_motion"
+        shutil.copytree(self.path.parent, folder)
+        cached = folder / self.path.name
+        original = load_camera_calibration(cached, self.video)
+        old_hash = calibration_fingerprint(original)
+        current = self.report["fixed_camera"]
+        self.assertEqual(current["cache_version"], camera_motion.FIXED_CAMERA_CACHE_VERSION)
+        updated = json.loads(self.path.read_text(encoding="utf-8"))
+        updated["fixed_camera"]["suspected_cut_frame"] = CLIP_FRAMES
+        updated["frames"][-1]["matrix_undistorted_pixel_to_metre"] = None
+
+        def resolve():
+            return resolve_calibration(
+                calibration_path=None,
+                video_path=self.video,
+                video_sha256=sha256_file(self.video),
+                config=self.config,
+                frame_mask=FrameMask(),
+                work_dir=work,
+                resume=True,
+                write_calibration_video=False,
+                config_path=None,
+            )
+
+        for version in (None, -1, True):
+            legacy = dict(current)
+            if version is None:
+                del legacy["cache_version"]
+                del legacy["suspected_cut_frame"]
+            else:
+                legacy["cache_version"] = version
+            cached.write_text(json.dumps(self.report | {"fixed_camera": legacy}), encoding="utf-8")
+            with mock.patch("pipeline_checkpoint.process_video") as regenerate:
+                regenerate.side_effect = lambda *a, **kw: cached.write_text(
+                    json.dumps(updated), encoding="utf-8"
+                )
+                recalculated, kind = resolve()
+                regenerate.assert_called_once()
+            self.assertEqual(kind, "fixed_camera")
+            self.assertIsNone(recalculated.matrices[CLIP_FRAMES])
+            with self.assertRaisesRegex(ValueError, "different calibration"):
+                check_resumed_calibration(work, recalculated, old_hash)
+            with redirect_stderr(io.StringIO()) as warning:
+                _, kind = resolve()
+            self.assertEqual(kind, "fixed_camera_cached")
+            self.assertEqual(warning.getvalue().count("possível corte"), 1)
+            # Restore the matching identity of the old matrices for the next case.
+            shutil.copyfile(
+                self.path.parent / "calibration_sha256.json", folder / "calibration_sha256.json"
+            )
 
     def test_mask_is_respected(self):
         mask = FrameMask(roi=PixelRect(0, 0, 1920, 600))
