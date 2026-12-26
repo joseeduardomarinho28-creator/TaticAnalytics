@@ -37,6 +37,7 @@ from camera_motion import (
     LensEstimate,
     MotionEstimator,
     reject_temporal_inconsistency,
+    warn_camera_cut,
 )
 from field_model import (
     CENTER_CIRCLE_RADIUS,
@@ -806,6 +807,7 @@ def process_fixed_camera(
     """Calibrate the clip and set the lens of ``estimator``. Raises when it cannot start."""
     mask, size = estimator.frame_mask, estimator.image_size
     samples, cut = sample_evidence(video, mask, frame_count)
+    warn_camera_cut(cut, frame_count)
     count = frame_count if cut is None else cut - 1
     if cut is not None:
         samples = prefix_samples(video, mask, count, SAMPLE_FRAMES)

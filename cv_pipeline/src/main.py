@@ -82,7 +82,7 @@ def inspect_video(video_path: str | Path, verify_frame_count: bool = False) -> V
 
 
 def _count_decodable_frames(capture: cv2.VideoCapture) -> int:
-    capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+    """Count from the current position; the caller has just opened the capture."""
     count = 0
     while True:
         success, _frame = capture.read()

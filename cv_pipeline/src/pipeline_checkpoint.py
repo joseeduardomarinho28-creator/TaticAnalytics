@@ -11,15 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from camera_motion import (
+    FIXED_CAMERA_CACHE_VERSION,
+    CameraCalibration,
+    load_camera_calibration,
+    process_video,
+    warn_camera_cut,
+)
+from camera_motion import (
     REPORT_FILENAME as CAMERA_REPORT_FILENAME,
 )
 from camera_motion import (
     REPORT_SCHEMA_VERSION as CAMERA_SCHEMA_VERSION,
-)
-from camera_motion import (
-    CameraCalibration,
-    load_camera_calibration,
-    process_video,
 )
 from config import PipelineConfig
 from keyframes import MANIFEST_FILENAME, resolve_manifest_path, sha256_file
@@ -150,9 +152,17 @@ def _cached_camera_calibration_matches(
         payload = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+    if not isinstance(payload, dict):
+        return False
+    if config.camera_motion.propagation_method == "fixed_camera":
+        diagnostics = payload.get("fixed_camera")
+        if not isinstance(diagnostics, dict) or "suspected_cut_frame" not in diagnostics:
+            return False
+        version = diagnostics.get("cache_version")
+        if type(version) is not int or version != FIXED_CAMERA_CACHE_VERSION:
+            return False
     return (
-        isinstance(payload, dict)
-        and payload.get("schema_version") == CAMERA_SCHEMA_VERSION
+        payload.get("schema_version") == CAMERA_SCHEMA_VERSION
         and payload.get("video_sha256") == video_sha256
         and payload.get("calibration_manifest_sha256") == manifest_sha256
         and payload.get("config") == asdict(config.camera_motion)
@@ -178,7 +188,9 @@ def resolve_calibration(
     """
     kind = check_calibration_input(calibration_path, config)
     if kind == "camera_calibration":
-        return load_camera_calibration(calibration_path, video_path=video_path, external=True), kind
+        supplied = load_camera_calibration(calibration_path, video_path=video_path, external=True)
+        warn_camera_cut(supplied.suspected_cut_frame, len(supplied.matrices))
+        return supplied, kind
 
     if work_dir is not None:
         calib_out = work_dir / "camera_motion"
@@ -196,6 +208,7 @@ def resolve_calibration(
         ):
             reused = _load_cached_calibration(cached, video_path)
             if reused is not None:
+                warn_camera_cut(reused.suspected_cut_frame, len(reused.matrices))
                 return reused, f"{kind}_cached"
         process_video(
             video_path,

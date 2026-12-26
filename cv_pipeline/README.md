@@ -991,6 +991,8 @@ The complete pipeline uses by default `football-player-detection-v9.pt` for peop
 
 If the classifier does not adjust two color groups in the clip, the execution ends with `Could not fit two team color clusters` before exporting. With the groups adjusted, the pipeline omits uncut player tracks of valid shirt. The JSON summary counts the tracks in `team_classification.omitted_tracks` and its observations omitted in `export_rules.omitted.missing_team.player` when there are omissions. Referees (`id >= 1_000_000`) and ball (`id = 0`, omitted without detection) receive `team_id = null`. Uncalibrated frames come out with `entities: []`.
 
+**Repeated frames (TA-246), off by default:** `--skip-repeated-frames` detects frames repeated by rate conversion in downloads and screen recordings and processes the clip without them. Clips without one uniform cadence are refused. `frame_id` then counts the kept frames at the content rate, a frame map beside the output links them to the original video, and the match has no player rings in the app. Check a clip first with `python src/repeated_frames.py --video ...`. [Guide](docs/guides/quadros-repetidos.md) and [measurements](docs/research/ta246-quadros-repetidos.md) (in Portuguese).
+
 <a name="execução-rápida-local-trecho-curto-em-cpu"></a>
 
 ### Quick local run (short clip on CPU)
@@ -1030,7 +1032,7 @@ For full validation on Kaggle, run both tracking configurations of **1,248 frame
 
 ## Video annotated from result (TA-128)
 
-A command generates the video with marker on the foot of each player (team color and id), gray referees, track of the ball in the team color with the possession and possession score that advances frame by frame. No model is loaded. Requires Java 17 and Maven on `PATH`, in addition to the pipeline dependencies.
+A command generates the video with marker on the foot of each player (team color and id), gray referees, track of the ball in the team color with the possession and possession score that advances frame by frame. No model is loaded. Requires Java 17 and Maven on `PATH`, in addition to the pipeline dependencies. The Maven and Java runs have no time limit by default; `TATIC_MAVEN_TIMEOUT` and `TATIC_JAVA_TIMEOUT` set one in seconds, and the whole process tree is killed when it is reached.
 
 ```bash
 # A partir de cv_pipeline/
