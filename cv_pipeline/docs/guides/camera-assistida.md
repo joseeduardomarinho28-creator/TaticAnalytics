@@ -8,18 +8,21 @@ A calibração manual continua sendo o padrão. A câmera fixa é experimental,
 para uma tomada contínua da câmera principal alta, em campo de 105 × 68 m.
 Consulte o [guia da câmera fixa](camera-fixa.md).
 
-## O que pode avançar
+## Revisão do pipeline
 
 | Tarefa e PR | Entrega | Próxima verificação |
 | --- | --- | --- |
 | TA-231 · #386 | Divergência entre duas calibrações | Separar a concordância entre métodos da precisão medida com cliques independentes. |
-| TA-232 · #389 | Interrupção por corte e aviso no terminal | Conferir o aviso e o intervalo sem matrizes no vídeo emendado. |
+| TA-232 · #389 | Interrupção por corte e aviso no terminal | Conferir a retomada de caches antigos, o aviso e o intervalo sem matrizes no vídeo emendado. |
 | TA-233 · #391 | Orientação da câmera | Revisar após #389 e testar inversões. |
 | TA-234 · #393 | Nova amostragem na inicialização | Revisar após #391 e testar trechos com poucas linhas. |
 | TA-235 · #396 | Estabilidade por trecho | Revisar após #393 e conferir as lacunas. |
 | TA-236 · #398 | Comparação de execuções | Repetir com detectores reais e cliques independentes. |
 | TA-240 · #405 | Documentação do piloto | Registrar o aceite e as decisões pendentes quando a equipe as confirmar. |
 
+A sequência de câmera é #389 → #391 → #393 → #396. Os demais PRs da
+tabela apontam para main. Os PRs encadeados podem ser revisados em paralelo,
+mas o workflow do repositório só executa automaticamente contra main.
 Revise cada mudança contra a base imediata. Depois de integrar cada base,
 confira a base do próximo PR e rode o CI contra main. A revisão do pipeline
 independe da sequência de PRs de JavaFX.
@@ -41,6 +44,41 @@ O relatório do ensaio de 600 quadros produziu o aviso para o intervalo
 301–600. No frontend, 249 testes passaram e quatro foram ignorados. O teste
 do radar confirma que o tamanho exato permite chegar ao parser e que um
 byte acima do limite impede a leitura do JSON.
+
+### Integridade dos resultados e retomada
+
+- **#386** — a auditoria decodifica o vídeo para conferir a contagem, compara
+  a resolução com as lentes e verifica a identidade do vídeo em cada relatório.
+  Dois arquivos truncados da mesma forma são recusados. Um quadro presente
+  com matriz nula continua sendo uma lacuna válida. Uma projeção indefinida
+  na grade interrompe a comparação para evitar um falso ponto no canto do campo.
+- **#389 a #396** — o cache automático de câmera fixa registra
+  `fixed_camera.cache_version` e `suspected_cut_frame`. Na retomada, a falta
+  da versão atual ou do campo de corte força novo cálculo. Ao mudar o algoritmo
+  ou os diagnósticos obrigatórios, atualize `FIXED_CAMERA_CACHE_VERSION`.
+  Se a nova lente, as matrizes ou a proveniência divergirem dos lotes salvos,
+  use uma pasta `--work-dir` nova. Não apague o trabalho anterior. O controle
+  de versão do cache não altera as calibrações manuais nem migra relatórios
+  fornecidos explicitamente com `--calibration`. Refaça relatórios antigos
+  se precisar aplicar as novas proteções.
+- **#393** — o teste sintético fornece 23 quadros, sem linhas nas 12 amostras
+  iniciais. O estimador deve recuperar a posição com erro inferior a 0,6 m
+  e o coeficiente de lente com tolerância de 0,004 nas amostras adicionais.
+- **#398** — o comparador Python interpreta cada tracking uma vez e conserva
+  posições apenas da referência e do candidato em análise. A verificação de
+  hash e o cálculo opcional de posse pelo Java fazem leituras próprias.
+  O script ainda carrega um JSON completo por vez. Para comparar, execute
+  ambas as variantes sem `--skip-repeated-frames`. A proteção da TA-246
+  recusa execuções com mapa de quadros renumerados. Preserve os mapas.
+
+### Pendências para o aceite experimental
+
+- [ ] Comparar execuções independentes com os mesmos detectores reais,
+  máscaras, vídeo, configurações e regras de exportação.
+- [ ] Medir o erro com cliques independentes e verificar a cobertura por trecho.
+- [ ] Verificar visualmente os casos de corte, iluminação, panorâmica rápida
+  e mudança de estádio. Manter a exigência de revisão antes da publicação.
+- [ ] Após cada mudança de base, verificar os checks do CI antes do merge.
 
 ## O que aguarda o Tauri
 
@@ -100,6 +138,24 @@ Não use os cliques do editor como validação da mesma matriz.
   informação de movimento auxilia a estimação. Não equivale a validação externa.
 - Não há suavização nova, interpolação de lacunas ou reaproveitamento automático
   da última matriz.
+
+## Revalidação antes da revisão
+
+Base `b85fad2`, Python 3.12 e dependências do CI. A integração de teste combinou
+#386, #389, #391, #393, #396 e #398 sem as branches de JavaFX.
+A suíte integrada teve 974 aprovações e três testes específicos do Windows
+ignorados, sem falhas. O Ruff aprovou a análise e a formatação de 123 arquivos.
+
+| Verificação | Resultado |
+| --- | --- |
+| Dois relatórios igualmente truncados ou com resolução divergente | Recusados. Um quadro sem matriz é aceito como lacuna. |
+| Cache antigo simulado com 600 matrizes sobre o vídeo emendado | Recalculado. Corte no quadro 301 e 300 quadros calibrados. A identidade dos lotes antigos foi recusada. |
+| Segunda retomada no mesmo diretório de ensaio | Cache atualizado reutilizado e aviso do corte preservado. |
+| Comparação da Noruega com a variante linhas | 1.767 quadros comparados. Mediana das divergências por quadro de 0,0956 m. |
+| Duas cópias da mesma execução da Noruega | Diferença mediana zero em 1.115 pares da bola e 1.765 pares de formações. |
+
+A comparação entre cópias testa o comparador. A avaliação entre execuções
+independentes continua na lista de pendências.
 
 ## Registro do ensaio local anterior às correções
 
