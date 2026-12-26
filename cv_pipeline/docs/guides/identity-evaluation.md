@@ -63,6 +63,9 @@ so numbers must not be compared with SoccerNet's. Defaults:
 - `max_distance_m = 5.0`. HOTA averages over 19 thresholds, so it covers 0.25 m to 4.75 m.
 - `id_similarity = 0.5`, i.e. a match is a pair closer than 2.5 m (inclusive). IDF1, IDSW and
   the transfer and merge counts use this single threshold (TrackEval's default is also 0.5).
+- With a sampled ground truth, `min_frames` stays in video frames. The number of matched samples
+  needed is `1 + ceil((min_frames - 1) / sample_step)`: 5 without sampling, 2 with an interval of
+  10. The report has it as `min_matched_samples`.
 - `min_frames = 5` for `false_merge_ids` and `extra_ids`: a predicted ID must follow a person
   for 5 frames to count, so one noisy frame in a crowd is not a merge. It does not affect
   HOTA, IDF1, IDSW or `id_transfers`.
@@ -186,7 +189,8 @@ Rules (checked by `parse_ground_truth`):
   scoring, so the tool may add its own.
 - `frame_id` is the same number as in `tracking.json` (1-based, as the pipeline writes it).
   Frame numbers and segment bounds are integers of 1 or more.
-- **Coverage is explicit.** A segment annotates *every* frame from `start_frame` to
+- **Coverage is explicit.** Unless a sampling interval is
+  [declared](#declared-condition-ta-244), a segment annotates *every* frame from `start_frame` to
   `end_frame` (both included); `frames` must list each of them, and a missing frame is an
   error. A frame outside every segment is **not evaluated**: tracker output there is neither a
   false positive nor a miss. Segments must not overlap (adjacent ones are accepted but are
@@ -219,6 +223,51 @@ string; a missing or invalid ID, a repeated ID in a frame, non-finite coordinate
 frame, or `1` together with `"1"` are errors. From code, any mapping `frame_id -> list[Point]`
 works (`tracking_from_entities` adapts the exporter's `EntityObservation`);
 `evaluate_sequence` requires strictly increasing non-negative integer frame ids.
+
+### Declared condition (TA-244)
+
+`evaluation` says how the file was marked. The evaluator repeats it in the report, in each stratum
+and segment, in the bootstrap, and in the printed summary.
+
+```json
+"evaluation": {
+  "mode": "conditioned",
+  "predictions": {
+    "rule": "ignore-unmatched-1",
+    "max_distance_m": 5.0,
+    "id_similarity": 0.5,
+    "entity_types": ["player", "referee"]
+  },
+  "excluded_windows": [
+    {"start_frame": 451, "end_frame": 570, "stratum": "random",
+     "reason": "calibration", "first_bad_frame": 460}
+  ]
+}
+```
+
+- **`conditioned`**: marked over the output of one tracker. Rule `ignore-unmatched-1`: in each frame,
+  predictions are matched one to one with the visible people within 2.5 m, with as many pairs as
+  possible and then preferring the pairs of the previous frame. Predictions left over are removed
+  before any metric, as TrackEval does in the ignore regions of KITTI. **False and duplicate
+  detections do not count as errors.** The CLEAR counts use the same matching, so `FP` is 0 and the
+  recall counts pairs as the chance baseline does. This differs from TrackEval, which puts continuity
+  before the number of pairs. The summary starts with the number of ignored predictions
+  (`excluded_predictions`): compare it between candidates. The values are fixed: a file or an option
+  with others is refused.
+- **`independent`**: marked without tracker output. It has `sample_step` (1 to 1,000) in place of
+  `predictions`. `frames` then lists exactly `start_frame + k * sample_step`, and only those frames
+  are scored.
+- `excluded_windows`: windows left out, with the reason `calibration`, `people`, or `unfinished`
+  (`first_bad_frame` is `null` for the last one).
+- Without `evaluation`, the result says `UNDECLARED`. If the file has `clip.tracking_sha256`, it was
+  marked over a tracking by the first identity mode, and it is refused: export it again.
+
+In every mode, the chance baseline reports `predictions_drawn`, the predictions drawn in each trial.
+In a conditioned file it includes the ignored ones. It never includes those in frames without visible
+people, where there is nothing to hit.
+
+The report has `ground_truth_sha256`. Compare two candidates only when it is the same. In
+`annotator_agreement.py`, the interval of both files must divide the step of about one second.
 
 ### Provenance the exported ground truth should carry (TA-166)
 
@@ -420,8 +469,9 @@ Every hit-within-distance or proportion-of-correct report includes a `chance_bas
 ## 6. Status
 
 - The modules, tests and the TrackEval comparison are finished.
-- No real identity ground truth exists yet. The ground truth is to come from the identities mode
-  of the marking tool (TA-166, phase 3), which should write the format above.
+- No real identity ground truth exists yet. The annotation tool writes the format above in two ways:
+  the [identity mode](annotation-tool.md#identity-mode-ta-226), conditioned on one tracker, and the
+  [independent mode](annotation-tool.md#independent-mode-ta-244), without tracker output.
 - The run on `ta130/kaggle-run` in `~/.taticanalytics/outputs/ta151/relatorio.md` treats one
   tracking as if it were the ground truth. It proves the program runs; its numbers are not an
   evaluation of anything.
