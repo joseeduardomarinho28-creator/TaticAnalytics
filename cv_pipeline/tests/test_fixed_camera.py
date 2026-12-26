@@ -165,6 +165,13 @@ class TimeTest(unittest.TestCase):
         }
         self.quality = quality
 
+    def test_mirror_and_singular_pose_leave_no_matrix(self):
+        for matrix in (np.array([[-0.05, 0, 100], [0, 0.05, 0], [0, 0, 1]]), np.zeros((3, 3))):
+            with mock.patch.object(fixed.Camera, "ground_homography", return_value=matrix):
+                result = fixed.calibrate_frames(self.poses, POSITION, LENS, 1)[0]
+                self.assertIsNone(result.matrix)
+                self.assertTrue(result.reason)
+
     def test_cut_ends_the_shot_even_with_good_later_poses(self):
         with redirect_stderr(io.StringIO()) as warning:
             results, errors, info = self.check(self.poses, self.motions, 31)

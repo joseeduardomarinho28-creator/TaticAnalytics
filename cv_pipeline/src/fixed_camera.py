@@ -46,6 +46,7 @@ from field_model import (
     FIELD_POLYLINES,
     FIELD_WIDTH,
 )
+from validate_calibration import evaluate_matrix_orientation
 from video_io import FrameMask, open_frames
 
 # Guesses of where a main camera stands: x, y and height in metres, beyond y = 68.
@@ -782,7 +783,14 @@ def calibrate_frames(
         if index in poses:
             try:
                 camera = camera_of(position, poses[index].view, lens)
-                matrix, reason = _valid_matrix(camera.ground_homography()), None
+                candidate = _valid_matrix(camera.ground_homography())
+                issues = evaluate_matrix_orientation(
+                    candidate, (lens.width, lens.height), lens=lens
+                )
+                if issues:
+                    reason = "; ".join(issues)
+                else:
+                    matrix, reason = candidate, None
             except ValueError:  # includes LinAlgError
                 reason = "câmera sem solução válida no gramado"
         results.append(FrameCalibration(index, matrix, (), None, None, reason))
