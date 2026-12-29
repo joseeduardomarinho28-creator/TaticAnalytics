@@ -988,7 +988,7 @@ It reports four stages: the closest candidate (`ceiling`), the most confident on
 - **Left out of both:** frames without a mark and frames marked as blurred or occluded without a point. The report counts them.
 - **By visibility:** the same ratios with only the frames of that class. The point of an occluded ball is an estimate.
 
-Detections of only part of the video are refused; `--allow-partial` scores the processed frames and marks the report as partial. Malformed files are refused, and so are files of different videos. `tracking.json` needs the `summary.json` of its run, beside it or in `--summary-json`: its hash links the two, and the totals and method must match the calibration. Two runs with the same totals and method cannot be told apart, so always take the calibration from the folder of that run. Keep videos, marks and results outside the repository.
+Detections of only part of the video are refused; `--allow-partial` scores the processed frames and marks the report as partial. Malformed files are refused, and so are files of different videos. `tracking.json` needs the `summary.json` of its run, beside it or in `--summary-json`: its hash links the two, and the totals and method must match the calibration. Two runs with the same totals and method cannot be told apart, so always take the calibration from the folder of that run. Keep videos, marks and results outside the repository. Results of the two marked clips, and where the correct ball is lost: [measurements](docs/research/ta155-detector-bola.md) (in Portuguese).
 
 <a name="camera-fixa-automatica-ta-222"></a>
 
