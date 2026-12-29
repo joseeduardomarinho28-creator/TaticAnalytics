@@ -172,9 +172,9 @@ O José Eduardo rodou o [notebook do Colab](../../notebooks/ta222_camera_fixa_co
 
 **O que mudou:**
 
-- **O ganho vem da cobertura.** Nos quadros em comum, as médias de jogadores diferem em 0,08, e a câmera fixa tem um pouco **menos** quadros com bola (5 na Noruega, 13 na Argentina).
+- **O ganho vem da cobertura.** Nos quadros em comum, as médias de jogadores diferem em 0,08, e a câmera fixa tem um pouco **menos** quadros com bola (5 na Noruega, 13 na Argentina). Totais próximos não significam os mesmos quadros: na Argentina, a bola aparece em só uma das execuções em 183 dos 1.733 quadros em comum (98 só na atual, 85 só na fixa); na Noruega, em 7 de 618.
 - **Na Noruega, o método atual perde 65% do clipe.** Dos 1.149 quadros sem matriz, 1.022 são por inconsistência temporal, como já descrito na [TA-216](ta216-frames-sem-jogadores.md).
-- **As posições são próximas nos quadros em comum.** Para cada jogador da execução atual, medi a distância até o jogador mais próximo da execução com câmera fixa no mesmo quadro: mediana de 0,17 m e p95 de 0,47 m na Noruega (13.436 jogadores), 0,13 e 0,25 m na Argentina (33.961). O pareamento é por proximidade, não por identidade, e não diz qual posição está certa.
+- **As posições são próximas nos quadros em comum.** Para cada observação de jogador (um jogador em um quadro) da execução atual, medi a distância até o jogador mais próximo da execução com câmera fixa no mesmo quadro: mediana de 0,17 m e p95 de 0,47 m na Noruega (13.436 observações de jogador), 0,13 e 0,25 m na Argentina (33.961 observações). O pareamento é por proximidade, não por identidade, e não diz qual posição está certa.
 - **A regra de velocidade descartou mais observações de bola com a câmera fixa:** 123 contra 30 na Noruega e 322 contra 219 na Argentina. Na Noruega há mais quadros calibrados; a causa na Argentina não foi investigada.
 - **A calibração foi de 11 a 12 vezes mais rápida** e a execução inteira, de 4,7 a 5,3 vezes. São uma medição por caso, sem registro do modelo da GPU ou da máquina.
 

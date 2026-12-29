@@ -4,7 +4,7 @@ O notebook [`ta222_camera_fixa_colab.ipynb`](../../notebooks/ta222_camera_fixa_c
 
 A comparação já foi executada: veja os [resultados](../research/ta222-verificacoes.md#f-pipeline-completo).
 
-**Tempo:** são quatro execuções de cerca de 1.770 quadros. Na T4 do Kaggle, o pipeline levou cerca de 1,3 s por quadro, o que daria perto de 2 h 40 min. No Colab, a soma do tempo do pipeline nas quatro execuções foi de 2 h 36 min, sem contar a preparação da sessão.
+**Tempo:** são quatro execuções de cerca de 1.770 quadros. Na T4 do Kaggle, o pipeline levou cerca de 1,3 s por quadro, o que daria perto de 2 h 40 min. No Colab, a soma do tempo do pipeline nas quatro execuções foi de 2 h 36 min, sem contar a preparação da sessão. O modelo da GPU do Colab não foi registrado, então esse tempo não serve para comparar com a T4 do Kaggle.
 
 ## Passo a passo
 
