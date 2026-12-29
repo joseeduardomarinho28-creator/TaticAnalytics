@@ -242,7 +242,7 @@ Na fase 3, as quantidades são as do [protocolo](../guides/identity-evaluation.m
 
 - Nenhum modelo foi baixado ou executado. Os custos de GPU e de esforço são estimativas, e as horas de anotação são hipóteses.
 - Os números de COCO, SportsMOT e latência são dos autores. A tabela comparativa do README do RF-DETR é feita pela própria Roboflow.
-- Li só o resumo, ou trechos, de: RT-DETR, RT-DETRv2, D-FINE, DEIMv2, LW-DETR, ViTPose, ViTPose++, TransReID, SOLIDER, KPR, MeMOTR, MOTRv2, PARSeq, SigLIP, TOTNet e TrackNetV4. Do RF-DETR e do MOTIP, li trechos do texto (tabelas, treino e velocidade), não o artigo inteiro.
+- Li só o resumo, ou trechos, de: RT-DETR, RT-DETRv2, D-FINE, DEIMv2, LW-DETR, ViTPose, ViTPose++, TransReID, SOLIDER, KPR, MeMOTR, MOTRv2, PARSeq, SigLIP, TOTNet e TrackNetV4. Do RF-DETR e do MOTIP, li trechos do texto (tabelas, treino e velocidade), não o artigo inteiro. (O do RF-DETR e o do TOTNet foram depois lidos inteiros na [busca complementar](ta219-transformers-rastreamento.md#4-fichas-dos-artigos-lidos-inteiros).)
 - Licenças vêm dos arquivos `LICENSE`, da API do GitHub, dos cartões do Hugging Face e dos metadados dos nossos pesos, consultados em 22/12/2026. Não conferi os termos de COCO, Objects365, Market-1501, MSMT17, SoccerNet nem dos conjuntos da Roboflow (o `inputs.md` registra CC BY 4.0 para o conjunto de bola v2, com ressalva de linhagem).
 - Não sei se o RF-DETR distorce o quadro 16:9 para uma entrada quadrada nem como se comporta com recortes da nossa bola.
 - O tamanho da bola em pixels não foi medido estatisticamente.
