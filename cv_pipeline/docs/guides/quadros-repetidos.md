@@ -33,6 +33,10 @@ python scripts/run_pipeline.py --video <clipe.mp4> --calibration <calibração d
 - `--max-frames` conta quadros do vídeo original.
 - `--resume` precisa da mesma opção. A detecção é refeita na retomada.
 
+## Comparar no Colab
+
+O notebook [`ta246_quadros_repetidos_colab.ipynb`](../../notebooks/ta246_quadros_repetidos_colab.ipynb) roda o `teste_partida` sem e com a opção na GPU e compara as duas execuções. Ele diz quais arquivos enviar, o que a comparação sustenta e o que não sustenta. Para abrir: [colab.research.google.com](https://colab.research.google.com) → `Arquivo` → `Fazer upload de notebook`.
+
 ## O que sai
 
 - **`tracking.json`**, no contrato de sempre, mas com `frame_id` de 1 até o número de quadros **mantidos** e `frame_rate` igual à taxa do conteúdo (ex.: 24). Assim o `java_core` calcula distância, velocidade e posse no tempo certo, sem mudança.
