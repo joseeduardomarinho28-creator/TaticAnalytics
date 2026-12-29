@@ -2,7 +2,9 @@
 
 O notebook [`ta222_camera_fixa_colab.ipynb`](../../notebooks/ta222_camera_fixa_colab.ipynb) roda o pipeline completo nos clipes da Noruega e da Argentina, com a calibração atual (`orb_keyframe`) e com a câmera fixa (`fixed_camera`). Detectores, área útil e regras são os mesmos.
 
-**Tempo:** são quatro execuções de cerca de 1.770 quadros. Na T4 do Kaggle, o pipeline levou cerca de 1,3 s por quadro, o que daria perto de 2 h 40 min. O tempo no Colab não foi medido.
+A comparação já foi executada: veja os [resultados](../research/ta222-verificacoes.md#f-pipeline-completo).
+
+**Tempo:** são quatro execuções de cerca de 1.770 quadros. Na T4 do Kaggle, o pipeline levou cerca de 1,3 s por quadro, o que daria perto de 2 h 40 min. No Colab, a soma do tempo do pipeline nas quatro execuções foi de 2 h 36 min, sem contar a preparação da sessão. O modelo da GPU do Colab não foi registrado, então esse tempo não serve para comparar com a T4 do Kaggle.
 
 ## Passo a passo
 
@@ -36,7 +38,7 @@ O notebook [`ta222_camera_fixa_colab.ipynb`](../../notebooks/ta222_camera_fixa_c
 | `players_mean`, `players_median` | Jogadores por quadro |
 | `ball_frames`, `ball_percent` | Quadros com bola |
 | `possession_team_1_s`, `possession_team_2_s` | Posse em segundos, calculada pelo Java |
-| `..._common` | O mesmo, só nos quadros calibrados pelos dois métodos |
+| `..._common` | Jogadores e bola só nos quadros calibrados pelos dois métodos (a posse não tem essa versão) |
 
 - **Os números mostram o que muda, não qual está certo.** Não há verdade de jogadores nem de posse nesses clipes.
 - `team_1` e `team_2` podem sair trocados entre as execuções. Confira as cores em `summary.json` antes de comparar a posse de cada time.
