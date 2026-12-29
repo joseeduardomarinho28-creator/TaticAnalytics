@@ -11,6 +11,7 @@ import tempfile
 import types
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -75,6 +76,92 @@ class CompareRunsTest(unittest.TestCase):
         next(self.with_option.glob("*.frame_map.json")).unlink()
         with self.assertRaisesRegex(ValueError, "missing"):
             script.compare(self.without, self.with_option, self.base.video, None, None)
+
+    def _summary(self, folder: Path, change) -> None:
+        """Rewrite a summary with ``change`` applied, then restore it."""
+        path = folder / "summary.json"
+        original = path.read_text(encoding="utf-8")
+        self.addCleanup(path.write_text, original, encoding="utf-8")
+        summary = json.loads(original)
+        change(summary)
+        path.write_text(json.dumps(summary), encoding="utf-8")
+
+    def _compare_error(self) -> str:
+        args = ["compare", "--video", str(self.base.video), "--no-possession"]
+        args += ["--without", str(self.without), "--with", str(self.with_option)]
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(2, script.main(args))
+        return errors.getvalue()
+
+    def test_bad_summary_values_give_a_clean_error(self) -> None:
+        path = self.with_option / "summary.json"
+        original = path.read_text(encoding="utf-8")
+        changes = {
+            "omitted list": lambda s: s["export_rules"].update(omitted=[]),
+            "null jumps": lambda s: s["export_rules"]["omitted"].update(speed_jump=None),
+            "text counter": lambda s: s.update(resumed_frames="0\x1b[2J"),
+            "bool counter": lambda s: s["team_classification"].update(omitted_tracks=True),
+            "negative time": lambda s: s["timings"].update(elapsed_seconds=-1),
+            "nan time": lambda s: s["timings"].update(elapsed_seconds=float("nan")),
+            "nan counter": lambda s: s.update(resumed_frames=float("nan")),
+            "float total": lambda s: s.update(total_frames=64.0),
+            "text skipped": lambda s: s["repeated_frames"].update(skipped="16"),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                path.write_text(original, encoding="utf-8")
+                self._summary(self.with_option, change)
+                self.assertIn("ERRO", self._compare_error())
+        for name, content in {
+            "list root": '["repeated_frames"]',
+            "duplicate key": original.replace("{", '{"total_frames": 1,', 1),
+            "overflow": original.replace('"resumed_frames": 0', '"resumed_frames": 1e999'),
+            "deep": "[" * 100_000,
+        }.items():
+            with self.subTest(name):
+                path.write_text(content, encoding="utf-8")
+                self.assertIn("ERRO", self._compare_error())
+
+    def test_oversized_files_are_refused_before_reading(self) -> None:
+        for limit, name in (("MAX_SMALL_BYTES", "summary"), ("MAX_FILE_BYTES", "tracking")):
+            with (
+                self.subTest(name),
+                mock.patch.object(script, limit, 10, create=True),
+                self.assertRaisesRegex(ValueError, "larger than"),
+            ):
+                script.read_run(self.without, self.base.video, skipped=False)
+
+    def test_summary_must_belong_to_the_tracking_file(self) -> None:
+        self._summary(self.without, lambda s: s["export"].update(sha256="0" * 64))
+        self.assertIn("another tracking", self._compare_error())
+
+    def test_skipped_count_must_match_the_map(self) -> None:
+        self._summary(self.with_option, lambda s: s["repeated_frames"].update(skipped=3))
+        self.assertIn("skipped", self._compare_error())
+
+    def test_a_run_without_a_map_must_have_the_video_rate(self) -> None:
+        # A run that skipped frames, passed off as a normal one after losing its map.
+        next(self.with_option.glob("*.frame_map.json")).unlink()
+        self._summary(self.with_option, lambda s: s["repeated_frames"].update(skipped=0))
+        with self.assertRaisesRegex(ValueError, "fps"):
+            script.read_run(self.with_option, self.base.video, skipped=True)
+
+    def test_unpack_refuses_loose_json(self) -> None:
+        out = self.root / "refused"
+        for content in (b'{"a": NaN}', b'{"a": 1e999}', b'{"a": 1, "a": 2}', b"[]", b"[" * 100_000):
+            with self.subTest(content[:20]), self.assertRaises(ValueError):
+                script.unpack(self._zip(extra={"comparacao.json": content}), out)
+            self.assertFalse(out.exists())
+
+    def test_corrupt_zip_data_gives_a_clean_error(self) -> None:
+        archive = self._zip()
+        with mock.patch.object(script.zipfile.ZipExtFile, "read", side_effect=zlib.error("bad")):
+            errors = io.StringIO()
+            args = ["unpack", "--archive", str(archive), "--output-dir", str(self.root / "z")]
+            with contextlib.redirect_stderr(errors):
+                self.assertEqual(2, script.main(args))
+        self.assertIn("ERRO", errors.getvalue())
 
     def _zip(self, extra: dict[str, bytes] | None = None, drop: str = "") -> Path:
         (self.root / "comparacao.json").write_text("{}", encoding="utf-8")
