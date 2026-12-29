@@ -8,7 +8,7 @@ Marcação usada: **[I]** = artigo lido inteiro (texto e apêndices; **as figura
 
 - **Não encontrei nenhum transformer pronto, com pesos e para futebol, que rastreie a bola ou escolha entre os candidatos do detector.** A busca foi por arXiv, GitHub, Hugging Face e busca na web; não é revisão sistemática, então isso não prova que não existe.
 - **Primeiro passo:** escolher a bola com os quadros anteriores, sem treino, sobre os candidatos que o [`measure_ball_detector.py`](../../scripts/measure_ball_detector.py) já salva (um JSONL por vídeo).
-- **Segundo passo:** testar outro detector, começando pelo **RF-DETR** nos mesmos recortes (TA-219). O **WASB** vem depois: ele reduz o quadro inteiro para 288×512, o que deixaria a nossa bola com uns 3 px, então precisaria de recortes ou de retreino.
+- **Segundo passo:** testar outro detector, começando pelo **RF-DETR** nos mesmos recortes (TA-219). O **WASB** vem depois: ele reduz o quadro inteiro para 288×512, o que deixaria a nossa bola com uns 3 px, então precisaria de recortes ou de retreino, e o repositório não publica o código de treino.
 - **A leitura completa enfraqueceu a expectativa sobre o primeiro passo:** no WASB, o rastreamento online quase não mudou as notas (tabela 4), e o Maksai usa várias câmeras. Fazer mesmo assim porque é barato, medindo antes a diferença entre `ceiling` e `filtered`.
 - **Jogadores:** os candidatos úteis são os que recebem as caixas de um detector de fora (**CAMELTrack**, **TDLP**). Eles ficam para quando a identidade voltar à fila.
 
@@ -26,10 +26,10 @@ Antes de qualquer modelo, a medição da [TA-155](../../README.md#ball-detector-
 
 | Candidato | Entrada → saída | Código, pesos e licenças | Treino e termos | Publicado (pelos autores) | Encaixe |
 | --- | --- | --- | --- | --- | --- |
-| **TrackNetV5** (2025), [artigo](https://arxiv.org/abs/2512.02789) [I], [SDK](https://github.com/thaonan/TrackNetV5-SDK) [Repo] | 3 quadros (512×288) → mapa de calor por quadro; um cabeçote transformer corrige um resíduo | O SDK se declara oficial, **sem arquivo de licença**, e diz que **pesos e dados são privados** | tênis (TrackNetV2) e um conjunto privado; termos não conferidos | F1 0,986 contra 0,968 do TrackNetV2, a 4 px, **em validação (divisão 7:3, sem teste separado)**; 114 quadros/s numa T4 | Só treinando do zero, sem licença clara de código. Não usar. |
+| **TrackNetV5** (2025), [artigo](https://arxiv.org/abs/2512.02789) [I], [SDK](https://github.com/thaonan/TrackNetV5-SDK) [Repo] | 3 quadros (512×288) → mapa de calor por quadro; um cabeçote transformer corrige um resíduo | O SDK se declara oficial; não há arquivo de licença, mas o [README](https://github.com/thaonan/TrackNetV5-SDK#license) o declara **software proprietário, com todos os direitos reservados, só para intercâmbio técnico e estudo acadêmico**. Diz que **pesos e dados são privados** | tênis (TrackNetV2) e um conjunto privado; termos não conferidos | F1 0,986 contra 0,968 do TrackNetV2, a 4 px, **em validação (divisão 7:3, sem teste separado)**; 114 quadros/s numa T4 | Código proprietário e sem pesos. Não usar. |
 | **Tiny-ball ViT** (ICIC 2024), [artigo](https://link.springer.com/chapter/10.1007/978-981-97-5588-2_31) [R], [repositório](https://github.com/Gi-gigi/TrackFormer) [Repo] | sequência de quadros → posição; backbone ViT com amostragem de contexto global | README diz que o código "será liberado"; há uma pasta `code/` que não inspecionei; **sem licença**, pesos não vistos | LaTBT, dos autores, em parte no Drive; sem termos | não vi números | Não usar sem licença. |
 
-Um terceiro "TrackNetV5", de [peteca](https://github.com/gino6178/TrackNetV5), é outro modelo, sem transformer e sem licença.
+Um terceiro "TrackNetV5", de [peteca](https://github.com/gino6178/TrackNetV5) [Repo], é outro modelo, sem transformer e sem licença.
 
 ### 2.2 Rastreadores de um só objeto (SOT)
 
@@ -41,7 +41,7 @@ Recebem a caixa da bola no primeiro quadro e a seguem. **Nenhum foi validado em 
 | **SAMURAI** (2024), [artigo](https://arxiv.org/abs/2411.11922) [R], [código](https://github.com/yangchris11/samurai) [Repo] | SAM 2 com memória escolhida também pelo movimento | Apache 2.0 / pesos do SAM 2 | não anotei | Alternativa ao DAM4SAM. |
 | **SAM 3 / 3.1**, [código](https://github.com/facebookresearch/sam3) [Repo] | detecta, segmenta e segue por texto ou exemplo | [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) própria, com restrições de uso; pesos com [acesso por pedido](https://huggingface.co/facebook/sam3.1) | não anotei | Mais pesado e com termos próprios. Não priorizar. |
 | **KeepTrack** (ICCV 2021), [artigo](https://arxiv.org/abs/2103.16556) [I], [código](https://github.com/visionml/pytracking) [Repo] | rastreador convolucional (SuperDiMP) mais uma **rede de associação entre candidatos** com atenção: segue também os distratores | **GPL-3.0** / termos dos pesos não conferidos | 18,3 quadros/s numa RTX 2080 Ti | A ideia é a mais parecida com "escolher entre candidatos", mas os candidatos vêm do próprio rastreador; usar os nossos exigiria adaptar e retreinar. |
-| **OSTrack** ([artigo](https://arxiv.org/abs/2203.11991) [R], [código](https://github.com/botaoye/OSTrack)), **LoRAT** ([código](https://github.com/LitingLin/LoRAT)) [Repo] | transformers SOT genéricos | MIT e Apache 2.0 / termos dos pesos não conferidos | referência em bases genéricas | Sem tratamento específico para distratores minúsculos. |
+| **OSTrack** ([artigo](https://arxiv.org/abs/2203.11991) [R], [código](https://github.com/botaoye/OSTrack) [Repo]), **LoRAT** ([código](https://github.com/LitingLin/LoRAT)) [Repo] | transformers SOT genéricos | MIT e Apache 2.0 / termos dos pesos não conferidos | referência em bases genéricas | Sem tratamento específico para distratores minúsculos. |
 | **CoTracker3** (2024), [artigo](https://arxiv.org/abs/2410.11831) [R], [código](https://github.com/facebookresearch/co-tracker) [Repo] | segue **pontos**, inclusive ocultos | **CC BY-NC 4.0** no código e nos pesos | ver artigo | Uso só não comercial; ponto de 10 px com borrão é um risco. |
 
 ### 2.3 Modelos que olham a trajetória ou a sequência de candidatos
@@ -64,20 +64,20 @@ Não achei um transformer treinado para **escolher** a bola entre candidatos em 
 
 ## 3. Vários jogadores com transformers
 
-A TA-219 já cobre MOTIP, MeMOTR, MOTRv2 e a religação com ReID. Aqui entram os demais. **SportsMOT** (basquete, vôlei e futebol) é [CC BY-NC 4.0](https://github.com/MCG-NJU/SportsMOT) e anota só atletas em quadra, sem árbitro; o **SoccerNet-Tracking** exige aceitar um termo para os vídeos.
+A TA-219 já cobre MOTIP, MeMOTR, MOTRv2 e a religação com ReID. Aqui entram os demais. **SportsMOT** (basquete, vôlei e futebol) é [CC BY-NC 4.0](https://github.com/MCG-NJU/SportsMOT) [Repo] e anota só atletas em quadra, sem árbitro; o **SoccerNet-Tracking** exige aceitar um termo para os vídeos.
 
 ### 3.1 Associação sobre um detector de fora (encaixe melhor)
 
 | Candidato | Entrada → saída | Licença do código / dos pesos | Treino | Publicado (SportsMOT, HOTA) e velocidade | Encaixe |
 | --- | --- | --- | --- | --- | --- |
-| **CAMELTrack** (2025), [artigo](https://arxiv.org/abs/2505.01257) [I], [código](https://github.com/TrackingLaboratory/CAMELTrack) [Repo] | caixas + aparência (+ pose) → IDs, online; transformer no lugar das regras | Apache 2.0 / [Apache 2.0 no Hugging Face](https://huggingface.co/trackinglaboratory/CAMELTrack) | SportsMOT e outros | 80,4 (Deep-EIoU: 77,2). 13 quadros/s no MOT17 com detector, pose e ReID; treino do módulo em cerca de 1 h numa GPU | Precisa do vídeo (recortes para o ReID). Roda no TrackLab. |
+| **CAMELTrack** (2025), [artigo](https://arxiv.org/abs/2505.01257) [I], [código](https://github.com/TrackingLaboratory/CAMELTrack) [Repo] | caixas + aparência (+ pose) → IDs, online; transformer no lugar das regras | Apache 2.0 / [Apache 2.0 no Hugging Face](https://huggingface.co/trackinglaboratory/CAMELTrack) | SportsMOT e outros | 80,4 no artigo, sem pose; **80,3 com os pesos publicados do SportsMOT, que são a variante com pose** (Deep-EIoU: 77,2). 13 quadros/s no MOT17 com detector, pose e ReID; treino do módulo em cerca de 1 h numa GPU | Precisa do vídeo (recortes para pose e ReID). A configuração padrão traz módulos AGPL e não OSI (seção 4.7). |
 | **TDLP** (2025), [artigo](https://arxiv.org/abs/2512.22105) [I], [código](https://github.com/Robotmurlock/TDLP) [Repo] | liga cada trilha à próxima detecção; há versão **só com caixas** | MIT / pesos no Drive, **sem licença declarada** | SportsMOT e outros | 81,9 completo e 74,8 só com caixas, treinados só no *train* (Deep-EIoU: 74,1 só no *train*, 77,2 com *train*+*val*). Associação: 60 quadros/s (caixas) e 11 (completo) | A versão de caixas pode rodar sobre detecções salvas. O pipeline hoje não salva as caixas (TA-219, 6.2). |
 
 ### 3.2 Ponta a ponta (detector e rastreador juntos)
 
 | Candidato | Licença / pesos | Publicado (SportsMOT, HOTA) | Observação |
 | --- | --- | --- | --- |
-| **SambaMOTR** (2024), [artigo](https://arxiv.org/abs/2410.01806) [T], [código](https://github.com/mattiasegu/sambamotr) [Repo] | MIT; o README anuncia pesos | 69,8; 16 quadros/s numa RTX 4090 | DETR com memória em modelo de espaço de estados (não é só atenção). |
+| **SambaMOTR** (2024), [artigo](https://arxiv.org/abs/2410.01806) [T], [código](https://github.com/mattiasegu/sambamotr) [Repo] | MIT; [pesos no Hugging Face](https://huggingface.co/mattiasegu/sambamotr) | 69,8 no artigo; o README hoje informa 70,5 (Deformable DETR) e 72,1 (DAB-D-DETR); 16 quadros/s numa RTX 4090 | DETR com memória em modelo de espaço de estados (não é só atenção). |
 | **MATR** (2025), [artigo](https://arxiv.org/abs/2509.21715) [R] | não achei repositório | 72,2 | Sem código, não testável. |
 | **MOTIP** (na TA-219) | Apache 2.0 | 72,6; 22,8 quadros/s (FP16, RTX A5000) | Trocaria detector, rastreador e filtro de campo de uma vez. |
 
@@ -86,8 +86,8 @@ A TA-219 já cobre MOTIP, MeMOTR, MOTRv2 e a religação com ReID. Aqui entram o
 | Referência | Licença | Publicado | Observação |
 | --- | --- | --- | --- |
 | BoT-SORT atual | AGPL-3.0 na versão usada | (nossa base) | é contra ela que se compara |
-| Deep-EIoU ([código](https://github.com/hsiangwei0903/Deep-EIoU)) | **sem arquivo de licença** | SportsMOT HOTA 77,2 | detector forte + regras + ReID |
-| **McByte++** (2026), [artigo](https://arxiv.org/abs/2608.15688) [T], [código](https://github.com/tstanczyk95/McBytePlusPlus) [Repo] | Apache 2.0 (os componentes e pesos têm termos próprios) | SportsMOT HOTA 79,9 online e 81,5 com GTA-Link, sem treino; cerca de 9 quadros/s no SoccerNet com ReID online | usa máscaras propagadas e ReID, que têm modelos transformer por baixo |
+| Deep-EIoU ([código](https://github.com/hsiangwei0903/Deep-EIoU) [Repo]) | **sem arquivo de licença** | SportsMOT HOTA 77,2 | detector forte + regras + ReID |
+| **McByte++** (2026), [artigo](https://arxiv.org/abs/2608.15688) [T], [código](https://github.com/tstanczyk95/McBytePlusPlus) [Repo] | Apache 2.0 (os componentes e pesos têm termos próprios) | SportsMOT HOTA 79,9 online e 81,5 com GTA-Link, sem treino; 8,7 quadros/s no SoccerNet com ReID online (só rastreamento, sem detector, numa H100) | usa máscaras propagadas e ReID, que têm modelos transformer por baixo. A versão atual [carrega todos os quadros na memória de uma vez](https://github.com/tstanczyk95/McBytePlusPlus#readme), um risco no Colab com um jogo em 1080p |
 
 **Cuidado com números do SoccerNet-Tracking:** o conjunto de teste de 2022 fornece as detecções corretas (*oracle*). O McByte++ chega a HOTA 87,5 assim (88,6 com GTA-Link). Isso mede só a associação e não se compara com um pipeline com detector próprio.
 
@@ -104,6 +104,7 @@ A TA-219 já cobre MOTIP, MeMOTR, MOTRv2 e a religação com ReID. Aqui entram o
 - **Tamanho do objeto:** para nós, a redução do quadro inteiro para 512 de largura é de 3,75 vezes, ou seja, bola de 10 px → cerca de 2,7 px (conta minha). Usar recortes com o WASB não foi testado.
 - **Limitações (seção 5.5):** não trata várias bolas, que é o nosso caso das bolas reservas.
 - **Custo:** treino do zero por 30 épocas; inferência medida numa V100.
+- **Código de treino:** não publicado; o [`GET_STARTED.md`](https://github.com/nttcom/WASB-SBDT/blob/main/GET_STARTED.md) marca *Training* como "TBA" [Repo]. Retreinar exigiria escrever o treino.
 - **Usa os nossos candidatos?** Não, é um detector. A lógica do rastreador dá para reproduzir sobre eles.
 
 ### 4.2 Maksai, Wang e Fua ([arXiv 1511.06181](https://arxiv.org/abs/1511.06181)): lido inteiro
@@ -153,16 +154,18 @@ A TA-219 já cobre MOTIP, MeMOTR, MOTRv2 e a religação com ReID. Aqui entram o
 - **Números:** F1 no TrackNetV2: V2 0,9677, V4 0,9581, V5 0,9859 (tabela 1). Na tabela 5, o V2 só com o cabeçote transformer chega a 0,9866, acima do V5 completo.
 - **Tamanho do objeto:** não é dado em pixels; o rótulo usa raio 30 (40 no Loveall).
 - **Custo:** 14,77 milhões de parâmetros; 38,12 passagens/s, 114 quadros/s numa T4 (tabela 3).
-- **Limitações:** *preprint* de empresa; pesos e dados privados.
+- **Limitações:** *preprint* de empresa; SDK proprietário (só estudo acadêmico, pelo README); pesos e dados privados.
 - **Usa os nossos candidatos?** Não.
 
 ### 4.7 CAMELTrack ([arXiv 2505.01257](https://arxiv.org/abs/2505.01257)): lido inteiro, com o suplementar
 
 - **Entrada:** detecções, *embeddings* de ReID (BPBReID com Swin SOLIDER, um modelo por base) e pose opcional (RTMPose); memória de 50 quadros. 42,6 milhões de parâmetros só no módulo de associação.
 - **Treino:** roda o detector nas sequências e atribui os IDs do gabarito por IoU; **para retreinar é preciso gabarito de caixas com ID**. Cerca de 1 h numa GPU de consumo.
-- **Números (tabela 3, teste do SportsMOT, mesmo detector YOLOX):** HOTA 80,4 e IDF1 84,8; Deep-EIoU 77,2 e 79,8; DiffMOT 76,2; ByteTrack 62,1. O ReID do teste foi treinado com *train*+*val*. A pose não ajuda no SportsMOT. Na validação, regras com Kalman e média móvel dão 75,8 contra 81,9 (tabela 5).
+- **Números (tabela 3, teste do SportsMOT, mesmo detector YOLOX):** HOTA 80,4 e IDF1 84,8; Deep-EIoU 77,2 e 79,8; DiffMOT 76,2; ByteTrack 62,1. O ReID do teste foi treinado com *train*+*val*. No artigo, a pose não ajuda no SportsMOT (80,3 com ela). Na validação, regras com Kalman e média móvel dão 75,8 contra 81,9 (tabela 5).
 - **Tamanho do objeto:** jogadores; altura em pixels não informada.
 - **Custo:** 13 quadros/s no MOT17 (24,4 ms de YOLOX, 16,8 de pose, 16 de ReID e 18 do CAMEL).
+- **Pesos publicados** ([Hugging Face](https://huggingface.co/trackinglaboratory/CAMELTrack), marcados Apache 2.0) [Repo]: para o SportsMOT só há a variante com caixas, aparência **e pose** (`camel_bbox_app_kps_sportsmot.ckpt`, HOTA 80,3 no README), além da global, também com pose. Foram treinados no SportsMOT, que é CC BY-NC 4.0: vale a mesma ressalva sobre os termos da base.
+- **Configuração padrão** ([`cameltrack.yaml`](https://github.com/TrackingLaboratory/CAMELTrack/blob/main/cameltrack/configs/cameltrack.yaml)) [Repo]: usa `yolo_ultralytics-pose` (**AGPL-3.0**) e `kpr` (**Hippocratic 3.0**, não OSI), e não o RTMPose e o BPBReID do artigo. Sem trocar esses módulos, essas licenças vêm junto.
 - **Limitações:** não avalia o SoccerNet neste artigo.
 - **Usa os nossos candidatos?** Os de bola, não. Com caixas de jogadores salvas, sim, mas ainda precisa do vídeo para os recortes.
 
@@ -192,10 +195,10 @@ A TA-219 já cobre MOTIP, MeMOTR, MOTRv2 e a religação com ReID. Aqui entram o
 | Ordem | O que fazer | Por quê | Critério para seguir | Esforço (avaliação minha) |
 | --- | --- | --- | --- | --- |
 | 1 | **Escolher a bola com os quadros anteriores, sem treino:** programação dinâmica (Viterbi) numa janela curta, com estado "sem bola" e penalidade para objeto parado, sobre os candidatos salvos pela TA-155. Descontar o movimento da câmera. Comparar com o `filtered` atual e com o `ceiling`. | usa o que já existe, roda na CPU, sem licença nova. **Ganho não garantido:** as evidências são indiretas (seção 4.1 e 4.2) | medir primeiro `ceiling` − `filtered`; depois precisão e recall nas marcas, com reinícios de jogo à parte | 1 a 2 dias |
-| 2 | **Outro detector, um por vez:** primeiro o RF-DETR nos mesmos recortes (TA-219); se falhar na bola pequena, D-FINE. WASB ou TOTNet, de vários quadros, só com recortes ou retreino | ataca o que o passo 1 não alcança (`ceiling` baixo) | mesmas métricas, mesmos quadros; repetir o seletor do passo 1 em cima | médio; confirmar antes os termos dos pesos |
+| 2 | **Outro detector, um por vez:** primeiro o RF-DETR nos mesmos recortes (TA-219); se falhar na bola pequena, D-FINE. WASB ou TOTNet, de vários quadros, só com recortes ou retreino (o do WASB sem código de treino publicado) | ataca o que o passo 1 não alcança (`ceiling` baixo) | mesmas métricas, mesmos quadros; repetir o seletor do passo 1 em cima | médio; confirmar antes os termos dos pesos |
 | 3 | Só se sobrar erro em quadros sem candidato certo: ensaio curto com **DAM4SAM**, iniciado por uma detecção de alta confiança, para preencher buracos | sem treino, mas não validado em alvo de 10 px | medir trilhas presas no objeto errado, não só cobertura | 1 dia |
 | 4 | Só se sobrar erro de **escolha** depois do passo 1: um transformer pequeno de candidatos, nosso | não existe pronto | sequências de outros jogos com a bola anotada (distratores não precisam de rótulo) | alto |
-| Depois | Jogadores: primeiro **TDLP só com caixas** (barato, dispensa ReID), depois CAMELTrack ou TDLP completo, contra o BoT-SORT, com o mesmo detector | associação aprendida e modular; salvar as caixas é pré-requisito | HOTA e IDF1 no gabarito da TA-151 | médio a alto |
+| Depois | Jogadores: primeiro **TDLP só com caixas** (barato, dispensa ReID), depois CAMELTrack ou TDLP completo, contra o BoT-SORT, com o mesmo detector | associação aprendida e modular; salvar as caixas é pré-requisito. **Confirmar antes os termos dos pesos:** os do TDLP não têm licença declarada. O McByte++ fica fora da fila por carregar o vídeo inteiro na memória | HOTA e IDF1 no gabarito da TA-151 | médio a alto |
 
 Não recomendo agora: TrackNetV5 e Tiny-ball ViT (sem pesos ou sem licença), rastreadores de ponta a ponta e o Ball radar.
 
