@@ -9,7 +9,7 @@
 | c. Conferência com ORB | **Argentina passou; Noruega reprovou** no item da lacuna |
 | d. Cortes | **Reprovou:** aceitou quadros errados em 2 de 3 clipes |
 | e. Outros estádios (SoccerNet-GSR) | **Reprovou:** 6 de 7 trechos não iniciaram e 1 foi aceito errado |
-| f. Pipeline completo | Não executado; [passo a passo do Colab](../guides/colab-camera-fixa.md) pronto |
+| f. Pipeline completo no Colab | Executado em 2 clipes: mais quadros com saída. **Não há verdade para dizer qual método acerta mais** |
 
 **Recomendação:** usar só em clipe sem cortes, da câmera principal alta e distante, e sempre olhar o vídeo de verificação. Antes de ampliar o uso, faltam três mudanças, em outra tarefa: pontos de partida para câmeras baixas e próximas, recusa de câmera errada sobre grama texturizada e detecção de cortes.
 
@@ -147,7 +147,48 @@ São dois problemas: faltam palpites para câmeras baixas e próximas, e falta r
 
 ## f. Pipeline completo
 
-Não rodei no notebook, como combinado. O [notebook do Colab](../../notebooks/ta222_camera_fixa_colab.ipynb) compara o método atual e a câmera fixa nos dois clipes, com a mesma configuração e os mesmos detectores. Aqui foram testadas a célula que confere os arquivos, com os arquivos reais, e a comparação, com o Java Core e dados sintéticos. **As células de GPU não foram executadas.**
+O José Eduardo rodou o [notebook do Colab](../../notebooks/ta222_camera_fixa_colab.ipynb) (arquivos de 25/12/2026): o método atual (`orb_keyframe`, com cliques) e a câmera fixa (`fixed_camera`, sem cliques), nos dois clipes, em `cuda:0`. Nada disso está no repositório.
+
+| Métrica | Noruega: atual | Noruega: fixa | Argentina: atual | Argentina: fixa |
+|---|---:|---:|---:|---:|
+| Quadros no clipe | 1.767 | 1.767 | 1.789 | 1.789 |
+| Quadros sem calibração | 1.149 (65,0%) | 0 | 56 (3,1%) | 0 |
+| Jogadores por quadro, média / mediana | 7,6 / 0 | 21,8 / 22 | 18,98 / 20 | 19,69 / 20 |
+| Quadros com bola | 460 (26,0%) | 1.286 (72,8%) | 975 (54,5%) | 1.007 (56,3%) |
+| Posse do time 1 / time 2 (s) | 1,20 / 4,54 | 8,84 / 5,02 | 5,74 / 1,89 | 5,46 / 2,65 |
+| **Só nos quadros calibrados pelos dois** | **618 quadros** | | **1.733 quadros** | |
+| Jogadores por quadro, média | 21,74 | 21,82 | 19,60 | 19,68 |
+| Quadros com bola | 460 | 455 | 975 | 962 |
+| **Tempo na sessão (s)** | | | | |
+| Calibração | 3.341 | 299 | 3.717 | 310 |
+| Execução inteira | 3.611 | 766 | 4.180 | 782 |
+
+**Como ler:**
+
+- Médias, medianas e percentuais usam **todos os quadros do clipe**; um quadro sem calibração conta como zero jogadores e sem bola. As linhas "pelos dois" usam só os quadros com matriz nas duas execuções.
+- "Jogador" e "bola" são entidades do `tracking.json` final, depois das regras de exportação. Não foram conferidas com o vídeo.
+- "Calibrado" quer dizer que o quadro passou nas verificações do próprio método, não que a matriz está certa.
+- A posse é a do Java Core no último instante do clipe, em cerca de 61 s. O restante não é atribuído a nenhum time. As cores dos times nos `summary.json` coincidem entre as duas execuções, então os rótulos não se trocaram. **Não há posse calculada só nos quadros em comum.**
+
+**O que mudou:**
+
+- **O ganho vem da cobertura.** Nos quadros em comum, as médias de jogadores diferem em 0,08, e a câmera fixa tem um pouco **menos** quadros com bola (5 na Noruega, 13 na Argentina).
+- **Na Noruega, o método atual perde 65% do clipe.** Dos 1.149 quadros sem matriz, 1.022 são por inconsistência temporal, como já descrito na [TA-216](ta216-frames-sem-jogadores.md).
+- **As posições são próximas nos quadros em comum.** Para cada jogador da execução atual, medi a distância até o jogador mais próximo da execução com câmera fixa no mesmo quadro: mediana de 0,17 m e p95 de 0,47 m na Noruega (13.436 jogadores), 0,13 e 0,25 m na Argentina (33.961). O pareamento é por proximidade, não por identidade, e não diz qual posição está certa.
+- **A regra de velocidade descartou mais observações de bola com a câmera fixa:** 123 contra 30 na Noruega e 322 contra 219 na Argentina. Na Noruega há mais quadros calibrados; a causa na Argentina não foi investigada.
+- **A calibração foi de 11 a 12 vezes mais rápida** e a execução inteira, de 4,7 a 5,3 vezes. São uma medição por caso, sem registro do modelo da GPU ou da máquina.
+
+**Conferências feitas depois, sem rodar o pipeline:**
+
+- `scripts/compare_calibrations.py`, rodado de novo sobre os arquivos baixados (com o Java Core), reproduziu os dois `comparacao.json` sem nenhuma diferença. Um cálculo à parte, direto dos JSON, confirmou quadros, jogadores e bola.
+- Os relatórios de câmera fixa do Colab não são idênticos aos do notebook local (tabela "Conferência com a TA-221" do [guia](../guides/camera-fixa.md)). Em uma grade de pontos da imagem que cai dentro do campo, a diferença mediana é de 4 mm na Noruega e 2 mm na Argentina, e a máxima, de 1,8 cm. Os cliques não foram reavaliados com os relatórios do Colab.
+
+**Não verificado:**
+
+- Qual método dá jogadores, bola ou posse **mais corretos**: não há verdade para esses clipes.
+- O vídeo de verificação da calibração não faz parte dos resultados baixados.
+- O commit exato do código não está gravado nos JSON. O notebook baixa o PR 374.
+- Identidades ao longo do tempo, outros clipes, cortes e outros estádios. Os limites das seções d e e continuam valendo.
 
 ## Como reproduzir
 
