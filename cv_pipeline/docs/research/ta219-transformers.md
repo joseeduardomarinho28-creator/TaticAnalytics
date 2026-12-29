@@ -2,6 +2,8 @@
 
 Pesquisa feita em 22/12/2026. Nada foi treinado, executado ou instalado, e o pipeline não mudou. Nenhum ganho citado aqui foi medido nos nossos jogos.
 
+O rastreamento com transformers (bola e jogadores) tem uma [busca complementar](ta219-transformers-rastreamento.md), de 29/12/2026.
+
 ## Resumo
 
 **Recomendação.** Começar pela **detecção**, trocando um modelo de cada vez e mantendo o resto igual:
