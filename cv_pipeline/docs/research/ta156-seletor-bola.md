@@ -23,6 +23,8 @@ Todos recebem os mesmos candidatos, já com área útil e filtro do campo. Depoi
 
 Na trajetória, cada candidato soma `confiança − piso`. Começar um caminho tem custo, ficar "sem bola" não tem, e nenhum passo passa de 100 km/h. Um ponto fixo perde pontos se já aparecia ali **antes** de a bola chegar. Se o caminho nunca se moveu 2 m, conta também o próprio tempo parado. Marcas pintadas (pênalti, centro e as que ficam a 9,15 m do arco de canto) só valem se a bola chegou até elas em movimento.
 
+**A regra de parados é uma aproximação.** Ela protege a bola que tem alguém a até 3 m, e aqui só conhece as pessoas já exportadas. O pipeline também considera pessoas que a exportação retira depois, como trilhas curtas e jogadores sem time. No pipeline ela pode apagar menos bolas do que aqui, certas ou erradas.
+
 **Conferência:** a repetição da escolha atual deu a mesma bola da exportação real em todos os quadros, nos dois clipes e nas duas calibrações.
 
 ## Resultados
@@ -53,7 +55,7 @@ Câmera fixa. Acerto: até 20 px da marca. "Perdidos" são quadros que hoje saem
 
 - **A cobertura resiste à troca de clipe; a precisão da Argentina, não:** cai de 99,2% para 86,5%. O piso escolhido na Noruega (0,35) aceita mais objetos junto aos pés dos jogadores.
 - **O limite** com estes candidatos é de 1154 quadros na Noruega e 1009 na Argentina. O resto depende do detector.
-- **"Ajustada no outro clipe" ainda é um pouco otimista.** As ideias e a grade nasceram da análise destes dois clipes na TA-155.
+- **"Ajustada no outro clipe" ainda é um pouco otimista.** As ideias, a grade e os valores fixos nasceram da análise destes dois clipes na TA-155. Isso inclui a lista de marcas pintadas, a posição delas 0,2 m fora da linha e o uso dos candidatos recusados pelo filtro do campo para reconhecer um ponto fixo.
 
 ### Parâmetros
 
@@ -66,7 +68,7 @@ O ajuste testa 54 combinações no clipe inteiro e 108 na causal, e fica com o m
 | Clipe inteiro, Noruega | 0,35 | 1 | 0,5 | 6 | – |
 | Clipe inteiro, Argentina | 0,45 | 4 | 0,25 | 6 | – |
 
-O padrão do script (piso 0,45; custo 2; perda 1; 3 s; folga 0) segue as regras da TA-155, que também viram estes clipes:
+O padrão do script (piso 0,45; custo 2; perda 1; 3 s; folga 0) parte das regras da TA-155, que também viram estes clipes. Difere em dois pontos: lá a folga era 1 e o ponto fixo era ignorado, não só penalizado.
 
 | Padrão do script | Noruega: cobertura / precisão | Argentina: cobertura / precisão |
 |---|---:|---:|
@@ -75,7 +77,7 @@ O padrão do script (piso 0,45; custo 2; perda 1; 3 s; folga 0) segue as regras 
 | Clipe inteiro, sem perda para ponto fixo | 63,1 / 92,8% | 50,0 / 85,4% |
 | Clipe inteiro, sem confiar no movimento | 62,4 / 100% | 52,1 / 94,1% |
 
-Em toda a grade de clipe inteiro, o F1 ficou entre 74,1% e 78,1% na Noruega (atual: 68,7%) e entre 63,7% e 69,2% na Argentina (atual: 49,9%). **Nenhuma combinação foi pior que a escolha atual**, também na causal.
+Em toda a grade de clipe inteiro, o F1 ficou entre 74,1% e 78,1% na Noruega (atual: 68,7%) e entre 63,7% e 69,2% na Argentina (atual: 49,9%). **Com câmera fixa, nenhuma combinação foi pior que a escolha atual**, também na causal.
 
 ### Com a calibração padrão
 
@@ -85,7 +87,7 @@ Em toda a grade de clipe inteiro, o F1 ficou entre 74,1% e 78,1% na Noruega (atu
 | Causal, ajustada no outro clipe | 21,2 / 97,7% | 48,9 / 82,4% |
 | Clipe inteiro, ajustada no outro clipe | **21,3** / 99,7% | 49,9 / 86,0% |
 
-**Na Noruega a cobertura cai um pouco** (393 para 376 quadros certos). Só 618 quadros têm calibração. A causa provável é o custo de começar mais alto vindo da Argentina (4, contra 1), que descarta caminhos em trechos curtos.
+**Na Noruega a cobertura cai um pouco** (393 para 376 quadros certos). Só 618 quadros têm calibração. A causa provável é o custo de começar mais alto vindo da Argentina (4, contra 1), que descarta caminhos em trechos curtos. O F1 também fica um pouco abaixo do atual: 35,1% no clipe inteiro e 34,8% na causal, contra 35,3%.
 
 ## Bola parada
 
@@ -139,18 +141,30 @@ Uma linha reta em metros entre duas bolas exportadas, em lacunas de até 0,5 s. 
 
 ## Posse e tempo
 
-**Posse:** o Java Core recalculou a posse com cada escolha. A tabela mostra em quantos quadros o time com a bola (ou ninguém) é o mesmo da posse calculada com a bola marcada à mão. Essa referência usa os jogadores rastreados, então não é uma verdade completa.
+**Posse:** o Java Core recalculou a posse com cada escolha. A referência é a posse calculada com a bola marcada à mão. Ninguém tem a bola em 55,1% dos quadros da referência na Noruega e em 74,6% na Argentina. Por isso, **uma saída sem bola nenhuma já concordaria nessa proporção**. A coluna que importa é "com posse": só os quadros em que a referência dá a bola a um time.
+
+| Escolha | Noruega: todos | Noruega: com posse | Argentina: todos | Argentina: com posse |
+|---|---:|---:|---:|---:|
+| *Sem bola nenhuma* | *55,1%* | *0%* | *74,6%* | *0%* |
+| Atual | 72,2% | 39,5% | 82,8% | 38,5% |
+| Regra de parados | 74,7% | 45,7% | 83,2% | 40,0% |
+| Causal, ajustada no outro clipe | 81,4% | 61,5% | 85,6% | 51,0% |
+| Clipe inteiro, ajustada no outro clipe | 79,1% | 56,3% | 85,5% | 51,2% |
+| Clipe inteiro, padrão | 78,8% | 55,8% | 85,5% | 45,1% |
+
+Segundos de posse, time 1 + time 2:
 
 | Escolha | Noruega | Argentina |
 |---|---:|---:|
-| Atual | 72,2% | 82,8% |
-| Regra de parados | 74,7% | 83,2% |
-| Causal, ajustada no outro clipe | 81,4% | 85,6% |
-| Clipe inteiro, ajustada no outro clipe | 79,1% | 85,5% |
+| Bola marcada (referência) | 25,7 + 8,7 = 34,4 | 11,5 + 10,5 = 22,0 |
+| Atual | 8,8 + 5,0 = 13,8 | 5,5 + 2,6 = 8,1 |
+| Clipe inteiro, ajustada no outro clipe | 12,4 + 5,4 = 17,8 | 6,8 + 4,2 = 11,0 |
+| Clipe inteiro, padrão | 12,2 + 5,4 = 17,6 | 6,6 + 2,0 = 8,6 |
 
-A posse total continua baixa: na Noruega, 13,8 s hoje e 17,6 s com o clipe inteiro no padrão, contra 34,4 s com a bola marcada.
+- **A melhora é real, mas a posse continua muito incompleta.** Na Argentina, o padrão quase não aumenta o total, e o time 2 perde tempo (de 2,6 para 2,0 s).
+- **A referência não é uma verdade completa.** Ela usa os jogadores rastreados, e a bola marcada também passa pela regra de 100 km/h, que retira 24 marcas na Noruega e 53 na Argentina.
 
-**Tempo:** a trajetória leva de 0,13 a 0,19 s por clipe de 60 s nas opções das tabelas, em um processo de CPU. A escolha atual leva cerca de 1 ms. As duas são desprezíveis perto do detector.
+**Tempo:** a trajetória levou de 0,13 a 0,31 s por clipe de 60 s nas opções das tabelas, em um processo de CPU. A escolha atual leva cerca de 1 ms. As duas são desprezíveis perto do detector.
 
 ## Recomendação
 
@@ -166,6 +180,7 @@ A posse total continua baixa: na Noruega, 13,8 s hoje e 17,6 s com o clipe intei
 ## Limites
 
 - São dois clipes, e quadros vizinhos são parecidos. Não calculei margem de erro.
+- Os trechos de bola parada são medidos a partir do primeiro quadro de cada um. Uma bola que desliza devagar vira dois trechos, como em 1–37 e 38–71 na Noruega.
 - Não conferi no vídeo os quadros perdidos pela trajetória.
 - O que cada caminho sabe sobre o próprio movimento vem do melhor caminho anterior. O resultado é muito bom para esses custos, mas não é garantido como o ótimo.
 - Candidatos abaixo de 0,4 de confiança não foram salvos.

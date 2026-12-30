@@ -26,8 +26,8 @@ import tempfile
 import time
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -41,13 +41,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from measure_ball_detector import (
     DEFAULT_CONFIG,
     centre,
-    exported_points,
     frame_mask,
     load_marks,
     load_tracking,
+    number,
     parse_json,
     ratio,
     read_complete,
+    whole,
 )
 
 from calibration import CalibrationResult
@@ -60,6 +61,7 @@ from models import Detection, FrameResult
 from pitch_filter import PitchFilter, project_pixel_to_metre
 from possession_timeline import build_core_classpath, possession_timeline
 from track_video import _is_usable_anchor
+from validate_output import validate_payload
 
 HIT_PX = 20.0
 MAX_BALL_KMH = 100.0  # the limit of the export; not tuned here
@@ -71,7 +73,8 @@ FILL_SECONDS = 0.5
 BALL_ID = 1
 
 # Marks painted on the pitch: penalty and centre spots, and the optional marks 9.15 m from the
-# corner arcs, just outside the lines. Positions from the Laws of the Game, not from the clips.
+# corner arcs. The distances are from the Laws of the Game; the 0.2 m outside the lines is from the
+# marks seen in the two clips of TA-155.
 _CORNER = 1.0 + 9.15
 PAINTED_MARKS = (
     (11.0, FIELD_WIDTH / 2),
@@ -127,6 +130,16 @@ class PathConfig:
     margin: float = 0.0
     trust_motion: bool = True
 
+    def __post_init__(self) -> None:
+        for name in ("floor", "start_cost", "static_penalty", "margin"):
+            number(getattr(self, name), name)
+        if self.start_cost < 0 or self.static_penalty < 0:
+            raise ValueError(f"The costs of a path must not be negative: {self}")
+        for name in ("static_seconds", "max_gap"):
+            whole(getattr(self, name), 1, None, name)
+        if not isinstance(self.trust_motion, bool):
+            raise ValueError(f"trust_motion must be true or false: {self.trust_motion!r}")
+
 
 GRID = {
     "floor": (0.35, 0.45, 0.55),
@@ -135,6 +148,17 @@ GRID = {
     "static_seconds": (3, 6),
 }
 CAUSAL_GRID = GRID | {"margin": (0.0, 1.0)}
+
+
+def check_frame_rate(frame_rate: float) -> None:
+    if not (math.isfinite(frame_rate) and frame_rate > 0):
+        raise ValueError(f"The frame rate must be a positive number: {frame_rate}")
+
+
+def check_places(places: Iterable[Point]) -> None:
+    for place in places:
+        if not all(map(math.isfinite, place)):
+            raise ValueError(f"A place must have finite coordinates: {place}")
 
 
 @cache
@@ -159,6 +183,8 @@ def sightings(
     ``seen`` has every projected candidate, also those the pitch filter refuses: an object on the
     limit of the filter is still seen in the frames where it falls just outside.
     """
+    check_frame_rate(frame_rate)
+    check_places(itertools.chain.from_iterable(seen))
     cells: dict[tuple[int, int], dict[int, list[tuple[int, Point]]]] = {}
 
     def cell(place: Point) -> tuple[int, int]:
@@ -213,8 +239,7 @@ def best_path(
     knows about its motion comes from its best predecessor, so the result is a very good path
     under these costs, not a proven optimum.
     """
-    if not (math.isfinite(frame_rate) and frame_rate > 0):
-        raise ValueError(f"The frame rate must be a positive number: {frame_rate}")
+    check_frame_rate(frame_rate)
     step = MAX_BALL_KMH / 3.6 / frame_rate
     recent: list[_Node] = []
     absent, absent_from = 0.0, None  # "no ball", and the last candidate before it
@@ -245,7 +270,8 @@ def best_path(
                     if math.dist(previous.rest, spot.place) < SAME_PLACE_METRES:
                         rest, since = previous.rest, previous.since
                 if config.trust_motion and moved:
-                    # Only what was there before the ball arrived counts against it. A painted
+                    # Only what was there before the ball arrived counts against it, even earlier in
+                    # the same second. A painted
                     # mark is always there, so a ball that came to it is given the benefit.
                     static = not painted and bisect_left(times, since) >= config.static_seconds
                 else:
@@ -320,6 +346,8 @@ def fill_gaps(places: Mapping[int, Point], frame_rate: float) -> dict[int, Point
 
     The line needs the ball after the gap, so even the causal version gives it with a delay.
     """
+    check_frame_rate(frame_rate)
+    check_places(places.values())
     step = MAX_BALL_KMH / 3.6 / frame_rate
     filled = {}
     for a, b in itertools.pairwise(sorted(places)):
@@ -348,7 +376,7 @@ class Clip:
     people: list[tuple[EntityObservation, ...]]
     calibration: CameraCalibration
     tracking: dict
-    exported: dict[int, Point]
+    margin: float  # metres accepted outside the pitch
 
 
 def load_clip(marks_path: Path, detections: Path, run: Path, config: Path) -> Clip:
@@ -365,7 +393,10 @@ def load_clip(marks_path: Path, detections: Path, run: Path, config: Path) -> Cl
     calibration = load_camera_calibration(path, content=content)
     if len(calibration.matrices) != source["frame_count"]:
         raise ValueError("The calibration does not cover the frames of the marked video")
-    pitch = PitchFilter(calibration, pitch_config=load_config(config).pitch)
+    settings = load_config(config)
+    if settings.export.max_ball_speed_kmh != MAX_BALL_KMH:
+        raise ValueError(f"This comparison needs export.max_ball_speed_kmh = {MAX_BALL_KMH:g}")
+    pitch = PitchFilter(calibration, pitch_config=settings.pitch)
     pitch.validate_resolution(source["width"], source["height"])
     tracking = load_tracking(run / "tracking.json", run / "summary.json", camera, calibration)
 
@@ -390,7 +421,6 @@ def load_clip(marks_path: Path, detections: Path, run: Path, config: Path) -> Cl
         for frame in tracking["frames"]
     ]
     frame_rate = float(tracking["match_info"]["frame_rate"])
-    points, _ = exported_points(tracking, calibration)
     return Clip(
         name=detections.name.split(".")[0],
         frame_rate=frame_rate,
@@ -401,7 +431,7 @@ def load_clip(marks_path: Path, detections: Path, run: Path, config: Path) -> Cl
         people=people,
         calibration=calibration,
         tracking=tracking,
-        exported={index - 1: point for index, point in points.items()},
+        margin=pitch.margin_metres,
     )
 
 
@@ -428,14 +458,20 @@ def usable_spots(
     return spots, places
 
 
-def to_pixel(calibration: CameraCalibration, index: int, place: Point) -> Point:
+def to_pixel(calibration: CameraCalibration, index: int, place: Point) -> Point | None:
+    """Pixel of a place on the ground, or ``None`` when it is on the horizon of the camera."""
     u, v, w = np.linalg.inv(calibration.matrices[index]) @ (*place, 1.0)
+    if abs(w) < 1e-12:
+        return None
     pixel = calibration.lens.distort(np.array([[u / w, v / w]]))[0]
-    return float(pixel[0]), float(pixel[1])
+    return (float(pixel[0]), float(pixel[1])) if np.isfinite(pixel).all() else None
 
 
 def still_frames(places: Mapping[int, Point], frame_rate: float) -> list[tuple[int, int]]:
-    """Stretches, first and last frame, where the marked ball rests for at least one second."""
+    """Stretches, first and last frame, where the marked ball rests for at least one second.
+
+    Each stretch is measured from its own first frame, so a ball that drifts slowly gives two.
+    """
     found = []
     order = sorted(places)
     i = 0
@@ -453,9 +489,9 @@ def still_frames(places: Mapping[int, Point], frame_rate: float) -> list[tuple[i
     return found
 
 
-def is_hit(clip: Clip, t: int, pixel: Point) -> bool:
+def is_hit(clip: Clip, t: int, pixel: Point | None) -> bool:
     point = clip.marks[t][0]
-    return point is not None and math.dist(point, pixel) <= HIT_PX
+    return point is not None and pixel is not None and math.dist(point, pixel) <= HIT_PX
 
 
 def f1(recall: float | None, precision: float | None) -> float:
@@ -635,6 +671,9 @@ def matches_export(clip: Clip) -> tuple[int, int]:
 
 def with_ball(tracking: Mapping[str, Any], places: Mapping[int, Point]) -> dict:
     """Copy of the tracking with another ball. A ball just outside goes to the boundary."""
+    if "schema_version" in tracking:
+        raise ValueError("Only tracking files of contract v1 are supported")
+    check_places(places.values())
     frames = []
     for frame in tracking["frames"]:
         entities = [e for e in frame["entities"] if e["type"] != "ball"]
@@ -642,21 +681,41 @@ def with_ball(tracking: Mapping[str, Any], places: Mapping[int, Point]) -> dict:
         if place is not None:
             x = round(min(max(place[0], 0.0), FIELD_LENGTH), 2)
             y = round(min(max(place[1], 0.0), FIELD_WIDTH), 2)
-            entities.append({"id": -1, "type": "ball", "team_id": None, "x": x, "y": y})
+            entities.append({"id": 0, "type": "ball", "team_id": None, "x": x, "y": y})
         frames.append(frame | {"entities": entities})
     return dict(tracking) | {"frames": frames}
+
+
+def agreement(found: Sequence[int | None], truth: Sequence[int | None]) -> dict:
+    """Share of the frames with the same team, or nobody, holding the ball.
+
+    Nobody holds it in most frames, so ``held`` leaves out the frames where ``truth`` is nobody.
+    """
+    pairs = list(zip(found, truth, strict=True))
+    held = [(a, b) for a, b in pairs if b is not None]
+    return {
+        "possession_agreement": ratio(sum(a == b for a, b in pairs), len(pairs)),
+        "possession_agreement_held": ratio(sum(a == b for a, b in held), len(held)),
+    }
 
 
 def add_possession(
     clips: Sequence[Clip], rows: list[dict], outputs: Mapping[tuple[str, str], dict[int, Point]]
 ) -> None:
-    """Possession of the Java Core for each selector, against the one of the marked ball."""
+    """Possession of the Java Core for each selector, against the one of the marked ball.
+
+    The marked ball also goes through the speed rule, which takes out some of its frames.
+    """
     classpath = build_core_classpath()
 
     def holders(clip: Clip, places: Mapping[int, Point]) -> tuple[list[int | None], list[float]]:
+        payload = with_ball(clip.tracking, places)
+        result = validate_payload(payload, max_ball_speed_kmh=MAX_BALL_KMH)
+        if not result.is_valid:
+            raise ValueError(f"Invalid tracking for the possession: {result.errors[0].format()}")
         with tempfile.TemporaryDirectory(prefix="ta156-") as folder:
             path = Path(folder) / "tracking.json"
-            path.write_text(json.dumps(with_ball(clip.tracking, places)), encoding="utf-8")
+            path.write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
             timeline = possession_timeline(path, classpath)
         last = timeline[max(timeline)]
         return (
@@ -668,17 +727,27 @@ def add_possession(
         marked = {
             t: Spot(*place, 1.0)
             for t, place in clip.mark_places.items()
-            if -1 <= place[0] <= FIELD_LENGTH + 1 and -1 <= place[1] <= FIELD_WIDTH + 1
+            if -clip.margin <= place[0] <= FIELD_LENGTH + clip.margin
+            and -clip.margin <= place[1] <= FIELD_WIDTH + clip.margin
         }
-        truth, seconds = holders(clip, export_choice(marked, len(clip.frames), clip.frame_rate))
-        for row in rows:
-            if row["clip"] != clip.name:
-                continue
-            found, row["possession_seconds"] = holders(clip, outputs[clip.name, row["selector"]])
-            row["possession_seconds_marked_ball"] = seconds
-            row["possession_agreement"] = sum(
-                a == b for a, b in zip(found, truth, strict=True)
-            ) / len(truth)
+        kept = export_choice(marked, len(clip.frames), clip.frame_rate)
+        truth, seconds = holders(clip, kept)
+        nobody = agreement([None] * len(truth), truth)["possession_agreement"]
+        print(
+            f"{clip.name}: possession of the marked ball {seconds} s; the speed rule took out "
+            f"{len(marked) - len(kept)} marks; without any ball the agreement is {percent(nobody)}%"
+        )
+        own = [row for row in rows if row["clip"] == clip.name]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = pool.map(
+                lambda row, clip=clip: holders(clip, outputs[clip.name, row["selector"]]), own
+            )
+            for row, (found, row_seconds) in zip(own, results, strict=True):
+                row |= agreement(found, truth) | {
+                    "possession_seconds": row_seconds,
+                    "possession_seconds_marked_ball": seconds,
+                    "possession_agreement_without_ball": nobody,
+                }
 
 
 # --- synthetic set pieces -------------------------------------------------------------
@@ -755,6 +824,7 @@ def rest_scenario(
 
     ``retention`` is over the frames at rest where the ball was detected; ``wrong`` is over all.
     """
+    whole(seeds, 1, None, "seeds")
     frame_rate = 29.0
     place = SET_PIECES[kind]
     kept: dict[str, list[float]] = defaultdict(list)
@@ -798,6 +868,7 @@ def rest_scenario(
 
 
 def stress(configs: Mapping[str, tuple[PathConfig, bool]], seeds: int) -> list[dict]:
+    whole(seeds, 1, None, "seeds")
     cases = itertools.product(SET_PIECES, (False, True), (10, 30))
     with ProcessPoolExecutor(max_workers=2) as pool:
         jobs = [pool.submit(rest_scenario, *case, configs, seeds) for case in cases]
@@ -815,7 +886,7 @@ def format_clips(rows: Sequence[Mapping[str, Any]]) -> str:
     lines = [
         "| Clip | Selector | Hits | Coverage % | Precision % | F1 % | Wrong (on fixed places) "
         "| Lost from current | Still ball: hits / with candidate / frames "
-        "| Filled: hits / frames | Possession agreement % | ms |",
+        "| Filled: hits / frames | Possession agreement %: all / held frames | ms |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
@@ -825,7 +896,8 @@ def format_clips(rows: Sequence[Mapping[str, Any]]) -> str:
             f"| {r['wrong']} ({r['wrong_on_fixed_places']}) | {r['lost_from_current']} "
             f"| {r['still_hits']} / {r['still_with_candidate']} / {r['still_frames']} "
             f"| {r['filled_hits']} / {r['filled']} "
-            f"| {percent(r.get('possession_agreement'))} | {r['ms']:.0f} |"
+            f"| {percent(r.get('possession_agreement'))} "
+            f"/ {percent(r.get('possession_agreement_held'))} | {r['ms']:.0f} |"
         )
     return "\n".join(lines)
 
@@ -859,7 +931,7 @@ def run_clips(args: argparse.Namespace) -> int:
         add_possession(clips, rows, outputs)
     print(format_clips(rows))
     if args.output is not None:
-        args.output.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        args.output.write_text(json.dumps(rows, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     return 0
 
 
@@ -878,7 +950,7 @@ def run_stress(args: argparse.Namespace) -> int:
     print("SYNTHETIC: % of the detected frames at rest that are exported (% of all frames wrong)")
     print(format_stress(rows))
     if args.output is not None:
-        args.output.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        args.output.write_text(json.dumps(rows, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     return 0
 
 

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from dataclasses import asdict, replace
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -26,6 +27,7 @@ from camera_motion import CameraCalibration, Lens
 from config import DetectionConfig
 from models import Detection
 from pitch_filter import PitchFilter
+from validate_output import validate_payload
 
 FPS = 25.0
 CONFIG = PathConfig()
@@ -120,8 +122,31 @@ class PathTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 selectors.best_path([], [], rate, CONFIG, causal=True)
 
+    def test_invalid_costs_are_refused(self) -> None:
+        for name in ("floor", "start_cost", "static_penalty", "margin"):
+            for value in (math.nan, math.inf, "1", True):
+                with self.subTest(name, value=value), self.assertRaises(ValueError):
+                    PathConfig(**{name: value})
+        for values in (
+            {"start_cost": -1.0},
+            {"static_penalty": -1.0},
+            {"static_seconds": 0},
+            {"static_seconds": 1.5},
+            {"max_gap": 0},
+            {"trust_motion": 1},
+        ):
+            with self.subTest(values), self.assertRaises(ValueError):
+                PathConfig(**values)
+
 
 class SightingsTest(unittest.TestCase):
+    def test_invalid_input_is_refused(self) -> None:
+        for rate in (0.0, -25.0, math.nan, math.inf):
+            with self.subTest(rate), self.assertRaises(ValueError):
+                selectors.sightings([], [], rate)
+        with self.assertRaises(ValueError):
+            selectors.sightings([[]], [[(math.nan, 1.0)]], FPS)
+
     def test_counts_seconds_not_frames_and_uses_refused_places(self) -> None:
         frames = [[] for _ in range(100)]
         frames[99] = [Spot(10.0, 68.99, 0.5)]
@@ -142,6 +167,15 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(selectors.fill_gaps({0: (0.0, 0.0), 2: (50.0, 0.0)}, FPS), {})
         self.assertEqual(selectors.fill_gaps({0: (0.0, 0.0), 40: (1.0, 0.0)}, FPS), {})
 
+    def test_filling_refuses_invalid_input(self) -> None:
+        for bad in ((math.nan, 0.0), (0.0, math.inf)):
+            for places in ({0: bad, 2: (1.0, 0.0)}, {0: (1.0, 0.0), 2: bad}, {0: bad}):
+                with self.subTest(places), self.assertRaises(ValueError):
+                    selectors.fill_gaps(places, FPS)
+        for rate in (0.0, -25.0, math.nan, math.inf):
+            with self.subTest(rate), self.assertRaises(ValueError):
+                selectors.fill_gaps({0: (0.0, 0.0), 2: (1.0, 0.0)}, rate)
+
     def test_still_stretches_need_one_second(self) -> None:
         places = {t: (10.0, 10.0) for t in range(30)}
         places |= {t: (10.0 + t, 10.0) for t in range(30, 60)}
@@ -150,6 +184,13 @@ class ExportTest(unittest.TestCase):
 
 
 class StressTest(unittest.TestCase):
+    def test_needs_at_least_one_seed(self) -> None:
+        for seeds in ("0", "-2"):
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(selectors.main(["stress", "--seeds", seeds]), 1)
+            self.assertIn("seeds", errors.getvalue())
+
     def test_set_piece_shows_both_sides(self) -> None:
         rolls = selectors.rest_scenario("free kick", False, 10, {"path": (CONFIG, True)}, seeds=1)
         self.assertGreater(rolls["retention"]["path"], 0.95)
@@ -180,7 +221,7 @@ class ClipTest(unittest.TestCase):
         self.assertEqual(selectors.usable_spots(2, balls, header, pitch), ([], []))
 
     def clip(self) -> selectors.Clip:
-        """The marked ball rolls beside a surer spare ball; frame 11 has no candidate."""
+        """The marked ball rolls beside a surer spare ball; frame 151 has no candidate."""
         calibration = CameraCalibration(
             Lens(WIDTH, HEIGHT, 0.0), {i: MATRIX for i in range(1, 201)}
         )
@@ -201,7 +242,7 @@ class ClipTest(unittest.TestCase):
             people=[()] * 200,
             calibration=calibration,
             tracking={},
-            exported={},
+            margin=1.0,
         )
 
     def test_evaluates_hits_wrong_balls_and_filled_gaps_apart(self) -> None:
@@ -220,6 +261,87 @@ class ClipTest(unittest.TestCase):
         matrices = {**clip.calibration.matrices, 151: None}
         clip.calibration = CameraCalibration(clip.calibration.lens, matrices)
         self.assertEqual(selectors.evaluate(clip, choice, kept, set())["filled"], 0)
+
+    def test_a_ball_in_an_absent_frame_is_wrong(self) -> None:
+        clip = self.clip()
+        for t in (10, 150):
+            clip.marks[t] = None, "absent"
+        choice, kept = selectors.run_path(clip, CONFIG, causal=False)
+        row = selectors.evaluate(clip, choice, kept, set())
+        self.assertEqual((row["hits"], row["wrong"], row["recall"]), (198, 1, 1.0))
+        self.assertEqual((row["filled"], row["filled_hits"]), (1, 0))
+
+    def test_place_without_a_pixel_is_no_hit(self) -> None:
+        horizon = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.01, 1.0]])
+        calibration = CameraCalibration(Lens(WIDTH, HEIGHT, 0.0), {1: horizon})
+        # The inverse has w = 1 - 0.01 y, which is zero at y = 100.
+        self.assertIsNone(selectors.to_pixel(calibration, 1, (10.0, 100.0)))
+
+    def tracking(self, **ball: float) -> dict:
+        player = {"id": 1, "type": "player", "team_id": 1, "x": 10.0, "y": 30.0}
+        frames = [
+            {"frame_id": t + 1, "timestamp": round((t + 1) / FPS, 3), "entities": [player]}
+            for t in range(3)
+        ]
+        if ball:
+            frames[0]["entities"] = [player, {"id": 0, "type": "ball", "team_id": None, **ball}]
+        info = {
+            "video_name": "synthetic.mp4",
+            "frame_rate": FPS,
+            "resolution": {"width": WIDTH, "height": HEIGHT},
+        }
+        return {"match_info": info, "frames": frames}
+
+    def test_tracking_with_another_ball_follows_the_contract(self) -> None:
+        payload = selectors.with_ball(self.tracking(x=50.0, y=50.0), {1: (10.0, 68.4)})
+        report = validate_payload(payload)
+        self.assertTrue(report.is_valid, [error.format() for error in report.errors])
+        balls = [[e for e in f["entities"] if e["type"] == "ball"] for f in payload["frames"]]
+        self.assertEqual(
+            balls, [[], [{"id": 0, "type": "ball", "team_id": None, "x": 10.0, "y": 68.0}], []]
+        )
+        with self.assertRaises(ValueError):
+            selectors.with_ball(self.tracking(), {1: (math.nan, 1.0)})
+        with self.assertRaisesRegex(ValueError, "v1"):
+            selectors.with_ball({"schema_version": 2, **self.tracking()}, {})
+
+    def test_agreement_is_also_given_without_the_frames_of_nobody(self) -> None:
+        found, truth = [None, None, 1, 2], [None, 1, 1, 1]
+        self.assertEqual(
+            selectors.agreement(found, truth),
+            {"possession_agreement": 0.5, "possession_agreement_held": 1 / 3},
+        )
+        self.assertIsNone(selectors.agreement([None], [None])["possession_agreement_held"])
+
+    def test_replay_is_compared_with_the_real_export(self) -> None:
+        clip = self.clip()
+        clip.frames = [[Spot(50.0, 50.0, 0.9)], [], []]
+        clip.tracking = self.tracking(x=50.0, y=50.0)
+        self.assertEqual(selectors.matches_export(clip), (3, 3))
+        clip.tracking = self.tracking(x=60.0, y=50.0)
+        self.assertEqual(selectors.matches_export(clip), (2, 3))
+
+    def test_cross_tuning_uses_the_parameters_of_the_other_clip(self) -> None:
+        clips = [replace(self.clip(), name=name) for name in ("a", "b")]
+        own = {"a": PathConfig(floor=0.35), "b": PathConfig(floor=0.55)}
+        row = {"f1": 0.5}
+
+        class Pool:  # the grid itself is tested above
+            def __init__(self, **_: object) -> None: ...
+            def __enter__(self) -> Pool:
+                return self
+
+            def __exit__(self, *_: object) -> None: ...
+            def map(self, _: object, clips: list) -> list:
+                return [((own[c.name], [(CONFIG, row)]),) * 2 for c in clips]
+
+        with mock.patch.object(selectors, "ProcessPoolExecutor", Pool):
+            rows, _ = selectors.compare(clips)
+        floors = {(r["clip"], r["selector"]): r["config"]["floor"] for r in rows if r["config"]}
+        for name in ("path_causal", "path_whole"):
+            self.assertEqual(floors["a", f"{name}/in-sample"], 0.35)
+            self.assertEqual(floors["a", f"{name}/tuned on b"], 0.55)
+            self.assertEqual(floors["b", f"{name}/tuned on a"], 0.35)
 
     def test_tuning_returns_the_best_of_the_grid(self) -> None:
         best, rows = selectors.tune(self.clip(), causal=False)
