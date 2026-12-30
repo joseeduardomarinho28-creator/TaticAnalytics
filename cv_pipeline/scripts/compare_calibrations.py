@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from statistics import mean, median
@@ -39,17 +40,65 @@ def run_names(folders: list[Path]) -> list[str]:
     return names if len(set(names)) == len(names) else [str(folder) for folder in folders]
 
 
-def read_run(folder: Path) -> tuple[list[int], list[bool], list[bool]]:
-    """Players, ball and calibration of every frame."""
+def read_run(folder: Path):
+    """Parse tracking once, retaining only counts and coordinates for this comparison."""
     if has_frame_map(folder / "tracking.json"):
         raise ValueError(f"The run in {folder} skipped repeated frames: its frames are renumbered")
-    frames = json.loads((folder / "tracking.json").read_text(encoding="utf-8"))["frames"]
+    frames = json.loads((folder / "tracking.json").read_bytes())["frames"]
+    if not frames:
+        raise ValueError(f"The tracking of {folder} has no frames")
+    players, ball, positions = [], [], []
+    for index, frame in enumerate(frames, 1):
+        if frame["frame_id"] != index:
+            raise ValueError(f"The tracking and the calibration of {folder} have different frames")
+        points = {"player": [], "ball": []}
+        count = 0
+        has_ball = False
+        for entity in frame["entities"]:
+            kind = entity["type"]
+            if kind not in points:
+                continue
+            if kind == "player":
+                count += 1
+            else:
+                has_ball = True
+            if "x" in entity and "y" in entity:
+                points[kind].append((entity["x"], entity["y"]))
+        players.append(count)
+        ball.append(has_ball)
+        positions.append(points)
+    return players, ball, positions
+
+
+def coverage(folder: Path) -> list[bool]:
     matrices = load_camera_calibration(folder / CALIBRATION).matrices
-    if [frame["frame_id"] for frame in frames] != list(matrices)[: len(frames)]:
-        raise ValueError(f"The tracking and the calibration of {folder} have different frames")
-    players = [sum(e["type"] == "player" for e in frame["entities"]) for frame in frames]
-    ball = [any(e["type"] == "ball" for e in frame["entities"]) for frame in frames]
-    return players, ball, [matrices[frame["frame_id"]] is not None for frame in frames]
+    return [matrix is not None for matrix in matrices.values()]
+
+
+def displacement(reference, candidate, common):
+    """Compare against the first run. Track identifiers can change between runs."""
+    balls, players = [], []
+    for a, b, ok in zip(reference, candidate, common, strict=True):
+        if not ok:
+            continue
+        if len(a["ball"]) == len(b["ball"]) == 1:
+            balls.append(math.dist(a["ball"][0], b["ball"][0]))
+        # Symmetric nearest-neighbour distance compares formations without assuming
+        # that equal IDs are the same person. Each frame gets equal weight.
+        if a["player"] and b["player"]:
+            players.append(
+                mean(
+                    min(math.dist(x, y) for y in target["player"])
+                    for source, target in ((a, b), (b, a))
+                    for x in source["player"]
+                )
+            )
+    return {
+        "ball_pairs": len(balls),
+        "ball_median_delta_m": round(median(balls), 4) if balls else None,
+        "formation_pairs": len(players),
+        "formation_median_delta_m": round(median(players), 4) if players else None,
+    }
 
 
 def compare(paths: list[Path], classpath: str | None) -> list[dict]:
@@ -57,12 +106,21 @@ def compare(paths: list[Path], classpath: str | None) -> list[dict]:
     folders = dict(zip(run_names(paths), paths, strict=True))
     if len({video_digest(folder) for folder in paths}) != 1:
         raise ValueError("The runs are from different videos")
-    runs = {name: read_run(folder) for name, folder in folders.items()}
-    if len({len(players) for players, _, _ in runs.values()}) != 1:
-        raise ValueError("The runs have different numbers of frames")
-    common = [all(flags) for flags in zip(*(run[2] for run in runs.values()), strict=True)]
+    # Only the reference and one candidate need to coexist in memory.
+    masks = {name: coverage(folder) for name, folder in folders.items()}
+    reference = None
     rows = []
-    for name, (players, ball, calibrated) in runs.items():
+    for name, folder in folders.items():
+        players, ball, points = read_run(folder)
+        if reference is None:
+            reference = points
+            # Partial runs may stop before the end of the original calibration.
+            if any(len(mask) < len(players) for mask in masks.values()):
+                raise ValueError("The tracking and calibration have different frames")
+            common = [all(flags) for flags in zip(*masks.values(), strict=False)][: len(players)]
+        elif len(players) != len(reference):
+            raise ValueError("The runs have different numbers of frames")
+        calibrated = masks[name][: len(players)]
         shared = [n for n, ok in zip(players, common, strict=True) if ok]
         row = {
             "run": name,
@@ -76,6 +134,8 @@ def compare(paths: list[Path], classpath: str | None) -> list[dict]:
             "ball_frames_common": sum(b and ok for b, ok in zip(ball, common, strict=True)),
             "common_frames": len(shared),
         }
+        row.update(displacement(reference, points, common))
+        del points
         if classpath is not None:
             timeline = possession_timeline(folders[name] / "tracking.json", classpath)
             last = timeline[max(timeline)]
