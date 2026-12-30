@@ -990,6 +990,10 @@ It reports four stages: the closest candidate (`ceiling`), the most confident on
 
 Detections of only part of the video are refused; `--allow-partial` scores the processed frames and marks the report as partial. Malformed files are refused, and so are files of different videos. `tracking.json` needs the `summary.json` of its run, beside it or in `--summary-json`: its hash links the two, and the totals and method must match the calibration. Two runs with the same totals and method cannot be told apart, so always take the calibration from the folder of that run. Keep videos, marks and results outside the repository. Results of the two marked clips, and where the correct ball is lost: [measurements](docs/research/ta155-detector-bola.md) (in Portuguese).
 
+### Ball selector comparison (TA-156)
+
+`scripts/compare_ball_selectors.py` is an experiment and **does not change the pipeline**. It compares the current choice, the stationary-ball rule (TA-141) and a trajectory found by dynamic programming, causal or over the whole clip, on the saved candidates. `clips` measures them against the marks, also with parameters tuned on the other clip; `stress` uses synthetic set pieces. Results and limits: [report](docs/research/ta156-seletor-bola.md) (in Portuguese).
+
 <a name="camera-fixa-automatica-ta-222"></a>
 
 ## Automatic fixed camera, without clicks (TA-222)
